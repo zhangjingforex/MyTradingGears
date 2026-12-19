@@ -181,9 +181,8 @@ Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) using
 | `crypto_indices_daily.csv` | Embedded crypto market-cap/dominance daily OHLCV seed (`4,169` rows from `2015-07-20`) |
 | `us_stocks_list.csv` | US stock & ETF symbol directory (`13,280` entries) |
 | `hk_cn_stocks_list.csv` | HK & China stock/ETF symbol directory (`10,705` entries) |
-| `user_state.json` | Saved watchlists, drawings, notes, and UI preferences |
 | `docs/` | README walkthrough screenshots and animated GIF demo for Bar Replay & Paper Trading |
-| `.gitignore` | Ignores Python caches, archives, logs, and local scratch artifacts |
+| `.gitignore` | Ignores Python caches, local `user_state.json`, archives, logs, and scratch artifacts |
 
 ---
 

@@ -7,6 +7,9 @@ __pycache__/
 *.zip
 *.log
 
+# Local user state (personal watchlists, drawings, notes, preferences)
+/user_state.json
+
 # Accidental ImageMagick desktop screenshots (not project artifacts)
 /logging
 /pd
