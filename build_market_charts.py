@@ -1634,6 +1634,134 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     padding: 0 4px; border-radius: 3px; line-height: 1.45; flex-shrink: 0;
     background: var(--surface); border: 1px solid var(--border); color: var(--text);
   }
+  .pt-scroll {
+    flex: 1 1 auto; overflow-y: auto; min-height: 0;
+    display: flex; flex-direction: column; gap: 8px;
+    padding: 8px; background: var(--surface);
+  }
+  .pt-card {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px; display: flex; flex-direction: column; gap: 6px; flex-shrink: 0;
+  }
+  .pt-card[hidden], .pt-field-row[hidden] { display: none; }
+  .pt-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-size: 11px; font-weight: 600; color: var(--text);
+  }
+  .pt-bal-row {
+    display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted);
+  }
+  .pt-bal-in {
+    width: 82px; border: 1px solid var(--border); border-radius: 4px; padding: 2px 5px;
+    font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--surface);
+  }
+  .pt-bal-in:focus { outline: none; border-color: #0284c7; }
+  .pt-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 5px;
+  }
+  .pt-stat {
+    background: var(--surface); border: 1px solid var(--grid); border-radius: 5px;
+    padding: 5px 6px; display: flex; flex-direction: column; gap: 1px; min-width: 0;
+  }
+  .pt-stat-k { font-size: 9.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+  .pt-stat-v {
+    font-family: var(--mono); font-size: 11.5px; font-weight: 600; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .pt-stat-sub { font-family: var(--mono); font-size: 10px; color: var(--muted); }
+  .pt-up { color: var(--up) !important; }
+  .pt-down { color: var(--down) !important; }
+  .pt-seg {
+    display: flex; border: 1px solid var(--border); border-radius: 5px; overflow: hidden;
+    background: var(--surface);
+  }
+  .pt-seg button {
+    flex: 1 1 0; border: none; background: transparent; color: var(--muted);
+    font-size: 11px; font-weight: 600; padding: 4px 4px; cursor: pointer;
+    border-right: 1px solid var(--border);
+  }
+  .pt-seg button:last-child { border-right: none; }
+  .pt-seg button:hover { background: var(--btn-hover); color: var(--text); }
+  .pt-seg button.active { background: #e0f2fe; color: #0369a1; }
+  .pt-chips { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; }
+  .pt-chip {
+    border: 1px solid var(--border); border-radius: 4px; background: var(--surface);
+    color: var(--text); font-family: var(--mono); font-size: 10.5px; padding: 2px 5px; cursor: pointer;
+  }
+  .pt-chip:hover { background: var(--btn-hover); }
+  .pt-chip.active { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; font-weight: 600; }
+  .pt-pct-in {
+    width: 44px; border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px;
+    font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--bg); text-align: right;
+  }
+  .pt-pct-in:focus { outline: none; border-color: #0284c7; }
+  .pt-est { font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-left: auto; white-space: nowrap; }
+  .pt-field-row { display: flex; align-items: center; gap: 5px; }
+  .pt-field {
+    flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+  }
+  .pt-field label { font-size: 10px; color: var(--muted); font-weight: 500; }
+  .pt-in-wrap { display: flex; align-items: center; gap: 2px; min-width: 0; }
+  .pt-num {
+    flex: 1 1 0; min-width: 0; width: 100%; border: 1px solid var(--border); border-radius: 4px;
+    padding: 3px 5px; font-family: var(--mono); font-size: 11px; color: var(--text); background: var(--bg);
+  }
+  .pt-num:focus { outline: none; border-color: #0284c7; }
+  .pt-pick-btn {
+    flex: 0 0 auto; width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 4px;
+    background: var(--surface); color: var(--muted); font-size: 12px; line-height: 1;
+    cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .pt-pick-btn:hover { background: var(--btn-hover); color: var(--text); }
+  .pt-pick-btn.active { background: #0284c7; border-color: #0284c7; color: #ffffff; }
+  .pt-acts { display: flex; gap: 6px; }
+  .pt-act-btn {
+    flex: 1 1 0; border: none; border-radius: 5px; padding: 6px 6px; cursor: pointer;
+    font-size: 11.5px; font-weight: 600; color: #ffffff; display: flex; flex-direction: column;
+    align-items: center; gap: 1px; line-height: 1.2;
+  }
+  .pt-act-btn small { font-family: var(--mono); font-size: 10px; font-weight: 500; opacity: 0.92; }
+  .pt-act-btn.buy { background: #089981; }
+  .pt-act-btn.buy:hover { background: #067a67; }
+  .pt-act-btn.sell { background: #d92d20; }
+  .pt-act-btn.sell:hover { background: #b42318; }
+  .pt-act-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .pt-badge {
+    display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 3px;
+    font-family: var(--mono); font-size: 10px; font-weight: 700; color: #ffffff;
+  }
+  .pt-badge.long { background: #089981; }
+  .pt-badge.short { background: #d92d20; }
+  .pt-pos-meta {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted);
+  }
+  .pt-pos-btns { display: flex; gap: 4px; }
+  .pt-pos-btns .db-btn { flex: 1 1 0; justify-content: center; text-align: center; }
+  .pt-list { display: flex; flex-direction: column; gap: 4px; }
+  .pt-ord-row, .pt-trd-row {
+    background: var(--surface); border: 1px solid var(--grid); border-radius: 4px;
+    padding: 5px 6px; font-size: 11px; display: flex; flex-direction: column; gap: 2px;
+  }
+  .pt-ord-top, .pt-trd-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-family: var(--mono); font-size: 11px;
+  }
+  .pt-ord-sub, .pt-trd-sub {
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+  }
+  .pt-x-btn {
+    border: none; background: transparent; color: var(--muted); cursor: pointer;
+    font-size: 13px; line-height: 1; padding: 0 3px; border-radius: 3px;
+  }
+  .pt-x-btn:hover { background: var(--btn-hover); color: var(--down); }
+  .pt-perf {
+    display: flex; flex-wrap: wrap; gap: 4px 10px; font-family: var(--mono);
+    font-size: 10.5px; color: var(--muted); padding-bottom: 4px; border-bottom: 1px solid var(--grid);
+  }
+  .pt-perf strong { color: var(--text); font-weight: 600; }
+  .pt-empty { font-size: 11px; color: var(--muted); text-align: center; padding: 8px 4px; }
   .nl-badge.pane { color: var(--muted); font-weight: 500; }
   .nl-rm {
     appearance: none; border: 0; background: transparent; color: var(--muted);
@@ -1879,6 +2007,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .proj-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
     .proj-chip.active.up { background: rgba(24, 184, 154, 0.18); border-color: var(--up); color: var(--up); }
     .proj-chip.active.down { background: rgba(248, 113, 113, 0.18); border-color: var(--down); color: var(--down); }
+    .pt-seg button.active, .pt-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
+    .pt-bal-in, .pt-pct-in, .pt-num { border-color: #3f4754; }
+    .pt-bal-in:focus, .pt-pct-in:focus, .pt-num:focus { border-color: #38bdf8; }
 
     .tool-btn.active,
     .db-btn.active,
@@ -2332,6 +2463,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <option value="index">Indices</option>
           </select>
           <button type="button" class="db-btn" id="rp-rand" title="Pick a random hidden symbol and start near the first 50% of daily bars">Random</button>
+          <button type="button" class="db-btn" id="rp-paper-btn" title="Toggle Paper Trading panel" hidden>Paper</button>
           <button type="button" class="db-btn active" id="rp-reveal" title="Reveal hidden symbol, date, and real prices" hidden>Reveal</button>
           <button type="button" class="db-btn danger" id="rp-exit" title="Exit replay (Esc)">Exit</button>
         </div>
@@ -2353,6 +2485,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="pop-menu wl-pop" id="wl-pop" hidden></div>
         </div>
         <button type="button" class="side-tab" id="side-tab-nl" data-stab="nl" title="All note markers (Alt+L)">Notes<span class="nl-tab-cnt" id="nl-tab-cnt" hidden></span></button>
+        <button type="button" class="side-tab" id="side-tab-pt" data-stab="pt" title="Replay Paper Trading" hidden>Paper</button>
         <button type="button" class="side-tab" id="side-tab-al" data-stab="al" hidden>Alerts</button>
         <button type="button" class="side-close" id="side-close" title="Close panel">&times;</button>
       </div>
@@ -2395,6 +2528,144 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           </div>
         </div>
         <div class="nl-list" id="nl-list"></div>
+      </div>
+      <div class="side-body" id="stab-pt" hidden>
+        <div class="pt-scroll">
+          <div class="pt-card">
+            <div class="pt-hdr">
+              <span>Paper Account</span>
+              <span class="pt-bal-row">
+                <label for="pt-start-bal">Start $</label>
+                <input type="number" id="pt-start-bal" class="pt-bal-in" min="100" step="1000" value="100000" title="Starting balance for new replay sessions">
+                <button type="button" class="db-btn danger" id="pt-reset-btn" title="Reset paper trading session">Reset</button>
+              </span>
+            </div>
+            <div class="pt-grid">
+              <div class="pt-stat">
+                <span class="pt-stat-k">Equity</span>
+                <span class="pt-stat-v" id="pt-eq">$100,000.00</span>
+                <span class="pt-stat-sub" id="pt-eq-pct">0.00%</span>
+              </div>
+              <div class="pt-stat">
+                <span class="pt-stat-k">Available</span>
+                <span class="pt-stat-v" id="pt-avail">$100,000.00</span>
+                <span class="pt-stat-sub" id="pt-used">Used $0</span>
+              </div>
+              <div class="pt-stat">
+                <span class="pt-stat-k">Unrealized</span>
+                <span class="pt-stat-v" id="pt-unrl">$0.00</span>
+              </div>
+              <div class="pt-stat">
+                <span class="pt-stat-k">Realized</span>
+                <span class="pt-stat-v" id="pt-real">$0.00</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-hdr">
+              <span>Order Ticket</span>
+              <span class="pt-est" id="pt-mark-lbl">Mark &mdash;</span>
+            </div>
+            <div class="pt-seg" id="pt-ord-type" role="tablist" aria-label="Order type">
+              <button type="button" data-ot="market" class="active">Market</button>
+              <button type="button" data-ot="limit">Limit</button>
+              <button type="button" data-ot="stop">Stop</button>
+            </div>
+            <div class="pt-chips" id="pt-size-chips">
+              <button type="button" class="pt-chip" data-pct="10">10%</button>
+              <button type="button" class="pt-chip active" data-pct="25">25%</button>
+              <button type="button" class="pt-chip" data-pct="50">50%</button>
+              <button type="button" class="pt-chip" data-pct="100">100%</button>
+              <input type="number" id="pt-pct" class="pt-pct-in" min="1" max="100" step="1" value="25" aria-label="Order size percent of equity">
+              <span class="pt-est" id="pt-est-usd">$25,000</span>
+            </div>
+            <div class="pt-field-row" id="pt-price-row" hidden>
+              <div class="pt-field">
+                <label for="pt-price" id="pt-price-lbl">Limit Price</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-price" class="pt-num" step="any" placeholder="Click chart or enter">
+                  <button type="button" class="pt-pick-btn" data-ptpick="entry" title="Pick entry price from chart">&#8982;</button>
+                </div>
+              </div>
+            </div>
+            <div class="pt-field-row">
+              <div class="pt-field">
+                <label for="pt-sl">Stop Loss (opt)</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-sl" class="pt-num" step="any" placeholder="SL price">
+                  <button type="button" class="pt-pick-btn" data-ptpick="sl" title="Pick Stop Loss from chart">&#8982;</button>
+                </div>
+              </div>
+              <div class="pt-field">
+                <label for="pt-tp">Take Profit (opt)</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-tp" class="pt-num" step="any" placeholder="TP price">
+                  <button type="button" class="pt-pick-btn" data-ptpick="tp" title="Pick Take Profit from chart">&#8982;</button>
+                </div>
+              </div>
+            </div>
+            <div class="pt-acts">
+              <button type="button" class="pt-act-btn buy" id="pt-buy-btn">
+                <span id="pt-buy-lbl">Buy / Long</span>
+                <small id="pt-buy-px">&mdash;</small>
+              </button>
+              <button type="button" class="pt-act-btn sell" id="pt-sell-btn">
+                <span id="pt-sell-lbl">Sell / Short</span>
+                <small id="pt-sell-px">&mdash;</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="pt-card" id="pt-pos-card" hidden>
+            <div class="pt-hdr">
+              <span><span class="pt-badge long" id="pt-pos-badge">LONG</span> <span id="pt-pos-qty">0 u</span></span>
+              <span id="pt-pos-pnl">$0.00 (0.00%)</span>
+            </div>
+            <div class="pt-pos-meta">
+              <span id="pt-pos-avg">Avg &mdash;</span>
+              <span id="pt-pos-val">Val &mdash;</span>
+            </div>
+            <div class="pt-field-row">
+              <div class="pt-field">
+                <label for="pt-pos-sl">Position SL</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-pos-sl" class="pt-num" step="any" placeholder="None">
+                  <button type="button" class="pt-pick-btn" data-ptpick="pos-sl" title="Pick Position SL from chart">&#8982;</button>
+                </div>
+              </div>
+              <div class="pt-field">
+                <label for="pt-pos-tp">Position TP</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-pos-tp" class="pt-num" step="any" placeholder="None">
+                  <button type="button" class="pt-pick-btn" data-ptpick="pos-tp" title="Pick Position TP from chart">&#8982;</button>
+                </div>
+              </div>
+              <button type="button" class="db-btn active" id="pt-pos-sltp-btn" style="align-self:flex-end;height:24px;">Set</button>
+            </div>
+            <div class="pt-pos-btns">
+              <button type="button" class="db-btn" id="pt-close50-btn">Close 50%</button>
+              <button type="button" class="db-btn danger" id="pt-close-btn">Close All</button>
+              <button type="button" class="db-btn" id="pt-rev-btn">Reverse</button>
+            </div>
+          </div>
+
+          <div class="pt-card" id="pt-orders-card" hidden>
+            <div class="pt-hdr">
+              <span id="pt-orders-title">Pending Orders (0)</span>
+              <button type="button" class="db-btn danger" id="pt-cancel-all-btn">Cancel All</button>
+            </div>
+            <div class="pt-list" id="pt-orders-list"></div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-hdr">
+              <span id="pt-hist-title">Trade History (0)</span>
+            </div>
+            <div class="pt-perf" id="pt-perf"></div>
+            <div class="pt-list" id="pt-hist-list"></div>
+          </div>
+        </div>
       </div>
       <div class="side-body" id="stab-al" hidden>
         <form class="al-form" id="al-form">
@@ -2813,6 +3084,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const rpPickBtn = document.getElementById("rp-pick");
   const rpPoolSel = document.getElementById("rp-pool");
   const rpRandBtn = document.getElementById("rp-rand");
+  const rpPaperBtn = document.getElementById("rp-paper-btn");
   const rpRevealBtn = document.getElementById("rp-reveal");
   const rpExitBtn = document.getElementById("rp-exit");
   const layoutBtn = document.getElementById("layout-btn");
@@ -2845,6 +3117,51 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const nlConfirmCancel = document.getElementById("nl-confirm-cancel");
   const nlConfirmOk = document.getElementById("nl-confirm-ok");
   const sideTabAl = document.getElementById("side-tab-al");
+  const sideTabPt = document.getElementById("side-tab-pt");
+  const ptStartBalIn = document.getElementById("pt-start-bal");
+  const ptResetBtn = document.getElementById("pt-reset-btn");
+  const ptEqEl = document.getElementById("pt-eq");
+  const ptEqPctEl = document.getElementById("pt-eq-pct");
+  const ptAvailEl = document.getElementById("pt-avail");
+  const ptUsedEl = document.getElementById("pt-used");
+  const ptUnrlEl = document.getElementById("pt-unrl");
+  const ptRealEl = document.getElementById("pt-real");
+  const ptMarkLbl = document.getElementById("pt-mark-lbl");
+  const ptOrdTypeEl = document.getElementById("pt-ord-type");
+  const ptSizeChipsEl = document.getElementById("pt-size-chips");
+  const ptPctIn = document.getElementById("pt-pct");
+  const ptEstUsdEl = document.getElementById("pt-est-usd");
+  const ptPriceRow = document.getElementById("pt-price-row");
+  const ptPriceLbl = document.getElementById("pt-price-lbl");
+  const ptPriceIn = document.getElementById("pt-price");
+  const ptSlIn = document.getElementById("pt-sl");
+  const ptTpIn = document.getElementById("pt-tp");
+  const ptBuyBtn = document.getElementById("pt-buy-btn");
+  const ptBuyLbl = document.getElementById("pt-buy-lbl");
+  const ptBuyPx = document.getElementById("pt-buy-px");
+  const ptSellBtn = document.getElementById("pt-sell-btn");
+  const ptSellLbl = document.getElementById("pt-sell-lbl");
+  const ptSellPx = document.getElementById("pt-sell-px");
+  const ptPosCard = document.getElementById("pt-pos-card");
+  const ptPosBadge = document.getElementById("pt-pos-badge");
+  const ptPosQty = document.getElementById("pt-pos-qty");
+  const ptPosPnl = document.getElementById("pt-pos-pnl");
+  const ptPosAvg = document.getElementById("pt-pos-avg");
+  const ptPosVal = document.getElementById("pt-pos-val");
+  const ptPosSlIn = document.getElementById("pt-pos-sl");
+  const ptPosTpIn = document.getElementById("pt-pos-tp");
+  const ptPosSlTpBtn = document.getElementById("pt-pos-sltp-btn");
+  const ptClose50Btn = document.getElementById("pt-close50-btn");
+  const ptCloseBtn = document.getElementById("pt-close-btn");
+  const ptRevBtn = document.getElementById("pt-rev-btn");
+  const ptOrdersCard = document.getElementById("pt-orders-card");
+  const ptOrdersTitle = document.getElementById("pt-orders-title");
+  const ptCancelAllBtn = document.getElementById("pt-cancel-all-btn");
+  const ptOrdersList = document.getElementById("pt-orders-list");
+  const ptHistTitle = document.getElementById("pt-hist-title");
+  const ptPerfEl = document.getElementById("pt-perf");
+  const ptHistList = document.getElementById("pt-hist-list");
+  const ptPickBtns = Array.from(document.querySelectorAll(".pt-pick-btn"));
   const wlSelBtn = document.getElementById("wl-sel-btn");
   const wlSelNameEl = document.getElementById("wl-sel-name");
   const wlPop = document.getElementById("wl-pop");
@@ -3390,8 +3707,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   let _drawUnderCross = null;
   let _drawNotes = null;
   let _drawAlerts = null;
+  let _drawPaperOverlay = null;
   let _drawMeasure = null;
   let _drawReplayGuide = null;
+  const PAPER_DEFAULT_BALANCE = 100000;
+  let paperStartBalance = PAPER_DEFAULT_BALANCE;
+  let paperOrderType = "market";
+  let paperPickTarget = null;
+  let paperPrevSideState = null;
+  let paper = {
+    startBalance: PAPER_DEFAULT_BALANCE,
+    realizedPnl: 0,
+    peakEquity: PAPER_DEFAULT_BALANCE,
+    maxDdPct: 0,
+    nextId: 1,
+    pos: null,
+    orders: [],
+    trades: [],
+    fills: [],
+    undoStack: [],
+  };
   let _checkAlerts = null;
   let _updateStats = null;
   let _onSymbolChangedTv = null;
@@ -5532,24 +5867,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     return withPrefix ? `Bar ${s}` : s;
   }
 
-  function daysInUtcMonth(year, month1) {
-    return new Date(Date.UTC(year, month1, 0)).getUTCDate();
-  }
-
   function fmtBlindDayIso(dateIso) {
     if (!dateIso || typeof dateIso !== "string" || dateIso.length < 10) return "";
     const [y, m, d] = parseDateParts(dateIso);
     const dow = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
-    const dim = daysInUtcMonth(y, m);
-    return `${dow} ${d}/${dim}`;
+    const mon = MONTHS[m - 1] || "";
+    return `${dow} ${d}/${mon}`;
   }
 
   function fmtBlindHourTs(tsSec, withTime = true) {
     const dt = new Date(tsSec * 1000);
-    const y = dt.getFullYear(), m = dt.getMonth() + 1, d = dt.getDate();
+    const d = dt.getDate();
     const dow = WEEKDAYS[dt.getDay()];
-    const dim = new Date(y, m, 0).getDate();
-    const base = `${dow} ${d}/${dim}`;
+    const mon = MONTHS[dt.getMonth()] || "";
+    const base = `${dow} ${d}/${mon}`;
     return withTime ? `${base} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}` : base;
   }
 
@@ -6470,7 +6801,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       readoutEl.innerHTML = `<span class="date">${emptyMsg}</span>`;
     } else {
       updateReadout(null);
-      if (replayActive && rpDateEl) rpDateEl.textContent = formatBarLabel(DATA[REAL_N - 1], tf, true);
+      if (replayActive) {
+        const lastLbl = formatBarLabel(DATA[REAL_N - 1], tf, true);
+        if (rpDateEl) rpDateEl.textContent = lastLbl;
+        if (rpBadgeEl && replayBlind) rpBadgeEl.textContent = `BLIND REPLAY \u00b7 ${lastLbl}`;
+      }
+      if (replayActive && !replayLoading) renderPaperPanel();
     }
   }
 
@@ -6750,9 +7086,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     let sampleLbl = formatBarLabel(DATA[REAL_N - 1], tf, false);
     if (replayBlind) {
-      if (meta.kind === "hourly") sampleLbl = "Thu 28/31 23:59";
-      else if (meta.unit === "day" && meta.step === 1) sampleLbl = "Thu 28/31";
-      else sampleLbl = "Thu 28/31 \u2013 Thu 28/31";
+      if (meta.kind === "hourly") sampleLbl = "Thu 28/Dec 23:59";
+      else if (meta.unit === "day" && meta.step === 1) sampleLbl = "Thu 28/Dec";
+      else sampleLbl = "Thu 28/Dec \u2013 Thu 28/Dec";
     } else if (meta.kind === "hourly") sampleLbl = "2026-12-18 23:59";
     else if (meta.unit === "day" && meta.step === 1) sampleLbl = "2026-12-18";
     else if (meta.unit === "day" || meta.unit === "week") sampleLbl = hasCrossYear ? "2026-12-28 \u2013 2027-01-03" : "2026-12-14 \u2013 12-20";
@@ -7446,12 +7782,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
+    let blindLastPill = null;
+    if (replayBlind && REAL_N > 0) {
+      const lastX = idxToX(REAL_N - 1);
+      if (lastX >= -barW && lastX <= L.plotW + barW) {
+        const lbl = formatBlindBarLabel(DATA[REAL_N - 1], timeframe, true);
+        if (lbl) {
+          const pw = Math.max(54, Math.ceil(ctx.measureText(lbl).width) + 14);
+          const px = Math.max(2, Math.min(L.plotW - pw - 2, lastX - pw / 2));
+          blindLastPill = { x: px, w: pw, label: lbl, gridX: Math.floor(lastX) + 0.5 };
+        }
+      }
+    }
     let lastLabelRight = -Infinity;
     for (const [idx, label] of timeTicks) {
       const x = idxToX(idx);
       if (x < 24 || x > L.plotW - 24) continue;
       const halfW = ctx.measureText(label).width / 2 + 8;
       if (x - halfW < lastLabelRight) continue;
+      if (blindLastPill && x + halfW > blindLastPill.x - 4 && x - halfW < blindLastPill.x + blindLastPill.w + 4) continue;
       const px = Math.floor(x) + 0.5;
       ctx.strokeStyle = COLORS.grid;
       ctx.beginPath();
@@ -7466,6 +7815,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       ctx.fillStyle = COLORS.muted;
       ctx.fillText(label, px, L.axisY + BOTTOM_AXIS_H / 2 + 0.5);
       lastLabelRight = x + halfW;
+    }
+    if (blindLastPill) {
+      if (blindLastPill.gridX >= 0 && blindLastPill.gridX <= L.plotW) {
+        ctx.strokeStyle = COLORS.grid;
+        ctx.beginPath();
+        ctx.moveTo(blindLastPill.gridX, L.priceTop);
+        ctx.lineTo(blindLastPill.gridX, L.priceBottom);
+        for (const sp of L.subPanes) {
+          ctx.moveTo(blindLastPill.gridX, sp.top);
+          ctx.lineTo(blindLastPill.gridX, sp.bottom);
+        }
+        ctx.stroke();
+      }
+      drawPill(blindLastPill.x, L.axisY + 4, blindLastPill.w, 20, blindLastPill.label, "#0284c7", "#ffffff");
     }
 
     // Volume bars & 3-period MA (clipped to volume plot area)
@@ -8157,6 +8520,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     ctx.restore();
 
     if (_drawAlerts && !replayBlind) _drawAlerts(L, priceToY);
+    if (_drawPaperOverlay && replayActive && !replayLoading) _drawPaperOverlay(L, idxToX, priceToY, i0, i1);
     if (_drawUnderCross) _drawUnderCross(L, priceToY, idxToX);
 
     if (showLastBadge) {
@@ -10660,6 +11024,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return;
     }
 
+    if (paperPickTarget && replayActive && !replayLoading && x <= L.plotW && y >= L.priceTop && y <= L.priceBottom) {
+      const picked = dc.yToPrice(y);
+      if (Number.isFinite(picked) && picked > 0) applyPaperPickedPrice(picked);
+      return;
+    }
+
     // Pane divider resize
     const div = hitDivider(y, L);
     if (div) {
@@ -11028,6 +11398,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (hitDivider(mouseY, L)) canvas.style.cursor = "ns-resize";
       else if (mouseX >= L.axisX && mouseY >= L.priceTop && mouseY <= L.priceBottom) canvas.style.cursor = "ns-resize";
       else if (replayPicking) canvas.style.cursor = "col-resize";
+      else if (paperPickTarget) canvas.style.cursor = "crosshair";
       else if (activeTool === "select" && !drawHidden && dc && mouseX <= L.plotW) {
         const hovered = curDrawings().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
         if (hovered) canvas.style.cursor = (hovered.type === "note" || drawLocked) ? "pointer" : "move";
@@ -11269,6 +11640,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (_closeAllPopovers) _closeAllPopovers();
       if (visWasOpen) { dbVisBtn.focus(); return; }
       if (openNoteId) { closeNotePopover(false); return; }
+      if (paperPickTarget) { setPaperPickTarget(null); return; }
       if (draftDraw) { draftDraw = null; scheduleDraw(); return; }
       if (measureState) { measureState = null; scheduleDraw(); return; }
       if (activeTool !== "select") { setActiveTool("select"); return; }
@@ -16831,6 +17203,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   // --- TradingView chrome: popovers, compare, replay, split layout, watchlist, alerts, context menu ---
   function showToast(msg, kind = "") {
+    while (toastWrap.children.length >= 3) toastWrap.firstChild.remove();
     const el = document.createElement("div");
     el.className = "toast" + (kind ? " " + kind : "");
     el.textContent = msg;
@@ -17556,6 +17929,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     rpPlayBtn.disabled = dis;
     rpStepBtn.disabled = dis;
     if (rpRevealBtn) rpRevealBtn.hidden = !(replayBlind && replayActive && !replayLoading);
+    const ptActive = !dis && sidePanel && !sidePanel.hidden && sideTabPt && sideTabPt.classList.contains("active");
+    if (rpPaperBtn) {
+      rpPaperBtn.hidden = dis;
+      rpPaperBtn.classList.toggle("active", Boolean(ptActive));
+    }
+    if (sideTabPt) sideTabPt.hidden = dis;
   }
 
   function clearBlindReplayState(restoreChrome = true) {
@@ -17578,19 +17957,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       syncAdjBtn();
       syncUndoBtns();
       syncDrawBar();
-      if (sidePanel && !sidePanel.hidden) { renderWatchlist(); updateStatsBox(); }
+      renderWatchlist();
+      updateStatsBox();
     }
   }
 
   function revealBlindReplay() {
     if (!replayBlind || replayLoading) return;
     stopReplayTimer();
+    setPaperPickTarget(null);
     const curCutoff = replayCutoffTs;
     const curHourly = replayCutoffHourly;
     clearBlindReplayState(true);
     autoScale = true;
+    if (ptPriceIn) ptPriceIn.value = "";
+    if (ptSlIn) ptSlIn.value = "";
+    if (ptTpIn) ptTpIn.value = "";
     if (replayActive && curCutoff !== null) {
       applyReplayCutoff(curCutoff, curHourly);
+      renderPaperPanel(true);
       resetTitle();
       if (REAL_N > 0) {
         const dtLbl = formatBarLabel(DATA[REAL_N - 1], timeframe, true);
@@ -17641,7 +18026,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     viewEnd = N + Math.max(1, prevSpan * 0.08);
     viewStart = Math.max(0, viewEnd - prevSpan);
     if (REAL_N > 0) {
-      rpDateEl.textContent = formatBarLabel(DATA[REAL_N - 1], timeframe, true);
+      const lastLbl = formatBarLabel(DATA[REAL_N - 1], timeframe, true);
+      rpDateEl.textContent = lastLbl;
+      if (replayBlind) rpBadgeEl.textContent = `BLIND REPLAY \u00b7 ${lastLbl}`;
       updateReadout(null);
     }
     syncReplayBtns();
@@ -17653,9 +18040,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const rows = fullResampledForReplay();
     if (!rows.length) return;
     const hourlyTf = isHourly(timeframe);
+    const prevCutoffTs = replayCutoffTs;
+    const prevCutoffHourly = replayCutoffHourly;
     const effCutTs = hourlyTf
-      ? (replayCutoffHourly ? replayCutoffTs : (replayCutoffTs + DAY_SEC - 1))
-      : tsFromDateIso(isoFromTs(replayCutoffTs).slice(0, 10));
+      ? (prevCutoffHourly ? prevCutoffTs : (prevCutoffTs + DAY_SEC - 1))
+      : tsFromDateIso(isoFromTs(prevCutoffTs).slice(0, 10));
     if (rows[0][8] > effCutTs) {
       stopReplayTimer();
       return;
@@ -17667,18 +18056,28 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const curEndTs = replayBarEndTs(rows[curIdx], timeframe);
     const isPartial = hourlyTf
       ? (effCutTs < curEndTs)
-      : (effCutTs < curEndTs || (effCutTs === curEndTs && replayCutoffHourly));
+      : (effCutTs < curEndTs || (effCutTs === curEndTs && prevCutoffHourly));
     const nxt = delta > 0
       ? (isPartial ? curIdx + delta - 1 : curIdx + delta)
       : (curIdx + delta);
-    if (nxt >= rows.length - 1) {
-      stopReplayTimer();
-      applyReplayCutoff(replayBarEndTs(rows[rows.length - 1], timeframe), hourlyTf);
-      showToast("Replay reached latest bar");
-      return;
-    }
     if (nxt < 0) return;
-    applyReplayCutoff(replayBarEndTs(rows[nxt], timeframe), hourlyTf);
+    const hitLatest = nxt >= rows.length - 1;
+    const targetIdx = hitLatest ? rows.length - 1 : nxt;
+    const targetTs = replayBarEndTs(rows[targetIdx], timeframe);
+    const didAdvance = delta > 0 && (targetTs > prevCutoffTs || (targetTs === prevCutoffTs && prevCutoffHourly && !hourlyTf));
+    if (hitLatest) stopReplayTimer();
+    if (didAdvance) pushPaperUndo(prevCutoffTs, prevCutoffHourly);
+    applyReplayCutoff(targetTs, hourlyTf);
+    if (didAdvance) {
+      processPaperAdvance(prevCutoffTs, prevCutoffHourly, targetTs, hourlyTf);
+      renderPaperPanel();
+      scheduleDraw();
+    } else if (delta < 0) {
+      rewindPaperTo(targetTs, hourlyTf);
+      renderPaperPanel();
+      scheduleDraw();
+    }
+    if (hitLatest) showToast("Replay reached latest bar");
   }
 
   function exitReplay() {
@@ -17694,6 +18093,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     replayBar.hidden = true;
     rpBadgeEl.hidden = true;
     replayBtn.classList.remove("active");
+    teardownPaperForExit();
     clearBlindReplayState(true);
     syncReplayBtns();
     autoScale = true;
@@ -17798,7 +18198,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     syncAdjBtn();
     setLiveStatus("paused", "Replay", "Blind Bar Replay active \u2014 live feed paused");
     syncReplayBtns();
-    if (sidePanel && !sidePanel.hidden) { renderWatchlist(); updateStatsBox(); }
+    renderWatchlist();
+    updateStatsBox();
 
     const scope = rpPoolSel ? rpPoolSel.value : "curated";
     const pool = getRandomReplayPool(scope);
@@ -17861,8 +18262,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         closeWs();
         autoScale = true;
         applyReplayCutoff(cutoffTs, false);
+        resetPaperSession(paperStartBalance, false);
+        openPaperPanelForReplay(true);
         setLiveStatus("paused", "Replay", "Blind Bar Replay active \u2014 live feed paused");
-        if (sidePanel && !sidePanel.hidden) { renderWatchlist(); updateStatsBox(); }
+        renderWatchlist();
+        updateStatsBox();
         const startLbl = REAL_N > 0 ? formatBarLabel(DATA[REAL_N - 1], timeframe, true) : "";
         showToast(`Blind Replay ready${startLbl ? ` \u00b7 ${startLbl}` : ""} (click Reveal anytime to uncover)`);
         return;
@@ -17884,6 +18288,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (!replayLoading && idx >= 0 && idx < REAL_N) {
       stopLiveTimersAndAbort(); closeWs();
       applyReplayCutoff(replayBarEndTs(DATA[idx], timeframe), isHourly(timeframe));
+      resetPaperSession(paperStartBalance, false);
+      renderPaperPanel(true);
     }
   };
 
@@ -17912,6 +18318,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   rpPickBtn.addEventListener("click", () => {
     replayRandGen++;
     stopReplayTimer();
+    setPaperPickTarget(null);
     replayLoading = false; replaySwitchingSym = false;
     replayActive = false; replayCutoffTs = null; replayCutoffHourly = false; replayPicking = true;
     rpBadgeEl.hidden = true;
@@ -17922,6 +18329,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     rebuildTimeframe();
   });
   rpRandBtn.addEventListener("click", startRandomReplay);
+  if (rpPaperBtn) {
+    rpPaperBtn.addEventListener("click", () => {
+      if (!replayActive || replayLoading) return;
+      if (paperPrevSideState === null) capturePaperPrevSideState();
+      openSidePanel("pt", true, false);
+      syncReplayBtns();
+    });
+  }
   if (rpRevealBtn) rpRevealBtn.addEventListener("click", revealBlindReplay);
   rpStepBtn.addEventListener("click", () => stepReplay(1));
   rpBackBtn.addEventListener("click", () => stepReplay(-1));
@@ -19147,38 +19562,44 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     return "wl";
   }
 
-  function closeSidePanel() {
+  function closeSidePanel(persist = true) {
     const curTab = sideTabBtns.find((b) => b.classList.contains("active"))?.dataset.stab || "wl";
     sidePanel.hidden = true;
     panelBtn.classList.remove("active");
     if (notesPanelBtn) notesPanelBtn.classList.remove("active");
+    if (rpPaperBtn) rpPaperBtn.classList.remove("active");
     if (wlPop) { wlPop.hidden = true; wlMenuMode = null; }
     if (wlSelBtn) wlSelBtn.setAttribute("aria-expanded", "false");
     stopWatchlistLive();
-    lsSet("tv.sidePanel", { open: false, tab: normalizeSideTab(curTab) });
+    if (persist) lsSet("tv.sidePanel", { open: false, tab: normalizeSideTab(curTab) });
     resize();
   }
 
-  function openSidePanel(tab = "wl", toggle = false) {
+  function openSidePanel(tab = "wl", toggle = false, persist = true) {
     if (IS_EMBED) return;
+    if (tab === "pt" && (!replayActive || replayLoading)) tab = "wl";
     const isOpen = !sidePanel.hidden;
     const curTab = sideTabBtns.find((b) => b.classList.contains("active"))?.dataset.stab;
     if (toggle && isOpen && curTab === tab) {
-      closeSidePanel();
+      closeSidePanel(persist);
       return;
     }
     sidePanel.hidden = false;
-    panelBtn.classList.toggle("active", tab !== "nl");
+    panelBtn.classList.toggle("active", tab === "wl" || tab === "al");
     if (notesPanelBtn) notesPanelBtn.classList.toggle("active", tab === "nl");
+    if (rpPaperBtn) rpPaperBtn.classList.toggle("active", tab === "pt");
     if (wlPop) { wlPop.hidden = true; wlMenuMode = null; }
     if (wlSelBtn) wlSelBtn.setAttribute("aria-expanded", "false");
     sideTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.stab === tab));
     document.getElementById("stab-wl").hidden = tab !== "wl";
     const nlBody = document.getElementById("stab-nl");
     if (nlBody) nlBody.hidden = tab !== "nl";
+    const ptBody = document.getElementById("stab-pt");
+    if (ptBody) ptBody.hidden = tab !== "pt";
     document.getElementById("stab-al").hidden = tab !== "al";
     if (sideTabAl) sideTabAl.hidden = !(showAlertsTab || tab === "al");
-    lsSet("tv.sidePanel", { open: true, tab: normalizeSideTab(tab) });
+    if (sideTabPt) sideTabPt.hidden = !(replayActive && !replayLoading);
+    if (persist && tab !== "pt") lsSet("tv.sidePanel", { open: true, tab: normalizeSideTab(tab) });
     if (tab === "wl") {
       recomputeExtraIndicators();
       syncWlSelectorLabel();
@@ -19191,6 +19612,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const curW = parseInt(sidePanel.style.width, 10) || 256;
       if (curW < 284) sidePanel.style.width = `${Math.min(340, Math.max(284, Math.floor(window.innerWidth * 0.24)))}px`;
       renderNoteList();
+    } else if (tab === "pt") {
+      stopWatchlistLive();
+      const curW = parseInt(sidePanel.style.width, 10) || 256;
+      if (curW < 296) sidePanel.style.width = `${Math.min(340, Math.max(296, Math.floor(window.innerWidth * 0.24)))}px`;
+      renderPaperPanel(true);
     } else {
       stopWatchlistLive();
       if (REAL_N > 0 && !alPriceIn.value) alPriceIn.value = String(DATA[REAL_N - 1][4]);
@@ -19202,7 +19628,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   if (panelBtn) {
     panelBtn.addEventListener("click", () => openSidePanel("wl", true));
     if (notesPanelBtn) notesPanelBtn.addEventListener("click", () => openSidePanel("nl", true));
-    sideClose.addEventListener("click", closeSidePanel);
+    sideClose.addEventListener("click", () => closeSidePanel(true));
     if (wlSelBtn) {
       wlSelBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -19222,6 +19648,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       sideTabNl.addEventListener("click", () => {
         closeAllPopovers();
         openSidePanel("nl", false);
+      });
+    }
+    if (sideTabPt) {
+      sideTabPt.addEventListener("click", () => {
+        closeAllPopovers();
+        openSidePanel("pt", false, false);
+        syncReplayBtns();
       });
     }
     if (sideTabAl) {
@@ -20313,6 +20746,1041 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     ctx.restore();
   };
 
+  // Paper Trading (Bar Replay simulator — fresh per Random Replay session)
+  function createFreshPaperState(bal = paperStartBalance) {
+    const start = Number.isFinite(bal) && bal >= 100 ? bal : PAPER_DEFAULT_BALANCE;
+    return {
+      startBalance: start,
+      realizedPnl: 0,
+      peakEquity: start,
+      maxDdPct: 0,
+      nextId: 1,
+      pos: null,
+      orders: [],
+      trades: [],
+      fills: [],
+      undoStack: [],
+    };
+  }
+
+  function paperDispScale() {
+    return replayBlind && Number.isFinite(replayPriceScale) && replayPriceScale > 0 ? replayPriceScale : 1;
+  }
+
+  function paperDispPrice(rawP) {
+    return rawP * paperDispScale();
+  }
+
+  function paperRawFromDisp(dispP) {
+    return dispP / paperDispScale();
+  }
+
+  function paperDispQty(rawQty) {
+    return rawQty / paperDispScale();
+  }
+
+  function paperNumStr(dispP) {
+    if (!Number.isFinite(dispP) || dispP <= 0) return "";
+    const dec = replayBlind ? 2 : priceDecimalsFor(activeSymbol, dispP);
+    return dispP.toFixed(dec);
+  }
+
+  function fmtPaperUsd(v, signed = false) {
+    if (!Number.isFinite(v)) return "$0.00";
+    const s = signed ? (v > 1e-6 ? "+" : v < -1e-6 ? "\u2212" : "") : (v < -1e-6 ? "\u2212" : "");
+    return s + "$" + fmtUsd2.format(Math.abs(v));
+  }
+
+  function fmtPaperUsdShort(v, signed = false) {
+    if (!Number.isFinite(v)) return "$0";
+    const s = signed ? (v > 1e-6 ? "+" : v < -1e-6 ? "\u2212" : "") : (v < -1e-6 ? "\u2212" : "");
+    return s + "$" + fmtUsd0.format(Math.round(Math.abs(v)));
+  }
+
+  function fmtPaperQty(dispQty) {
+    if (!Number.isFinite(dispQty) || dispQty <= 0) return "0 u";
+    if (dispQty >= 1000) return fmtUsd0.format(Math.round(dispQty)) + " u";
+    if (dispQty >= 10) return formatNumWithDec(dispQty, 2) + " u";
+    return formatNumWithDec(dispQty, 4) + " u";
+  }
+
+  function paperFmtDate(iso, ts) {
+    if (replayBlind) {
+      if (isHourly(timeframe) && Number.isFinite(ts)) return fmtBlindHourTs(ts, true);
+      return fmtBlindDayIso(iso || (Number.isFinite(ts) ? isoFromTs(ts).slice(0, 10) : ""));
+    }
+    if (isHourly(timeframe) && Number.isFinite(ts)) return formatLocalDateTime(ts);
+    return iso || (Number.isFinite(ts) ? isoFromTs(ts).slice(0, 10) : "");
+  }
+
+  function paperCurrentBarMeta() {
+    if (!replayActive || replayLoading || REAL_N === 0) return null;
+    const bar = DATA[REAL_N - 1];
+    const dispMark = bar[4];
+    const scale = paperDispScale();
+    const rawMark = dispMark / scale;
+    const ts = replayBarEndTs(bar, timeframe);
+    const iso = isHourly(timeframe)
+      ? isoFromTs(ts).slice(0, 10)
+      : ((typeof bar[7] === "string" && bar[7].length >= 10) ? bar[7] : bar[0]);
+    return { rawMark, dispMark, iso, ts };
+  }
+
+  function paperEquity(rawMark) {
+    const pos = paper.pos;
+    const unrl = pos && Number.isFinite(rawMark) ? pos.side * (rawMark - pos.avgPrice) * pos.qty : 0;
+    const eq = paper.startBalance + paper.realizedPnl + unrl;
+    const usedMargin = pos ? pos.qty * pos.avgPrice : 0;
+    const avail = Math.max(0, eq - usedMargin);
+    return { eq, unrl, usedMargin, avail };
+  }
+
+  function updatePaperDrawdown(eq) {
+    if (!Number.isFinite(eq)) return;
+    if (eq > paper.peakEquity) paper.peakEquity = eq;
+    if (paper.peakEquity > 0) {
+      const dd = ((paper.peakEquity - eq) / paper.peakEquity) * 100;
+      if (dd > paper.maxDdPct) paper.maxDdPct = dd;
+    }
+  }
+
+  function clonePaperCore() {
+    return {
+      startBalance: paper.startBalance,
+      realizedPnl: paper.realizedPnl,
+      peakEquity: paper.peakEquity,
+      maxDdPct: paper.maxDdPct,
+      nextId: paper.nextId,
+      pos: paper.pos ? { ...paper.pos } : null,
+      orders: paper.orders.map((o) => ({ ...o })),
+      trades: paper.trades.map((t) => ({ ...t })),
+      fills: paper.fills.map((f) => ({ ...f })),
+    };
+  }
+
+  function restorePaperCore(snap) {
+    paper.startBalance = snap.startBalance;
+    paper.realizedPnl = snap.realizedPnl;
+    paper.peakEquity = snap.peakEquity;
+    paper.maxDdPct = snap.maxDdPct;
+    paper.nextId = snap.nextId;
+    paper.pos = snap.pos ? { ...snap.pos } : null;
+    paper.orders = snap.orders.map((o) => ({ ...o }));
+    paper.trades = snap.trades.map((t) => ({ ...t }));
+    paper.fills = snap.fills.map((f) => ({ ...f }));
+  }
+
+  function pushPaperUndo(cutoffTs, cutoffHourly) {
+    if (cutoffTs === null) return;
+    paper.undoStack.push({ cutoffTs, cutoffHourly: Boolean(cutoffHourly), snap: clonePaperCore() });
+    if (paper.undoStack.length > 1000) paper.undoStack.shift();
+  }
+
+  function rewindPaperTo(newCutoffTs, newCutoffHourly) {
+    if (newCutoffTs === null) return;
+    let restored = null;
+    while (paper.undoStack.length > 0) {
+      const top = paper.undoStack[paper.undoStack.length - 1];
+      if (top.cutoffTs > newCutoffTs || (top.cutoffTs === newCutoffTs && top.cutoffHourly && !newCutoffHourly)) {
+        restored = paper.undoStack.pop();
+      } else if (top.cutoffTs === newCutoffTs && top.cutoffHourly === Boolean(newCutoffHourly)) {
+        restored = paper.undoStack.pop();
+        break;
+      } else {
+        break;
+      }
+    }
+    if (restored && restored.cutoffTs <= newCutoffTs) {
+      restorePaperCore(restored.snap);
+    }
+    const maxTs = newCutoffHourly ? newCutoffTs : (newCutoffTs + DAY_SEC - 1);
+    if (paper.pos && paper.pos.entryTs > maxTs) paper.pos = null;
+    paper.orders = paper.orders.filter((o) => o.createdTs <= maxTs);
+    paper.fills = paper.fills.filter((f) => f.ts <= maxTs);
+    const prevLen = paper.trades.length;
+    paper.trades = paper.trades.filter((t) => t.exitTs <= maxTs);
+    if (paper.trades.length !== prevLen) {
+      paper.realizedPnl = paper.trades.reduce((acc, t) => acc + t.pnl, 0);
+    }
+  }
+
+  function setPaperPickTarget(target) {
+    paperPickTarget = paperPickTarget === target ? null : target;
+    for (const b of ptPickBtns) {
+      b.classList.toggle("active", Boolean(paperPickTarget && b.dataset.ptpick === paperPickTarget));
+    }
+    if (paperPickTarget) {
+      const names = { entry: "Entry", sl: "Stop Loss", tp: "Take Profit", "pos-sl": "Position SL", "pos-tp": "Position TP" };
+      showToast(`Click chart price pane to set ${names[paperPickTarget] || "price"} (Esc to cancel)`);
+    }
+  }
+
+  function applyPaperPickedPrice(dispP) {
+    const tgt = paperPickTarget;
+    setPaperPickTarget(null);
+    if (!tgt || !Number.isFinite(dispP) || dispP <= 0) return;
+    const val = paperNumStr(dispP);
+    if (tgt === "entry" && ptPriceIn) {
+      ptPriceIn.value = val;
+      if (paperOrderType === "market") setPaperOrderType("limit");
+      renderPaperPanel();
+    } else if (tgt === "sl" && ptSlIn) {
+      ptSlIn.value = val;
+    } else if (tgt === "tp" && ptTpIn) {
+      ptTpIn.value = val;
+    } else if (tgt === "pos-sl" && ptPosSlIn) {
+      ptPosSlIn.value = val;
+      applyPaperPositionSlTp();
+    } else if (tgt === "pos-tp" && ptPosTpIn) {
+      ptPosTpIn.value = val;
+      applyPaperPositionSlTp();
+    }
+  }
+
+  function setPaperOrderType(ot) {
+    if (ot !== "market" && ot !== "limit" && ot !== "stop") return;
+    paperOrderType = ot;
+    if (ptOrdTypeEl) {
+      ptOrdTypeEl.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.ot === ot));
+    }
+    if (ptPriceRow) ptPriceRow.hidden = ot === "market";
+    if (ptPriceLbl) ptPriceLbl.textContent = ot === "limit" ? "Limit Price" : "Stop Price";
+    renderPaperPanel();
+  }
+
+  function capturePaperPrevSideState() {
+    if (!sidePanel) return;
+    const curTab = sideTabBtns.find((b) => b.classList.contains("active"))?.dataset.stab || "wl";
+    paperPrevSideState = {
+      open: !sidePanel.hidden,
+      tab: normalizeSideTab(curTab),
+      width: sidePanel.style.width || "",
+    };
+  }
+
+  function openPaperPanelForReplay(autoOpen = true) {
+    if (sideTabPt) sideTabPt.hidden = false;
+    if (rpPaperBtn) rpPaperBtn.hidden = false;
+    if (autoOpen && !IS_EMBED && sidePanel) {
+      if (paperPrevSideState === null) capturePaperPrevSideState();
+      openSidePanel("pt", false, false);
+    } else {
+      renderPaperPanel(true);
+    }
+    syncReplayBtns();
+  }
+
+  function teardownPaperForExit() {
+    setPaperPickTarget(null);
+    paper = createFreshPaperState(paperStartBalance);
+    if (ptPriceIn) ptPriceIn.value = "";
+    if (ptSlIn) ptSlIn.value = "";
+    if (ptTpIn) ptTpIn.value = "";
+    if (sideTabPt) sideTabPt.hidden = true;
+    if (rpPaperBtn) { rpPaperBtn.hidden = true; rpPaperBtn.classList.remove("active"); }
+    const prev = paperPrevSideState;
+    paperPrevSideState = null;
+    if (sidePanel) {
+      const onPt = sideTabPt && sideTabPt.classList.contains("active");
+      if (prev) {
+        sidePanel.style.width = prev.width;
+        if (onPt || !sidePanel.hidden) {
+          if (prev.open) openSidePanel(prev.tab, false, false);
+          else closeSidePanel(false);
+        }
+      } else if (onPt && !sidePanel.hidden) {
+        openSidePanel("wl", false, false);
+      }
+    }
+  }
+
+  function resetPaperSession(bal = paperStartBalance, withConfirm = false) {
+    const doReset = () => {
+      setPaperPickTarget(null);
+      paperStartBalance = Number.isFinite(bal) && bal >= 100 ? bal : PAPER_DEFAULT_BALANCE;
+      paper = createFreshPaperState(paperStartBalance);
+      if (ptStartBalIn) ptStartBalIn.value = String(Math.round(paperStartBalance));
+      if (ptPriceIn) ptPriceIn.value = "";
+      if (ptSlIn) ptSlIn.value = "";
+      if (ptTpIn) ptTpIn.value = "";
+      renderPaperPanel(true);
+      scheduleDraw();
+      if (withConfirm) showToast(`Paper account reset to ${fmtPaperUsdShort(paperStartBalance)}`);
+    };
+    if (withConfirm && (paper.pos || paper.orders.length || paper.trades.length)) {
+      openConfirmModal({
+        title: "Reset paper trading session?",
+        message: "This clears your open position, pending orders, and trade history for this replay.",
+        preview: `Starting balance: ${fmtPaperUsdShort(bal)}`,
+        okLabel: "Reset",
+        onConfirm: doReset,
+      });
+      return;
+    }
+    doReset();
+  }
+
+  function validatePaperSlTp(side, refRaw, slRaw, tpRaw) {
+    if (slRaw !== null) {
+      if (!Number.isFinite(slRaw) || slRaw <= 0) return "Invalid Stop Loss price";
+      if (side === 1 && slRaw >= refRaw) return "Long Stop Loss must be below entry price";
+      if (side === -1 && slRaw <= refRaw) return "Short Stop Loss must be above entry price";
+    }
+    if (tpRaw !== null) {
+      if (!Number.isFinite(tpRaw) || tpRaw <= 0) return "Invalid Take Profit price";
+      if (side === 1 && tpRaw <= refRaw) return "Long Take Profit must be above entry price";
+      if (side === -1 && tpRaw >= refRaw) return "Short Take Profit must be below entry price";
+    }
+    return null;
+  }
+
+  function closePaperPosition(rawPrice, iso, ts, reason = "Close", action = "CLOSE", frac = 1) {
+    const pos = paper.pos;
+    if (!pos || !Number.isFinite(rawPrice) || rawPrice <= 0) return null;
+    const f = Math.max(0, Math.min(1, frac));
+    const closeQty = f >= 0.9999 ? pos.qty : pos.qty * f;
+    if (closeQty <= 0) return null;
+    const pnl = pos.side * (rawPrice - pos.avgPrice) * closeQty;
+    const pnlPct = pos.avgPrice > 0 ? pos.side * (rawPrice / pos.avgPrice - 1) * 100 : 0;
+    paper.realizedPnl += pnl;
+    const trd = {
+      id: paper.nextId++,
+      side: pos.side,
+      qty: closeQty,
+      entryPrice: pos.avgPrice,
+      exitPrice: rawPrice,
+      entryTs: pos.entryTs,
+      entryIso: pos.entryIso,
+      exitTs: ts,
+      exitIso: iso,
+      pnl,
+      pnlPct,
+      reason: f < 0.9999 ? "Partial" : reason,
+    };
+    paper.trades.push(trd);
+    paper.fills.push({
+      id: paper.nextId++,
+      side: -pos.side,
+      action: f < 0.9999 ? "PARTIAL" : action,
+      price: rawPrice,
+      qty: closeQty,
+      ts,
+      iso,
+      pnl,
+    });
+    if (f >= 0.9999) {
+      paper.pos = null;
+    } else {
+      pos.qty -= closeQty;
+    }
+    updatePaperDrawdown(paperEquity(rawPrice).eq);
+    return trd;
+  }
+
+  function executePaperFill(side, rawPrice, targetNotional, iso, ts, opts = {}) {
+    if (!Number.isFinite(rawPrice) || rawPrice <= 0 || !Number.isFinite(targetNotional) || targetNotional <= 0) return null;
+    const { eq, avail } = paperEquity(rawPrice);
+    if (!paper.pos) {
+      if (eq <= 0 || avail < 1) {
+        if (!opts.silent) showToast("Insufficient equity — click Reset to restart");
+        return null;
+      }
+      const notional = Math.min(targetNotional, avail);
+      const qty = notional / rawPrice;
+      paper.pos = {
+        side,
+        qty,
+        avgPrice: rawPrice,
+        entryTs: ts,
+        entryIso: iso,
+        sl: opts.sl ?? null,
+        tp: opts.tp ?? null,
+      };
+      paper.fills.push({
+        id: paper.nextId++,
+        side,
+        action: opts.action || "OPEN",
+        price: rawPrice,
+        qty,
+        ts,
+        iso,
+        pnl: null,
+      });
+      updatePaperDrawdown(paperEquity(rawPrice).eq);
+      return { kind: "open", side, price: rawPrice, notional };
+    }
+
+    if (paper.pos.side === side) {
+      if (avail < 1) {
+        if (!opts.silent) showToast("100% of equity is already deployed");
+        return null;
+      }
+      const addNotional = Math.min(targetNotional, avail);
+      const addQty = addNotional / rawPrice;
+      const newQty = paper.pos.qty + addQty;
+      paper.pos.avgPrice = (paper.pos.qty * paper.pos.avgPrice + addQty * rawPrice) / newQty;
+      paper.pos.qty = newQty;
+      if (opts.sl != null) paper.pos.sl = opts.sl;
+      if (opts.tp != null) paper.pos.tp = opts.tp;
+      paper.fills.push({
+        id: paper.nextId++,
+        side,
+        action: opts.action || "ADD",
+        price: rawPrice,
+        qty: addQty,
+        ts,
+        iso,
+        pnl: null,
+      });
+      updatePaperDrawdown(paperEquity(rawPrice).eq);
+      return { kind: "add", side, price: rawPrice, notional: addNotional };
+    }
+
+    // Opposite side: reduce, close, or flip
+    const orderQty = targetNotional / rawPrice;
+    const prevQty = paper.pos.qty;
+    if (orderQty < prevQty * 0.9999) {
+      const trd = closePaperPosition(rawPrice, iso, ts, "Partial", "PARTIAL", orderQty / prevQty);
+      return { kind: "partial", side, price: rawPrice, trade: trd };
+    }
+    const excessQty = Math.max(0, orderQty - prevQty);
+    const willFlip = excessQty * rawPrice >= 1;
+    const trd = closePaperPosition(rawPrice, iso, ts, willFlip ? "Reverse" : "Close", opts.closeAction || "CLOSE", 1);
+    if (willFlip) {
+      const after = paperEquity(rawPrice);
+      const flipNotional = Math.min(excessQty * rawPrice, after.avail);
+      if (flipNotional >= 1) {
+        const flipQty = flipNotional / rawPrice;
+        paper.pos = {
+          side,
+          qty: flipQty,
+          avgPrice: rawPrice,
+          entryTs: ts,
+          entryIso: iso,
+          sl: opts.sl ?? null,
+          tp: opts.tp ?? null,
+        };
+        paper.fills.push({
+          id: paper.nextId++,
+          side,
+          action: opts.action || "OPEN",
+          price: rawPrice,
+          qty: flipQty,
+          ts,
+          iso,
+          pnl: null,
+        });
+      }
+      updatePaperDrawdown(paperEquity(rawPrice).eq);
+      return { kind: "flip", side, price: rawPrice, trade: trd };
+    }
+    return { kind: "close", side, price: rawPrice, trade: trd };
+  }
+
+  function parseOptionalDispRaw(inputEl) {
+    if (!inputEl) return null;
+    const raw = inputEl.value.trim();
+    if (!raw) return null;
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v <= 0) return NaN;
+    return paperRawFromDisp(v);
+  }
+
+  function submitPaperOrder(side) {
+    const meta = paperCurrentBarMeta();
+    if (!meta) return;
+    setPaperPickTarget(null);
+    const pct = Math.max(1, Math.min(100, Number(ptPctIn ? ptPctIn.value : 25) || 25));
+    const slRaw = parseOptionalDispRaw(ptSlIn);
+    const tpRaw = parseOptionalDispRaw(ptTpIn);
+    if (Number.isNaN(slRaw)) { showToast("Invalid Stop Loss price"); return; }
+    if (Number.isNaN(tpRaw)) { showToast("Invalid Take Profit price"); return; }
+
+    if (paperOrderType === "market") {
+      const err = validatePaperSlTp(side, meta.rawMark, slRaw, tpRaw);
+      if (err) { showToast(err); return; }
+      const { eq } = paperEquity(meta.rawMark);
+      const targetNotional = (pct / 100) * Math.max(0, eq);
+      const res = executePaperFill(side, meta.rawMark, targetNotional, meta.iso, meta.ts, { sl: slRaw, tp: tpRaw });
+      if (!res) return;
+      if (ptSlIn) ptSlIn.value = "";
+      if (ptTpIn) ptTpIn.value = "";
+      const pTxt = fmtPrice(meta.dispMark);
+      if (res.kind === "open") showToast(`${side === 1 ? "Long" : "Short"} opened @ ${pTxt} (${pct}%)`);
+      else if (res.kind === "add") showToast(`Added to ${side === 1 ? "Long" : "Short"} @ ${pTxt}`);
+      else if (res.kind === "partial" && res.trade) showToast(`Partial close @ ${pTxt} · ${fmtPaperUsd(res.trade.pnl, true)}`);
+      else if (res.kind === "close" && res.trade) showToast(`Position closed @ ${pTxt} · ${fmtPaperUsd(res.trade.pnl, true)} (${fmtPctChange(res.trade.pnlPct)})`);
+      else if (res.kind === "flip" && res.trade) showToast(`Reversed to ${side === 1 ? "Long" : "Short"} @ ${pTxt} · Closed ${fmtPaperUsd(res.trade.pnl, true)}`);
+      renderPaperPanel(true);
+      scheduleDraw();
+      return;
+    }
+
+    // Limit or Stop pending order
+    const entryRaw = parseOptionalDispRaw(ptPriceIn);
+    if (entryRaw === null || Number.isNaN(entryRaw)) {
+      showToast(`Enter a ${paperOrderType === "limit" ? "Limit" : "Stop"} price or click \u2316 to pick on chart`);
+      if (ptPriceIn) ptPriceIn.focus();
+      return;
+    }
+    if (paperOrderType === "limit") {
+      if (side === 1 && entryRaw >= meta.rawMark) { showToast("Buy Limit must be below current price (use Market or Buy Stop)"); return; }
+      if (side === -1 && entryRaw <= meta.rawMark) { showToast("Sell Limit must be above current price (use Market or Sell Stop)"); return; }
+    } else {
+      if (side === 1 && entryRaw <= meta.rawMark) { showToast("Buy Stop must be above current price (use Market or Buy Limit)"); return; }
+      if (side === -1 && entryRaw >= meta.rawMark) { showToast("Sell Stop must be below current price (use Market or Sell Limit)"); return; }
+    }
+    const err = validatePaperSlTp(side, entryRaw, slRaw, tpRaw);
+    if (err) { showToast(err); return; }
+    paper.orders.push({
+      id: paper.nextId++,
+      side,
+      kind: paperOrderType,
+      price: entryRaw,
+      pct,
+      sl: slRaw,
+      tp: tpRaw,
+      createdTs: meta.ts,
+      createdIso: meta.iso,
+    });
+    if (ptPriceIn) ptPriceIn.value = "";
+    if (ptSlIn) ptSlIn.value = "";
+    if (ptTpIn) ptTpIn.value = "";
+    const kindLbl = paperOrderType === "limit" ? "Limit" : "Stop";
+    showToast(`${side === 1 ? "Buy" : "Sell"} ${kindLbl} placed @ ${fmtPrice(paperDispPrice(entryRaw))} (${pct}%)`);
+    renderPaperPanel();
+    scheduleDraw();
+  }
+
+  function applyPaperPositionSlTp() {
+    if (!paper.pos) return;
+    const meta = paperCurrentBarMeta();
+    if (!meta) return;
+    const slRaw = parseOptionalDispRaw(ptPosSlIn);
+    const tpRaw = parseOptionalDispRaw(ptPosTpIn);
+    if (Number.isNaN(slRaw)) { showToast("Invalid Position SL price"); return; }
+    if (Number.isNaN(tpRaw)) { showToast("Invalid Position TP price"); return; }
+    const err = validatePaperSlTp(paper.pos.side, meta.rawMark, slRaw, tpRaw);
+    if (err) { showToast(err); return; }
+    paper.pos.sl = slRaw;
+    paper.pos.tp = tpRaw;
+    showToast(slRaw === null && tpRaw === null ? "Cleared Position SL/TP" : "Updated Position SL/TP");
+    renderPaperPanel(true);
+    scheduleDraw();
+  }
+
+  function reversePaperPosition() {
+    if (!paper.pos) return;
+    const meta = paperCurrentBarMeta();
+    if (!meta) return;
+    const newSide = -paper.pos.side;
+    const prevNotional = paper.pos.qty * meta.rawMark;
+    const trd = closePaperPosition(meta.rawMark, meta.iso, meta.ts, "Reverse", "CLOSE", 1);
+    const { avail } = paperEquity(meta.rawMark);
+    const openNotional = Math.min(prevNotional, avail);
+    if (openNotional >= 1) {
+      executePaperFill(newSide, meta.rawMark, openNotional, meta.iso, meta.ts, { silent: true });
+    }
+    if (trd) {
+      showToast(`Reversed to ${newSide === 1 ? "Long" : "Short"} @ ${fmtPrice(meta.dispMark)} · Closed ${fmtPaperUsd(trd.pnl, true)}`);
+    }
+    renderPaperPanel(true);
+    scheduleDraw();
+  }
+
+  function checkPaperPosSlTp(iso, ts, o, h, l, events, isSameBarEntry = false) {
+    const pos = paper.pos;
+    if (!pos || (pos.sl === null && pos.tp === null)) return;
+    let trigger = null; // { kind: "SL"|"TP", price }
+    if (pos.side === 1) {
+      if (!isSameBarEntry && pos.sl !== null && o <= pos.sl) trigger = { kind: "SL", price: o };
+      else if (!isSameBarEntry && pos.tp !== null && o >= pos.tp) trigger = { kind: "TP", price: o };
+      else if (pos.sl !== null && l <= pos.sl) trigger = { kind: "SL", price: pos.sl };
+      else if (!isSameBarEntry && pos.tp !== null && h >= pos.tp) trigger = { kind: "TP", price: pos.tp };
+    } else {
+      if (!isSameBarEntry && pos.sl !== null && o >= pos.sl) trigger = { kind: "SL", price: o };
+      else if (!isSameBarEntry && pos.tp !== null && o <= pos.tp) trigger = { kind: "TP", price: o };
+      else if (pos.sl !== null && h >= pos.sl) trigger = { kind: "SL", price: pos.sl };
+      else if (!isSameBarEntry && pos.tp !== null && l <= pos.tp) trigger = { kind: "TP", price: pos.tp };
+    }
+    if (trigger) {
+      const trd = closePaperPosition(trigger.price, iso, ts, trigger.kind, trigger.kind, 1);
+      if (trd) {
+        events.push(`${trigger.kind} filled @ ${fmtPrice(paperDispPrice(trigger.price))} · ${fmtPaperUsd(trd.pnl, true)} (${fmtPctChange(trd.pnlPct)})`);
+      }
+    }
+  }
+
+  function processPaperBar(iso, ts, o, h, l, c, events) {
+    // 1. Check existing position SL/TP first
+    checkPaperPosSlTp(iso, ts, o, h, l, events, false);
+
+    // 2. Check pending Limit & Stop orders
+    if (paper.orders.length > 0) {
+      const remaining = [];
+      for (const ord of paper.orders) {
+        let fillPrice = null;
+        if (ord.kind === "limit") {
+          if (ord.side === 1 && l <= ord.price) fillPrice = o <= ord.price ? o : ord.price;
+          else if (ord.side === -1 && h >= ord.price) fillPrice = o >= ord.price ? o : ord.price;
+        } else {
+          if (ord.side === 1 && h >= ord.price) fillPrice = o >= ord.price ? o : ord.price;
+          else if (ord.side === -1 && l <= ord.price) fillPrice = o <= ord.price ? o : ord.price;
+        }
+        if (fillPrice === null) {
+          remaining.push(ord);
+          continue;
+        }
+        const { eq } = paperEquity(fillPrice);
+        const notional = (ord.pct / 100) * Math.max(0, eq);
+        const res = executePaperFill(ord.side, fillPrice, notional, iso, ts, {
+          sl: ord.sl,
+          tp: ord.tp,
+          action: ord.kind === "limit" ? "LIMIT" : "STOP",
+          silent: true,
+        });
+        if (res) {
+          events.push(`${ord.side === 1 ? "Buy" : "Sell"} ${ord.kind === "limit" ? "Limit" : "Stop"} filled @ ${fmtPrice(paperDispPrice(fillPrice))}`);
+          // Conservative same-bar SL protection after entry fill
+          if (paper.pos && paper.pos.sl !== null && (res.kind === "open" || res.kind === "add" || res.kind === "flip")) {
+            checkPaperPosSlTp(iso, ts, fillPrice, h, l, events, true);
+          }
+        }
+      }
+      paper.orders = remaining;
+    }
+
+    // 3. Update peak equity & max drawdown at bar close
+    updatePaperDrawdown(paperEquity(c).eq);
+  }
+
+  function processPaperAdvance(prevCutoffTs, prevCutoffHourly, newCutoffTs, newCutoffHourly) {
+    if (prevCutoffTs === null || newCutoffTs === null) return;
+    if (!paper.pos && !paper.orders.length && paper.trades.length === 0) return;
+    const divTbl = isDivAdjustActive() ? getDivFactorTable() : null;
+    const events = [];
+
+    if (newCutoffHourly && HOURLY.length > 0) {
+      const prevEnd = prevCutoffHourly ? prevCutoffTs : (prevCutoffTs + DAY_SEC - 1);
+      const stepTs = divTbl ? divTbl.stepTs : null;
+      const stepFac = divTbl ? divTbl.stepFac : null;
+      const stepLen = stepTs ? stepTs.length : 0;
+      let lo = 0, hi = HOURLY.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (HOURLY[mid][0] <= prevEnd) lo = mid + 1; else hi = mid;
+      }
+      let si = 0;
+      for (let i = lo; i < HOURLY.length; i++) {
+        const r = HOURLY[i];
+        if (r[0] > newCutoffTs) break;
+        while (si < stepLen && r[0] >= stepTs[si]) si++;
+        const f = si < stepLen ? stepFac[si] : 1;
+        processPaperBar(isoFromTs(r[0]).slice(0, 10), r[0], r[1] * f, r[2] * f, r[3] * f, r[4] * f, events);
+      }
+    } else if (DAILY.length > 0) {
+      const prevIso = isoFromTs(prevCutoffTs).slice(0, 10);
+      const newIso = isoFromTs(newCutoffTs).slice(0, 10);
+      const facs = divTbl && divTbl.factors.length === DAILY.length ? divTbl.factors : null;
+      let lo = 0, hi = DAILY.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (DAILY[mid][0] <= prevIso) lo = mid + 1; else hi = mid;
+      }
+      for (let i = lo; i < DAILY.length; i++) {
+        const r = DAILY[i];
+        if (r[0] > newIso) break;
+        const f = facs ? facs[i] : 1;
+        processPaperBar(r[0], tsFromDateIso(r[0]), r[1] * f, r[2] * f, r[3] * f, r[4] * f, events);
+      }
+    }
+
+    if (events.length) {
+      showToast(events.length === 1 ? events[0] : `${events[0]} (+${events.length - 1} more)`);
+    }
+  }
+
+  function renderPaperPanel(forceSyncInputs = false) {
+    if (!ptEqEl) return;
+    const meta = paperCurrentBarMeta();
+    const rawMark = meta ? meta.rawMark : NaN;
+    const dispMark = meta ? meta.dispMark : NaN;
+    const { eq, unrl, usedMargin, avail } = paperEquity(rawMark);
+    const totalPnlPct = paper.startBalance > 0 ? ((eq - paper.startBalance) / paper.startBalance) * 100 : 0;
+
+    if (ptStartBalIn && (forceSyncInputs || document.activeElement !== ptStartBalIn)) {
+      ptStartBalIn.value = String(Math.round(paper.startBalance));
+    }
+
+    ptEqEl.textContent = fmtPaperUsd(eq, false);
+    ptEqPctEl.textContent = fmtPctChange(totalPnlPct);
+    ptEqPctEl.className = "pt-stat-sub " + (totalPnlPct > 1e-6 ? "pt-up" : totalPnlPct < -1e-6 ? "pt-down" : "");
+    ptAvailEl.textContent = fmtPaperUsd(avail, false);
+    ptUsedEl.textContent = `Used ${fmtPaperUsdShort(usedMargin)}`;
+    ptUnrlEl.textContent = fmtPaperUsd(unrl, true);
+    ptUnrlEl.className = "pt-stat-v " + (unrl > 1e-6 ? "pt-up" : unrl < -1e-6 ? "pt-down" : "");
+    ptRealEl.textContent = fmtPaperUsd(paper.realizedPnl, true);
+    ptRealEl.className = "pt-stat-v " + (paper.realizedPnl > 1e-6 ? "pt-up" : paper.realizedPnl < -1e-6 ? "pt-down" : "");
+
+    // Order ticket
+    const pct = Math.max(1, Math.min(100, Number(ptPctIn ? ptPctIn.value : 25) || 25));
+    if (ptSizeChipsEl) {
+      ptSizeChipsEl.querySelectorAll(".pt-chip").forEach((b) => b.classList.toggle("active", Number(b.dataset.pct) === pct));
+    }
+    const estUsd = (pct / 100) * Math.max(0, eq);
+    if (ptEstUsdEl) ptEstUsdEl.textContent = fmtPaperUsdShort(estUsd);
+    if (ptMarkLbl) ptMarkLbl.textContent = Number.isFinite(dispMark) ? `Mark ${fmtPrice(dispMark)}` : "Mark \u2014";
+
+    const disabled = !meta;
+    if (ptBuyBtn) ptBuyBtn.disabled = disabled;
+    if (ptSellBtn) ptSellBtn.disabled = disabled;
+    const typedPx = ptPriceIn && ptPriceIn.value.trim() ? Number(ptPriceIn.value) : NaN;
+    if (paperOrderType === "market") {
+      if (ptBuyLbl) ptBuyLbl.textContent = "Buy / Long";
+      if (ptSellLbl) ptSellLbl.textContent = "Sell / Short";
+      const pxTxt = Number.isFinite(dispMark) ? `@ ${fmtPrice(dispMark)}` : "\u2014";
+      if (ptBuyPx) ptBuyPx.textContent = pxTxt;
+      if (ptSellPx) ptSellPx.textContent = pxTxt;
+    } else {
+      const kLbl = paperOrderType === "limit" ? "Limit" : "Stop";
+      if (ptBuyLbl) ptBuyLbl.textContent = `Buy ${kLbl}`;
+      if (ptSellLbl) ptSellLbl.textContent = `Sell ${kLbl}`;
+      const pxTxt = Number.isFinite(typedPx) && typedPx > 0 ? `@ ${fmtPrice(typedPx)}` : "Enter price";
+      if (ptBuyPx) ptBuyPx.textContent = pxTxt;
+      if (ptSellPx) ptSellPx.textContent = pxTxt;
+    }
+
+    // Active position card
+    const pos = paper.pos;
+    if (ptPosCard) ptPosCard.hidden = !pos;
+    if (pos) {
+      const isLong = pos.side === 1;
+      const dispAvg = paperDispPrice(pos.avgPrice);
+      const dispQ = paperDispQty(pos.qty);
+      const posVal = Number.isFinite(rawMark) ? pos.qty * rawMark : pos.qty * pos.avgPrice;
+      const posPct = pos.avgPrice > 0 && Number.isFinite(rawMark) ? pos.side * (rawMark / pos.avgPrice - 1) * 100 : 0;
+      ptPosBadge.textContent = isLong ? "LONG" : "SHORT";
+      ptPosBadge.className = "pt-badge " + (isLong ? "long" : "short");
+      ptPosQty.textContent = fmtPaperQty(dispQ);
+      ptPosPnl.textContent = `${fmtPaperUsd(unrl, true)} (${fmtPctChange(posPct)})`;
+      ptPosPnl.className = unrl > 1e-6 ? "pt-up" : unrl < -1e-6 ? "pt-down" : "";
+      ptPosAvg.textContent = `Avg ${fmtPrice(dispAvg)}`;
+      ptPosVal.textContent = `Val ${fmtPaperUsdShort(posVal)}`;
+      if (ptPosSlIn && (forceSyncInputs || document.activeElement !== ptPosSlIn)) {
+        ptPosSlIn.value = pos.sl !== null ? paperNumStr(paperDispPrice(pos.sl)) : "";
+      }
+      if (ptPosTpIn && (forceSyncInputs || document.activeElement !== ptPosTpIn)) {
+        ptPosTpIn.value = pos.tp !== null ? paperNumStr(paperDispPrice(pos.tp)) : "";
+      }
+    }
+
+    // Pending orders
+    if (ptOrdersCard) ptOrdersCard.hidden = paper.orders.length === 0;
+    if (ptOrdersTitle) ptOrdersTitle.textContent = `Pending Orders (${paper.orders.length})`;
+    if (ptOrdersList) {
+      ptOrdersList.textContent = "";
+      for (const ord of paper.orders) {
+        const row = document.createElement("div");
+        row.className = "pt-ord-row";
+        const top = document.createElement("div");
+        top.className = "pt-ord-top";
+        const left = document.createElement("span");
+        left.className = ord.side === 1 ? "pt-up" : "pt-down";
+        left.textContent = `${ord.side === 1 ? "BUY" : "SELL"} ${ord.kind === "limit" ? "LMT" : "STP"} @ ${fmtPrice(paperDispPrice(ord.price))}`;
+        const xBtn = document.createElement("button");
+        xBtn.type = "button";
+        xBtn.className = "pt-x-btn";
+        xBtn.title = "Cancel order";
+        xBtn.textContent = "\u00d7";
+        xBtn.addEventListener("click", () => {
+          paper.orders = paper.orders.filter((o) => o.id !== ord.id);
+          renderPaperPanel();
+          scheduleDraw();
+        });
+        top.append(left, xBtn);
+
+        const sub = document.createElement("div");
+        sub.className = "pt-ord-sub";
+        const tags = [`${ord.pct}%`];
+        if (ord.sl !== null) tags.push(`SL ${fmtPrice(paperDispPrice(ord.sl))}`);
+        if (ord.tp !== null) tags.push(`TP ${fmtPrice(paperDispPrice(ord.tp))}`);
+        const subL = document.createElement("span");
+        subL.textContent = tags.join(" \u00b7 ");
+        const subR = document.createElement("span");
+        subR.textContent = paperFmtDate(ord.createdIso, ord.createdTs);
+        sub.append(subL, subR);
+        row.append(top, sub);
+        ptOrdersList.appendChild(row);
+      }
+    }
+
+    // Performance stats + trade history
+    const trds = paper.trades;
+    if (ptHistTitle) ptHistTitle.textContent = `Trade History (${trds.length})`;
+    if (ptPerfEl) {
+      ptPerfEl.textContent = "";
+      let wins = 0, grossWin = 0, grossLoss = 0;
+      for (const t of trds) {
+        if (t.pnl > 1e-6) { wins++; grossWin += t.pnl; }
+        else if (t.pnl < -1e-6) { grossLoss += Math.abs(t.pnl); }
+      }
+      const winRate = trds.length ? `${((wins / trds.length) * 100).toFixed(0)}% (${wins}/${trds.length})` : "\u2014";
+      const pf = grossLoss > 0 ? (grossWin / grossLoss).toFixed(2) : (grossWin > 0 ? "\u221e" : "\u2014");
+      const dd = paper.maxDdPct > 0.005 ? `\u2212${paper.maxDdPct.toFixed(2)}%` : "0.00%";
+      const items = [["Win", winRate], ["PF", pf], ["Max DD", dd]];
+      for (const [k, v] of items) {
+        const sp = document.createElement("span");
+        sp.textContent = `${k} `;
+        const st = document.createElement("strong");
+        st.textContent = v;
+        sp.appendChild(st);
+        ptPerfEl.appendChild(sp);
+      }
+    }
+    if (ptHistList) {
+      ptHistList.textContent = "";
+      if (!trds.length) {
+        const empty = document.createElement("div");
+        empty.className = "pt-empty";
+        empty.textContent = "No closed trades yet. Place an order and step forward.";
+        ptHistList.appendChild(empty);
+      } else {
+        for (let i = trds.length - 1; i >= 0; i--) {
+          const t = trds[i];
+          const row = document.createElement("div");
+          row.className = "pt-trd-row";
+          const top = document.createElement("div");
+          top.className = "pt-trd-top";
+          const left = document.createElement("span");
+          left.textContent = `#${i + 1} ${t.side === 1 ? "LONG" : "SHORT"} [${t.reason}]`;
+          const right = document.createElement("span");
+          right.className = t.pnl > 1e-6 ? "pt-up" : t.pnl < -1e-6 ? "pt-down" : "";
+          right.textContent = `${fmtPaperUsd(t.pnl, true)} (${fmtPctChange(t.pnlPct)})`;
+          top.append(left, right);
+
+          const sub = document.createElement("div");
+          sub.className = "pt-trd-sub";
+          const sL = document.createElement("span");
+          sL.textContent = `${fmtPrice(paperDispPrice(t.entryPrice))} \u2192 ${fmtPrice(paperDispPrice(t.exitPrice))}`;
+          const sR = document.createElement("span");
+          sR.textContent = `${paperFmtDate(t.entryIso, t.entryTs)} \u2192 ${paperFmtDate(t.exitIso, t.exitTs)}`;
+          sub.append(sL, sR);
+          row.append(top, sub);
+          ptHistList.appendChild(row);
+        }
+      }
+    }
+  }
+
+  _drawPaperOverlay = (L, idxToX, priceToY, i0, i1) => {
+    const pos = paper.pos;
+    const hasLines = Boolean(pos) || paper.orders.length > 0;
+    const hasFills = paper.fills.length > 0;
+    if (!hasLines && !hasFills) return;
+
+    const drawHLevel = (dispP, color, dash, axisText, lineW = 1.25) => {
+      const y = Math.floor(priceToY(dispP)) + 0.5;
+      if (y < L.priceTop || y > L.priceBottom) return;
+      ctx.save();
+      ctx.setLineDash(dash);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineW;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(L.plotW, y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = `10px ${COLORS.mono}`;
+      ctx.textAlign = "center";
+      drawPill(L.axisX + 2, y - 8, RIGHT_AXIS_W - 4, 16, axisText || fmtPrice(dispP), color, "#ffffff");
+      ctx.restore();
+    };
+
+    const meta = paperCurrentBarMeta();
+    const rawMark = meta ? meta.rawMark : NaN;
+
+    // 1. Pending order lines
+    for (const ord of paper.orders) {
+      const dispP = paperDispPrice(ord.price);
+      const col = ord.side === 1 ? "#0284c7" : "#d97706";
+      drawHLevel(dispP, col, [3, 3], fmtPrice(dispP), 1.15);
+    }
+
+    // 2. Active position entry + SL + TP lines
+    if (pos) {
+      const dispAvg = paperDispPrice(pos.avgPrice);
+      const unrl = Number.isFinite(rawMark) ? pos.side * (rawMark - pos.avgPrice) * pos.qty : 0;
+      const posCol = unrl >= 0 ? "#089981" : "#d92d20";
+      drawHLevel(dispAvg, posCol, [], fmtPrice(dispAvg), 1.5);
+
+      if (pos.sl !== null) {
+        const dispSl = paperDispPrice(pos.sl);
+        drawHLevel(dispSl, "#d92d20", [5, 4], `SL ${fmtPrice(dispSl)}`, 1.2);
+      }
+      if (pos.tp !== null) {
+        const dispTp = paperDispPrice(pos.tp);
+        drawHLevel(dispTp, "#089981", [5, 4], `TP ${fmtPrice(dispTp)}`, 1.2);
+      }
+    }
+
+    // 3. Execution markers on visible candles (1D timeframe only)
+    if (hasFills && REAL_N > 0 && timeframe === "1D") {
+      const hourlyTf = isHourly(timeframe);
+      const tfSec = hourlyTf ? TF_META[timeframe].hours * HOUR_SEC : DAY_SEC;
+      const stackUp = new Map();
+      const stackDn = new Map();
+      const visEnd = Math.min(i1, REAL_N - 1);
+
+      const findBarIdxForFill = (f) => {
+        for (let k = i0; k <= visEnd; k++) {
+          const b = DATA[k];
+          if (hourlyTf) {
+            const bStart = b[8];
+            const bEnd = (k + 1 < REAL_N ? DATA[k + 1][8] - 1 : bStart + tfSec - 1);
+            if (f.ts >= bStart && f.ts <= bEnd) return k;
+          } else {
+            const sIso = typeof b[6] === "string" && b[6].length >= 10 ? b[6] : b[0];
+            const eIso = typeof b[7] === "string" && b[7].length >= 10 ? b[7] : sIso;
+            if (f.iso >= sIso && f.iso <= eIso) return k;
+          }
+        }
+        return -1;
+      };
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, L.priceTop, L.plotW, L.priceBottom - L.priceTop);
+      ctx.clip();
+      for (const f of paper.fills) {
+        const idx = findBarIdxForFill(f);
+        if (idx < 0) continue;
+        const cx = idxToX(idx);
+        if (cx < -16 || cx > L.plotW + 16) continue;
+        const b = DATA[idx];
+        const isBuy = f.side === 1;
+        const map = isBuy ? stackUp : stackDn;
+        const st = map.get(idx) || 0;
+        map.set(idx, st + 1);
+        const r = 5.2;
+        const anchorY = isBuy ? priceToY(b[3]) : priceToY(b[2]);
+        const cy = isBuy
+          ? Math.min(L.priceBottom - r - 12, anchorY + 11 + st * 14)
+          : Math.max(L.priceTop + r + 14, anchorY - 11 - st * 14);
+        const col = f.action === "SL" ? "#d92d20" : f.action === "TP" ? "#089981" : (isBuy ? "#089981" : "#d92d20");
+
+        ctx.beginPath();
+        if (isBuy) {
+          ctx.moveTo(cx, cy - r);
+          ctx.lineTo(cx - r * 0.9, cy + r * 0.78);
+          ctx.lineTo(cx + r * 0.9, cy + r * 0.78);
+        } else {
+          ctx.moveTo(cx, cy + r);
+          ctx.lineTo(cx - r * 0.9, cy - r * 0.78);
+          ctx.lineTo(cx + r * 0.9, cy - r * 0.78);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+        ctx.fillStyle = col;
+        ctx.fill();
+
+        const tag = f.action === "SL" ? "SL" : f.action === "TP" ? "TP" : f.action === "CLOSE" ? "\u00d7" : f.action === "PARTIAL" ? "\u00bd" : (isBuy ? "B" : "S");
+        ctx.font = `bold 9px ${COLORS.mono}`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = col;
+        ctx.fillText(tag, cx, isBuy ? cy + r + 6 : cy - r - 6);
+      }
+      ctx.restore();
+    }
+  };
+
+  // Paper Trading DOM event listeners
+  if (ptOrdTypeEl) {
+    ptOrdTypeEl.querySelectorAll("button").forEach((b) => {
+      b.addEventListener("click", () => setPaperOrderType(b.dataset.ot));
+    });
+  }
+  if (ptSizeChipsEl) {
+    ptSizeChipsEl.querySelectorAll(".pt-chip").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (ptPctIn) ptPctIn.value = b.dataset.pct;
+        renderPaperPanel();
+      });
+    });
+  }
+  if (ptPctIn) ptPctIn.addEventListener("input", () => renderPaperPanel());
+  if (ptPriceIn) ptPriceIn.addEventListener("input", () => renderPaperPanel());
+  if (ptStartBalIn) {
+    ptStartBalIn.addEventListener("change", () => {
+      const v = Number(ptStartBalIn.value);
+      if (!Number.isFinite(v) || v < 100) {
+        ptStartBalIn.value = String(Math.round(paper.startBalance));
+        return;
+      }
+      paperStartBalance = v;
+      if (!paper.pos && !paper.orders.length && !paper.trades.length) {
+        paper = createFreshPaperState(v);
+        renderPaperPanel(true);
+      } else {
+        showToast(`Next session / Reset will start at ${fmtPaperUsdShort(v)}`);
+      }
+    });
+  }
+  if (ptResetBtn) {
+    ptResetBtn.addEventListener("click", () => {
+      const v = Number(ptStartBalIn ? ptStartBalIn.value : paperStartBalance);
+      resetPaperSession(Number.isFinite(v) && v >= 100 ? v : paperStartBalance, true);
+    });
+  }
+  for (const b of ptPickBtns) {
+    b.addEventListener("click", () => {
+      if (!replayActive || replayLoading) return;
+      setPaperPickTarget(b.dataset.ptpick);
+    });
+  }
+  if (ptBuyBtn) ptBuyBtn.addEventListener("click", () => submitPaperOrder(1));
+  if (ptSellBtn) ptSellBtn.addEventListener("click", () => submitPaperOrder(-1));
+  if (ptPosSlTpBtn) ptPosSlTpBtn.addEventListener("click", applyPaperPositionSlTp);
+  for (const inp of [ptPosSlIn, ptPosTpIn]) {
+    if (inp) inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); applyPaperPositionSlTp(); } });
+  }
+  if (ptClose50Btn) {
+    ptClose50Btn.addEventListener("click", () => {
+      const meta = paperCurrentBarMeta();
+      if (!meta || !paper.pos) return;
+      const trd = closePaperPosition(meta.rawMark, meta.iso, meta.ts, "Partial", "PARTIAL", 0.5);
+      if (trd) showToast(`Closed 50% @ ${fmtPrice(meta.dispMark)} · ${fmtPaperUsd(trd.pnl, true)}`);
+      renderPaperPanel(true);
+      scheduleDraw();
+    });
+  }
+  if (ptCloseBtn) {
+    ptCloseBtn.addEventListener("click", () => {
+      const meta = paperCurrentBarMeta();
+      if (!meta || !paper.pos) return;
+      const trd = closePaperPosition(meta.rawMark, meta.iso, meta.ts, "Close", "CLOSE", 1);
+      if (trd) showToast(`Closed position @ ${fmtPrice(meta.dispMark)} · ${fmtPaperUsd(trd.pnl, true)} (${fmtPctChange(trd.pnlPct)})`);
+      renderPaperPanel(true);
+      scheduleDraw();
+    });
+  }
+  if (ptRevBtn) ptRevBtn.addEventListener("click", reversePaperPosition);
+  if (ptCancelAllBtn) {
+    ptCancelAllBtn.addEventListener("click", () => {
+      if (!paper.orders.length) return;
+      openConfirmModal({
+        title: "Cancel all pending orders?",
+        message: `Remove all ${paper.orders.length} pending paper order${paper.orders.length > 1 ? "s" : ""}?`,
+        okLabel: "Cancel Orders",
+        onConfirm: () => {
+          paper.orders = [];
+          renderPaperPanel();
+          scheduleDraw();
+          showToast("Cancelled all pending orders");
+        },
+      });
+    });
+  }
+
   // Right-click context menu
   canvas.addEventListener("contextmenu", (e) => {
     e.preventDefault();
@@ -20351,6 +21819,35 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           alPriceIn.value = String(Number(p.toPrecision(8)));
           alPriceIn.focus();
         });
+      }
+      if (!IS_EMBED && replayActive && !replayLoading) {
+        const meta = paperCurrentBarMeta();
+        if (meta) {
+          const pRaw = paperRawFromDisp(p);
+          const isBelow = pRaw < meta.rawMark;
+          addItem(`Paper: ${isBelow ? "Buy Limit" : "Buy Stop"} at ${pTxt}`, () => {
+            openPaperPanelForReplay(true);
+            setPaperOrderType(isBelow ? "limit" : "stop");
+            if (ptPriceIn) ptPriceIn.value = paperNumStr(p);
+            renderPaperPanel();
+            if (ptPriceIn) ptPriceIn.focus();
+          });
+          addItem(`Paper: ${isBelow ? "Sell Stop" : "Sell Limit"} at ${pTxt}`, () => {
+            openPaperPanelForReplay(true);
+            setPaperOrderType(isBelow ? "stop" : "limit");
+            if (ptPriceIn) ptPriceIn.value = paperNumStr(p);
+            renderPaperPanel();
+            if (ptPriceIn) ptPriceIn.focus();
+          });
+          if (paper.pos) {
+            const isSlDir = (paper.pos.side === 1 && pRaw < meta.rawMark) || (paper.pos.side === -1 && pRaw > meta.rawMark);
+            addItem(`Paper: Set Position ${isSlDir ? "SL" : "TP"} at ${pTxt}`, () => {
+              if (isSlDir) { if (ptPosSlIn) ptPosSlIn.value = paperNumStr(p); }
+              else { if (ptPosTpIn) ptPosTpIn.value = paperNumStr(p); }
+              applyPaperPositionSlTp();
+            });
+          }
+        }
       }
       addItem(`Copy price (${pTxt})`, () => {
         if (navigator.clipboard) navigator.clipboard.writeText(pTxt).then(() => showToast(`Copied ${pTxt}`)).catch(() => {});
@@ -20410,6 +21907,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       replayRandGen++;
       stopReplayTimer(); replayActive = false; replayPicking = false; replayLoading = false; replayCutoffTs = null; replayCutoffHourly = false;
       replayBar.hidden = true; rpBadgeEl.hidden = true; replayBtn.classList.remove("active");
+      teardownPaperForExit();
       clearBlindReplayState(false);
       syncReplayBtns();
     }
