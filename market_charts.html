@@ -754,6 +754,8 @@
   .proj-chip.active { background: #e0f2fe; border-color: #0284c7; color: #0369a1; font-weight: 600; }
   .proj-chip.active.up { background: rgba(8, 153, 129, 0.12); border-color: var(--up); color: var(--up); }
   .proj-chip.active.down { background: rgba(217, 45, 32, 0.11); border-color: var(--down); color: var(--down); }
+  .proj-wave-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .proj-wave-chips .proj-chip { flex: initial; font-family: var(--sans); font-size: 10.5px; padding: 3px 3px; }
   .proj-meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-align: right; }
 
   .ma-pop-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px 4px; }
@@ -2001,7 +2003,7 @@
             </button>
             <button type="button" id="proj-cfg-btn" class="ma-cfg-btn" title="Configure projected candles" aria-label="Configure projected candles" aria-haspopup="true" aria-expanded="false">&#9662;</button>
           </div>
-          <div id="proj-pop" class="pop-menu right" style="width:254px;" hidden>
+          <div id="proj-pop" class="pop-menu right" style="width:272px;" hidden>
             <div class="proj-pop-top">
               <span class="pop-hdr" id="proj-pop-hdr" style="padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">Projected Candles</span>
               <button type="button" id="proj-toggle" class="proj-switch" role="switch" aria-checked="true" aria-label="Show projected candles">
@@ -2032,6 +2034,19 @@
                   <input type="number" id="proj-target" class="proj-num wide" style="width:110px;" min="0" step="any" placeholder="Current" aria-label="Target price for projected bars">
                   <button type="button" class="proj-step" id="proj-target-clr" title="Clear target price (flat 0%)" aria-label="Clear target price">&times;</button>
                 </div>
+              </div>
+              <div class="pop-sep" style="margin:2px -10px;"></div>
+              <div class="proj-row">
+                <span class="proj-lbl">Wave form</span>
+                <span class="proj-unit" id="proj-wave-hint" style="font-size:10.5px;"></span>
+              </div>
+              <div class="proj-chips proj-wave-chips" id="proj-wave-chips" role="group" aria-label="Elliott wave form">
+                <button type="button" class="proj-chip" data-pwave="line" title="Straight geometric trend (no corrections)">Straight</button>
+                <button type="button" class="proj-chip" data-pwave="impulse" title="Motive: 5-wave impulse (1-2-3-4-5, Fibonacci ratios)">Impulse 1&ndash;5</button>
+                <button type="button" class="proj-chip" data-pwave="diag" title="Motive: 5-wave contracting diagonal (overlapping)">Diagonal 1&ndash;5</button>
+                <button type="button" class="proj-chip" data-pwave="zigzag" title="Correction: 3-wave zigzag (A-B-C, sharp)">Zigzag A&ndash;C</button>
+                <button type="button" class="proj-chip" data-pwave="flat" title="Correction: 3-wave flat (A-B-C, sideways)">Flat A&ndash;C</button>
+                <button type="button" class="proj-chip" data-pwave="triangle" title="Correction: 5-wave contracting triangle (A-B-C-D-E)">Triangle A&ndash;E</button>
               </div>
             </div>
             <div class="proj-meta" id="proj-meta" style="padding:0 10px 6px;">3 bars &middot; flat (0%)</div>
@@ -2431,11 +2446,65 @@
   const DEFAULT_PROJ_ENABLED = true;
   const DEFAULT_PROJ_COUNT = 3;
   const DEFAULT_PROJ_TARGET = null;
+  const DEFAULT_PROJ_WAVE = "line";
   const MAX_PROJ_BARS = 400;
+  // Elliott wave forms: pts are [u, p, label] where u in (0, 1] is normalized bar fraction
+  // and p is normalized log-price progress (0 = basePrice, 1 = target).
+  const PROJ_WAVES = {
+    line:     { id: "line",     label: "Straight",          short: "Straight", kind: "",                       minBars: 1, pts: null },
+    impulse:  { id: "impulse",  label: "Impulse 1\u20135",  short: "Impulse",  kind: "Motive \u00b7 5 waves",     minBars: 5, pts: [
+      [0.20, 1.000 / 2.382, "1"],
+      [0.32, 0.382 / 2.382, "2"],
+      [0.62, 2.000 / 2.382, "3"],
+      [0.80, 1.382 / 2.382, "4"],
+      [1.00, 1.0,           "5"],
+    ] },
+    diag:     { id: "diag",     label: "Diagonal 1\u20135", short: "Diagonal", kind: "Motive \u00b7 5 waves",     minBars: 5, pts: [
+      [0.24, 1.00 / 1.18, "1"],
+      [0.42, 0.34 / 1.18, "2"],
+      [0.64, 1.12 / 1.18, "3"],
+      [0.80, 0.60 / 1.18, "4"],
+      [1.00, 1.0,         "5"],
+    ] },
+    zigzag:   { id: "zigzag",   label: "Zigzag A\u2013C",   short: "Zigzag",   kind: "Correction \u00b7 3 waves", minBars: 3, pts: [
+      [0.38, 1.000 / 1.382, "A"],
+      [0.62, 0.382 / 1.382, "B"],
+      [1.00, 1.0,           "C"],
+    ] },
+    flat:     { id: "flat",     label: "Flat A\u2013C",     short: "Flat",     kind: "Correction \u00b7 3 waves", minBars: 3, pts: [
+      [0.33, 0.90, "A"],
+      [0.66, 0.08, "B"],
+      [1.00, 1.0,  "C"],
+    ] },
+    triangle: { id: "triangle", label: "Triangle A\u2013E", short: "Triangle", kind: "Correction \u00b7 5 waves", minBars: 5, pts: [
+      [0.24, 2.0 / 1.4, "A"],
+      [0.46, 0.4 / 1.4, "B"],
+      [0.66, 1.7 / 1.4, "C"],
+      [0.84, 0.7 / 1.4, "D"],
+      [1.00, 1.0,       "E"],
+    ] },
+  };
+  const projWaveSpec = (id) => (typeof id === "string" && Object.prototype.hasOwnProperty.call(PROJ_WAVES, id) ? PROJ_WAVES[id] : PROJ_WAVES[DEFAULT_PROJ_WAVE]);
+  function projWavePivots(spec, rawCount) {
+    if (!spec || !spec.pts || rawCount < spec.pts.length) return null;
+    const pts = spec.pts;
+    const m = pts.length;
+    const out = new Array(m);
+    let prev = 0;
+    for (let i = 0; i < m; i++) {
+      const rem = m - 1 - i;
+      const ideal = Math.round(pts[i][0] * rawCount);
+      const k = i === m - 1 ? rawCount : Math.max(prev + 1, Math.min(rawCount - rem, ideal));
+      out[i] = { k, p: pts[i][1], label: pts[i][2], isPeak: i === 0 ? pts[i][1] >= 0 : pts[i][1] >= pts[i - 1][1] };
+      prev = k;
+    }
+    return out;
+  }
   let projEnabled = DEFAULT_PROJ_ENABLED;
   let projCount = DEFAULT_PROJ_COUNT;
   let projTarget = DEFAULT_PROJ_TARGET;
   let projLegacyPct = 0;
+  let projWave = DEFAULT_PROJ_WAVE;
   let projBaseTf = DEFAULT_TIMEFRAME;
   let projBySym = {};
   let projFallback = null;
@@ -2461,26 +2530,31 @@
       ? basePriceOverride
       : currentProjBasePrice();
     const target = resolveProjTarget(basePrice, projCount);
+    const spec = projWaveSpec(projWave);
     if (!baseMeta || !tgtMeta || projCount === 0) {
-      return { count: 0, rawCount: 0, pct: 0, target, scaled: false, capped: false, tooCoarse: false, ratio: 1 };
+      return { count: 0, rawCount: 0, baseCount: 0, pct: 0, target, wave: spec.id, pivots: null, waveResampled: false, waveTooShort: false, scaled: false, coarser: false, approx: false, underOne: false, capped: false, ratio: 1 };
     }
     const scaled = baseMeta !== tgtMeta;
     const ratio = baseMeta.hours / tgtMeta.hours;
-    if (tgtMeta.hours > baseMeta.hours) {
-      return { count: 0, rawCount: 0, pct: 0, target, scaled: true, capped: false, tooCoarse: true, ratio };
-    }
-    const rawCount = scaled ? Math.round(projCount * ratio) : projCount;
+    const coarser = scaled && tgtMeta.hours > baseMeta.hours;
+    const exactCount = scaled ? projCount * ratio : projCount;
+    const underOne = coarser && exactCount < 0.5;
+    const rawCount = scaled ? Math.max(1, Math.round(exactCount)) : projCount;
+    const approx = coarser && !underOne && Math.abs(exactCount - rawCount) > 1e-6;
     const capped = rawCount > MAX_PROJ_BARS;
-    const count = Math.max(0, Math.min(MAX_PROJ_BARS, rawCount));
+    const count = Math.max(1, Math.min(MAX_PROJ_BARS, rawCount));
     let pct = 0;
     if (rawCount > 0 && target !== null && Number.isFinite(basePrice) && basePrice > 0) {
       const factor = Math.pow(target / basePrice, 1 / rawCount);
       const rawPct = (factor - 1) * 100;
       pct = Math.abs(rawPct) < 1e-12 ? 0 : rawPct;
     } else if (projLegacyPct && !Number.isFinite(basePrice)) {
-      pct = projLegacyPct / ratio;
+      pct = (Math.pow(Math.max(0.01, 1 + projLegacyPct / 100), projCount / rawCount) - 1) * 100;
     }
-    return { count, rawCount, pct, target, scaled, capped, tooCoarse: false, ratio };
+    const pivots = spec.pts ? projWavePivots(spec, rawCount) : null;
+    const waveResampled = Boolean(spec.pts && !pivots && coarser && projCount >= spec.minBars);
+    const waveTooShort = Boolean(spec.pts && rawCount > 0 && !pivots && !waveResampled);
+    return { count, rawCount, baseCount: projCount, pct, target, wave: spec.id, pivots, waveResampled, waveTooShort, scaled, coarser, approx, underOne, capped, ratio };
   }
   const activeProjCount = (tf = timeframe) => (projEnabled ? projForTf(tf).count : 0);
   let timeframe = DEFAULT_TIMEFRAME;
@@ -2616,6 +2690,7 @@
   const projCountIn = document.getElementById("proj-count");
   const projTargetIn = document.getElementById("proj-target");
   const projTargetClrBtn = document.getElementById("proj-target-clr");
+  const projWaveHintEl = document.getElementById("proj-wave-hint");
   const projDecBtn = document.getElementById("proj-dec");
   const projIncBtn = document.getElementById("proj-inc");
   const projMetaEl = document.getElementById("proj-meta");
@@ -3104,10 +3179,11 @@
   function parseProjEntry(obj) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
     const has = (k) => Object.prototype.hasOwnProperty.call(obj, k);
-    if (!has("count") && !has("target") && !has("pct") && !has("enabled")) return null;
+    if (!has("count") && !has("target") && !has("pct") && !has("enabled") && !has("wave")) return null;
     let count = DEFAULT_PROJ_COUNT;
     let target = DEFAULT_PROJ_TARGET;
     let legacyPct = 0;
+    let wave = DEFAULT_PROJ_WAVE;
     let tf = DEFAULT_TIMEFRAME;
     let enabled = DEFAULT_PROJ_ENABLED;
     const sc = Math.round(Number(obj.count));
@@ -3121,10 +3197,11 @@
         legacyPct = Math.max(-99, Math.min(1000, Math.round(sp * 10000) / 10000));
       }
     }
+    if (has("wave")) wave = projWaveSpec(obj.wave).id;
     if (typeof obj.tf === "string" && TF_META[obj.tf]) tf = obj.tf;
     if (typeof obj.enabled === "boolean") enabled = obj.enabled;
     else if (count === 0) enabled = false;
-    return { enabled, count, target, legacyPct, tf };
+    return { enabled, count, target, legacyPct, wave, tf };
   }
   function loadProjForActiveSymbol(symId) {
     const id = symId || DEFAULT_SYMBOL;
@@ -3136,12 +3213,14 @@
       projCount = entry.count;
       projTarget = entry.target;
       projLegacyPct = entry.legacyPct || 0;
+      projWave = projWaveSpec(entry.wave).id;
       projBaseTf = entry.tf;
     } else {
       projEnabled = DEFAULT_PROJ_ENABLED;
       projCount = DEFAULT_PROJ_COUNT;
       projTarget = DEFAULT_PROJ_TARGET;
       projLegacyPct = 0;
+      projWave = DEFAULT_PROJ_WAVE;
       projBaseTf = DEFAULT_TIMEFRAME;
     }
   }
@@ -5052,28 +5131,92 @@
     }
   }
 
-  function projectedOhlc(basePrice, k, pct = projForTf().pct, target = null, rawCount = 0) {
-    if (!pct || !Number.isFinite(basePrice) || basePrice <= 0) {
-      return [basePrice, basePrice, basePrice, basePrice];
+  function projLinearCloses(basePrice, n, rawCount, target, pct, pivots) {
+    const out = new Float64Array(n + 1);
+    out.fill(basePrice);
+    if (n <= 0 || !Number.isFinite(basePrice) || basePrice <= 0) return out;
+    if (target === null || !Number.isFinite(target) || target <= 0 || Math.abs(target - basePrice) <= 1e-12 || rawCount <= 0) {
+      if (!pct) return out;
+      const f = Math.max(1e-12, 1 + pct / 100);
+      for (let k = 1; k <= n; k++) out[k] = out[k - 1] * f;
+      return out;
     }
-    const factor = Math.max(1e-12, 1 + pct / 100);
-    const o = basePrice * Math.pow(factor, k - 1);
-    const c = (target !== null && rawCount > 0 && k === rawCount) ? target : o * factor;
-    return [o, Math.max(o, c), Math.min(o, c), c];
+    const ratio = target / basePrice;
+    if (!pivots) {
+      const f = Math.pow(ratio, 1 / rawCount);
+      for (let k = 1; k <= n; k++) out[k] = k === rawCount ? target : basePrice * Math.pow(f, k);
+      return out;
+    }
+    const logRatio = Math.log(ratio);
+    let pi = 0, prevK = 0, prevP = 0;
+    for (let k = 1; k <= n; k++) {
+      while (pi < pivots.length - 1 && k > pivots[pi].k) {
+        prevK = pivots[pi].k;
+        prevP = pivots[pi].p;
+        pi++;
+      }
+      if (k === rawCount) {
+        out[k] = target;
+      } else {
+        const cur = pivots[pi];
+        const t = cur.k > prevK ? (k - prevK) / (cur.k - prevK) : 1;
+        const p = prevP + (cur.p - prevP) * t;
+        const v = basePrice * Math.exp(logRatio * p);
+        out[k] = Number.isFinite(v) && v > 0 ? v : target;
+      }
+    }
+    return out;
   }
 
-  function buildFutureBars(lastBar, tf, count, pct = projForTf(tf).pct, target = null, rawCount = count) {
+  function projOhlcSeries(basePrice, eff) {
+    const n = eff ? eff.count : 0;
+    const out = new Array(n);
+    if (n <= 0) return out;
+    // Best-effort OHLC aggregation when a finer-TF Elliott wave has more legs than coarser-TF bars
+    if (eff.waveResampled && eff.baseCount > n && Number.isFinite(basePrice) && basePrice > 0) {
+      const m = eff.baseCount;
+      const basePivots = projWavePivots(projWaveSpec(eff.wave), m);
+      if (basePivots) {
+        const baseCloses = projLinearCloses(basePrice, m, m, eff.target, 0, basePivots);
+        let prev = 0;
+        for (let k = 1; k <= n; k++) {
+          const end = k === n ? m : Math.max(prev + 1, Math.min(m - (n - k), Math.round((k * m) / n)));
+          const o = baseCloses[prev];
+          const c = baseCloses[end];
+          let h = Math.max(o, c), l = Math.min(o, c);
+          for (let j = prev + 1; j < end; j++) {
+            const v = baseCloses[j];
+            if (v > h) h = v;
+            if (v < l) l = v;
+          }
+          out[k - 1] = [o, h, l, c];
+          prev = end;
+        }
+        return out;
+      }
+    }
+    const closes = projLinearCloses(basePrice, n, eff.rawCount || n, eff.target, eff.pct, eff.pivots);
+    for (let k = 1; k <= n; k++) {
+      const o = closes[k - 1];
+      const c = closes[k];
+      out[k - 1] = [o, Math.max(o, c), Math.min(o, c), c];
+    }
+    return out;
+  }
+
+  function buildFutureBars(lastBar, tf, eff) {
     const meta = TF_META[tf];
-    const p = lastBar[4];
+    const count = eff ? eff.count : 0;
     const out = [];
     if (count <= 0) return out;
+    const ohlc = projOhlcSeries(lastBar[4], eff);
     if (meta.unit === "hour") {
       const tfSec = meta.hours * HOUR_SEC;
       const baseTs = lastBar[8];
       for (let k = 1; k <= count; k++) {
         const ts = baseTs + k * tfSec;
         const endTs = ts + (meta.hours - 1) * HOUR_SEC;
-        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
+        const [o, h, l, c] = ohlc[k - 1];
         out.push(["", o, h, l, c, 0, ts, endTs, ts]);
       }
     } else if (meta.unit === "day" || meta.unit === "week") {
@@ -5091,7 +5234,7 @@
         }
         curIso = startIso;
         const endIso = addDaysIso(startIso, spanDays - 1);
-        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
+        const [o, h, l, c] = ohlc[k - 1];
         out.push([startIso, o, h, l, c, 0, startIso, endIso, tsFromDateIso(startIso)]);
       }
     } else if (meta.unit === "month") {
@@ -5101,7 +5244,7 @@
         const endDt = new Date(Date.UTC(y0, (m0 - 1) + (k + 1) * meta.step, 0));
         const startIso = startDt.toISOString().slice(0, 10);
         const endIso = endDt.toISOString().slice(0, 10);
-        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
+        const [o, h, l, c] = ohlc[k - 1];
         out.push([startIso, o, h, l, c, 0, startIso, endIso, Math.floor(startDt.getTime() / 1000)]);
       }
     } else {
@@ -5109,7 +5252,7 @@
       for (let k = 1; k <= count; k++) {
         const y = y0 + k;
         const startIso = `${y}-01-01`;
-        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
+        const [o, h, l, c] = ohlc[k - 1];
         out.push([startIso, o, h, l, c, 0, startIso, `${y}-12-31`, tsFromDateIso(startIso)]);
       }
     }
@@ -5129,7 +5272,7 @@
     const eff = projForTf(tf, REAL_N > 0 ? rows[REAL_N - 1][4] : NaN);
     const effProj = projEnabled ? eff.count : 0;
     if (REAL_N > 0 && effProj > 0 && !(replayActive && replayCutoffTs !== null)) {
-      for (const fb of buildFutureBars(rows[REAL_N - 1], tf, effProj, eff.pct, eff.target, eff.rawCount)) rows.push(fb);
+      for (const fb of buildFutureBars(rows[REAL_N - 1], tf, eff)) rows.push(fb);
     }
     DATA = rows;
     N = DATA.length;
@@ -5138,9 +5281,12 @@
 
   function syncFutureBarsPrice(price) {
     const eff = projForTf(timeframe, price);
-    for (let i = REAL_N; i < N; i++) {
-      const fb = DATA[i];
-      const [o, h, l, c] = projectedOhlc(price, i - REAL_N + 1, eff.pct, eff.target, eff.rawCount);
+    const lim = Math.min(N - REAL_N, eff.count);
+    if (lim <= 0) return;
+    const ohlc = projOhlcSeries(price, eff);
+    for (let k = 1; k <= lim; k++) {
+      const fb = DATA[REAL_N - 1 + k];
+      const [o, h, l, c] = ohlc[k - 1];
       fb[1] = o;
       fb[2] = h;
       fb[3] = l;
@@ -7229,7 +7375,8 @@
         const bx = Math.floor(cx - bodyW / 2);
         const yC = priceToY(c);
         if (i >= REAL_N) {
-          if (Math.abs(c - o) <= 1e-12) {
+          const hasWick = h > Math.max(o, c) + 1e-12 || l < Math.min(o, c) - 1e-12;
+          if (Math.abs(c - o) <= 1e-12 && !hasWick) {
             const ew = bodyW >= 3 ? bodyW : Math.max(1.2, bodyW);
             const eh = bodyW >= 8 ? 2 : 1.5;
             const ex = bodyW >= 3 ? bx : cx - ew / 2;
@@ -7239,6 +7386,8 @@
             const pUp = c >= o;
             const pCol = pUp ? COLORS.up : COLORS.down;
             const yO = priceToY(o);
+            const yH = priceToY(h);
+            const yL = priceToY(l);
             ctx.save();
             ctx.globalAlpha = 0.58;
             ctx.strokeStyle = pCol;
@@ -7246,11 +7395,18 @@
               const tick = Math.max(1.5, bodyW * 0.5);
               ctx.lineWidth = wickW;
               ctx.beginPath();
-              ctx.moveTo(cx, Math.min(yO, yC)); ctx.lineTo(cx, Math.max(yO, yC));
+              ctx.moveTo(cx, yH); ctx.lineTo(cx, yL);
               ctx.moveTo(cx - tick, yO); ctx.lineTo(cx, yO);
               ctx.moveTo(cx, yC); ctx.lineTo(cx + tick, yC);
               ctx.stroke();
             } else {
+              if (hasWick) {
+                ctx.lineWidth = Math.max(wickW, 0.75);
+                ctx.beginPath();
+                ctx.moveTo(cx, yH);
+                ctx.lineTo(cx, yL);
+                ctx.stroke();
+              }
               const top = Math.round(Math.min(yO, yC));
               const bottom = Math.round(Math.max(yO, yC));
               const hPx = Math.max(1.5, bottom - top);
@@ -7352,6 +7508,55 @@
         if (i1 === REAL_N) ctx.lineTo(idxToX(REAL_N) + 2, priceToY(DATA[REAL_N][4]));
         ctx.stroke();
         ctx.restore();
+      }
+    }
+
+    // Elliott wave guide line & pivot labels for projected bars
+    if (i1 >= REAL_N && REAL_N > 0 && REAL_N < N && projEnabled && projWave !== DEFAULT_PROJ_WAVE) {
+      const eff = projForTf(timeframe);
+      if (eff.pivots && Math.abs(eff.pct) >= 1e-12) {
+        const dir = eff.pct > 0 ? 1 : -1;
+        const visPivots = eff.pivots.filter((pv) => REAL_N - 1 + pv.k < N);
+        if (visPivots.length) {
+          ctx.save();
+          if (chartType !== "line" && chartType !== "area" && chartType !== "baseline" && barW >= 1.2) {
+            ctx.strokeStyle = "#0284c7";
+            ctx.globalAlpha = 0.35;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([2.5, 2.5]);
+            ctx.beginPath();
+            ctx.moveTo(idxToX(REAL_N - 1), priceToY(DATA[REAL_N - 1][4]));
+            for (const pv of visPivots) {
+              const idx = REAL_N - 1 + pv.k;
+              ctx.lineTo(idxToX(idx), priceToY(DATA[idx][4]));
+            }
+            ctx.stroke();
+          }
+          if (barW >= 2.2) {
+            ctx.setLineDash([]);
+            ctx.globalAlpha = 0.92;
+            ctx.font = `600 10.5px ${COLORS.mono}`;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            let lastLblX = -Infinity;
+            for (const pv of visPivots) {
+              const idx = REAL_N - 1 + pv.k;
+              if (idx < i0 || idx > i1) continue;
+              const x = idxToX(idx);
+              if (x < 8 || x > L.plotW - 8 || x - lastLblX < 11) continue;
+              const above = dir > 0 ? pv.isPeak : !pv.isPeak;
+              const anchorY = priceToY(DATA[idx][4]);
+              const y = Math.max(L.priceTop + 10, Math.min(L.priceBottom - 10, anchorY + (above ? -10 : 10)));
+              ctx.lineWidth = 3;
+              ctx.strokeStyle = COLORS.bg;
+              ctx.strokeText(pv.label, x, y);
+              ctx.fillStyle = "#0369a1";
+              ctx.fillText(pv.label, x, y);
+              lastLblX = x;
+            }
+          }
+          ctx.restore();
+        }
       }
     }
 
@@ -15618,11 +15823,11 @@
     const isOn = projEnabled && projCount > 0;
     const disabled = !projEnabled;
     const hasTarget = projTarget !== null || projLegacyPct !== 0;
-    const dispTarget = eff.tooCoarse ? null : eff.target;
+    const dispTarget = eff.target;
     const basePrice = currentProjBasePrice();
     if (projPopHdr) projPopHdr.textContent = activeSymbol ? `Projected \u00b7 ${activeSymbol.label}` : "Projected Candles";
     if (forceInputs || document.activeElement !== projCountIn) projCountIn.value = String(eff.count);
-    if (forceInputs || document.activeElement !== projTargetIn) {
+    if (forceInputs || (document.activeElement !== projTargetIn && !projTargetTimer)) {
       if (dispTarget === null) projTargetIn.value = "";
       else if (projTarget !== null) projTargetIn.value = String(projTarget);
       else projTargetIn.value = String(Number(dispTarget.toPrecision(8)));
@@ -15642,49 +15847,58 @@
       b.disabled = disabled;
       b.classList.toggle("active", Number(b.dataset.pcount) === eff.count);
     });
-    const isCustom = projCount !== DEFAULT_PROJ_COUNT || hasTarget || (projCount > 0 && projBaseTf !== DEFAULT_TIMEFRAME);
+    const waveSpec = projWaveSpec(projWave);
+    if (projWaveHintEl) projWaveHintEl.textContent = waveSpec.kind;
+    projPop.querySelectorAll("[data-pwave]").forEach((b) => {
+      b.disabled = disabled;
+      b.classList.toggle("active", b.dataset.pwave === waveSpec.id);
+    });
+    const isCustom = projCount !== DEFAULT_PROJ_COUNT || hasTarget || waveSpec.id !== DEFAULT_PROJ_WAVE || (projCount > 0 && projBaseTf !== DEFAULT_TIMEFRAME);
     projBtn.classList.toggle("active", isOn);
     projBtn.setAttribute("aria-pressed", String(isOn));
     projCfgBtn.classList.toggle("custom", isCustom);
     const srcTag = eff.scaled ? ` · from ${projCount}×${projBaseTf}` : "";
+    const waveTag = waveSpec.id !== DEFAULT_PROJ_WAVE ? ` · ${waveSpec.label}` : "";
     const tgtShort = hasTarget
       ? (eff.target !== null ? ` → ${fmtProjTarget(eff.target)}` : ` · ${fmtProjPct(projLegacyPct)}`)
       : " · flat";
+    const hasWave = Boolean(eff.pivots || eff.waveResampled);
+    const scaleTag = eff.capped ? " (max)" : eff.underOne ? " (<1 bar)" : eff.approx ? " (\u2248)" : "";
     projBtn.title = isOn
-      ? (eff.tooCoarse
-          ? `Projected candles: On for \u2264 ${projBaseTf} (${projCount}${tgtShort}) — hidden on ${timeframe} · Click to hide`
-          : `Projected candles: On (${eff.count}${tgtShort}${Math.abs(eff.pct) >= 1e-9 ? ` · ${fmtProjPct(eff.pct)}/bar` : ""}${srcTag}) · Click to hide`)
+      ? `Projected candles: On (${eff.count}${tgtShort}${waveTag}${Math.abs(eff.pct) >= 1e-9 ? ` · ${hasWave ? "avg " : ""}${fmtProjPct(eff.pct)}/bar` : ""}${srcTag}) · Click to hide`
       : projCount > 0
-        ? (eff.tooCoarse
-            ? `Projected candles: Off (saved ${projCount}${tgtShort} on ${projBaseTf}) · Click to show`
-            : `Projected candles: Off (saved ${eff.count}${tgtShort}${srcTag}) · Click to show`)
+        ? `Projected candles: Off (saved ${eff.count}${tgtShort}${waveTag}${srcTag}) · Click to show`
         : "Projected candles: Off · Click to show";
     const barWord = eff.count === 1 ? "bar" : "bars";
-    const srcNote = eff.scaled ? ` · from ${projCount}×${projBaseTf}${eff.capped ? " (max)" : ""}` : "";
+    const srcNote = eff.scaled ? ` · from ${projCount}×${projBaseTf}${scaleTag}` : "";
     const savedTgtDesc = hasTarget
       ? (eff.target !== null ? ` → ${fmtProjTarget(eff.target)}` : ` (${fmtProjPct(projLegacyPct)})`)
       : " (flat)";
     if (!projEnabled && projCount > 0) {
-      projMetaEl.textContent = eff.tooCoarse
-        ? `Off · saved: ${projCount} ${projCount === 1 ? "bar" : "bars"}${savedTgtDesc} · only \u2264 ${projBaseTf}`
-        : `Off · saved: ${eff.count} ${barWord}${savedTgtDesc}${srcNote}`;
+      projMetaEl.textContent = `Off · saved: ${eff.count} ${barWord}${savedTgtDesc}${waveTag}${srcNote}`;
     } else if (projCount === 0) {
       projMetaEl.textContent = "0 bars · hidden";
-    } else if (eff.tooCoarse) {
-      projMetaEl.textContent = `Hidden on ${timeframe} · only \u2264 ${projBaseTf} (${projCount}×${projBaseTf}${tgtShort})`;
     } else if (eff.count === 0) {
       projMetaEl.textContent = `0 bars on ${timeframe} · < 1 bar${srcNote}`;
     } else if (Math.abs(eff.pct) < 1e-9) {
-      projMetaEl.textContent = `${eff.count} ${barWord} · flat (0%)${srcNote}`;
+      projMetaEl.textContent = waveSpec.id === DEFAULT_PROJ_WAVE
+        ? `${eff.count} ${barWord} · flat (0%)${srcNote}`
+        : `${eff.count} ${barWord} · flat${waveTag} (set target)${srcNote}`;
     } else if (eff.capped && eff.target !== null) {
-      projMetaEl.textContent = `${eff.count} ${barWord} · ${fmtProjPct(eff.pct)}/bar · to ${fmtProjTarget(eff.target)}${srcNote}`;
+      const shortNote = eff.waveTooShort ? ` · ${waveSpec.short} needs \u2265${waveSpec.minBars}` : "";
+      projMetaEl.textContent = hasWave
+        ? `${eff.count} ${barWord}${waveTag} · to ${fmtProjTarget(eff.target)}${srcNote}`
+        : `${eff.count} ${barWord} · ${fmtProjPct(eff.pct)}/bar · to ${fmtProjTarget(eff.target)}${shortNote}${srcNote}`;
     } else {
       const total = (Math.pow(Math.max(1e-12, 1 + eff.pct / 100), eff.count) - 1) * 100;
       const tStr = (total > 0 ? "+" : "") + total.toFixed(Math.abs(total) >= 100 ? 0 : 1) + "%";
-      projMetaEl.textContent = `${eff.count} ${barWord} · ${fmtProjPct(eff.pct)}/bar (${tStr} total)${srcNote}`;
+      const shortNote = eff.waveTooShort ? ` · ${waveSpec.short} needs \u2265${waveSpec.minBars}` : "";
+      projMetaEl.textContent = hasWave
+        ? `${eff.count} ${barWord}${waveTag} (${tStr} net · avg ${fmtProjPct(eff.pct)}/bar)${srcNote}`
+        : `${eff.count} ${barWord} · ${fmtProjPct(eff.pct)}/bar (${tStr} total)${shortNote}${srcNote}`;
     }
   }
-  function applyProjection(nextCount, nextTarget, forceInputs = false, nextEnabled = projEnabled, nextBaseTf = timeframe, preserveLegacyPct = false) {
+  function applyProjection(nextCount, nextTarget, forceInputs = false, nextEnabled = projEnabled, nextBaseTf = timeframe, preserveLegacyPct = false, nextWave = projWave) {
     if (forceInputs && projTargetTimer) { clearTimeout(projTargetTimer); projTargetTimer = null; }
     const c = Math.max(0, Math.min(MAX_PROJ_BARS, Math.round(Number(nextCount))));
     const rawT = nextTarget === null || nextTarget === undefined || nextTarget === "" ? null : Number(nextTarget);
@@ -15692,22 +15906,25 @@
     const legP = preserveLegacyPct && cleanT === null ? projLegacyPct : 0;
     const en = Boolean(nextEnabled);
     const tf = typeof nextBaseTf === "string" && TF_META[nextBaseTf] ? nextBaseTf : timeframe;
+    const wv = projWaveSpec(nextWave).id;
     const prevEff = activeProjCount();
-    const changed = c !== projCount || cleanT !== projTarget || legP !== projLegacyPct || en !== projEnabled || tf !== projBaseTf;
+    const changed = c !== projCount || cleanT !== projTarget || legP !== projLegacyPct || en !== projEnabled || tf !== projBaseTf || wv !== projWave;
     projCount = c;
     projTarget = cleanT;
     projLegacyPct = legP;
     projEnabled = en;
     projBaseTf = tf;
+    projWave = wv;
     if (changed) {
       const symId = activeSymbol ? activeSymbol.id : DEFAULT_SYMBOL;
       const entry = legP !== 0
         ? { enabled: projEnabled, count: projCount, pct: legP, tf: projBaseTf }
         : { enabled: projEnabled, count: projCount, target: projTarget, tf: projBaseTf };
+      if (projWave !== DEFAULT_PROJ_WAVE) entry.wave = projWave;
       const stored = lsGet("tv.proj", null);
       const next = stored && typeof stored === "object" && !Array.isArray(stored) ? { ...stored } : {};
       next[symId] = entry;
-      projBySym[symId] = { enabled: projEnabled, count: projCount, target: projTarget, legacyPct: legP, tf: projBaseTf };
+      projBySym[symId] = { enabled: projEnabled, count: projCount, target: projTarget, legacyPct: legP, wave: projWave, tf: projBaseTf };
       if (lsSet("tv.proj", next, { skipServer: true })) {
         queueServerMerge("tv.proj", { [symId]: entry });
       }
@@ -15724,7 +15941,6 @@
     const raw = projTargetIn.value.trim();
     const cur = projForTf();
     if (raw === "") {
-      if (cur.tooCoarse) { if (forceInputs) syncProjUi(true); return; }
       if (projTarget !== null || projLegacyPct !== 0) applyProjection(cur.count, null, forceInputs);
       else if (forceInputs) syncProjUi(true);
       return;
@@ -15734,12 +15950,11 @@
       if (forceInputs) syncProjUi(true);
       return;
     }
-    if (!cur.tooCoarse && cur.target !== null && Math.abs(v - cur.target) <= 1e-12 && projBaseTf === timeframe && projLegacyPct === 0) {
+    if (cur.target !== null && Math.abs(v - cur.target) <= 1e-12 && projBaseTf === timeframe && projLegacyPct === 0) {
       if (forceInputs) syncProjUi(true);
       return;
     }
-    const nextCount = cur.count === 0 && cur.tooCoarse ? DEFAULT_PROJ_COUNT : cur.count;
-    applyProjection(nextCount, v, forceInputs);
+    applyProjection(cur.count, v, forceInputs);
   }
   function flushProjTargetInput() {
     if (projTargetTimer) commitProjTargetInput(false);
@@ -15748,8 +15963,7 @@
     flushProjTargetInput();
     const nextOn = !(projEnabled && projCount > 0);
     if (nextOn && projCount === 0) {
-      const cur = projForTf();
-      applyProjection(DEFAULT_PROJ_COUNT, cur.tooCoarse ? null : projTarget, true, true, timeframe, !cur.tooCoarse);
+      applyProjection(DEFAULT_PROJ_COUNT, projTarget, true, true, timeframe, true);
     } else {
       applyProjection(projCount, projTarget, true, nextOn, projBaseTf, true);
     }
@@ -15770,13 +15984,13 @@
     projCfgBtn.setAttribute("aria-expanded", String(open));
     if (open) syncProjUi(true);
   });
-  projDecBtn.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(cur.count - 1, cur.tooCoarse ? null : cur.target, true); });
-  projIncBtn.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(cur.count + 1, cur.tooCoarse ? null : cur.target, true); });
+  projDecBtn.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(cur.count - 1, cur.target, true); });
+  projIncBtn.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(cur.count + 1, cur.target, true); });
   projCountIn.addEventListener("input", () => {
     const v = Number(projCountIn.value);
     if (projCountIn.value !== "" && Number.isFinite(v)) {
       const cur = projForTf();
-      applyProjection(v, cur.tooCoarse ? null : cur.target, false);
+      applyProjection(v, cur.target, false);
     }
   });
   projCountIn.addEventListener("change", () => syncProjUi(true));
@@ -16009,8 +16223,19 @@
     });
     syncMaPopUi(true);
   }
-  projPop.querySelectorAll("[data-pcount]").forEach((b) => b.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(Number(b.dataset.pcount), cur.tooCoarse ? null : cur.target, true); }));
-  projResetBtn.addEventListener("click", () => applyProjection(DEFAULT_PROJ_COUNT, DEFAULT_PROJ_TARGET, true, DEFAULT_PROJ_ENABLED, timeframe));
+  projPop.querySelectorAll("[data-pcount]").forEach((b) => b.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(Number(b.dataset.pcount), cur.target, true); }));
+  projPop.querySelectorAll("[data-pwave]").forEach((b) => b.addEventListener("click", () => {
+    flushProjTargetInput();
+    const spec = projWaveSpec(b.dataset.pwave);
+    const cur = projForTf();
+    if (Math.max(cur.count, cur.baseCount) < spec.minBars) {
+      const nextCount = cur.count === 0 ? Math.max(DEFAULT_PROJ_COUNT, spec.minBars) : spec.minBars;
+      applyProjection(nextCount, cur.target, true, true, timeframe, false, spec.id);
+    } else {
+      applyProjection(projCount, projTarget, true, projEnabled, projBaseTf, true, spec.id);
+    }
+  }));
+  projResetBtn.addEventListener("click", () => applyProjection(DEFAULT_PROJ_COUNT, DEFAULT_PROJ_TARGET, true, DEFAULT_PROJ_ENABLED, timeframe, false, DEFAULT_PROJ_WAVE));
   syncProjUi(true);
 
   // Compare / overlay symbol
@@ -17936,7 +18161,7 @@
       } else if (ae === projCountIn) {
         const v = Number(ae.value);
         const cur = projForTf();
-        if (Number.isFinite(v) && Math.abs(v - cur.count) > 1e-9) applyProjection(v, cur.tooCoarse ? null : cur.target, false);
+        if (Number.isFinite(v) && Math.abs(v - cur.count) > 1e-9) applyProjection(v, cur.target, false);
       } else if (ae === projTargetIn) {
         commitProjTargetInput(false);
       }
@@ -18726,9 +18951,9 @@
         break;
       }
       case "tv.proj": {
-        const pEn = projEnabled, pCnt = projCount, pTgt = projTarget, pLeg = projLegacyPct, pTf = projBaseTf;
+        const pEn = projEnabled, pCnt = projCount, pTgt = projTarget, pLeg = projLegacyPct, pWv = projWave, pTf = projBaseTf;
         loadProjFromStorage(activeSymbol ? activeSymbol.id : DEFAULT_SYMBOL);
-        if (pEn !== projEnabled || pCnt !== projCount || pTgt !== projTarget || pLeg !== projLegacyPct || pTf !== projBaseTf) {
+        if (pEn !== projEnabled || pCnt !== projCount || pTgt !== projTarget || pLeg !== projLegacyPct || pWv !== projWave || pTf !== projBaseTf) {
           syncProjUi(true);
           if (REAL_N > 0) rebuildTimeframe();
           scheduleDraw();
