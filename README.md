@@ -9,7 +9,7 @@ The main artifact, `market_charts.html`, runs directly from `file://` in any des
 ## Key Features
 
 ### Multi-Asset Coverage & Deep History
-- **Crypto (with Auto-Failover):** Major spot pairs via Coinbase Exchange (live WebSocket ticks + REST history), with automatic pre-Coinbase daily backfill via Bitstamp (`BTC/USD` back to `2011-08-18`, `XRP/USD` back to `2017-01-01`). If Coinbase is unreachable or serves stale prices, live feeds and history automatically cascade through **Kraken → Bitstamp → Binance.US** and probe Coinbase every 30s to recover automatically.
+- **Crypto (with Auto-Failover):** All spot pairs (`BTC/USD`, `ETH/USD`, `SOL/USD`, `XRP/USD`, `DOGE/USD`, and any Coinbase USD pair) load on demand via Coinbase Exchange (live WebSocket ticks + REST history, cached in IndexedDB) with automatic pre-Coinbase daily backfill via Bitstamp (`BTC/USD` back to `2011-08-18`, `XRP/USD` back to `2017-01-01`). If Coinbase is unreachable or serves stale prices, live feeds and history automatically cascade through **Kraken → Bitstamp → Binance.US** and probe Coinbase every 30s to recover automatically.
 - **Crypto Market-Cap & Dominance Indices:** `TOTAL`, `TOTALES`, `TOTAL2`, `TOTAL2ES`, `TOTAL3`, `TOTAL3ES`, `STABLES`, `BTC.D`, `ETH.D` (seeded from `crypto_indices_daily.csv`, with live polling via TradingView → CoinLore → CoinGecko fallback).
 - **US Stocks & ETFs:** `13,280` symbols (`us_stocks_list.csv`), live & historical data from CNBC.
 - **HK & China Stocks/ETFs:** `10,705` symbols (`hk_cn_stocks_list.csv`, HKEX/SSE/STAR/SZSE/ChiNext/BSE), live & historical data from Tencent Finance (`qfq` forward-adjusted).
@@ -102,7 +102,7 @@ Clicking **`Random`** automatically opens the **`Paper`** side-panel tab with a 
 ## Quick Start
 
 ### 1. Open directly (no server)
-Open `market_charts.html` in Chrome (or any Chromium-based browser) via `file://`. All embedded data loads immediately and live updates connect directly to public APIs.
+Open `market_charts.html` in Chrome (or any Chromium-based browser) via `file://`. Symbol directories and crypto market-cap indices are embedded for instant search, while live and historical candles for all crypto pairs, stocks, FX, futures, and indices fetch directly from public APIs and cache locally in IndexedDB.
 
 ### 2. Optional: run with local auto-save server
 ```bash
@@ -124,21 +124,21 @@ Common options:
 ### 4. Refresh local CSV datasets
 All updater scripts use only the Python 3 standard library and require no API keys:
 ```bash
-python3 update_btc_daily.py          # Incremental Coinbase BTC/USD daily OHLCV -> btc_daily.csv
-python3 update_crypto_indices.py     # CoinMarketCap + DefiLlama daily indices -> crypto_indices_daily.csv
-python3 update_us_stocks.py          # NASDAQ Trader US stock/ETF directory -> us_stocks_list.csv
-python3 update_hk_cn_stocks.py       # HKEX/SSE/Sina HK & China directory -> hk_cn_stocks_list.csv
+python3 update_crypto_data.py                   # CoinMarketCap + DefiLlama daily indices -> crypto_indices_daily.csv
+python3 update_crypto_data.py --pair BTC-USD    # Optional: download/update any spot crypto pair CSV (ETH-USD, SOL-USD, ...)
+python3 update_us_stocks.py                     # NASDAQ Trader US stock/ETF directory -> us_stocks_list.csv
+python3 update_hk_cn_stocks.py                  # HKEX/SSE/Sina HK & China directory -> hk_cn_stocks_list.csv
 ```
 
-### 5. Run the BTC/USD daily signal CLI
+### 5. Run the crypto daily signal CLI
 ```bash
-python3 btc_signal.py                # Default 'hybrid' strategy + Dip Watch
-python3 btc_signal.py -s all         # Compare hybrid, r2, and s8c
-python3 btc_signal.py --update-csv --only-on-change --state-file .btc_sig_state.json
+python3 crypto_signal.py                              # Default BTC-USD 'hybrid' strategy + Dip Watch
+python3 crypto_signal.py -p ETH-USD SOL-USD -s all    # Evaluate multiple crypto pairs across hybrid, r2, and s8c
+python3 crypto_signal.py -p BTC-USD --only-on-change --state-file .crypto_sig_state.json
 ```
-Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) using the exact same zero-look-ahead weekly/daily indicator formulas as `market_charts.html`. Suitable for scheduling via `cron` shortly after `00:00 UTC`.
+Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) for any USD crypto pair using the shared multi-source fetcher (Coinbase Exchange with Bitstamp/Kraken failover) and the exact same zero-look-ahead weekly/daily indicator formulas as `market_charts.html`. Suitable for scheduling via `cron` shortly after `00:00 UTC`.
 
-> **Disclaimer:** `btc_signal.py` and the chart signal overlays are for research and alerting only—they do not execute orders and are not financial advice.
+> **Disclaimer:** `crypto_signal.py` and the chart signal overlays are for research and alerting only—they do not execute orders and are not financial advice.
 
 ---
 
@@ -171,13 +171,11 @@ Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) using
 | `build_market_charts.py` | Generator script producing the standalone `market_charts.html` (Python 3 stdlib) |
 | `market_charts.html` | Pre-built single-file interactive chart (ready to open via `file://`) |
 | `serve_market_charts.py` | Optional loopback HTTP server with atomic `user_state.json` persistence |
-| `btc_signal.py` | Daily-close BTC/USD strategy signal & alert CLI |
-| `update_btc_daily.py` | Updates `btc_daily.csv` from Coinbase Exchange |
-| `update_crypto_indices.py` | Updates `crypto_indices_daily.csv` from CoinMarketCap & DefiLlama |
+| `crypto_signal.py` | Daily-close crypto strategy signal & alert CLI (any USD pair) |
+| `update_crypto_data.py` | Updates `crypto_indices_daily.csv` (CoinMarketCap & DefiLlama) and any spot crypto pair daily CSV (Coinbase with Bitstamp/Kraken failover) |
 | `update_us_stocks.py` | Updates `us_stocks_list.csv` from NASDAQ Trader |
 | `update_hk_cn_stocks.py` | Updates `hk_cn_stocks_list.csv` from HKEX, SSE, and Sina Finance |
 | `get_data.py` | Standalone `yfinance` OHLCV sample script (requires `yfinance` and `pandas`; unused by the main chart) |
-| `btc_daily.csv` | Embedded BTC/USD daily OHLCV seed (`4,167` rows from `2015-07-20`) |
 | `crypto_indices_daily.csv` | Embedded crypto market-cap/dominance daily OHLCV seed (`4,169` rows from `2015-07-20`) |
 | `us_stocks_list.csv` | US stock & ETF symbol directory (`13,280` entries) |
 | `hk_cn_stocks_list.csv` | HK & China stock/ETF symbol directory (`10,705` entries) |

@@ -1,24 +1,19 @@
 #!/usr/bin/env python3
 """Generate a self-contained interactive multi-asset market chart (HTML).
 
-Reads the BTC/USD daily seed CSV produced by update_btc_daily.py (columns:
-date,open,high,low,close,volume) and optional crypto market-cap/dominance index
-CSV produced by update_crypto_indices.py (TOTAL, TOTALES, TOTAL2, TOTAL2ES,
-TOTAL3, TOTAL3ES, STABLES, BTC.D, ETH.D) into a zero-dependency HTML5 Canvas
-chart supporting hourly (1H, 2H, 3H, 4H, 6H, 8H, 12H), daily (1D, 2D, 3D, 4D),
-weekly (1W, 2W, 3W), monthly (1M, 2M, 3M, 4M, 6M), and yearly (1Y) UTC candles,
-full-history pan/zoom, crosshair OHLCV readout, volume bars, moving averages
-(MA1–MA5: 8, 32, 128, 512, 2048-bar SMA on 1H–12H; 7, 30, 91, 182, 365-bar SMA
-on 1D–4D; 4, 13, 26, 52, 208-bar SMA on 1W–3W; 6, 24, 48, 96, 192-bar SMA on
-1M–1Y), MACD (12, 26, 9), 3 estimated future candles, and linear/log scaling.
+Embeds optional symbol directories (us_stocks_list.csv, hk_cn_stocks_list.csv)
+and crypto market-cap/dominance daily indices produced by update_crypto_data.py
+(TOTAL, TOTALES, TOTAL2, TOTAL2ES, TOTAL3, TOTAL3ES, STABLES, BTC.D, ETH.D) into
+a zero-dependency HTML5 Canvas chart supporting 20 timeframes (1H–12H, 1D–4D,
+1W–3W, 1M–6M, 1Y), full-history pan/zoom, crosshair OHLCV readout, volume bars,
+customizable moving averages, MACD/RSI/Stoch/ATR, projected Elliott-wave
+candles, drawing tools, bar replay, and paper trading.
 
-When opened in a browser (including via file://), the chart supports searching
-and switching across all live Coinbase Exchange USD spot pairs (fetching daily
-and 1H history on demand, cached per symbol in memory) as well as the embedded
-market-cap and dominance indices. Spot pairs automatically catch up missing
-candles via Coinbase's public REST API and stream live updates via Coinbase's
-public WebSocket ticker feed (reconciling against REST every 60 seconds and at
-candle rollover).
+When opened in a browser (including directly via file://), all crypto spot pairs
+(BTC/USD, ETH/USD, SOL/USD, etc.) load daily and hourly history on demand via
+Coinbase Exchange with automatic Kraken/Bitstamp/Binance.US failover, Bitstamp
+pre-Coinbase backfill, live WebSocket streaming, and IndexedDB caching — with no
+BTC-specific seed CSV required.
 """
 
 from __future__ import annotations
@@ -33,12 +28,10 @@ import webbrowser
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_INPUT = BASE_DIR / "btc_daily.csv"
 DEFAULT_INDICES = BASE_DIR / "crypto_indices_daily.csv"
 DEFAULT_STOCKS = BASE_DIR / "us_stocks_list.csv"
 DEFAULT_HKCN_STOCKS = BASE_DIR / "hk_cn_stocks_list.csv"
 DEFAULT_OUTPUT = BASE_DIR / "market_charts.html"
-REQUIRED_COLUMNS = ("date", "open", "high", "low", "close", "volume")
 INDEX_COLUMNS = (
     "date", "total_usd", "alt_usd", "btc_dom", "eth_dom",
     "total_vol_usd", "alt_vol_usd", "stable_usd",
@@ -2741,8 +2734,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <!--__SERVER_STATE__-->
 <script>
 (() => {
-  // Embedded BTC/USD daily UTC candles: [date, open, high, low, close, volume]
-  const EMBEDDED_BTC = __DATA_JSON__;
   // Embedded daily index rows: [date, totalB, altB, btcDom, ethDom, totalVolB, altVolB, stableB]
   const INDICES_RAW = __INDICES_JSON__;
   // Packed newline-delimited US stocks & ETFs: "SYMBOL|Name|ExchCode"
@@ -7383,7 +7374,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return;
     }
     if (!isSpotSymbol()) {
-      overlayTextEl.textContent = `No embedded data for ${activeSymbol.label} \u2014 run update_crypto_indices.py and build_market_charts.py.`;
+      overlayTextEl.textContent = `No embedded data for ${activeSymbol.label} \u2014 run update_crypto_data.py and build_market_charts.py.`;
       overlayRetryBtn.hidden = true;
       return;
     }
@@ -12293,10 +12284,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (st) return st;
     let daily = [];
     let loaded = false;
-    if (sym.id === "BTC-USD") {
-      daily = EMBEDDED_BTC.map((r) => r.slice());
-      loaded = !BITSTAMP_BACKFILL[sym.id];
-    } else if (!isSpotSymbol(sym)) {
+    if (!isSpotSymbol(sym)) {
       daily = buildIndexRows(sym.id);
       loaded = true;
     }
@@ -16279,7 +16267,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     stopLiveTimersAndAbort();
     closeWs();
     if (hasLiveFeed()) {
-      const last = lastSyncTime || (activeSymbol.id === "BTC-USD" || isIndexSymbol() ? "embedded CSV" : "cache");
+      const last = lastSyncTime || (isIndexSymbol() ? "embedded CSV" : "cache");
       setLiveStatus("paused", "Paused", `Live sync paused \u00b7 Last synced ${last} \u00b7 Click to resume`);
     }
     resetTitle();
@@ -16293,7 +16281,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     setLiveStatus(
       "snapshot",
       "Snapshot",
-      `Embedded daily index (${activeSymbol.source} \u00b7 through ${lastDate}) \u00b7 Run update_crypto_indices.py && build_market_charts.py to refresh`
+      `Embedded daily index (${activeSymbol.source} \u00b7 through ${lastDate}) \u00b7 Run update_crypto_data.py && build_market_charts.py to refresh`
     );
   }
 
@@ -16337,7 +16325,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     bgClearTimeout(cbRecoveryTimer);
     cnbcPollTimer = cryptoIdxTimer = cbRecoveryTimer = null;
     closeWs();
-    const last = lastSyncTime || (activeSymbol.id === "BTC-USD" || isIndexSymbol() ? "embedded CSV" : "cache");
+    const last = lastSyncTime || (isIndexSymbol() ? "embedded CSV" : "cache");
     setLiveStatus("offline", "Offline", `Waiting for network \u00b7 Last synced ${last} \u00b7 Click to pause`);
   });
 
@@ -17184,7 +17172,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           startLive();
         }
       } else if (!replaySwitchingSym) {
-        const last = lastSyncTime || (sym.id === "BTC-USD" || isIndexSymbol(sym) ? "embedded CSV" : "cache");
+        const last = lastSyncTime || (isIndexSymbol(sym) ? "embedded CSV" : "cache");
         setLiveStatus("paused", "Paused", `Live sync paused \u00b7 Last synced ${last} \u00b7 Click to resume`);
       }
     } else {
@@ -17733,9 +17721,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return;
     }
     try {
-      if (sym.id === "BTC-USD") {
-        cmp.daily = EMBEDDED_BTC.slice();
-      } else if (sym.provider === "index") {
+      if (sym.provider === "index") {
         cmp.daily = buildIndexRows(sym.id);
       } else if (sym.provider === "cnbc") {
         const startStr = CNBC_DAILY_EARLIEST;
@@ -22491,28 +22477,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 """
 
 
-def load_candles(path: Path) -> list[list]:
-  rows: list[list] = []
-  with path.open("r", encoding="utf-8", newline="") as f:
-    reader = csv.DictReader(f)
-    if not reader.fieldnames or not all(c in reader.fieldnames for c in REQUIRED_COLUMNS):
-      raise ValueError(
-          f"Expected columns {list(REQUIRED_COLUMNS)} in {path}, "
-          f"found {reader.fieldnames}"
-      )
-    for row in reader:
-      rows.append([
-          row["date"],
-          float(row["open"]),
-          float(row["high"]),
-          float(row["low"]),
-          float(row["close"]),
-          float(row["volume"]),
-      ])
-  rows.sort(key=lambda r: r[0])
-  return rows
-
-
 def load_indices(path: Path) -> list[list]:
   if not path.is_file():
     return []
@@ -22617,13 +22581,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
       description="Build a multi-asset candlestick chart (crypto, stocks, forex, futures, indices) as a standalone HTML file."
   )
   parser.add_argument(
-      "-i",
-      "--input",
-      type=Path,
-      default=DEFAULT_INPUT,
-      help=f"Input BTC/USD daily CSV path (default: {DEFAULT_INPUT})",
-  )
-  parser.add_argument(
       "--indices",
       type=Path,
       default=DEFAULT_INDICES,
@@ -22687,21 +22644,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
   args = parse_args(argv)
-  candles = load_candles(args.input)
-  if not candles:
-    print(f"No rows found in {args.input}.", file=sys.stderr)
-    return 1
-
   indices = load_indices(args.indices)
   stocks_packed, stocks_count = load_stocks_packed(args.stocks)
   hkcn_packed, hkcn_count = load_hkcn_stocks_packed(args.hkcn_stocks)
-  data_json = json.dumps(candles, separators=(",", ":")).replace("</", "<\\/")
   indices_json = json.dumps(indices, separators=(",", ":")).replace("</", "<\\/")
   stocks_json = json.dumps(stocks_packed).replace("</", "<\\/")
   hkcn_json = json.dumps(hkcn_packed).replace("</", "<\\/")
   html = (
       HTML_TEMPLATE
-      .replace("__DATA_JSON__", data_json)
       .replace("__INDICES_JSON__", indices_json)
       .replace("__STOCKS_RAW_JSON__", stocks_json)
       .replace("__HKCN_STOCKS_RAW_JSON__", hkcn_json)
@@ -22711,16 +22661,16 @@ def main(argv: list[str] | None = None) -> int:
       .replace("__DEFAULT_SIGNAL_JSON__", json.dumps(args.default_signal))
   )
   write_atomic(args.output, html)
-  idx_note = (
-      f", {len(indices)} index days ({indices[0][0]}..{indices[-1][0]})"
-      if indices
-      else ", no index CSV embedded"
-  )
-  stk_note = f", {stocks_count} US stocks/ETFs" if stocks_count else ", no stock CSV embedded"
-  hkcn_note = f", {hkcn_count} HK/CN stocks/ETFs" if hkcn_count else ""
+  parts = []
+  if indices:
+    parts.append(f"{len(indices)} crypto index days ({indices[0][0]}..{indices[-1][0]})")
+  if stocks_count:
+    parts.append(f"{stocks_count} US stocks/ETFs")
+  if hkcn_count:
+    parts.append(f"{hkcn_count} HK/CN stocks/ETFs")
+  summary = ", ".join(parts) if parts else "no embedded CSVs"
   print(
-      f"Wrote {args.output} ({len(candles)} BTC/USD daily candles, "
-      f"{candles[0][0]}..{candles[-1][0]}{idx_note}{stk_note}{hkcn_note}; initial: "
+      f"Wrote {args.output} ({summary}; initial: "
       f"{args.default_symbol} {args.default_timeframe} {args.default_scale})."
   )
   if args.open:

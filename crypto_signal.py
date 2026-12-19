@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Daily BTC/USD strategy signal & alert CLI (stdlib-only Python 3).
+"""Daily crypto strategy signal & alert CLI (stdlib-only Python 3).
+
+Works for any USD crypto spot pair (e.g. BTC-USD, ETH-USD, SOL-USD, XRP-USD,
+DOGE-USD) using the shared multi-source fetcher in update_crypto_data.py
+(Coinbase Exchange with automatic Bitstamp/Kraken failover).
 
 Evaluates three daily-close strategies plus an informational Dip Watch alert
 using the exact indicator formulas from build_market_charts.py (Monday-anchored
@@ -21,7 +25,7 @@ completed 1W UTC bars, 1D SMA, and SMA-seeded EMA MACD), with zero look-ahead:
 
   dip     Informational Dip Watch (always shown alongside the chosen strategy):
             Completed 1W MACD > Signal > 0 (Q1) AND 1D MACD(12,26,9) crosses BELOW Signal.
-            Also flags extreme green-day volume spikes (Vol > 2.0 * Vol MA(20) and Close > Open).
+            Also flags extreme volume spikes (Vol > 2.0 * Vol MA(20)).
 
 Intended to run once daily just after 00:00 UTC (e.g. cron at 00:02 UTC).
 Research/alerting tool only — does not execute orders and is not financial advice.
@@ -34,22 +38,19 @@ import csv
 import datetime as dt
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_CSV = BASE_DIR / "btc_daily.csv"
-UPDATER_SCRIPT = BASE_DIR / "update_btc_daily.py"
-API_URL = "https://api.exchange.coinbase.com/products/BTC-USD/candles"
-GRANULARITY_SEC = 86400
-MAX_CANDLES_PER_REQ = 300
+from update_crypto_data import (
+    EARLIEST_DATE,
+    fetch_spot_daily_candles,
+    normalize_pair,
+    update_spot_pair,
+)
+
 STRATEGIES = ("hybrid", "r2", "s8c")
 STRATEGY_NAMES = {
     "hybrid": "Hybrid M(5,13,5) SAR",
@@ -79,69 +80,42 @@ def load_csv(path: Path) -> list[tuple[dt.date, float, float, float, float, floa
   return rows
 
 
-def _fetch_chunk(start: dt.date, end: dt.date) -> list[list]:
-  params = urllib.parse.urlencode({
-      "granularity": GRANULARITY_SEC,
-      "start": f"{start.isoformat()}T00:00:00Z",
-      "end": f"{end.isoformat()}T00:00:00Z",
-  })
-  url = f"{API_URL}?{params}"
-  headers = {"Accept": "application/json", "User-Agent": "btc-signal/1.0"}
-  for attempt in range(1, 5):
-    req = urllib.request.Request(url, headers=headers)
-    try:
-      with urllib.request.urlopen(req, timeout=20) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-      if not isinstance(data, list):
-        raise ValueError(f"Unexpected payload: {data!r}")
-      return data
-    except urllib.error.HTTPError as exc:
-      if exc.code not in (429, 500, 502, 503, 504) or attempt == 4:
-        raise RuntimeError(f"Coinbase HTTP {exc.code} for {start}..{end}") from exc
-      ra = exc.headers.get("Retry-After")
-      time.sleep(float(ra) if ra else 1.5 * attempt)
-    except (urllib.error.URLError, TimeoutError) as exc:
-      if attempt == 4:
-        raise RuntimeError(f"Network error for {start}..{end}: {exc}") from exc
-      time.sleep(1.5 * attempt)
-  return []
-
-
 def sync_in_memory(
+    pair: str,
     rows: list[tuple[dt.date, float, float, float, float, float]],
     include_today: bool,
-) -> tuple[list[tuple[dt.date, float, float, float, float, float]], int]:
+    lookback_days: int,
+) -> tuple[list[tuple[dt.date, float, float, float, float, float]], int, str]:
   today = utc_today()
   target_end = today if include_today else today - dt.timedelta(days=1)
   by_date = {r[0]: r for r in rows}
-  start = (rows[-1][0] - dt.timedelta(days=1)) if rows else dt.date(2015, 7, 20)
+  if rows:
+    start = rows[-1][0] - dt.timedelta(days=1)
+  else:
+    start = max(EARLIEST_DATE, target_end - dt.timedelta(days=lookback_days))
   if start > target_end:
-    return [r for r in rows if r[0] <= target_end], 0
+    return [r for r in rows if r[0] <= target_end], 0, "local CSV"
 
+  fetched, _, src = fetch_spot_daily_candles(pair, start, target_end, delay=0.15)
   added_or_updated = 0
-  cur = start
-  while cur <= target_end:
-    chunk_end = min(target_end, cur + dt.timedelta(days=MAX_CANDLES_PER_REQ - 1))
-    payload = _fetch_chunk(cur, chunk_end)
-    for item in payload:
-      if not isinstance(item, list) or len(item) < 6:
-        continue
-      ts, lo, hi, op, cl, vol = item
-      if not isinstance(ts, int) or ts % GRANULARITY_SEC != 0:
-        continue
-      d = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
-      if d > target_end:
-        continue
-      rec = (d, float(op), float(hi), float(lo), float(cl), max(0.0, float(vol)))
-      if by_date.get(d) != rec:
-        added_or_updated += 1
-      by_date[d] = rec
-    cur = chunk_end + dt.timedelta(days=1)
-    if cur <= target_end:
-      time.sleep(0.2)
+  for d_iso, item in fetched.items():
+    d = dt.date.fromisoformat(d_iso)
+    if d > target_end:
+      continue
+    rec = (
+        d,
+        float(item["open"]),
+        float(item["high"]),
+        float(item["low"]),
+        float(item["close"]),
+        max(0.0, float(item["volume"])),
+    )
+    if by_date.get(d) != rec:
+      added_or_updated += 1
+    by_date[d] = rec
 
   merged = [by_date[d] for d in sorted(by_date) if d <= target_end]
-  return merged, added_or_updated
+  return merged, added_or_updated, src
 
 
 def sma(values: list[float], period: int) -> list[float | None]:
@@ -432,6 +406,24 @@ def build_summary(ind: dict, name: str, i: int, history: int) -> dict:
   }
 
 
+def _price_decimals(ref: float) -> int:
+  av = abs(ref)
+  if av >= 100:
+    return 2
+  if av >= 1:
+    return 3
+  if av >= 0.01:
+    return 4
+  return 6
+
+
+def _fmt_price(x: float | None, ref: float | None = None) -> str:
+  if x is None:
+    return "n/a"
+  dec = _price_decimals(ref if ref is not None else x)
+  return f"${x:,.{dec}f}"
+
+
 def _fmt_num(x: float | None, decimals: int = 2, signed: bool = False) -> str:
   if x is None:
     return "n/a"
@@ -440,12 +432,16 @@ def _fmt_num(x: float | None, decimals: int = 2, signed: bool = False) -> str:
 
 
 def format_report(
+    pair: str,
+    source: str,
     ind: dict,
     i: int,
     is_forming: bool,
     summaries: list[dict],
     alerts: dict,
 ) -> str:
+  base = pair.split("-")[0]
+  label = pair.replace("-", "/")
   d = ind["dates"][i]
   cl = ind["closes"][i]
   prev_cl = ind["closes"][i - 1] if i > 0 else ind["opens"][i]
@@ -457,25 +453,26 @@ def format_report(
   vol3 = ind["vol3"][i]
   vol20 = ind["vol20"][i]
   macro_bull = bool(wl is not None and ws is not None and ma182 is not None and wl > ws and cl > ma182)
+  macd_dec = 0 if cl >= 5000 else (2 if cl >= 10 else 4)
 
   lines = [
-      f"BTC/USD Daily Signal — {d.isoformat()} ({d.strftime('%a')}) UTC "
-      f"[{'LIVE FORMING' if is_forming else 'COMPLETED'}]",
-      f"Close: ${cl:,.2f} ({day_pct:+.2f}% vs prior day)  |  "
+      f"{label} Daily Signal — {d.isoformat()} ({d.strftime('%a')}) UTC "
+      f"[{'LIVE FORMING' if is_forming else 'COMPLETED'} · {source}]",
+      f"Close: {_fmt_price(cl)} ({day_pct:+.2f}% vs prior day)  |  "
       f"Macro regime: {'BULL' if macro_bull else 'NON-BULL'}",
       f"  1W completed ({wend.isoformat() if wend else 'n/a'}): "
-      f"MACD {_fmt_num(wl, 0, True)}  Signal {_fmt_num(ws, 0, True)}  "
+      f"MACD {_fmt_num(wl, macd_dec, True)}  Signal {_fmt_num(ws, macd_dec, True)}  "
       f"({'M>S' if (wl is not None and ws is not None and wl > ws) else 'M<=S'})",
-      f"  1D trend:     Close ${cl:,.2f} vs MA(182) ${_fmt_num(ma182)} "
+      f"  1D trend:     Close {_fmt_price(cl)} vs MA(182) {_fmt_price(ma182, cl)} "
       f"({_fmt_num(ma_gap, 1, True)}%)",
-      f"  1D MACD(12,26,9): {_fmt_num(ind['m12_l'][i], 1, True)}  "
-      f"Sig {_fmt_num(ind['m12_s'][i], 1, True)}  "
-      f"Hist {_fmt_num(ind['m12_h'][i], 1, True)}"
+      f"  1D MACD(12,26,9): {_fmt_num(ind['m12_l'][i], macd_dec, True)}  "
+      f"Sig {_fmt_num(ind['m12_s'][i], macd_dec, True)}  "
+      f"Hist {_fmt_num(ind['m12_h'][i], macd_dec, True)}"
       + ("  [CROSS UP]" if ind["m12_bull"][i] else "  [CROSS DOWN]" if ind["m12_bear"][i] else ""),
-      f"  1D MACD(5,13,5):  {_fmt_num(ind['m5_l'][i], 1, True)}  "
-      f"Sig {_fmt_num(ind['m5_s'][i], 1, True)}  "
-      f"Hist {_fmt_num(ind['m5_h'][i], 1, True)}",
-      f"  1D Volume:    {vol:,.2f} BTC  (MA3 {_fmt_num(vol3)}, MA20 {_fmt_num(vol20)})",
+      f"  1D MACD(5,13,5):  {_fmt_num(ind['m5_l'][i], macd_dec, True)}  "
+      f"Sig {_fmt_num(ind['m5_s'][i], macd_dec, True)}  "
+      f"Hist {_fmt_num(ind['m5_h'][i], macd_dec, True)}",
+      f"  1D Volume:    {vol:,.2f} {base}  (MA3 {_fmt_num(vol3)}, MA20 {_fmt_num(vol20)})",
       "",
   ]
 
@@ -485,7 +482,7 @@ def format_report(
     if s["since_date"]:
       if s["pos_code"] != 0 and s["entry_price"] is not None:
         since = (
-            f"since {s['since_date']} @ ${s['entry_price']:,.2f} "
+            f"since {s['since_date']} @ {_fmt_price(s['entry_price'], cl)} "
             f"({s['days_in_position']}d, {_fmt_num(s['unrealized_pct'], 2, True)}%)"
         )
       else:
@@ -500,7 +497,7 @@ def format_report(
         if ev["prev_pnl_pct"] is not None:
           pnl = f"  (closed prev: {ev['prev_pnl_pct']:+.2f}%, {ev['prev_hold_days']}d)"
         lines.append(
-            f"    {ev['date']}  {ev['action']:<20} @ ${ev['price']:,.2f}{pnl}"
+            f"    {ev['date']}  {ev['action']:<20} @ {_fmt_price(ev['price'], cl)}{pnl}"
         )
     lines.append("")
 
@@ -553,23 +550,31 @@ def write_state_atomic(path: Path, payload: dict) -> None:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p = argparse.ArgumentParser(
-      description="Daily BTC/USD strategy signal & alert CLI."
+      description="Daily crypto spot strategy signal & alert CLI (any USD pair)."
   )
   p.add_argument(
-      "-i", "--input", type=Path, default=DEFAULT_CSV,
-      help=f"Input daily CSV (default: {DEFAULT_CSV}).",
+      "-p", "--symbol", dest="symbols", nargs="+", default=["BTC-USD"],
+      help="Crypto pair(s) to evaluate (e.g. BTC-USD ETH-USD SOL-USD; default: BTC-USD).",
+  )
+  p.add_argument(
+      "-i", "--input", type=Path, default=None,
+      help="Optional local daily CSV path (single symbol only). If omitted, fetches directly from exchange APIs.",
   )
   p.add_argument(
       "-s", "--strategy", choices=STRATEGIES + ("all",), default="hybrid",
       help="Strategy to report (default: hybrid).",
   )
   p.add_argument(
+      "--lookback-days", type=int, default=600,
+      help="Days of daily history to fetch when no local CSV is given (default: 600, enough to warm up 1W MACD & MA182).",
+  )
+  p.add_argument(
       "--no-sync", action="store_true",
-      help="Use local CSV only without fetching new bars from Coinbase.",
+      help="Use local --input CSV only without fetching new bars from exchange APIs.",
   )
   p.add_argument(
       "--update-csv", action="store_true",
-      help="Run update_btc_daily.py first to persist new completed UTC bars.",
+      help="Persist new completed UTC bars to --input via update_crypto_data.py before evaluating.",
   )
   p.add_argument(
       "--include-today", action="store_true",
@@ -597,7 +602,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   )
   p.add_argument(
       "--state-file", type=Path, default=None,
-      help="Optional JSON file to deduplicate repeated cron alerts for the same bar.",
+      help="Optional JSON file to deduplicate repeated cron alerts per symbol/bar.",
   )
   p.add_argument(
       "--json", dest="as_json", action="store_true",
@@ -606,36 +611,38 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   return p.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> int:
-  args = parse_args(argv)
+def evaluate_pair(pair: str, args: argparse.Namespace, state_map: dict) -> tuple[dict | None, str | None, bool]:
+  if args.update_csv and args.input is not None:
+    update_spot_pair(pair, args.input, include_today=args.include_today)
 
-  if args.update_csv and UPDATER_SCRIPT.exists():
-    subprocess.run(
-        [sys.executable, "-B", str(UPDATER_SCRIPT), "-o", str(args.input)],
-        check=True,
-    )
+  rows: list[tuple[dt.date, float, float, float, float, float]] = []
+  source = "local CSV"
+  if args.input is not None:
+    if not args.input.exists():
+      raise RuntimeError(f"CSV not found: {args.input}")
+    rows = load_csv(args.input)
 
-  if not args.input.exists():
-    print(f"CSV not found: {args.input}", file=sys.stderr)
-    return 1
-
-  rows = load_csv(args.input)
-  if not args.no_sync and args.date is None:
+  if not args.no_sync and (args.date is None or not rows):
     try:
-      rows, _ = sync_in_memory(rows, include_today=args.include_today)
+      rows, _, source = sync_in_memory(
+          pair,
+          rows,
+          include_today=args.include_today,
+          lookback_days=max(400, args.lookback_days),
+      )
     except RuntimeError as exc:
-      print(f"Warning: sync failed ({exc}); falling back to local CSV.", file=sys.stderr)
+      if not rows:
+        raise
+      print(f"Warning ({pair}): sync failed ({exc}); falling back to local CSV.", file=sys.stderr)
 
   if not rows:
-    print("No candle rows available.", file=sys.stderr)
-    return 1
+    raise RuntimeError(f"No candle rows available for {pair}.")
 
   if args.date is not None:
     target = dt.date.fromisoformat(args.date)
     rows = [r for r in rows if r[0] <= target]
     if not rows:
-      print(f"No rows on or before {target}.", file=sys.stderr)
-      return 1
+      raise RuntimeError(f"No rows for {pair} on or before {target}.")
 
   ind = compute_all_indicators(rows)
   i = len(rows) - 1
@@ -650,59 +657,102 @@ def main(argv: list[str] | None = None) -> int:
       "actions": {s["strategy"]: s["action"] for s in summaries},
       "dip_watch": alerts["dip_watch"],
   }
-
-  already_alerted = False
-  if args.state_file is not None and args.state_file.exists():
-    try:
-      prev_state = json.loads(args.state_file.read_text(encoding="utf-8"))
-      already_alerted = prev_state == sig_key
-    except (OSError, ValueError):
-      already_alerted = False
-
-  if args.state_file is not None and not is_forming:
-    write_state_atomic(args.state_file, sig_key)
+  already_alerted = state_map.get(pair) == sig_key
+  if not is_forming:
+    state_map[pair] = sig_key
 
   effective_trigger = triggered and not already_alerted
-
   if args.only_on_change and not effective_trigger:
-    return 0
+    return None, None, False
 
-  if args.as_json:
-    payload = {
-        "date": rows[i][0].isoformat(),
-        "is_forming": is_forming,
-        "close": ind["closes"][i],
-        "volume": ind["vols"][i],
-        "indicators": {
-            "w1_end_date": ind["w_end"][i].isoformat() if ind["w_end"][i] else None,
-            "w1_macd": ind["w_l"][i],
-            "w1_signal": ind["w_s"][i],
-            "d1_ma182": ind["ma182"][i],
-            "d1_macd_12_26_9": ind["m12_l"][i],
-            "d1_signal_12_26_9": ind["m12_s"][i],
-            "d1_macd_5_13_5": ind["m5_l"][i],
-            "d1_signal_5_13_5": ind["m5_s"][i],
-            "d1_vol_ma3": ind["vol3"][i],
-            "d1_vol_ma20": ind["vol20"][i],
-        },
-        "strategies": summaries,
-        "alerts": alerts,
-        "triggered": effective_trigger,
-    }
-    print(json.dumps(payload, indent=2))
-  else:
-    print(format_report(ind, i, is_forming, summaries, alerts))
+  payload = {
+      "symbol": pair,
+      "source": source,
+      "date": rows[i][0].isoformat(),
+      "is_forming": is_forming,
+      "close": ind["closes"][i],
+      "volume": ind["vols"][i],
+      "indicators": {
+          "w1_end_date": ind["w_end"][i].isoformat() if ind["w_end"][i] else None,
+          "w1_macd": ind["w_l"][i],
+          "w1_signal": ind["w_s"][i],
+          "d1_ma182": ind["ma182"][i],
+          "d1_macd_12_26_9": ind["m12_l"][i],
+          "d1_signal_12_26_9": ind["m12_s"][i],
+          "d1_macd_5_13_5": ind["m5_l"][i],
+          "d1_signal_5_13_5": ind["m5_s"][i],
+          "d1_vol_ma3": ind["vol3"][i],
+          "d1_vol_ma20": ind["vol20"][i],
+      },
+      "strategies": summaries,
+      "alerts": alerts,
+      "triggered": effective_trigger,
+  }
+  report = format_report(pair, source, ind, i, is_forming, summaries, alerts)
 
   if args.notify and effective_trigger:
     parts = [f"{s['strategy'].upper()}: {s['action']}" for s in summaries if s["changed"]]
     if alerts["dip_watch"]:
       parts.append("DIP WATCH")
     send_desktop_notification(
-        f"BTC/USD Signal ({rows[i][0].isoformat()})",
-        f"${ind['closes'][i]:,.2f} — " + " | ".join(parts),
+        f"{pair.replace('-', '/')} Signal ({rows[i][0].isoformat()})",
+        f"{_fmt_price(ind['closes'][i])} — " + " | ".join(parts),
     )
 
-  if args.exit_code_on_change and effective_trigger:
+  return payload, report, effective_trigger
+
+
+def main(argv: list[str] | None = None) -> int:
+  args = parse_args(argv)
+  pairs: list[str] = []
+  for raw in args.symbols:
+    for tok in raw.split(","):
+      tok = tok.strip()
+      if tok:
+        p = normalize_pair(tok)
+        if p not in pairs:
+          pairs.append(p)
+  if not pairs:
+    pairs = ["BTC-USD"]
+  if args.input is not None and len(pairs) > 1:
+    print("Error: --input can only be used with a single --symbol.", file=sys.stderr)
+    return 1
+
+  state_map: dict = {}
+  if args.state_file is not None and args.state_file.exists():
+    try:
+      loaded = json.loads(args.state_file.read_text(encoding="utf-8"))
+      if isinstance(loaded, dict):
+        state_map = loaded
+    except (OSError, ValueError):
+      state_map = {}
+
+  payloads: list[dict] = []
+  reports: list[str] = []
+  any_trigger = False
+  for pair in pairs:
+    try:
+      payload, report, trig = evaluate_pair(pair, args, state_map)
+    except RuntimeError as exc:
+      print(f"Error ({pair}): {exc}", file=sys.stderr)
+      return 1
+    if payload is not None:
+      payloads.append(payload)
+    if report is not None:
+      reports.append(report)
+    if trig:
+      any_trigger = True
+
+  if args.state_file is not None:
+    write_state_atomic(args.state_file, state_map)
+
+  if args.as_json:
+    if payloads:
+      print(json.dumps(payloads[0] if len(pairs) == 1 else payloads, indent=2))
+  elif reports:
+    print(("\n" + ("-" * 72) + "\n").join(reports))
+
+  if args.exit_code_on_change and any_trigger:
     return 2
   return 0
 
