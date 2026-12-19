@@ -51,7 +51,7 @@ Practice chart reading and trade execution on historical candles — either on a
 ![Bar Replay and Paper Trading Demo](docs/replay_paper_demo.gif)
 
 ### 1. Manual Bar Replay
-1. Click **Replay** in the top-right toolbar to open the floating replay control bar at the bottom of the chart.
+1. Click **Replay** in the top-right toolbar to open the docked replay control bar below the chart (automatically resizing the canvas so Price, MACD, Volume, and all sub-panes stay unobstructed).
 2. Click any candle on the chart to cut history at that bar (live feeds pause automatically).
 3. Use the replay controls to step through history:
    - **`‹` / `›`**: Step backward or forward one bar in the active timeframe.

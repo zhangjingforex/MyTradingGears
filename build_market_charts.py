@@ -1211,22 +1211,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .replay-bar {
-    position: absolute;
-    bottom: 36px;
-    left: 50%;
-    transform: translateX(-50%);
-    display: inline-flex;
+    display: flex;
     align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
     gap: 6px;
-    padding: 5px 9px;
-    background: rgba(255, 255, 255, 0.97);
-    border: 1px solid #0284c7;
-    border-radius: 7px;
-    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+    padding: 4px 10px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
     font-size: 11.5px;
     color: var(--text);
     white-space: nowrap;
-    max-width: calc(100% - 16px);
+    overflow-x: auto;
+    flex-shrink: 0;
     z-index: 12;
   }
   .replay-bar[hidden] { display: none; }
@@ -1920,6 +1917,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   body.split-mode .statusbar,
   body.split-mode #live-btn,
   body.split-mode .toast-wrap,
+  body.split-mode .replay-bar,
   body.split-mode .hide-split { display: none !important; }
   body.split-mode .split-title { display: inline-flex !important; }
   .split-title { display: none; font-size: 12.5px; font-weight: 600; color: var(--text); align-items: center; gap: 6px; }
@@ -2440,38 +2438,38 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             </div>
           </div>
         </div>
-        <div class="replay-bar" id="replay-bar" hidden>
-          <span class="rp-date" id="rp-date">Click a bar…</span>
-          <button type="button" class="db-btn" id="rp-back" title="Step back">&lsaquo;</button>
-          <button type="button" class="db-btn" id="rp-play" title="Play / Pause">Play</button>
-          <button type="button" class="db-btn" id="rp-step" title="Step forward">&rsaquo;</button>
-          <select id="rp-speed" title="Replay speed">
-            <option value="800" selected>1&times;</option>
-            <option value="350">2&times;</option>
-            <option value="120">5&times;</option>
-          </select>
-          <button type="button" class="db-btn" id="rp-pick" title="Pick another start bar">Jump</button>
-          <span class="db-sep"></span>
-          <select id="rp-pool" title="Random replay symbol pool">
-            <option value="curated" selected>Mix</option>
-            <option value="wl">Watchlist</option>
-            <option value="all">All (24k)</option>
-            <option value="us">US</option>
-            <option value="hkcn">HK/CN</option>
-            <option value="crypto">Crypto</option>
-            <option value="fxfut">FX/Fut</option>
-            <option value="index">Indices</option>
-          </select>
-          <button type="button" class="db-btn" id="rp-rand" title="Pick a random hidden symbol and start near the first 50% of daily bars">Random</button>
-          <button type="button" class="db-btn" id="rp-paper-btn" title="Toggle Paper Trading panel" hidden>Paper</button>
-          <button type="button" class="db-btn active" id="rp-reveal" title="Reveal hidden symbol, date, and real prices" hidden>Reveal</button>
-          <button type="button" class="db-btn danger" id="rp-exit" title="Exit replay (Esc)">Exit</button>
-        </div>
         <div class="toast-wrap" id="toast-wrap"></div>
         <div class="stage-overlay" id="stage-overlay" role="status" aria-live="polite">
           <span id="overlay-text"></span>
           <button type="button" id="overlay-retry" hidden>Retry</button>
         </div>
+      </div>
+      <div class="replay-bar" id="replay-bar" hidden>
+        <span class="rp-date" id="rp-date">Click a bar…</span>
+        <button type="button" class="db-btn" id="rp-back" title="Step back">&lsaquo;</button>
+        <button type="button" class="db-btn" id="rp-play" title="Play / Pause">Play</button>
+        <button type="button" class="db-btn" id="rp-step" title="Step forward">&rsaquo;</button>
+        <select id="rp-speed" title="Replay speed">
+          <option value="800" selected>1&times;</option>
+          <option value="350">2&times;</option>
+          <option value="120">5&times;</option>
+        </select>
+        <button type="button" class="db-btn" id="rp-pick" title="Pick another start bar">Jump</button>
+        <span class="db-sep"></span>
+        <select id="rp-pool" title="Random replay symbol pool">
+          <option value="curated" selected>Mix</option>
+          <option value="wl">Watchlist</option>
+          <option value="all">All (24k)</option>
+          <option value="us">US</option>
+          <option value="hkcn">HK/CN</option>
+          <option value="crypto">Crypto</option>
+          <option value="fxfut">FX/Fut</option>
+          <option value="index">Indices</option>
+        </select>
+        <button type="button" class="db-btn" id="rp-rand" title="Pick a random hidden symbol and start near the first 50% of daily bars">Random</button>
+        <button type="button" class="db-btn" id="rp-paper-btn" title="Toggle Paper Trading panel" hidden>Paper</button>
+        <button type="button" class="db-btn active" id="rp-reveal" title="Reveal hidden symbol, date, and real prices" hidden>Reveal</button>
+        <button type="button" class="db-btn danger" id="rp-exit" title="Exit replay (Esc)">Exit</button>
       </div>
       <div id="split-grid" hidden></div>
     </div>
@@ -17923,6 +17921,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   // Bar Replay
+  function setReplayBarVisible(vis) {
+    const wantHidden = !vis;
+    if (replayBar.hidden === wantHidden) return;
+    replayBar.hidden = wantHidden;
+    resize();
+  }
+
   function syncReplayBtns() {
     const dis = !replayActive || replayLoading;
     rpBackBtn.disabled = dis;
@@ -18090,7 +18095,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     replaySwitchingSym = false;
     replayCutoffTs = null;
     replayCutoffHourly = false;
-    replayBar.hidden = true;
+    setReplayBarVisible(false);
     rpBadgeEl.hidden = true;
     replayBtn.classList.remove("active");
     teardownPaperForExit();
@@ -18186,7 +18191,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     blindDrawings = [];
     undoStacks.delete("__blind__");
     redoStacks.delete("__blind__");
-    replayBar.hidden = false;
+    setReplayBarVisible(true);
     rpBadgeEl.textContent = replayBlind ? "BLIND REPLAY" : "REPLAY";
     rpBadgeEl.hidden = false;
     replayBtn.classList.add("active");
@@ -18307,7 +18312,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   replayBtn.addEventListener("click", () => {
     if (replayActive || replayPicking || replayLoading) { exitReplay(); return; }
     replayPicking = true;
-    replayBar.hidden = false;
+    setReplayBarVisible(true);
     rpDateEl.textContent = "Click a bar\u2026";
     replayBtn.classList.add("active");
     if (cmpPillsEl) cmpPillsEl.hidden = true;
@@ -21906,7 +21911,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (!replaySwitchingSym && (replayActive || replayPicking || replayLoading || replayBlind)) {
       replayRandGen++;
       stopReplayTimer(); replayActive = false; replayPicking = false; replayLoading = false; replayCutoffTs = null; replayCutoffHourly = false;
-      replayBar.hidden = true; rpBadgeEl.hidden = true; replayBtn.classList.remove("active");
+      setReplayBarVisible(false); rpBadgeEl.hidden = true; replayBtn.classList.remove("active");
       teardownPaperForExit();
       clearBlindReplayState(false);
       syncReplayBtns();
