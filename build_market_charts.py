@@ -871,7 +871,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .draw-rail {
-    width: 36px;
+    width: 46px;
     flex-shrink: 0;
     background: var(--surface);
     border-right: 1px solid var(--border);
@@ -887,10 +887,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .tool-btn {
     appearance: none;
-    width: 28px;
-    height: 26px;
+    width: 36px;
+    height: 34px;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: 5px;
     background: transparent;
     color: var(--muted);
     display: inline-flex;
@@ -906,14 +906,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .tool-btn.active.magnet-strong svg { stroke-width: 1.9; }
   .tool-btn.active.magnet-strong:hover { background: #0369a1; color: #ffffff; }
   .tool-btn:disabled { opacity: 0.3; cursor: not-allowed; }
-  .tool-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .tool-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   .tool-menu-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
   .tool-menu-caret {
     position: absolute;
     right: -3px;
     bottom: 0;
-    width: 11px;
-    height: 11px;
+    width: 14px;
+    height: 14px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -926,7 +926,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     opacity: 0.85;
   }
   .tool-menu-caret:hover { color: var(--text); opacity: 1; }
-  .tool-menu-caret svg { width: 6px; height: 6px; fill: currentColor; stroke: none; }
+  .tool-menu-caret svg { width: 8px; height: 8px; fill: currentColor; stroke: none; }
   .magnet-pop {
     position: fixed;
     min-width: 210px;
@@ -954,7 +954,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .mag-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .mag-name { font-size: 12px; font-weight: 600; line-height: 1.25; }
   .mag-desc { font-size: 10.5px; color: var(--muted); line-height: 1.25; }
-  .tool-sep { width: 20px; height: 1px; background: var(--border); margin: 3px 0; flex-shrink: 0; }
+  .tool-sep { width: 26px; height: 1px; background: var(--border); margin: 3px 0; flex-shrink: 0; }
 
   .stage-wrap {
     position: relative;
@@ -1928,6 +1928,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .draw-bar { padding: 1px 4px; }
     .draw-bar .db-btn { padding: 1px 4px; font-size: 10px; }
     .draw-bar .db-sep { margin: 0 1px; }
+  }
+  @media (max-height: 780px) {
+    .draw-rail { padding: 4px 0; gap: 1px; }
+    .tool-btn { height: 32px; }
+    .tool-sep { margin: 2px 0; }
   }
 </style>
 </head>
