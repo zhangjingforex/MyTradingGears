@@ -9,8 +9,8 @@ The main artifact, `market_charts.html`, runs directly from `file://` in any des
 ## Key Features
 
 ### Multi-Asset Coverage & Deep History
-- **Crypto:** Major spot pairs via Coinbase Exchange (live WebSocket ticks + REST history), with automatic pre-Coinbase daily backfill via Bitstamp (`BTC/USD` back to `2011-08-18`, `XRP/USD` back to `2017-01-01`).
-- **Crypto Market-Cap & Dominance Indices:** `TOTAL`, `TOTALES`, `TOTAL2`, `TOTAL2ES`, `TOTAL3`, `TOTAL3ES`, `STABLES`, `BTC.D`, `ETH.D` (seeded from `crypto_indices_daily.csv`, with live polling via TradingView/CoinLore/DefiLlama).
+- **Crypto (with Auto-Failover):** Major spot pairs via Coinbase Exchange (live WebSocket ticks + REST history), with automatic pre-Coinbase daily backfill via Bitstamp (`BTC/USD` back to `2011-08-18`, `XRP/USD` back to `2017-01-01`). If Coinbase is unreachable or serves stale prices, live feeds and history automatically cascade through **Kraken → Bitstamp → Binance.US** and probe Coinbase every 30s to recover automatically.
+- **Crypto Market-Cap & Dominance Indices:** `TOTAL`, `TOTALES`, `TOTAL2`, `TOTAL2ES`, `TOTAL3`, `TOTAL3ES`, `STABLES`, `BTC.D`, `ETH.D` (seeded from `crypto_indices_daily.csv`, with live polling via TradingView → CoinLore → CoinGecko fallback).
 - **US Stocks & ETFs:** `13,280` symbols (`us_stocks_list.csv`), live & historical data from CNBC.
 - **HK & China Stocks/ETFs:** `10,705` symbols (`hk_cn_stocks_list.csv`, HKEX/SSE/STAR/SZSE/ChiNext/BSE), live & historical data from Tencent Finance (`qfq` forward-adjusted).
 - **Global Indices, Forex & Futures:** US, China, Hong Kong, South Korea, Germany, and Japan indices plus FX pairs and futures via CNBC (including long historical series such as `DJI` back to `1896-05-26`, `SPX` to `1928-01-03`, and pre-1980 stocks/FX/futures where published).
@@ -28,12 +28,12 @@ The main artifact, `market_charts.html`, runs directly from `file://` in any des
   - `1W–3W`: `4, 13, 26, 52, 208`
   - `1M–1Y`: `6, 24, 48, 96, 192`
 - **MACD & Oscillators:** MACD (`12, 26, 9`) with intersection cross markers (MACD/signal/zero), plus optional RSI, Stochastic, and ATR sub-panes.
-- **Navigation & Readout:** Preserves zoom bar count across symbols and timeframes; anchors the last candle when zooming on the right half of the chart; configurable projected candle bars (on/off, count, `%` step); header OHLC and change reflect the active timeframe's own bar while `1D` stays synced with the browser tab title and watchlist.
-- **Multi-Tab, Compare & Replay:** Independent symbol URL hashes (`#BTC-USD`, `#US:AAPL`, `#SPX`) so multiple browser tabs keep their own charts; split/multi-chart view; comparison overlays; bar replay mode.
+- **Navigation & Readout:** Preserves zoom bar count across symbols and timeframes; anchors the last candle when zooming on the right half of the chart; per-symbol **Projected Candles** (on/off, bar count, target price, Elliott Wave forms — Straight, Impulse 1–5, Diagonal 1–5, Zigzag A–C, Flat A–C, Triangle A–E — automatically scaled across smaller and larger timeframes); header OHLC and change reflect the active timeframe's own bar while `1D` stays synced with the browser tab title and watchlist.
+- **Multi-Tab, Compare, Bar Replay & Paper Trading:** Independent symbol URL hashes (`#BTC-USD`, `#US:AAPL`, `#SPX`) so multiple browser tabs keep their own charts; split/multi-chart view; comparison overlays; manual & blind random bar replay with built-in paper trading (see [Bar Replay & Paper Trading](#bar-replay--paper-trading)).
 
 ### Drawing Tools
 - **Tools:** Trendline, Ray, Parallel Channel (6 control handles — 3 per line; left & right extensions enabled by default with independent `Ext L` / `Ext R` toggles), Horizontal Line, Horizontal Ray, Vertical Line, Text Label, Note Marker (multi-panel, adjustable font size, scoped to its creation timeframe), Price Range, Price Target (4-point `top`/`left`/`right`/`break` with neck-line constraint and dotted extension), and Measure ruler.
-- **Usability:** Unfilled shapes with line-only hit-testing; text-only labels that hide when off-screen and pop up at 2× font size on hover dwell; Strong (default) and Weak Magnet Mode; docked fixed-position formatting toolbar; per-drawing timeframe visibility; confirmation dialogs on all removals; undo/redo.
+- **Usability:** Enlarged tool rail icons; unfilled shapes with line-only hit-testing; text-only labels that hide when off-screen and pop up at 2× font size on hover dwell; Strong (default) and Weak Magnet Mode; docked fixed-position formatting toolbar; per-drawing timeframe visibility; confirmation dialogs on all removals; undo/redo.
 
 ### Watchlists, Notes & State Persistence
 - **Multiple Watchlists:** Create, rename, and drag-reorder watchlists; adjustable font size; collapsible details pane; periodic updates synced with the tab title (suppresses pre/after-market badges during regular US market hours).
@@ -41,6 +41,61 @@ The main artifact, `market_charts.html`, runs directly from `file://` in any des
 - **Portable State (`user_state.json`):** Managed from the header **Data & Backup** menu:
   - Pure `file://` auto-save via the browser **File System Access API** (*Link file…* / *New file…* / *Reconnect* / *Unlink*) plus manual Export/Import.
   - Or run the optional local server (`serve_market_charts.py`) to auto-save directly to `user_state.json` on disk.
+
+---
+
+## Bar Replay & Paper Trading
+
+Practice chart reading and trade execution on historical candles — either on a chosen symbol/date (**Manual Replay**) or completely blind on a randomized hidden chart (**Blind Random Replay**) with an integrated **Paper Trading** simulator.
+
+![Bar Replay and Paper Trading Demo](docs/replay_paper_demo.gif)
+
+### 1. Manual Bar Replay
+1. Click **Replay** in the top-right toolbar to open the floating replay control bar at the bottom of the chart.
+2. Click any candle on the chart to cut history at that bar (live feeds pause automatically).
+3. Use the replay controls to step through history:
+   - **`‹` / `›`**: Step backward or forward one bar in the active timeframe.
+   - **`Play` / `Pause`**: Auto-advance bars at **`1×`** (default, 800 ms), **`2×`** (350 ms), or **`5×`** (120 ms).
+   - **`Jump`**: Pick a different starting candle on the chart.
+   - **`Paper`**: Toggle the Paper Trading side panel during manual replay.
+   - **`Exit`** (or `Esc`): End replay and resume the live chart.
+4. **Cross-Timeframe Consistency:** History is truncated at the underlying daily/hourly level *before* resampling into higher timeframes, so switching between `1D`, `2D`–`4D`, `1W`–`3W`, `1M`–`6M`, and `1Y` always shows the exact same closing price with zero future-bar leakage. Stepping forward on a partial `1W`/`1M` candle finishes that bar first, then advances full bars.
+
+### 2. Blind Random Bar Replay
+Eliminate hindsight bias by replaying an unknown symbol from a random point near the first half of its daily history:
+
+1. Open **Replay**, pick a symbol pool from the dropdown:
+   - **`Mix`** (default — your watchlists + liquid symbols across all markets), **`Watchlist`**, **`All (24k)`**, **`US`**, **`HK/CN`**, **`Crypto`**, **`FX/Fut`**, or **`Indices`**.
+2. Click **`Random`**. The chart randomly selects a symbol and starts uniformly between **35% and 50%** of its daily history:
+   - **Hidden Identity & Normalized Prices:** Symbol name (`HIDDEN`), URL hash (`#BLIND`), browser tab title, watchlist highlight, details box, and dividend button are masked; prices are normalized so the starting bar closes at **`100.00`** and volume is unitless (~`100` average); drawings are isolated to an in-memory session stack.
+   - **Year-Free Calendar Context:** Dates display as **`<Day> <d>/<Mon>`** (e.g. `Mon 5/Dec`, `Fri 28/Feb`) so you can recognize week-end and month-end closes without revealing the year. The last candle bar's date stays pinned in a sky-blue pill on the bottom X-axis, in the replay bar, and in the top-right `BLIND REPLAY · <date>` badge.
+3. Click **`Reveal`** anytime (or right-click → *Reveal hidden symbol*) to uncover the real ticker, real `YYYY-MM-DD` dates, and real prices right at the current replay bar — while keeping replay and any paper trades active.
+
+### 3. Paper Trading Simulator
+Clicking **`Random`** automatically opens the **`Paper`** side-panel tab with a fresh virtual account (**`$100,000`** default, editable via `Start $`), leaving the entire candle chart unobstructed. Exiting replay restores your previous side-panel state.
+
+| Capability | How to Use |
+| --- | --- |
+| **Order Types** | Choose **`Market`**, **`Limit`**, or **`Stop`** in the Order Ticket, then click **Buy / Long** or **Sell / Short**. |
+| **Position Sizing** | Pick **`10%`**, **`25%`** (default), **`50%`**, **`100%`**, or type any custom `%` of current equity (live `$` estimate shown). |
+| **Stop Loss & Take Profit** | Enter optional `SL` / `TP` prices before opening, or modify/clear `Position SL` / `Position TP` live on an open position (`Enter` or **Set**). |
+| **Chart Price Picker (`⌖`)** | Click the **`⌖`** crosshair button next to any Entry, SL, or TP field, then click directly on the chart's price pane to fill or apply that price (`Esc` cancels). |
+| **Right-Click Shortcuts** | Right-click any price level on the chart during replay to pre-fill **Buy/Sell Limit or Stop** orders or set **Position SL / TP** at that exact price. |
+| **Position Controls** | Manage open trades with **`Close 50%`**, **`Close All`**, and **`Reverse`** (flips Long ↔ Short in one click). |
+| **Chronological Fill Engine & Rewind** | Stepping forward (`›` / `Play`) evaluates every newly revealed underlying daily/hourly bar in chronological order (even when viewing `1W`/`1M`), handling gap opens, Limit/Stop triggers, and SL/TP fills. Stepping back (`‹`) rewinds fills and account state cleanly. |
+| **Unobstructed Chart Overlays** | Entry (solid), SL/TP (dashed), and pending order (dotted) horizontal lines display their price tags on the right price axis only (never blocking candles). Trade execution markers (`▲` / `▼`) appear on **`1D`** and auto-hide on other timeframes. |
+| **Metrics & Blind → Reveal Continuity** | Tracks **Equity**, **Available / Used**, **Unrealized & Realized P&L**, **Win Rate**, **Profit Factor**, **Max Drawdown**, and **Trade History**. Clicking **Reveal** seamlessly rescales every entry line, SL/TP, marker, and trade log entry from blind prices/dates to real prices/dates with identical P&L. |
+
+#### Visual Walkthrough
+
+**1. Blind Random Replay (`1D`) with Active Position, Stop Loss, Execution Markers & Trade History**
+![Blind Random Replay and Paper Trading on 1D](docs/blind_replay_paper_trading.png)
+
+**2. Multi-Timeframe Consistency (`1W`) — Identical Close & P&L, `1D`-Only Markers Hidden**
+![Multi-Timeframe Bar Replay on 1W](docs/replay_multi_timeframe.png)
+
+**3. After Clicking `Reveal` — Real Symbol, Real Dates & Prices, Identical P&L**
+![Revealed Bar Replay and Paper Trading Session](docs/replay_revealed.png)
 
 ---
 
@@ -104,6 +159,7 @@ Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) using
 | `Alt+P` / `Alt+R` | Price Range / Price Target |
 | `Shift+Drag` | Measure / Ruler |
 | `Ctrl/Cmd+Z` / `Ctrl/Cmd+Y` | Undo / Redo drawing |
+| `Esc` | Cancel tool / chart price picker / exit Bar Replay |
 | `Double-click` | Reset chart view |
 
 ---
@@ -126,6 +182,7 @@ Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) using
 | `us_stocks_list.csv` | US stock & ETF symbol directory (`13,280` entries) |
 | `hk_cn_stocks_list.csv` | HK & China stock/ETF symbol directory (`10,705` entries) |
 | `user_state.json` | Saved watchlists, drawings, notes, and UI preferences |
+| `docs/` | README walkthrough screenshots and animated GIF demo for Bar Replay & Paper Trading |
 | `.gitignore` | Ignores Python caches, archives, logs, and local scratch artifacts |
 
 ---
