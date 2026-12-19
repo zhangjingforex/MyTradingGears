@@ -69,7 +69,7 @@ ALLOWED_KEYS = frozenset({
     "tv.adjDiv",
     "tv.noteList",
 })
-MERGEABLE_KEYS = frozenset({"tv.drawings", "tv.maPeriods", "tv.ind", "tv.paneFracs"})
+MERGEABLE_KEYS = frozenset({"tv.drawings", "tv.maPeriods", "tv.ind", "tv.paneFracs", "tv.proj"})
 KEY_RE = re.compile(r"^tv\.[A-Za-z0-9_]{1,40}$")
 EXCLUDED_CACHE_KEYS = frozenset({"tv.idxBars", "tv.cbPrevClose", "tv.watchlist"})
 DIV_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^-]{1,20}$")

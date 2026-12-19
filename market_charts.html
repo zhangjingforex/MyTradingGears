@@ -1998,7 +1998,7 @@
           </div>
           <div id="proj-pop" class="pop-menu right" style="width:254px;" hidden>
             <div class="proj-pop-top">
-              <span class="pop-hdr" style="padding:0;">Projected Candles</span>
+              <span class="pop-hdr" id="proj-pop-hdr" style="padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">Projected Candles</span>
               <button type="button" id="proj-toggle" class="proj-switch" role="switch" aria-checked="true" aria-label="Show projected candles">
                 <span class="proj-switch-track"><span class="proj-switch-thumb"></span></span>
                 <span class="proj-switch-txt" id="proj-toggle-txt">On</span>
@@ -2009,7 +2009,7 @@
                 <span class="proj-lbl">Bars</span>
                 <div class="proj-ctrl">
                   <button type="button" class="proj-step" id="proj-dec" aria-label="Decrease projected bars">&minus;</button>
-                  <input type="number" id="proj-count" class="proj-num" min="0" max="30" step="1" value="3" aria-label="Number of projected bars">
+                  <input type="number" id="proj-count" class="proj-num" min="0" max="400" step="1" value="3" aria-label="Number of projected bars">
                   <button type="button" class="proj-step" id="proj-inc" aria-label="Increase projected bars">+</button>
                 </div>
               </div>
@@ -2022,25 +2022,16 @@
               </div>
               <div class="pop-sep" style="margin:2px -10px;"></div>
               <div class="proj-row">
-                <span class="proj-lbl">Change / bar</span>
+                <span class="proj-lbl">Target price</span>
                 <div class="proj-ctrl">
-                  <input type="number" id="proj-pct" class="proj-num wide" min="-50" max="50" step="0.5" value="0" aria-label="Price change percent per projected bar">
-                  <span class="proj-unit">%</span>
+                  <input type="number" id="proj-target" class="proj-num wide" style="width:110px;" min="0" step="any" placeholder="Current" aria-label="Target price for projected bars">
+                  <button type="button" class="proj-step" id="proj-target-clr" title="Clear target price (flat 0%)" aria-label="Clear target price">&times;</button>
                 </div>
-              </div>
-              <div class="proj-chips" id="proj-pct-chips">
-                <button type="button" class="proj-chip" data-ppct="-3">-3%</button>
-                <button type="button" class="proj-chip" data-ppct="-2">-2%</button>
-                <button type="button" class="proj-chip" data-ppct="-1">-1%</button>
-                <button type="button" class="proj-chip" data-ppct="0">0%</button>
-                <button type="button" class="proj-chip" data-ppct="1">+1%</button>
-                <button type="button" class="proj-chip" data-ppct="2">+2%</button>
-                <button type="button" class="proj-chip" data-ppct="3">+3%</button>
               </div>
             </div>
             <div class="proj-meta" id="proj-meta" style="padding:0 10px 6px;">3 bars &middot; flat (0%)</div>
             <div class="pop-sep"></div>
-            <button type="button" class="pop-item" id="proj-reset-btn"><span>Reset to default</span><span class="pop-k">3 &middot; 0%</span></button>
+            <button type="button" class="pop-item" id="proj-reset-btn"><span>Reset to default</span><span class="pop-k">3 &middot; flat</span></button>
           </div>
         </div>
         <select id="sig-select" class="sig-select hide-split" aria-label="Strategy signal markers" title="Strategy signal markers (1D)">
@@ -2434,11 +2425,59 @@
   // DATA holds REAL_N actual candles followed by activeProjCount() projected candles.
   const DEFAULT_PROJ_ENABLED = true;
   const DEFAULT_PROJ_COUNT = 3;
-  const DEFAULT_PROJ_PCT = 0;
+  const DEFAULT_PROJ_TARGET = null;
+  const MAX_PROJ_BARS = 400;
   let projEnabled = DEFAULT_PROJ_ENABLED;
   let projCount = DEFAULT_PROJ_COUNT;
-  let projPct = DEFAULT_PROJ_PCT;
-  const activeProjCount = () => (projEnabled ? projCount : 0);
+  let projTarget = DEFAULT_PROJ_TARGET;
+  let projLegacyPct = 0;
+  let projBaseTf = DEFAULT_TIMEFRAME;
+  let projBySym = {};
+  let projFallback = null;
+  let projTargetTimer = null;
+  function currentProjBasePrice() {
+    if (REAL_N > 0) {
+      const c = DATA[REAL_N - 1][4];
+      if (Number.isFinite(c) && c > 0) return c;
+    }
+    return NaN;
+  }
+  function resolveProjTarget(basePrice, nBase = projCount) {
+    if (projTarget !== null && Number.isFinite(projTarget) && projTarget > 0) return projTarget;
+    if (projLegacyPct && Number.isFinite(basePrice) && basePrice > 0 && nBase > 0) {
+      return basePrice * Math.pow(Math.max(0.01, 1 + projLegacyPct / 100), nBase);
+    }
+    return null;
+  }
+  function projForTf(tf = timeframe, basePriceOverride = NaN) {
+    const baseMeta = TF_META[projBaseTf] || TF_META[DEFAULT_TIMEFRAME];
+    const tgtMeta = TF_META[tf] || baseMeta;
+    const basePrice = Number.isFinite(basePriceOverride) && basePriceOverride > 0
+      ? basePriceOverride
+      : currentProjBasePrice();
+    const target = resolveProjTarget(basePrice, projCount);
+    if (!baseMeta || !tgtMeta || projCount === 0) {
+      return { count: 0, rawCount: 0, pct: 0, target, scaled: false, capped: false, tooCoarse: false, ratio: 1 };
+    }
+    const scaled = baseMeta !== tgtMeta;
+    const ratio = baseMeta.hours / tgtMeta.hours;
+    if (tgtMeta.hours > baseMeta.hours) {
+      return { count: 0, rawCount: 0, pct: 0, target, scaled: true, capped: false, tooCoarse: true, ratio };
+    }
+    const rawCount = scaled ? Math.round(projCount * ratio) : projCount;
+    const capped = rawCount > MAX_PROJ_BARS;
+    const count = Math.max(0, Math.min(MAX_PROJ_BARS, rawCount));
+    let pct = 0;
+    if (rawCount > 0 && target !== null && Number.isFinite(basePrice) && basePrice > 0) {
+      const factor = Math.pow(target / basePrice, 1 / rawCount);
+      const rawPct = (factor - 1) * 100;
+      pct = Math.abs(rawPct) < 1e-12 ? 0 : rawPct;
+    } else if (projLegacyPct && !Number.isFinite(basePrice)) {
+      pct = projLegacyPct / ratio;
+    }
+    return { count, rawCount, pct, target, scaled, capped, tooCoarse: false, ratio };
+  }
+  const activeProjCount = (tf = timeframe) => (projEnabled ? projForTf(tf).count : 0);
   let timeframe = DEFAULT_TIMEFRAME;
   let DATA = [];
   let REAL_N = 0;
@@ -2565,11 +2604,13 @@
   const projBtn = document.getElementById("proj-btn");
   const projCfgBtn = document.getElementById("proj-cfg-btn");
   const projPop = document.getElementById("proj-pop");
+  const projPopHdr = document.getElementById("proj-pop-hdr");
   const projToggleBtn = document.getElementById("proj-toggle");
   const projToggleTxt = document.getElementById("proj-toggle-txt");
   const projBodyEl = document.getElementById("proj-body");
   const projCountIn = document.getElementById("proj-count");
-  const projPctIn = document.getElementById("proj-pct");
+  const projTargetIn = document.getElementById("proj-target");
+  const projTargetClrBtn = document.getElementById("proj-target-clr");
   const projDecBtn = document.getElementById("proj-dec");
   const projIncBtn = document.getElementById("proj-inc");
   const projMetaEl = document.getElementById("proj-meta");
@@ -3055,21 +3096,67 @@
   const ind = Object.assign({}, DEFAULT_IND, lsGet("tv.ind", {}));
   const DEFAULT_PANE_FRACS = { vol: 0.14, macd: 0.22, rsi: 0.16, stoch: 0.16, atr: 0.14 };
   let paneFracs = Object.assign({}, DEFAULT_PANE_FRACS, lsGet("tv.paneFracs", {}));
-  function loadProjFromStorage() {
-    const savedProj = lsGet("tv.proj", null);
-    projCount = DEFAULT_PROJ_COUNT;
-    projPct = DEFAULT_PROJ_PCT;
-    projEnabled = true;
-    if (savedProj && typeof savedProj === "object") {
-      const sc = Math.round(Number(savedProj.count));
-      const sp = Number(savedProj.pct);
-      if (Number.isFinite(sc)) projCount = Math.max(0, Math.min(30, sc));
-      if (Number.isFinite(sp)) projPct = Math.max(-50, Math.min(50, Math.round(sp * 100) / 100));
-      if (typeof savedProj.enabled === "boolean") projEnabled = savedProj.enabled;
-      else if (projCount === 0) projEnabled = false;
+  function parseProjEntry(obj) {
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const has = (k) => Object.prototype.hasOwnProperty.call(obj, k);
+    if (!has("count") && !has("target") && !has("pct") && !has("enabled")) return null;
+    let count = DEFAULT_PROJ_COUNT;
+    let target = DEFAULT_PROJ_TARGET;
+    let legacyPct = 0;
+    let tf = DEFAULT_TIMEFRAME;
+    let enabled = DEFAULT_PROJ_ENABLED;
+    const sc = Math.round(Number(obj.count));
+    if (obj.count !== undefined && Number.isFinite(sc)) count = Math.max(0, Math.min(MAX_PROJ_BARS, sc));
+    if (has("target")) {
+      const st = obj.target === null || obj.target === "" ? null : Number(obj.target);
+      target = st !== null && Number.isFinite(st) && st > 0 ? st : null;
+    } else if (has("pct") && obj.pct !== undefined && obj.pct !== null) {
+      const sp = Number(obj.pct);
+      if (Number.isFinite(sp) && Math.abs(sp) >= 1e-9) {
+        legacyPct = Math.max(-99, Math.min(1000, Math.round(sp * 10000) / 10000));
+      }
+    }
+    if (typeof obj.tf === "string" && TF_META[obj.tf]) tf = obj.tf;
+    if (typeof obj.enabled === "boolean") enabled = obj.enabled;
+    else if (count === 0) enabled = false;
+    return { enabled, count, target, legacyPct, tf };
+  }
+  function loadProjForActiveSymbol(symId) {
+    const id = symId || DEFAULT_SYMBOL;
+    const entry = (id && Object.prototype.hasOwnProperty.call(projBySym, id))
+      ? projBySym[id]
+      : projFallback;
+    if (entry) {
+      projEnabled = entry.enabled;
+      projCount = entry.count;
+      projTarget = entry.target;
+      projLegacyPct = entry.legacyPct || 0;
+      projBaseTf = entry.tf;
+    } else {
+      projEnabled = DEFAULT_PROJ_ENABLED;
+      projCount = DEFAULT_PROJ_COUNT;
+      projTarget = DEFAULT_PROJ_TARGET;
+      projLegacyPct = 0;
+      projBaseTf = DEFAULT_TIMEFRAME;
     }
   }
-  loadProjFromStorage();
+  function loadProjFromStorage(symId) {
+    const savedProj = lsGet("tv.proj", null);
+    projBySym = {};
+    projFallback = null;
+    if (savedProj && typeof savedProj === "object" && !Array.isArray(savedProj)) {
+      projFallback = parseProjEntry(savedProj);
+      for (const [k, v] of Object.entries(savedProj)) {
+        if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
+        if (v && typeof v === "object" && !Array.isArray(v)) {
+          const parsed = parseProjEntry(v);
+          if (parsed) projBySym[k] = parsed;
+        }
+      }
+    }
+    loadProjForActiveSymbol(symId);
+  }
+  loadProjFromStorage(DEFAULT_SYMBOL);
   let autoScale = true;
   let manualLo = 0;
   let manualHi = 1;
@@ -4960,17 +5047,17 @@
     }
   }
 
-  function projectedOhlc(basePrice, k) {
-    if (!projPct || !Number.isFinite(basePrice) || basePrice <= 0) {
+  function projectedOhlc(basePrice, k, pct = projForTf().pct, target = null, rawCount = 0) {
+    if (!pct || !Number.isFinite(basePrice) || basePrice <= 0) {
       return [basePrice, basePrice, basePrice, basePrice];
     }
-    const factor = Math.max(0.01, 1 + projPct / 100);
+    const factor = Math.max(1e-12, 1 + pct / 100);
     const o = basePrice * Math.pow(factor, k - 1);
-    const c = o * factor;
+    const c = (target !== null && rawCount > 0 && k === rawCount) ? target : o * factor;
     return [o, Math.max(o, c), Math.min(o, c), c];
   }
 
-  function buildFutureBars(lastBar, tf, count) {
+  function buildFutureBars(lastBar, tf, count, pct = projForTf(tf).pct, target = null, rawCount = count) {
     const meta = TF_META[tf];
     const p = lastBar[4];
     const out = [];
@@ -4981,7 +5068,7 @@
       for (let k = 1; k <= count; k++) {
         const ts = baseTs + k * tfSec;
         const endTs = ts + (meta.hours - 1) * HOUR_SEC;
-        const [o, h, l, c] = projectedOhlc(p, k);
+        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
         out.push(["", o, h, l, c, 0, ts, endTs, ts]);
       }
     } else if (meta.unit === "day" || meta.unit === "week") {
@@ -4999,7 +5086,7 @@
         }
         curIso = startIso;
         const endIso = addDaysIso(startIso, spanDays - 1);
-        const [o, h, l, c] = projectedOhlc(p, k);
+        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
         out.push([startIso, o, h, l, c, 0, startIso, endIso, tsFromDateIso(startIso)]);
       }
     } else if (meta.unit === "month") {
@@ -5009,7 +5096,7 @@
         const endDt = new Date(Date.UTC(y0, (m0 - 1) + (k + 1) * meta.step, 0));
         const startIso = startDt.toISOString().slice(0, 10);
         const endIso = endDt.toISOString().slice(0, 10);
-        const [o, h, l, c] = projectedOhlc(p, k);
+        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
         out.push([startIso, o, h, l, c, 0, startIso, endIso, Math.floor(startDt.getTime() / 1000)]);
       }
     } else {
@@ -5017,7 +5104,7 @@
       for (let k = 1; k <= count; k++) {
         const y = y0 + k;
         const startIso = `${y}-01-01`;
-        const [o, h, l, c] = projectedOhlc(p, k);
+        const [o, h, l, c] = projectedOhlc(p, k, pct, target, rawCount);
         out.push([startIso, o, h, l, c, 0, startIso, `${y}-12-31`, tsFromDateIso(startIso)]);
       }
     }
@@ -5034,9 +5121,10 @@
       rows = rows.slice(0, Math.max(1, cut));
     }
     REAL_N = rows.length;
-    const effProj = activeProjCount();
+    const eff = projForTf(tf, REAL_N > 0 ? rows[REAL_N - 1][4] : NaN);
+    const effProj = projEnabled ? eff.count : 0;
     if (REAL_N > 0 && effProj > 0 && !(replayActive && replayCutoffTs !== null)) {
-      for (const fb of buildFutureBars(rows[REAL_N - 1], tf, effProj)) rows.push(fb);
+      for (const fb of buildFutureBars(rows[REAL_N - 1], tf, effProj, eff.pct, eff.target, eff.rawCount)) rows.push(fb);
     }
     DATA = rows;
     N = DATA.length;
@@ -5044,9 +5132,10 @@
   }
 
   function syncFutureBarsPrice(price) {
+    const eff = projForTf(timeframe, price);
     for (let i = REAL_N; i < N; i++) {
       const fb = DATA[i];
-      const [o, h, l, c] = projectedOhlc(price, i - REAL_N + 1);
+      const [o, h, l, c] = projectedOhlc(price, i - REAL_N + 1, eff.pct, eff.target, eff.rawCount);
       fb[1] = o;
       fb[2] = h;
       fb[3] = l;
@@ -5129,9 +5218,16 @@
       viewEnd = 1;
     } else {
       const count = Math.max(MIN_BARS, Math.min(N, barCount));
-      viewStart = Math.max(0, N - count);
       const rightPad = Math.max(0.5, count * 0.015);
-      viewEnd = N + rightPad;
+      const projBars = N - REAL_N;
+      const minReal = Math.min(REAL_N, Math.max(3, Math.ceil(count * 0.65)));
+      if (REAL_N > 0 && projBars > 0 && N - count > REAL_N - minReal) {
+        viewStart = Math.max(0, REAL_N - minReal);
+        viewEnd = Math.min(N + rightPad, viewStart + count + rightPad);
+      } else {
+        viewStart = Math.max(0, N - count);
+        viewEnd = N + rightPad;
+      }
     }
     scheduleDraw();
   }
@@ -5925,6 +6021,7 @@
     }
     syncDrawBar();
     syncButtons();
+    syncProjUi(true);
     refreshTitle(true);
     if (REAL_N === 0) {
       lastReadoutHtml = "";
@@ -7100,10 +7197,11 @@
         ctx.stroke();
       }
       if (i1 >= REAL_N && REAL_N > 0) {
+        const ep = projForTf(timeframe).pct;
         ctx.save();
         ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = projPct > 0 ? COLORS.up : projPct < 0 ? COLORS.down : COLORS.estBar;
-        ctx.globalAlpha = projPct === 0 ? 1 : 0.72;
+        ctx.strokeStyle = ep > 0 ? COLORS.up : ep < 0 ? COLORS.down : COLORS.estBar;
+        ctx.globalAlpha = ep === 0 ? 1 : 0.72;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(idxToX(REAL_N - 1), priceToY(DATA[REAL_N - 1][4]));
@@ -7236,9 +7334,10 @@
       }
       flushBar();
       if (i1 >= REAL_N && REAL_N < N) {
+        const ep = projForTf(timeframe).pct;
         ctx.save();
-        ctx.globalAlpha = projPct === 0 ? 1 : 0.65;
-        ctx.strokeStyle = projPct > 0 ? COLORS.up : projPct < 0 ? COLORS.down : COLORS.estBar;
+        ctx.globalAlpha = ep === 0 ? 1 : 0.65;
+        ctx.strokeStyle = ep > 0 ? COLORS.up : ep < 0 ? COLORS.down : COLORS.estBar;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         for (let i = REAL_N; i <= i1; i++) {
@@ -11567,6 +11666,9 @@
     if (!document.hidden && REAL_N > 0 && !replayActive && (hoverIdx === null || hoverIdx === REAL_N - 1)) {
       updateReadout(hoverIdx);
     }
+    if (!document.hidden && projPop && !projPop.hidden && (projTarget !== null || projLegacyPct)) {
+      syncProjUi(false);
+    }
     if (_onActiveQuoteFlushed) _onActiveQuoteFlushed(q);
   }
 
@@ -11683,6 +11785,7 @@
     const wasPinnedRight = prevN > 0 && viewEnd >= prevN - 0.5;
 
     setActiveData(timeframe);
+    if (projPop && !projPop.hidden) syncProjUi(false);
     MIN_BARS = Math.max(1, Math.min(TF_META[timeframe].minBars, N || 1));
     recomputeMas();
     recomputeVolMa();
@@ -15324,6 +15427,7 @@
     cnbcPollIsWatchdog = false;
     indicatorsDirty = false;
 
+    if (symbolInitialized) flushProjTargetInput();
     saveActiveState();
 
     const nextState = getOrCreateSymbolState(sym);
@@ -15355,6 +15459,7 @@
     if (_onSymbolChangedTv) _onSymbolChangedTv(sym, "before");
 
     if (!jumpingToNote) pendingFocusNote = null;
+    loadProjForActiveSymbol(sym.id);
     const nextTf = !isSpotSymbol(sym) && isHourly(timeframe) ? "1D" : timeframe;
     setTimeframe(nextTf);
     if (needsDivAdjust(sym)) {
@@ -15490,69 +15595,117 @@
   });
 
   // Projected Candles popover
+  function roundProjPctDisplay(v) {
+    if (Math.abs(v) < 1e-9) return 0;
+    const dec = Math.abs(v) >= 1 ? 2 : Math.abs(v) >= 0.1 ? 3 : 4;
+    return Number(v.toFixed(dec));
+  }
   function fmtProjPct(v) {
-    const s = Math.abs(v) < 1e-9 ? 0 : v;
-    const str = Number.isInteger(s) ? String(s) : String(Number(s.toFixed(2)));
-    return (s > 0 ? "+" : "") + str + "%";
+    const s = roundProjPctDisplay(v);
+    return (s > 0 ? "+" : "") + String(s) + "%";
+  }
+  function fmtProjTarget(v) {
+    if (v === null || v === undefined || !Number.isFinite(v) || v <= 0) return "flat";
+    return activeSymbol ? fmtPrice(v, v) : String(v);
   }
   function syncProjUi(forceInputs = false) {
+    const eff = projForTf(timeframe);
     const isOn = projEnabled && projCount > 0;
     const disabled = !projEnabled;
-    if (forceInputs || document.activeElement !== projCountIn) projCountIn.value = String(projCount);
-    if (forceInputs || document.activeElement !== projPctIn) projPctIn.value = String(projPct);
+    const hasTarget = projTarget !== null || projLegacyPct !== 0;
+    const dispTarget = eff.tooCoarse ? null : eff.target;
+    const basePrice = currentProjBasePrice();
+    if (projPopHdr) projPopHdr.textContent = activeSymbol ? `Projected \u00b7 ${activeSymbol.label}` : "Projected Candles";
+    if (forceInputs || document.activeElement !== projCountIn) projCountIn.value = String(eff.count);
+    if (forceInputs || document.activeElement !== projTargetIn) {
+      if (dispTarget === null) projTargetIn.value = "";
+      else if (projTarget !== null) projTargetIn.value = String(projTarget);
+      else projTargetIn.value = String(Number(dispTarget.toPrecision(8)));
+    }
+    projTargetIn.placeholder = Number.isFinite(basePrice) && basePrice > 0
+      ? String(Number(basePrice.toPrecision(6)))
+      : "Current";
     projToggleBtn.setAttribute("aria-checked", String(isOn));
     projToggleTxt.textContent = isOn ? "On" : "Off";
     projBodyEl.classList.toggle("is-off", disabled);
     projCountIn.disabled = disabled;
-    projPctIn.disabled = disabled;
-    projDecBtn.disabled = disabled || projCount <= 0;
-    projIncBtn.disabled = disabled || projCount >= 30;
+    projTargetIn.disabled = disabled;
+    if (projTargetClrBtn) projTargetClrBtn.disabled = disabled || dispTarget === null;
+    projDecBtn.disabled = disabled || eff.count <= 0;
+    projIncBtn.disabled = disabled || eff.count >= MAX_PROJ_BARS;
     projPop.querySelectorAll("[data-pcount]").forEach((b) => {
       b.disabled = disabled;
-      b.classList.toggle("active", Number(b.dataset.pcount) === projCount);
+      b.classList.toggle("active", Number(b.dataset.pcount) === eff.count);
     });
-    projPop.querySelectorAll("[data-ppct]").forEach((b) => {
-      b.disabled = disabled;
-      const pv = Number(b.dataset.ppct);
-      const on = Math.abs(pv - projPct) < 1e-6;
-      b.classList.toggle("active", on);
-      b.classList.toggle("up", on && pv > 0);
-      b.classList.toggle("down", on && pv < 0);
-    });
-    const isCustom = projCount !== DEFAULT_PROJ_COUNT || Math.abs(projPct - DEFAULT_PROJ_PCT) > 1e-6;
+    const isCustom = projCount !== DEFAULT_PROJ_COUNT || hasTarget || (projCount > 0 && projBaseTf !== DEFAULT_TIMEFRAME);
     projBtn.classList.toggle("active", isOn);
     projBtn.setAttribute("aria-pressed", String(isOn));
     projCfgBtn.classList.toggle("custom", isCustom);
+    const srcTag = eff.scaled ? ` · from ${projCount}×${projBaseTf}` : "";
+    const tgtShort = hasTarget
+      ? (eff.target !== null ? ` → ${fmtProjTarget(eff.target)}` : ` · ${fmtProjPct(projLegacyPct)}`)
+      : " · flat";
     projBtn.title = isOn
-      ? `Projected candles: On (${projCount} · ${fmtProjPct(projPct)}) · Click to hide`
+      ? (eff.tooCoarse
+          ? `Projected candles: On for \u2264 ${projBaseTf} (${projCount}${tgtShort}) — hidden on ${timeframe} · Click to hide`
+          : `Projected candles: On (${eff.count}${tgtShort}${Math.abs(eff.pct) >= 1e-9 ? ` · ${fmtProjPct(eff.pct)}/bar` : ""}${srcTag}) · Click to hide`)
       : projCount > 0
-        ? `Projected candles: Off (saved ${projCount} · ${fmtProjPct(projPct)}) · Click to show`
+        ? (eff.tooCoarse
+            ? `Projected candles: Off (saved ${projCount}${tgtShort} on ${projBaseTf}) · Click to show`
+            : `Projected candles: Off (saved ${eff.count}${tgtShort}${srcTag}) · Click to show`)
         : "Projected candles: Off · Click to show";
-    const barWord = projCount === 1 ? "bar" : "bars";
+    const barWord = eff.count === 1 ? "bar" : "bars";
+    const srcNote = eff.scaled ? ` · from ${projCount}×${projBaseTf}${eff.capped ? " (max)" : ""}` : "";
+    const savedTgtDesc = hasTarget
+      ? (eff.target !== null ? ` → ${fmtProjTarget(eff.target)}` : ` (${fmtProjPct(projLegacyPct)})`)
+      : " (flat)";
     if (!projEnabled && projCount > 0) {
-      projMetaEl.textContent = `Off · saved: ${projCount} ${barWord} (${fmtProjPct(projPct)})`;
+      projMetaEl.textContent = eff.tooCoarse
+        ? `Off · saved: ${projCount} ${projCount === 1 ? "bar" : "bars"}${savedTgtDesc} · only \u2264 ${projBaseTf}`
+        : `Off · saved: ${eff.count} ${barWord}${savedTgtDesc}${srcNote}`;
     } else if (projCount === 0) {
       projMetaEl.textContent = "0 bars · hidden";
-    } else if (Math.abs(projPct) < 1e-6) {
-      projMetaEl.textContent = `${projCount} ${barWord} · flat (0%)`;
+    } else if (eff.tooCoarse) {
+      projMetaEl.textContent = `Hidden on ${timeframe} · only \u2264 ${projBaseTf} (${projCount}×${projBaseTf}${tgtShort})`;
+    } else if (eff.count === 0) {
+      projMetaEl.textContent = `0 bars on ${timeframe} · < 1 bar${srcNote}`;
+    } else if (Math.abs(eff.pct) < 1e-9) {
+      projMetaEl.textContent = `${eff.count} ${barWord} · flat (0%)${srcNote}`;
+    } else if (eff.capped && eff.target !== null) {
+      projMetaEl.textContent = `${eff.count} ${barWord} · ${fmtProjPct(eff.pct)}/bar · to ${fmtProjTarget(eff.target)}${srcNote}`;
     } else {
-      const total = (Math.pow(Math.max(0.01, 1 + projPct / 100), projCount) - 1) * 100;
+      const total = (Math.pow(Math.max(1e-12, 1 + eff.pct / 100), eff.count) - 1) * 100;
       const tStr = (total > 0 ? "+" : "") + total.toFixed(Math.abs(total) >= 100 ? 0 : 1) + "%";
-      projMetaEl.textContent = `${projCount} ${barWord} · ${fmtProjPct(projPct)}/bar (${tStr} total)`;
+      projMetaEl.textContent = `${eff.count} ${barWord} · ${fmtProjPct(eff.pct)}/bar (${tStr} total)${srcNote}`;
     }
   }
-  function applyProjection(nextCount, nextPct, forceInputs = false, nextEnabled = projEnabled) {
-    const c = Math.max(0, Math.min(30, Math.round(Number(nextCount))));
-    const p = Math.max(-50, Math.min(50, Math.round(Number(nextPct) * 100) / 100));
-    const cleanP = Math.abs(p) < 1e-9 ? 0 : p;
+  function applyProjection(nextCount, nextTarget, forceInputs = false, nextEnabled = projEnabled, nextBaseTf = timeframe, preserveLegacyPct = false) {
+    if (forceInputs && projTargetTimer) { clearTimeout(projTargetTimer); projTargetTimer = null; }
+    const c = Math.max(0, Math.min(MAX_PROJ_BARS, Math.round(Number(nextCount))));
+    const rawT = nextTarget === null || nextTarget === undefined || nextTarget === "" ? null : Number(nextTarget);
+    const cleanT = rawT !== null && Number.isFinite(rawT) && rawT > 0 ? rawT : null;
+    const legP = preserveLegacyPct && cleanT === null ? projLegacyPct : 0;
     const en = Boolean(nextEnabled);
+    const tf = typeof nextBaseTf === "string" && TF_META[nextBaseTf] ? nextBaseTf : timeframe;
     const prevEff = activeProjCount();
-    const changed = c !== projCount || cleanP !== projPct || en !== projEnabled;
+    const changed = c !== projCount || cleanT !== projTarget || legP !== projLegacyPct || en !== projEnabled || tf !== projBaseTf;
     projCount = c;
-    projPct = cleanP;
+    projTarget = cleanT;
+    projLegacyPct = legP;
     projEnabled = en;
+    projBaseTf = tf;
     if (changed) {
-      lsSet("tv.proj", { enabled: projEnabled, count: projCount, pct: projPct });
+      const symId = activeSymbol ? activeSymbol.id : DEFAULT_SYMBOL;
+      const entry = legP !== 0
+        ? { enabled: projEnabled, count: projCount, pct: legP, tf: projBaseTf }
+        : { enabled: projEnabled, count: projCount, target: projTarget, tf: projBaseTf };
+      const stored = lsGet("tv.proj", null);
+      const next = stored && typeof stored === "object" && !Array.isArray(stored) ? { ...stored } : {};
+      next[symId] = entry;
+      projBySym[symId] = { enabled: projEnabled, count: projCount, target: projTarget, legacyPct: legP, tf: projBaseTf };
+      if (lsSet("tv.proj", next, { skipServer: true })) {
+        queueServerMerge("tv.proj", { [symId]: entry });
+      }
       if (REAL_N > 0 && (prevEff > 0 || activeProjCount() > 0)) {
         rebuildTimeframe();
       }
@@ -15560,10 +15713,41 @@
     }
     syncProjUi(forceInputs);
   }
+  function commitProjTargetInput(forceInputs = false) {
+    if (projTargetTimer) { clearTimeout(projTargetTimer); projTargetTimer = null; }
+    if (!projTargetIn) return;
+    const raw = projTargetIn.value.trim();
+    const cur = projForTf();
+    if (raw === "") {
+      if (cur.tooCoarse) { if (forceInputs) syncProjUi(true); return; }
+      if (projTarget !== null || projLegacyPct !== 0) applyProjection(cur.count, null, forceInputs);
+      else if (forceInputs) syncProjUi(true);
+      return;
+    }
+    const v = Number(raw);
+    if (!Number.isFinite(v) || v <= 0) {
+      if (forceInputs) syncProjUi(true);
+      return;
+    }
+    if (!cur.tooCoarse && cur.target !== null && Math.abs(v - cur.target) <= 1e-12 && projBaseTf === timeframe && projLegacyPct === 0) {
+      if (forceInputs) syncProjUi(true);
+      return;
+    }
+    const nextCount = cur.count === 0 && cur.tooCoarse ? DEFAULT_PROJ_COUNT : cur.count;
+    applyProjection(nextCount, v, forceInputs);
+  }
+  function flushProjTargetInput() {
+    if (projTargetTimer) commitProjTargetInput(false);
+  }
   function toggleProjection() {
+    flushProjTargetInput();
     const nextOn = !(projEnabled && projCount > 0);
-    const nextCount = nextOn && projCount === 0 ? DEFAULT_PROJ_COUNT : projCount;
-    applyProjection(nextCount, projPct, true, nextOn);
+    if (nextOn && projCount === 0) {
+      const cur = projForTf();
+      applyProjection(DEFAULT_PROJ_COUNT, cur.tooCoarse ? null : projTarget, true, true, timeframe, !cur.tooCoarse);
+    } else {
+      applyProjection(projCount, projTarget, true, nextOn, projBaseTf, true);
+    }
   }
   projBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -15581,22 +15765,36 @@
     projCfgBtn.setAttribute("aria-expanded", String(open));
     if (open) syncProjUi(true);
   });
-  projDecBtn.addEventListener("click", () => applyProjection(projCount - 1, projPct, true));
-  projIncBtn.addEventListener("click", () => applyProjection(projCount + 1, projPct, true));
+  projDecBtn.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(cur.count - 1, cur.tooCoarse ? null : cur.target, true); });
+  projIncBtn.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(cur.count + 1, cur.tooCoarse ? null : cur.target, true); });
   projCountIn.addEventListener("input", () => {
     const v = Number(projCountIn.value);
-    if (projCountIn.value !== "" && Number.isFinite(v)) applyProjection(v, projPct, false);
+    if (projCountIn.value !== "" && Number.isFinite(v)) {
+      const cur = projForTf();
+      applyProjection(v, cur.tooCoarse ? null : cur.target, false);
+    }
   });
   projCountIn.addEventListener("change", () => syncProjUi(true));
-  projPctIn.addEventListener("input", () => {
-    const v = Number(projPctIn.value);
-    if (projPctIn.value !== "" && projPctIn.value !== "-" && Number.isFinite(v)) applyProjection(projCount, v, false);
+  projTargetIn.addEventListener("input", () => {
+    if (projTargetTimer) clearTimeout(projTargetTimer);
+    if (projTargetIn.value.trim() === "") {
+      commitProjTargetInput(false);
+      return;
+    }
+    projTargetTimer = setTimeout(() => {
+      projTargetTimer = null;
+      commitProjTargetInput(false);
+    }, 350);
   });
-  projPctIn.addEventListener("change", () => syncProjUi(true));
-  for (const inp of [projCountIn, projPctIn]) {
+  projTargetIn.addEventListener("change", () => commitProjTargetInput(true));
+  if (projTargetClrBtn) projTargetClrBtn.addEventListener("click", () => {
+    const cur = projForTf();
+    applyProjection(cur.count, null, true);
+  });
+  for (const inp of [projCountIn, projTargetIn]) {
     inp.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") { e.stopPropagation(); closeAllPopovers(); projCfgBtn.focus(); }
-      else if (e.key === "Enter") { syncProjUi(true); closeAllPopovers(); }
+      if (e.key === "Escape") { e.stopPropagation(); if (projTargetTimer) { clearTimeout(projTargetTimer); projTargetTimer = null; } syncProjUi(true); closeAllPopovers(); projCfgBtn.focus(); }
+      else if (e.key === "Enter") { if (inp === projTargetIn) commitProjTargetInput(true); else syncProjUi(true); closeAllPopovers(); }
     });
   }
 
@@ -15806,9 +16004,8 @@
     });
     syncMaPopUi(true);
   }
-  projPop.querySelectorAll("[data-pcount]").forEach((b) => b.addEventListener("click", () => applyProjection(Number(b.dataset.pcount), projPct, true)));
-  projPop.querySelectorAll("[data-ppct]").forEach((b) => b.addEventListener("click", () => applyProjection(projCount, Number(b.dataset.ppct), true)));
-  projResetBtn.addEventListener("click", () => applyProjection(DEFAULT_PROJ_COUNT, DEFAULT_PROJ_PCT, true, DEFAULT_PROJ_ENABLED));
+  projPop.querySelectorAll("[data-pcount]").forEach((b) => b.addEventListener("click", () => { flushProjTargetInput(); const cur = projForTf(); applyProjection(Number(b.dataset.pcount), cur.tooCoarse ? null : cur.target, true); }));
+  projResetBtn.addEventListener("click", () => applyProjection(DEFAULT_PROJ_COUNT, DEFAULT_PROJ_TARGET, true, DEFAULT_PROJ_ENABLED, timeframe));
   syncProjUi(true);
 
   // Compare / overlay symbol
@@ -16032,6 +16229,7 @@
     rpBadgeEl.hidden = false;
     const prevSpan = Math.max(20, viewEnd - viewStart);
     setActiveData(timeframe);
+    if (projPop && !projPop.hidden) syncProjUi(false);
     MIN_BARS = Math.max(1, Math.min(TF_META[timeframe].minBars, N || 1));
     recomputeMas(); recomputeVolMa(); recomputeMacd(); recomputeSignals();
     viewEnd = N + Math.max(1, prevSpan * 0.08);
@@ -17732,10 +17930,10 @@
         if (Number.isFinite(v)) setMaPeriod(maEditTf, Number(ae.dataset.maIdx), v, false);
       } else if (ae === projCountIn) {
         const v = Number(ae.value);
-        if (Number.isFinite(v)) applyProjection(v, projPct, false);
-      } else if (ae === projPctIn && ae.value !== "-") {
-        const v = Number(ae.value);
-        if (Number.isFinite(v)) applyProjection(projCount, v, false);
+        const cur = projForTf();
+        if (Number.isFinite(v) && Math.abs(v - cur.count) > 1e-9) applyProjection(v, cur.tooCoarse ? null : cur.target, false);
+      } else if (ae === projTargetIn) {
+        commitProjTargetInput(false);
       }
     }
     flushSavedIdxBars();
@@ -18522,12 +18720,16 @@
         scheduleDraw();
         break;
       }
-      case "tv.proj":
-        loadProjFromStorage();
-        syncProjUi(true);
-        if (REAL_N > 0) rebuildTimeframe();
-        scheduleDraw();
+      case "tv.proj": {
+        const pEn = projEnabled, pCnt = projCount, pTgt = projTarget, pLeg = projLegacyPct, pTf = projBaseTf;
+        loadProjFromStorage(activeSymbol ? activeSymbol.id : DEFAULT_SYMBOL);
+        if (pEn !== projEnabled || pCnt !== projCount || pTgt !== projTarget || pLeg !== projLegacyPct || pTf !== projBaseTf) {
+          syncProjUi(true);
+          if (REAL_N > 0) rebuildTimeframe();
+          scheduleDraw();
+        }
         break;
+      }
       case "tv.paneFracs":
         if (dragMode !== "divider") {
           paneFracs = Object.assign({}, DEFAULT_PANE_FRACS, lsGet("tv.paneFracs", {}));
