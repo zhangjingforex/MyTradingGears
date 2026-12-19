@@ -811,6 +811,33 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .proj-chip.active.down { background: rgba(217, 45, 32, 0.11); border-color: var(--down); color: var(--down); }
   .proj-wave-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
   .proj-wave-chips .proj-chip { flex: initial; font-family: var(--sans); font-size: 10.5px; padding: 3px 3px; }
+  .proj-pts-sec { display: flex; flex-direction: column; gap: 5px; }
+  .proj-pts-sec[hidden], .proj-pts-cols[hidden], .proj-pts-list[hidden] { display: none; }
+  .proj-pts-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .proj-pts-rst {
+    appearance: none; border: 1px solid var(--border); border-radius: 4px;
+    background: var(--surface); color: var(--muted); font-family: var(--sans);
+    font-size: 10.5px; font-weight: 500; padding: 2px 6px; cursor: pointer;
+  }
+  .proj-pts-rst:hover:not(:disabled) { background: var(--btn-hover); color: var(--text); border-color: var(--btn-active-border); }
+  .proj-pts-rst:disabled { opacity: 0.4; cursor: not-allowed; }
+  .proj-pts-hint { font-size: 10.5px; color: var(--muted); line-height: 1.3; }
+  .proj-pts-cols {
+    display: grid; grid-template-columns: 24px 58px minmax(0, 1fr); gap: 5px;
+    font-family: var(--mono); font-size: 9.5px; color: var(--muted); text-transform: uppercase;
+    letter-spacing: 0.03em; padding: 0 1px;
+  }
+  .proj-pts-cols span:nth-child(2), .proj-pts-cols span:nth-child(3) { text-align: right; padding-right: 4px; }
+  .proj-pts-list { display: flex; flex-direction: column; gap: 4px; }
+  .proj-pt-row { display: grid; grid-template-columns: 24px 58px minmax(0, 1fr); gap: 5px; align-items: center; }
+  .proj-pt-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 999px;
+    background: #e0f2fe; border: 1px solid #7dd3fc; color: #0369a1;
+    font-family: var(--mono); font-size: 10.5px; font-weight: 700;
+  }
+  .proj-pt-bar { width: 100%; padding: 2px 5px; font-size: 11.5px; }
+  .proj-pt-px { width: 100%; padding: 2px 5px; font-size: 11.5px; }
   .proj-meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted); text-align: right; }
 
   .ma-pop-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 10px 4px; }
@@ -1998,6 +2025,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .proj-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
     .proj-chip.active.up { background: rgba(24, 184, 154, 0.18); border-color: var(--up); color: var(--up); }
     .proj-chip.active.down { background: rgba(248, 113, 113, 0.18); border-color: var(--down); color: var(--down); }
+    .proj-pt-badge { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
     .pt-seg button.active, .pt-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
     .pt-bal-in, .pt-pct-in, .pt-num { border-color: #3f4754; }
     .pt-bal-in:focus, .pt-pct-in:focus, .pt-num:focus { border-color: #38bdf8; }
@@ -2191,7 +2219,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             </button>
             <button type="button" id="proj-cfg-btn" class="ma-cfg-btn" title="Configure projected candles" aria-label="Configure projected candles" aria-haspopup="true" aria-expanded="false">&#9662;</button>
           </div>
-          <div id="proj-pop" class="pop-menu right" style="width:272px;" hidden>
+          <div id="proj-pop" class="pop-menu right" style="width:272px;max-height:calc(100vh - 64px);overflow-y:auto;" hidden>
             <div class="proj-pop-top">
               <span class="pop-hdr" id="proj-pop-hdr" style="padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">Projected Candles</span>
               <button type="button" id="proj-toggle" class="proj-switch" role="switch" aria-checked="true" aria-label="Show projected candles">
@@ -2235,6 +2263,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <button type="button" class="proj-chip" data-pwave="zigzag" title="Correction: 3-wave zigzag (A-B-C, sharp)">Zigzag A&ndash;C</button>
                 <button type="button" class="proj-chip" data-pwave="flat" title="Correction: 3-wave flat (A-B-C, sideways)">Flat A&ndash;C</button>
                 <button type="button" class="proj-chip" data-pwave="triangle" title="Correction: 5-wave contracting triangle (A-B-C-D-E)">Triangle A&ndash;E</button>
+              </div>
+              <div id="proj-pts-sec" class="proj-pts-sec" hidden>
+                <div class="pop-sep" style="margin:2px -10px;"></div>
+                <div class="proj-pts-hdr">
+                  <span class="proj-lbl">Turning points</span>
+                  <button type="button" class="proj-pts-rst" id="proj-pts-reset" title="Reset turning points to Fibonacci defaults">Reset pts</button>
+                </div>
+                <div class="proj-pts-hint" id="proj-pts-hint">Drag handles on chart or edit below</div>
+                <div class="proj-pts-cols" id="proj-pts-cols">
+                  <span></span><span>Bar</span><span>Price</span>
+                </div>
+                <div class="proj-pts-list" id="proj-pts-list"></div>
               </div>
             </div>
             <div class="proj-meta" id="proj-meta" style="padding:0 10px 6px;">3 bars &middot; flat (0%)</div>
@@ -2824,18 +2864,57 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     ] },
   };
   const projWaveSpec = (id) => (typeof id === "string" && Object.prototype.hasOwnProperty.call(PROJ_WAVES, id) ? PROJ_WAVES[id] : PROJ_WAVES[DEFAULT_PROJ_WAVE]);
-  function projWavePivots(spec, rawCount) {
+  function normalizeProjWavePts(waveId, rawPts) {
+    const spec = projWaveSpec(waveId);
+    if (!spec || !spec.pts || !Array.isArray(rawPts)) return null;
+    const need = spec.pts.length - 1;
+    if (rawPts.length !== need) return null;
+    const out = new Array(need);
+    let prevU = 0;
+    for (let i = 0; i < need; i++) {
+      const item = rawPts[i];
+      if (!Array.isArray(item) || item.length < 2) return null;
+      const u = Number(item[0]);
+      const p = Number(item[1]);
+      if (!Number.isFinite(u) || !Number.isFinite(p)) return null;
+      const rem = need - i;
+      const cu = Math.max(prevU + 0.0005, Math.min(1 - rem * 0.0005, Math.round(u * 10000) / 10000));
+      const cp = Math.max(-50, Math.min(50, Math.round(p * 10000) / 10000));
+      out[i] = [cu, cp];
+      prevU = cu;
+    }
+    return out;
+  }
+  function projWavePtsEqual(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (Math.abs(a[i][0] - b[i][0]) > 1e-6 || Math.abs(a[i][1] - b[i][1]) > 1e-6) return false;
+    }
+    return true;
+  }
+  function projWavePivots(spec, rawCount, customPts = null) {
     if (!spec || !spec.pts || rawCount < spec.pts.length) return null;
     const pts = spec.pts;
     const m = pts.length;
+    const validCustom = customPts && customPts.length === m - 1 ? customPts : null;
     const out = new Array(m);
     let prev = 0;
     for (let i = 0; i < m; i++) {
       const rem = m - 1 - i;
-      const ideal = Math.round(pts[i][0] * rawCount);
+      const u = i === m - 1 ? 1.0 : (validCustom ? validCustom[i][0] : pts[i][0]);
+      const p = i === m - 1 ? 1.0 : (validCustom ? validCustom[i][1] : pts[i][1]);
+      const ideal = Math.round(u * rawCount);
       const k = i === m - 1 ? rawCount : Math.max(prev + 1, Math.min(rawCount - rem, ideal));
-      out[i] = { k, p: pts[i][1], label: pts[i][2], isPeak: i === 0 ? pts[i][1] >= 0 : pts[i][1] >= pts[i - 1][1] };
+      out[i] = { k, u, p, label: pts[i][2], isPeak: true };
       prev = k;
+    }
+    for (let i = 0; i < m; i++) {
+      const prevP = i === 0 ? 0 : out[i - 1].p;
+      const nextP = i === m - 1 ? out[i].p : out[i + 1].p;
+      if (out[i].p >= prevP && out[i].p >= nextP) out[i].isPeak = true;
+      else if (out[i].p <= prevP && out[i].p <= nextP) out[i].isPeak = false;
+      else out[i].isPeak = out[i].p >= prevP;
     }
     return out;
   }
@@ -2844,10 +2923,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   let projTarget = DEFAULT_PROJ_TARGET;
   let projLegacyPct = 0;
   let projWave = DEFAULT_PROJ_WAVE;
+  let projWavePts = null;
   let projBaseTf = DEFAULT_TIMEFRAME;
   let projBySym = {};
   let projFallback = null;
   let projTargetTimer = null;
+  let hoverProjPivotIdx = -1;
+  let dragProjPivot = null;
   function currentProjBasePrice() {
     if (REAL_N > 0) {
       const c = DATA[REAL_N - 1][4];
@@ -2871,7 +2953,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const target = resolveProjTarget(basePrice, projCount);
     const spec = projWaveSpec(projWave);
     if (!baseMeta || !tgtMeta || projCount === 0) {
-      return { count: 0, rawCount: 0, baseCount: 0, pct: 0, target, wave: spec.id, pivots: null, waveResampled: false, waveTooShort: false, scaled: false, coarser: false, approx: false, underOne: false, capped: false, ratio: 1 };
+      return { count: 0, rawCount: 0, baseCount: 0, pct: 0, target, wave: spec.id, wavePts: null, pivots: null, waveResampled: false, waveTooShort: false, scaled: false, coarser: false, approx: false, underOne: false, capped: false, ratio: 1 };
     }
     const scaled = baseMeta !== tgtMeta;
     const ratio = baseMeta.hours / tgtMeta.hours;
@@ -2890,10 +2972,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     } else if (projLegacyPct && !Number.isFinite(basePrice)) {
       pct = (Math.pow(Math.max(0.01, 1 + projLegacyPct / 100), projCount / rawCount) - 1) * 100;
     }
-    const pivots = spec.pts ? projWavePivots(spec, rawCount) : null;
+    const wavePts = spec.pts ? normalizeProjWavePts(spec.id, projWavePts) : null;
+    const pivots = spec.pts ? projWavePivots(spec, rawCount, wavePts) : null;
     const waveResampled = Boolean(spec.pts && !pivots && coarser && projCount >= spec.minBars);
     const waveTooShort = Boolean(spec.pts && rawCount > 0 && !pivots && !waveResampled);
-    return { count, rawCount, baseCount: projCount, pct, target, wave: spec.id, pivots, waveResampled, waveTooShort, scaled, coarser, approx, underOne, capped, ratio };
+    return { count, rawCount, baseCount: projCount, pct, target, wave: spec.id, wavePts, pivots, waveResampled, waveTooShort, scaled, coarser, approx, underOne, capped, ratio };
   }
   const activeProjCount = (tf = timeframe) => (projEnabled ? projForTf(tf).count : 0);
   let timeframe = DEFAULT_TIMEFRAME;
@@ -3053,6 +3136,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const projTargetIn = document.getElementById("proj-target");
   const projTargetClrBtn = document.getElementById("proj-target-clr");
   const projWaveHintEl = document.getElementById("proj-wave-hint");
+  const projPtsSecEl = document.getElementById("proj-pts-sec");
+  const projPtsResetBtn = document.getElementById("proj-pts-reset");
+  const projPtsHintEl = document.getElementById("proj-pts-hint");
+  const projPtsColsEl = document.getElementById("proj-pts-cols");
+  const projPtsListEl = document.getElementById("proj-pts-list");
   const projDecBtn = document.getElementById("proj-dec");
   const projIncBtn = document.getElementById("proj-inc");
   const projMetaEl = document.getElementById("proj-meta");
@@ -3595,6 +3683,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     let target = DEFAULT_PROJ_TARGET;
     let legacyPct = 0;
     let wave = DEFAULT_PROJ_WAVE;
+    let wavePts = null;
     let tf = DEFAULT_TIMEFRAME;
     let enabled = DEFAULT_PROJ_ENABLED;
     const sc = Math.round(Number(obj.count));
@@ -3609,12 +3698,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
     if (has("wave")) wave = projWaveSpec(obj.wave).id;
+    if (has("wavePts")) wavePts = normalizeProjWavePts(wave, obj.wavePts);
     if (typeof obj.tf === "string" && TF_META[obj.tf]) tf = obj.tf;
     if (typeof obj.enabled === "boolean") enabled = obj.enabled;
     else if (count === 0) enabled = false;
-    return { enabled, count, target, legacyPct, wave, tf };
+    return { enabled, count, target, legacyPct, wave, wavePts, tf };
   }
   function loadProjForActiveSymbol(symId) {
+    hoverProjPivotIdx = -1;
     const id = symId || DEFAULT_SYMBOL;
     const entry = (id && Object.prototype.hasOwnProperty.call(projBySym, id))
       ? projBySym[id]
@@ -3625,6 +3716,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       projTarget = entry.target;
       projLegacyPct = entry.legacyPct || 0;
       projWave = projWaveSpec(entry.wave).id;
+      projWavePts = normalizeProjWavePts(projWave, entry.wavePts);
       projBaseTf = entry.tf;
     } else {
       projEnabled = DEFAULT_PROJ_ENABLED;
@@ -3632,6 +3724,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       projTarget = DEFAULT_PROJ_TARGET;
       projLegacyPct = 0;
       projWave = DEFAULT_PROJ_WAVE;
+      projWavePts = null;
       projBaseTf = DEFAULT_TIMEFRAME;
     }
   }
@@ -5699,7 +5792,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const cur = pivots[pi];
         const t = cur.k > prevK ? (k - prevK) / (cur.k - prevK) : 1;
         const p = prevP + (cur.p - prevP) * t;
-        const v = basePrice * Math.exp(logRatio * p);
+        const v = basePrice * Math.exp(Math.max(-20, Math.min(20, logRatio * p)));
         out[k] = Number.isFinite(v) && v > 0 ? v : target;
       }
     }
@@ -5713,7 +5806,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     // Best-effort OHLC aggregation when a finer-TF Elliott wave has more legs than coarser-TF bars
     if (eff.waveResampled && eff.baseCount > n && Number.isFinite(basePrice) && basePrice > 0) {
       const m = eff.baseCount;
-      const basePivots = projWavePivots(projWaveSpec(eff.wave), m);
+      const basePivots = projWavePivots(projWaveSpec(eff.wave), m, eff.wavePts);
       if (basePivots) {
         const baseCloses = projLinearCloses(basePrice, m, m, eff.target, 0, basePivots);
         let prev = 0;
@@ -7388,6 +7481,56 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
   }
 
+  function getProjWavePivotGeom(dc) {
+    if (!dc || REAL_N <= 0 || REAL_N >= N || !projEnabled || projWave === DEFAULT_PROJ_WAVE) return null;
+    if (replayActive && replayCutoffTs !== null) return null;
+    const eff = projForTf(timeframe);
+    if (!eff.pivots || Math.abs(eff.pct) < 1e-12 || eff.target === null) return null;
+    const basePrice = DATA[REAL_N - 1][4];
+    if (!Number.isFinite(basePrice) || basePrice <= 0 || !Number.isFinite(eff.target) || eff.target <= 0) return null;
+    const logRatio = Math.log(eff.target / basePrice);
+    if (!Number.isFinite(logRatio) || Math.abs(logRatio) < 1e-12) return null;
+    const dir = eff.pct > 0 ? 1 : -1;
+    const L = dc.L;
+    const m = eff.pivots.length;
+    const pts = [];
+    for (let i = 0; i < m; i++) {
+      const pv = eff.pivots[i];
+      const idx = REAL_N - 1 + pv.k;
+      const inData = idx >= REAL_N && idx < N;
+      const price = inData ? DATA[idx][4] : basePrice * Math.exp(Math.max(-20, Math.min(20, logRatio * pv.p)));
+      const x = dc.idxToX(idx);
+      const y = dc.priceToY(price);
+      const above = dir > 0 ? pv.isPeak : !pv.isPeak;
+      const lblY = Math.max(L.priceTop + 10, Math.min(L.priceBottom - 10, y + (above ? -13 : 13)));
+      const adjustable = i < m - 1 && inData;
+      pts.push({ pi: i, pv, idx, k: pv.k, u: pv.u, p: pv.p, label: pv.label, isPeak: pv.isPeak, above, inData, price, x, y, lblY, adjustable });
+    }
+    return { eff, basePrice, target: eff.target, logRatio, dir, pts };
+  }
+
+  function hitTestProjWavePivot(x, y, dc) {
+    if (!dc || activeTool !== "select") return -1;
+    const L = dc.L;
+    if (x < 0 || x > L.plotW || y < L.priceTop - 8 || y > L.priceBottom + 8) return -1;
+    const g = getProjWavePivotGeom(dc);
+    if (!g) return -1;
+    let bestPi = -1;
+    let bestD = 13;
+    for (const pt of g.pts) {
+      if (!pt.adjustable) continue;
+      if (pt.x < -12 || pt.x > L.plotW + 12) continue;
+      const dHandle = Math.hypot(x - pt.x, y - pt.y);
+      const dLabel = Math.hypot(x - pt.x, y - pt.lblY);
+      const d = Math.min(dHandle, dLabel);
+      if (d <= bestD) {
+        bestD = d;
+        bestPi = pt.pi;
+      }
+    }
+    return bestPi;
+  }
+
   function draw() {
     rafId = 0;
     if (width <= 0 || height <= 0) return;
@@ -7419,7 +7562,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const vis0 = Math.max(0, Math.floor(viewStart));
     const vis1 = Math.min(N - 1, Math.ceil(viewEnd) - 1);
     const pctBase = DATA[Math.min(vis0, REAL_N - 1)][4] || 1;
-    let bounds = computePriceBounds(vis0, vis1);
+    let bounds = (dragMode === "proj_pivot" && dragProjPivot && dragProjPivot.bounds)
+      ? dragProjPivot.bounds
+      : computePriceBounds(vis0, vis1);
 
     // Resolve aligned compare series values (as normalized ratios relative to vis0)
     const alignedCompares = [];
@@ -8225,55 +8370,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
-    // Elliott wave guide line & pivot labels for projected bars
-    if (i1 >= REAL_N && REAL_N > 0 && REAL_N < N && projEnabled && projWave !== DEFAULT_PROJ_WAVE) {
-      const eff = projForTf(timeframe);
-      if (eff.pivots && Math.abs(eff.pct) >= 1e-12) {
-        const dir = eff.pct > 0 ? 1 : -1;
-        const visPivots = eff.pivots.filter((pv) => REAL_N - 1 + pv.k < N);
-        if (visPivots.length) {
-          ctx.save();
-          if (chartType !== "line" && chartType !== "area" && chartType !== "baseline" && barW >= 1.2) {
-            ctx.strokeStyle = "#0284c7";
-            ctx.globalAlpha = 0.35;
-            ctx.lineWidth = 1;
-            ctx.setLineDash([2.5, 2.5]);
-            ctx.beginPath();
-            ctx.moveTo(idxToX(REAL_N - 1), priceToY(DATA[REAL_N - 1][4]));
-            for (const pv of visPivots) {
-              const idx = REAL_N - 1 + pv.k;
-              ctx.lineTo(idxToX(idx), priceToY(DATA[idx][4]));
-            }
-            ctx.stroke();
-          }
-          if (barW >= 2.2) {
-            ctx.setLineDash([]);
-            ctx.globalAlpha = 0.92;
-            ctx.font = `600 10.5px ${COLORS.mono}`;
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            let lastLblX = -Infinity;
-            for (const pv of visPivots) {
-              const idx = REAL_N - 1 + pv.k;
-              if (idx < i0 || idx > i1) continue;
-              const x = idxToX(idx);
-              if (x < 8 || x > L.plotW - 8 || x - lastLblX < 11) continue;
-              const above = dir > 0 ? pv.isPeak : !pv.isPeak;
-              const anchorY = priceToY(DATA[idx][4]);
-              const y = Math.max(L.priceTop + 10, Math.min(L.priceBottom - 10, anchorY + (above ? -10 : 10)));
-              ctx.lineWidth = 3;
-              ctx.strokeStyle = COLORS.bg;
-              ctx.strokeText(pv.label, x, y);
-              ctx.fillStyle = "#0369a1";
-              ctx.fillText(pv.label, x, y);
-              lastLblX = x;
-            }
-          }
-          ctx.restore();
-        }
-      }
-    }
-
     const crossR = barW >= 2.5 ? 4.2 : barW >= 1.0 ? 3.2 : 2.5;
     const crossHalo = barW >= 2.5 ? 3.8 : barW >= 1.0 ? 3.0 : 2.4;
     const crossStroke = barW >= 2.5 ? 1.75 : barW >= 1.0 ? 1.5 : 1.25;
@@ -8505,6 +8601,86 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       ctx.lineTo(L.plotW, ly);
       ctx.stroke();
       ctx.restore();
+    }
+
+    // Elliott wave guide line, draggable interior turning-point handles & pivot labels
+    const pwGeom = i1 >= REAL_N ? getProjWavePivotGeom(lastDrawCtx) : null;
+    if (pwGeom && pwGeom.pts.length) {
+      const visPts = pwGeom.pts.filter((pt) => pt.inData);
+      if (visPts.length) {
+        const isInteracting = dragMode === "proj_pivot" || (!isDragging && hoverProjPivotIdx >= 0);
+        const activePi = dragMode === "proj_pivot" && dragProjPivot
+          ? dragProjPivot.pi
+          : (!isDragging ? hoverProjPivotIdx : -1);
+        ctx.save();
+        if (isInteracting || (chartType !== "line" && chartType !== "area" && chartType !== "baseline" && barW >= 1.2)) {
+          ctx.strokeStyle = "#0284c7";
+          ctx.globalAlpha = isInteracting ? 0.62 : 0.38;
+          ctx.lineWidth = isInteracting ? 1.25 : 1;
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.moveTo(idxToX(REAL_N - 1), priceToY(pwGeom.basePrice));
+          for (const pt of visPts) ctx.lineTo(pt.x, pt.y);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        for (const pt of visPts) {
+          if (pt.idx < i0 || pt.idx > i1 || pt.x < -8 || pt.x > L.plotW + 8) continue;
+          const isAct = pt.pi === activePi;
+          if (pt.adjustable) {
+            if (isAct) {
+              ctx.globalAlpha = 1;
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, 9, 0, Math.PI * 2);
+              ctx.fillStyle = "rgba(2, 132, 199, 0.22)";
+              ctx.fill();
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, 5.2, 0, Math.PI * 2);
+              ctx.fillStyle = "#0284c7";
+              ctx.fill();
+              ctx.lineWidth = 1.8;
+              ctx.strokeStyle = "#ffffff";
+              ctx.stroke();
+            } else if (barW >= 1.4) {
+              ctx.globalAlpha = 0.92;
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.y, 4.2, 0, Math.PI * 2);
+              ctx.fillStyle = COLORS.bg;
+              ctx.fill();
+              ctx.lineWidth = 1.75;
+              ctx.strokeStyle = "#0284c7";
+              ctx.stroke();
+            }
+          } else if (barW >= 1.4) {
+            // Fixed end pivot (non-draggable anchor)
+            ctx.globalAlpha = 0.65;
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 2.6, 0, Math.PI * 2);
+            ctx.fillStyle = "#0284c7";
+            ctx.fill();
+          }
+        }
+        if (barW >= 2.0 || activePi >= 0) {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          let lastLblX = -Infinity;
+          for (const pt of visPts) {
+            if (pt.idx < i0 || pt.idx > i1) continue;
+            const isAct = pt.pi === activePi;
+            if (pt.x < 8 || pt.x > L.plotW - 8) continue;
+            if (!isAct && (barW < 2.0 || pt.x - lastLblX < 11)) continue;
+            ctx.globalAlpha = isAct ? 1 : 0.92;
+            ctx.font = isAct ? `700 11.5px ${COLORS.mono}` : `600 10.5px ${COLORS.mono}`;
+            ctx.lineWidth = 3.2;
+            ctx.strokeStyle = COLORS.bg;
+            ctx.strokeText(pt.label, pt.x, pt.lblY);
+            ctx.fillStyle = isAct ? "#0284c7" : "#0369a1";
+            ctx.fillText(pt.label, pt.x, pt.lblY);
+            if (!isAct) lastLblX = pt.x;
+          }
+        }
+        ctx.restore();
+      }
     }
     ctx.restore();
 
@@ -8983,6 +9159,71 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, stochState.fromY(mouseY).toFixed(2), COLORS.pillBg, COLORS.pillText);
       } else if (inAtr) {
         drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, atrState.fmtFn(atrState.fromY(mouseY)), COLORS.pillBg, COLORS.pillText);
+      }
+    }
+
+    // Live overlay while dragging an Elliott wave turning point
+    if (dragMode === "proj_pivot" && dragProjPivot && pwGeom) {
+      const activePt = pwGeom.pts[dragProjPivot.pi];
+      if (activePt && activePt.inData) {
+        const px = Math.floor(activePt.x) + 0.5;
+        const py = Math.floor(Math.max(L.priceTop, Math.min(L.priceBottom, activePt.y))) + 0.5;
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = "rgba(2, 132, 199, 0.55)";
+        ctx.lineWidth = 1;
+        if (px >= 0 && px <= L.plotW) {
+          ctx.beginPath();
+          ctx.moveTo(px, L.priceTop);
+          ctx.lineTo(px, L.axisY);
+          ctx.stroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(0, py);
+        ctx.lineTo(L.plotW, py);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.font = `11px ${COLORS.mono}`;
+        ctx.textAlign = "center";
+        if (px >= 0 && px <= L.plotW) {
+          const dStr = formatPillLabel(DATA[activePt.idx], timeframe);
+          const dW = Math.max(54, Math.ceil(ctx.measureText(dStr).width) + 16);
+          const dX = Math.max(0, Math.min(L.plotW - dW, px - dW / 2));
+          drawPill(dX, L.axisY + 4, dW, 20, dStr, "#0284c7", "#ffffff");
+        }
+        const pLabel = isPct
+          ? fmtPctTick((activePt.price / pctBase - 1) * 100)
+          : fmtPrice(activePt.price, Math.max(Math.abs(activePt.price), priceSpan));
+        drawPill(L.axisX + 2, Math.max(L.priceTop, Math.min(L.priceBottom - 18, py - 9)), RIGHT_AXIS_W - 4, 18, pLabel, "#0284c7", "#ffffff");
+
+        const pctFromBase = ((activePt.price / pwGeom.basePrice) - 1) * 100;
+        const pctStr = (pctFromBase >= 0 ? "+" : "") + pctFromBase.toFixed(Math.abs(pctFromBase) >= 100 ? 0 : 1) + "%";
+        const tipText = `Wave ${activePt.label} \u00b7 Bar +${activePt.k}/${pwGeom.eff.rawCount} \u00b7 ${pLabel} (${pctStr})`;
+        ctx.font = `600 11px ${COLORS.mono}`;
+        const tw = Math.ceil(ctx.measureText(tipText).width) + 16;
+        const th = 22;
+        let tx = activePt.x + 12;
+        if (tx + tw > L.plotW - 6) tx = activePt.x - tw - 12;
+        tx = Math.max(6, Math.min(L.plotW - tw - 6, tx));
+        let ty = activePt.y - th - 12;
+        if (ty < L.priceTop + 6) ty = activePt.y + 14;
+        ty = Math.max(L.priceTop + 6, Math.min(L.priceBottom - th - 6, ty));
+        ctx.save();
+        ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
+        ctx.strokeStyle = "#0284c7";
+        ctx.lineWidth = 1;
+        ctx.shadowColor = "rgba(15, 23, 42, 0.14)";
+        ctx.shadowBlur = 8;
+        ctx.shadowOffsetY = 2;
+        ctx.fillRect(Math.round(tx) + 0.5, Math.round(ty) + 0.5, tw, th);
+        ctx.shadowColor = "transparent";
+        ctx.strokeRect(Math.round(tx) + 0.5, Math.round(ty) + 0.5, tw, th);
+        ctx.fillStyle = "#0f172a";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(tipText, tx + 8, ty + th / 2 + 0.5);
+        ctx.restore();
       }
     }
 
@@ -11152,6 +11393,45 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return;
     }
 
+    // Drag projected Elliott wave interior turning point
+    if (activeTool === "select" && x <= L.plotW) {
+      const hitPi = hitTestProjWavePivot(x, y, dc);
+      if (hitPi >= 0) {
+        const g = getProjWavePivotGeom(dc);
+        if (g && g.pts[hitPi] && g.pts[hitPi].adjustable) {
+          const eff = g.eff;
+          const m = eff.pivots.length;
+          const minK = (hitPi === 0 ? 0 : eff.pivots[hitPi - 1].k) + 1;
+          const rawMaxK = (hitPi === m - 2 ? eff.rawCount : eff.pivots[hitPi + 1].k) - 1;
+          const maxK = Math.max(minK, Math.min(rawMaxK, eff.capped ? eff.count : eff.rawCount - 1));
+          const curPts = eff.pivots.slice(0, m - 1).map((pv) => [pv.u, pv.p]);
+          dragMode = "proj_pivot";
+          isDragging = true;
+          hoverProjPivotIdx = hitPi;
+          dragProjPivot = {
+            pi: hitPi,
+            origK: eff.pivots[hitPi].k,
+            origU: eff.pivots[hitPi].u,
+            basePrice: g.basePrice,
+            target: g.target,
+            logRatio: g.logRatio,
+            rawCount: eff.rawCount,
+            minK,
+            maxK,
+            origPts: projWavePts ? projWavePts.map((a) => [a[0], a[1]]) : null,
+            curPts,
+            yToPrice: dc.yToPrice,
+            xToFracIdx: dc.xToFracIdx,
+            bounds: { ...dc.bounds },
+          };
+          canvas.style.cursor = "grabbing";
+          canvas.setPointerCapture(e.pointerId);
+          scheduleDraw();
+          return;
+        }
+      }
+    }
+
     // Select / drag existing drawing
     if (!drawHidden && x <= L.plotW) {
       const list = curDrawings();
@@ -11248,6 +11528,30 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (dragMode === "measure" && measureState && dc) {
       measureState.b = snapPoint(mouseX, mouseY);
       hoverIdx = xToIdx(mouseX);
+      scheduleDraw();
+      return;
+    }
+
+    if (dragMode === "proj_pivot" && dragProjPivot) {
+      const dp = dragProjPivot;
+      const clampedY = Math.max(L.priceTop + 4, Math.min(L.priceBottom - 4, mouseY));
+      const rawK = Math.round(dp.xToFracIdx(mouseX) - (REAL_N - 1));
+      const k = Math.max(dp.minK, Math.min(dp.maxK, rawK));
+      const dragPrice = dp.yToPrice(clampedY);
+      if (Number.isFinite(dragPrice) && dragPrice > 0) {
+        const nextU = k === dp.origK ? dp.origU : Math.round((k / dp.rawCount) * 10000) / 10000;
+        const rawP = Math.log(dragPrice / dp.basePrice) / dp.logRatio;
+        const nextP = Math.max(-50, Math.min(50, Math.round(rawP * 10000) / 10000));
+        dp.curPts[dp.pi] = [nextU, nextP];
+        projWavePts = normalizeProjWavePts(projWave, dp.curPts);
+        if (REAL_N > 0) {
+          syncFutureBarsPrice(DATA[REAL_N - 1][4]);
+          recomputeMas();
+          recomputeMacd();
+          recomputeExtraIndicators();
+        }
+        if (projPop && !projPop.hidden) syncProjUi(false);
+      }
       scheduleDraw();
       return;
     }
@@ -11384,14 +11688,23 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
       }
       // Update cursor hint
+      hoverProjPivotIdx = -1;
       if (hitDivider(mouseY, L)) canvas.style.cursor = "ns-resize";
       else if (mouseX >= L.axisX && mouseY >= L.priceTop && mouseY <= L.priceBottom) canvas.style.cursor = "ns-resize";
       else if (replayPicking) canvas.style.cursor = "col-resize";
       else if (paperPickTarget) canvas.style.cursor = "crosshair";
-      else if (activeTool === "select" && !drawHidden && dc && mouseX <= L.plotW) {
-        const hovered = curDrawings().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
-        if (hovered) canvas.style.cursor = (hovered.type === "note" || drawLocked) ? "pointer" : "move";
-        else canvas.style.cursor = "crosshair";
+      else if (activeTool === "select" && dc && mouseX <= L.plotW) {
+        const hitPi = hitTestProjWavePivot(mouseX, mouseY, dc);
+        if (hitPi >= 0) {
+          hoverProjPivotIdx = hitPi;
+          canvas.style.cursor = "grab";
+        } else if (!drawHidden) {
+          const hovered = curDrawings().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
+          if (hovered) canvas.style.cursor = (hovered.type === "note" || drawLocked) ? "pointer" : "move";
+          else canvas.style.cursor = "crosshair";
+        } else {
+          canvas.style.cursor = "crosshair";
+        }
       } else {
         canvas.style.cursor = (activeTool === "text" || activeTool === "note") ? "text" : "crosshair";
       }
@@ -11421,6 +11734,25 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     canvas.classList.remove("dragging");
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
     if (mode === "divider") { saveDraggedPaneFracs(); dragDivInfo = null; }
+    if (mode === "proj_pivot" && dragProjPivot) {
+      const dp = dragProjPivot;
+      dragProjPivot = null;
+      canvas.style.cursor = "crosshair";
+      if (e.type === "pointercancel") {
+        projWavePts = dp.origPts;
+        if (REAL_N > 0) {
+          syncFutureBarsPrice(DATA[REAL_N - 1][4]);
+          recomputeMas();
+          recomputeMacd();
+          recomputeExtraIndicators();
+        }
+        syncProjUi(true);
+      } else {
+        const finalPts = projWavePts;
+        projWavePts = dp.origPts;
+        applyProjection(projCount, projTarget, true, projEnabled, projBaseTf, projLegacyPct !== 0, projWave, finalPts);
+      }
+    }
     if (mode === "measure" && measureState) {
       measureState.dragging = false;
       if (activeTool === "measure") setActiveTool("select");
@@ -11454,6 +11786,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     hideDrawLabelPop();
     if (!isDragging) {
       hoverIdx = null;
+      hoverProjPivotIdx = -1;
       mouseX = null;
       mouseY = null;
       scheduleDraw();
@@ -11625,6 +11958,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return;
     }
     if (e.key === "Escape") {
+      if (dragMode === "proj_pivot" && dragProjPivot) {
+        const dp = dragProjPivot;
+        dragProjPivot = null;
+        isDragging = false;
+        dragMode = null;
+        hoverProjPivotIdx = -1;
+        canvas.style.cursor = "crosshair";
+        projWavePts = dp.origPts;
+        if (REAL_N > 0) {
+          syncFutureBarsPrice(DATA[REAL_N - 1][4]);
+          recomputeMas();
+          recomputeMacd();
+          recomputeExtraIndicators();
+        }
+        syncProjUi(true);
+        scheduleDraw();
+        return;
+      }
       const visWasOpen = dbVisPop && !dbVisPop.hidden;
       if (_closeAllPopovers) _closeAllPopovers();
       if (visWasOpen) { dbVisBtn.focus(); return; }
@@ -17289,6 +17640,143 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (v === null || v === undefined || !Number.isFinite(v) || v <= 0) return "flat";
     return activeSymbol ? fmtPrice(v, v) : String(v);
   }
+  function fmtProjInputPrice(v) {
+    if (!Number.isFinite(v) || v <= 0) return "";
+    const abs = Math.abs(v);
+    const dec = (activeSymbol && typeof activeSymbol.dec === "number")
+      ? activeSymbol.dec
+      : abs >= 10 ? 2 : abs >= 1 ? 3 : abs >= 0.01 ? 4 : 6;
+    return String(Number(v.toFixed(dec)));
+  }
+  let projPtsRowKey = "";
+  let projPtsRows = [];
+  let projPtPriceTimer = null;
+  let projPtPendingCommit = null;
+  function flushProjPtPriceInput() {
+    if (projPtPriceTimer) {
+      clearTimeout(projPtPriceTimer);
+      projPtPriceTimer = null;
+    }
+    const fn = projPtPendingCommit;
+    projPtPendingCommit = null;
+    if (fn) fn(false);
+  }
+  function commitProjPivotBar(pi, rawVal, forceInputs = false) {
+    flushProjTargetInput();
+    const eff = projForTf(timeframe);
+    if (!eff.pivots || pi < 0 || pi >= eff.pivots.length - 1) return;
+    const need = eff.pivots.length - 1;
+    const minK = (pi === 0 ? 0 : eff.pivots[pi - 1].k) + 1;
+    const maxK = (pi === need - 1 ? eff.rawCount : eff.pivots[pi + 1].k) - 1;
+    const v = Math.round(Number(rawVal));
+    if (!Number.isFinite(v)) { if (forceInputs) syncProjUi(true); return; }
+    if (!forceInputs && (v < minK || v > maxK)) return;
+    const kClamped = Math.max(minK, Math.min(maxK, v));
+    if (kClamped === eff.pivots[pi].k) { if (forceInputs) syncProjUi(true); return; }
+    const nextPts = eff.pivots.slice(0, need).map((pv) => [pv.u, pv.p]);
+    nextPts[pi][0] = Math.round((kClamped / eff.rawCount) * 10000) / 10000;
+    applyProjection(projCount, projTarget, forceInputs, projEnabled, projBaseTf, projLegacyPct !== 0, projWave, nextPts);
+  }
+  function commitProjPivotPrice(pi, rawVal, forceInputs = false) {
+    flushProjTargetInput();
+    const eff = projForTf(timeframe);
+    const basePrice = currentProjBasePrice();
+    if (!eff.pivots || pi < 0 || pi >= eff.pivots.length - 1 || !Number.isFinite(basePrice) || basePrice <= 0 || !eff.target || eff.target <= 0) {
+      if (forceInputs) syncProjUi(true);
+      return;
+    }
+    const logRatio = Math.log(eff.target / basePrice);
+    if (!Number.isFinite(logRatio) || Math.abs(logRatio) < 1e-12) { if (forceInputs) syncProjUi(true); return; }
+    const px = Number(rawVal);
+    if (!Number.isFinite(px) || px <= 0) { if (forceInputs) syncProjUi(true); return; }
+    const need = eff.pivots.length - 1;
+    const nextP = Math.max(-50, Math.min(50, Math.round((Math.log(px / basePrice) / logRatio) * 10000) / 10000));
+    const nextPts = eff.pivots.slice(0, need).map((pv) => [pv.u, pv.p]);
+    nextPts[pi][1] = nextP;
+    applyProjection(projCount, projTarget, forceInputs, projEnabled, projBaseTf, projLegacyPct !== 0, projWave, nextPts);
+  }
+  function ensureProjPtsRows(waveSpec) {
+    if (!projPtsListEl || !waveSpec || !waveSpec.pts) return;
+    const need = waveSpec.pts.length - 1;
+    const key = `${waveSpec.id}:${need}`;
+    if (projPtsRowKey === key && projPtsRows.length === need) return;
+    projPtsRowKey = key;
+    projPtsRows = [];
+    projPtsListEl.textContent = "";
+    for (let i = 0; i < need; i++) {
+      const lbl = waveSpec.pts[i][2];
+      const row = document.createElement("div");
+      row.className = "proj-pt-row";
+      const badge = document.createElement("span");
+      badge.className = "proj-pt-badge";
+      badge.textContent = lbl;
+      badge.title = `Wave ${lbl} turning point`;
+      const barIn = document.createElement("input");
+      barIn.type = "number";
+      barIn.className = "proj-num proj-pt-bar";
+      barIn.step = "1";
+      barIn.dataset.ptIdx = String(i);
+      barIn.dataset.ptField = "bar";
+      barIn.setAttribute("aria-label", `Wave ${lbl} bar`);
+      const pxIn = document.createElement("input");
+      pxIn.type = "number";
+      pxIn.className = "proj-num proj-pt-px";
+      pxIn.min = "0";
+      pxIn.step = "any";
+      pxIn.dataset.ptIdx = String(i);
+      pxIn.dataset.ptField = "price";
+      pxIn.setAttribute("aria-label", `Wave ${lbl} price`);
+
+      barIn.addEventListener("input", () => {
+        if (barIn.value !== "") commitProjPivotBar(i, barIn.value, false);
+      });
+      barIn.addEventListener("change", () => {
+        if (barIn.value !== "") commitProjPivotBar(i, barIn.value, true);
+        else syncProjUi(true);
+      });
+      pxIn.addEventListener("input", () => {
+        if (projPtPriceTimer) { clearTimeout(projPtPriceTimer); projPtPriceTimer = null; }
+        const val = pxIn.value.trim();
+        if (val === "") { projPtPendingCommit = null; return; }
+        const commitFn = (fi) => commitProjPivotPrice(i, pxIn.value.trim(), fi);
+        projPtPendingCommit = commitFn;
+        projPtPriceTimer = setTimeout(() => {
+          projPtPriceTimer = null;
+          projPtPendingCommit = null;
+          commitFn(false);
+        }, 280);
+      });
+      pxIn.addEventListener("change", () => {
+        if (projPtPriceTimer) { clearTimeout(projPtPriceTimer); projPtPriceTimer = null; }
+        projPtPendingCommit = null;
+        if (pxIn.value.trim() !== "") commitProjPivotPrice(i, pxIn.value.trim(), true);
+        else syncProjUi(true);
+      });
+      for (const inp of [barIn, pxIn]) {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") {
+            e.stopPropagation();
+            if (projPtPriceTimer) { clearTimeout(projPtPriceTimer); projPtPriceTimer = null; }
+            projPtPendingCommit = null;
+            syncProjUi(true);
+            closeAllPopovers();
+            projCfgBtn.focus();
+          } else if (e.key === "Enter") {
+            if (inp === barIn && barIn.value !== "") commitProjPivotBar(i, barIn.value, true);
+            else if (inp === pxIn && pxIn.value.trim() !== "") {
+              if (projPtPriceTimer) { clearTimeout(projPtPriceTimer); projPtPriceTimer = null; }
+              projPtPendingCommit = null;
+              commitProjPivotPrice(i, pxIn.value.trim(), true);
+            } else syncProjUi(true);
+          }
+        });
+      }
+
+      row.append(badge, barIn, pxIn);
+      projPtsListEl.appendChild(row);
+      projPtsRows.push({ badge, barIn, pxIn });
+    }
+  }
   function syncProjUi(forceInputs = false) {
     const eff = projForTf(timeframe);
     const isOn = projEnabled && projCount > 0;
@@ -17324,7 +17812,45 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       b.disabled = disabled;
       b.classList.toggle("active", b.dataset.pwave === waveSpec.id);
     });
-    const isCustom = projCount !== DEFAULT_PROJ_COUNT || hasTarget || waveSpec.id !== DEFAULT_PROJ_WAVE || (projCount > 0 && projBaseTf !== DEFAULT_TIMEFRAME);
+    if (projPtsSecEl) {
+      const showPtsSec = Boolean(waveSpec.pts && projCount > 0);
+      projPtsSecEl.hidden = !showPtsSec;
+      if (showPtsSec) {
+        if (projPtsResetBtn) projPtsResetBtn.disabled = disabled || !eff.wavePts;
+        const canEditPts = Boolean(eff.pivots && Math.abs(eff.pct) >= 1e-12 && eff.target !== null && Number.isFinite(basePrice) && basePrice > 0);
+        if (projPtsColsEl) projPtsColsEl.hidden = !canEditPts;
+        if (projPtsListEl) projPtsListEl.hidden = !canEditPts;
+        if (canEditPts) {
+          const need = eff.pivots.length - 1;
+          const firstLbl = eff.pivots[0].label;
+          const lastLbl = eff.pivots[need - 1].label;
+          const endLbl = eff.pivots[need].label;
+          if (projPtsHintEl) projPtsHintEl.textContent = `Drag ${firstLbl}\u2013${lastLbl} on chart or edit below (start & ${endLbl} fixed)`;
+          ensureProjPtsRows(waveSpec);
+          const logRatio = Math.log(eff.target / basePrice);
+          for (let i = 0; i < need && i < projPtsRows.length; i++) {
+            const pv = eff.pivots[i];
+            const { barIn, pxIn } = projPtsRows[i];
+            const minK = (i === 0 ? 0 : eff.pivots[i - 1].k) + 1;
+            const maxK = (i === need - 1 ? eff.rawCount : eff.pivots[i + 1].k) - 1;
+            barIn.min = String(minK);
+            barIn.max = String(maxK);
+            barIn.disabled = disabled || minK > maxK;
+            pxIn.disabled = disabled;
+            if (forceInputs || document.activeElement !== barIn) barIn.value = String(pv.k);
+            const pvPrice = basePrice * Math.exp(Math.max(-20, Math.min(20, logRatio * pv.p)));
+            if (forceInputs || (document.activeElement !== pxIn && !projPtPriceTimer)) {
+              pxIn.value = fmtProjInputPrice(pvPrice);
+            }
+          }
+        } else if (projPtsHintEl) {
+          if (eff.waveTooShort) projPtsHintEl.textContent = `Set at least ${waveSpec.minBars} bars to adjust turning points`;
+          else if (eff.waveResampled) projPtsHintEl.textContent = `Switch to ${projBaseTf} or finer to adjust turning points`;
+          else projPtsHintEl.textContent = "Set target price above/below current to adjust points";
+        }
+      }
+    }
+    const isCustom = projCount !== DEFAULT_PROJ_COUNT || hasTarget || waveSpec.id !== DEFAULT_PROJ_WAVE || Boolean(projWavePts) || (projCount > 0 && projBaseTf !== DEFAULT_TIMEFRAME);
     projBtn.classList.toggle("active", isOn);
     projBtn.setAttribute("aria-pressed", String(isOn));
     projCfgBtn.classList.toggle("custom", isCustom);
@@ -17369,8 +17895,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         : `${eff.count} ${barWord} · ${fmtProjPct(eff.pct)}/bar (${tStr} total)${shortNote}${srcNote}`;
     }
   }
-  function applyProjection(nextCount, nextTarget, forceInputs = false, nextEnabled = projEnabled, nextBaseTf = timeframe, preserveLegacyPct = false, nextWave = projWave) {
+  function applyProjection(nextCount, nextTarget, forceInputs = false, nextEnabled = projEnabled, nextBaseTf = timeframe, preserveLegacyPct = false, nextWave = projWave, nextWavePts = undefined) {
     if (forceInputs && projTargetTimer) { clearTimeout(projTargetTimer); projTargetTimer = null; }
+    if (forceInputs && projPtPriceTimer) { clearTimeout(projPtPriceTimer); projPtPriceTimer = null; projPtPendingCommit = null; }
     const c = Math.max(0, Math.min(MAX_PROJ_BARS, Math.round(Number(nextCount))));
     const rawT = nextTarget === null || nextTarget === undefined || nextTarget === "" ? null : Number(nextTarget);
     const cleanT = rawT !== null && Number.isFinite(rawT) && rawT > 0 ? rawT : null;
@@ -17378,24 +17905,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const en = Boolean(nextEnabled);
     const tf = typeof nextBaseTf === "string" && TF_META[nextBaseTf] ? nextBaseTf : timeframe;
     const wv = projWaveSpec(nextWave).id;
+    const wp = nextWavePts === undefined
+      ? (wv !== projWave ? null : normalizeProjWavePts(wv, projWavePts))
+      : normalizeProjWavePts(wv, nextWavePts);
     const prevEff = activeProjCount();
-    const changed = c !== projCount || cleanT !== projTarget || legP !== projLegacyPct || en !== projEnabled || tf !== projBaseTf || wv !== projWave;
+    const changed = c !== projCount || cleanT !== projTarget || legP !== projLegacyPct || en !== projEnabled || tf !== projBaseTf || wv !== projWave || !projWavePtsEqual(wp, projWavePts);
     projCount = c;
     projTarget = cleanT;
     projLegacyPct = legP;
     projEnabled = en;
     projBaseTf = tf;
     projWave = wv;
+    projWavePts = wp;
     if (changed) {
       const symId = activeSymbol ? activeSymbol.id : DEFAULT_SYMBOL;
       const entry = legP !== 0
         ? { enabled: projEnabled, count: projCount, pct: legP, tf: projBaseTf }
         : { enabled: projEnabled, count: projCount, target: projTarget, tf: projBaseTf };
       if (projWave !== DEFAULT_PROJ_WAVE) entry.wave = projWave;
+      if (projWavePts) entry.wavePts = projWavePts;
       const stored = lsGet("tv.proj", null);
       const next = stored && typeof stored === "object" && !Array.isArray(stored) ? { ...stored } : {};
       next[symId] = entry;
-      projBySym[symId] = { enabled: projEnabled, count: projCount, target: projTarget, legacyPct: legP, wave: projWave, tf: projBaseTf };
+      projBySym[symId] = { enabled: projEnabled, count: projCount, target: projTarget, legacyPct: legP, wave: projWave, wavePts: projWavePts, tf: projBaseTf };
       if (lsSet("tv.proj", next, { skipServer: true })) {
         queueServerMerge("tv.proj", { [symId]: entry });
       }
@@ -17429,6 +17961,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   function flushProjTargetInput() {
     if (projTargetTimer) commitProjTargetInput(false);
+    if (projPtPriceTimer) flushProjPtPriceInput();
   }
   function toggleProjection() {
     flushProjTargetInput();
@@ -17706,7 +18239,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       applyProjection(projCount, projTarget, true, projEnabled, projBaseTf, true, spec.id);
     }
   }));
-  projResetBtn.addEventListener("click", () => applyProjection(DEFAULT_PROJ_COUNT, DEFAULT_PROJ_TARGET, true, DEFAULT_PROJ_ENABLED, timeframe, false, DEFAULT_PROJ_WAVE));
+  if (projPtsResetBtn) projPtsResetBtn.addEventListener("click", () => {
+    flushProjTargetInput();
+    applyProjection(projCount, projTarget, true, projEnabled, projBaseTf, projLegacyPct !== 0, projWave, null);
+  });
+  projResetBtn.addEventListener("click", () => applyProjection(DEFAULT_PROJ_COUNT, DEFAULT_PROJ_TARGET, true, DEFAULT_PROJ_ENABLED, timeframe, false, DEFAULT_PROJ_WAVE, null));
   syncProjUi(true);
 
   // Compare / overlay symbol
@@ -21982,9 +22519,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         break;
       }
       case "tv.proj": {
-        const pEn = projEnabled, pCnt = projCount, pTgt = projTarget, pLeg = projLegacyPct, pWv = projWave, pTf = projBaseTf;
+        const pEn = projEnabled, pCnt = projCount, pTgt = projTarget, pLeg = projLegacyPct, pWv = projWave, pWp = projWavePts, pTf = projBaseTf;
         loadProjFromStorage(activeSymbol ? activeSymbol.id : DEFAULT_SYMBOL);
-        if (pEn !== projEnabled || pCnt !== projCount || pTgt !== projTarget || pLeg !== projLegacyPct || pWv !== projWave || pTf !== projBaseTf) {
+        if (pEn !== projEnabled || pCnt !== projCount || pTgt !== projTarget || pLeg !== projLegacyPct || pWv !== projWave || !projWavePtsEqual(pWp, projWavePts) || pTf !== projBaseTf) {
           syncProjUi(true);
           if (REAL_N > 0) rebuildTimeframe();
           scheduleDraw();
