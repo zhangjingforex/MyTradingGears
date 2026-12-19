@@ -1163,11 +1163,15 @@
     box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
     font-size: 11.5px;
     color: var(--text);
+    white-space: nowrap;
+    max-width: calc(100% - 16px);
     z-index: 12;
   }
   .replay-bar[hidden] { display: none; }
-  .replay-bar .rp-date { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 78px; }
+  .replay-bar .rp-date { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 78px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
   .replay-bar select { font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; background: var(--bg); color: var(--text); }
+  .replay-bar .db-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .replay-bar .db-sep { height: 14px; margin: 0 1px; }
 
   .ctx-menu {
     position: fixed;
@@ -2073,7 +2077,7 @@
               <div id="cmp-list" style="max-height:220px;overflow-y:auto;"></div>
             </div>
           </div>
-          <button type="button" id="replay-btn" class="icon-btn hide-split" title="Bar Replay (click a bar to step through history)">
+          <button type="button" id="replay-btn" class="icon-btn hide-split" title="Bar Replay (click a bar or use Random to practice history)">
             <svg viewBox="0 0 16 16"><path d="M3 4v8M13 4L7.5 8 13 12V4z"/></svg>
           </button>
           <div class="pop-wrap hide-embed">
@@ -2249,11 +2253,24 @@
           <button type="button" class="db-btn" id="rp-play" title="Play / Pause">Play</button>
           <button type="button" class="db-btn" id="rp-step" title="Step forward">&rsaquo;</button>
           <select id="rp-speed" title="Replay speed">
-            <option value="800">1&times;</option>
-            <option value="350" selected>2&times;</option>
+            <option value="800" selected>1&times;</option>
+            <option value="350">2&times;</option>
             <option value="120">5&times;</option>
           </select>
           <button type="button" class="db-btn" id="rp-pick" title="Pick another start bar">Jump</button>
+          <span class="db-sep"></span>
+          <select id="rp-pool" title="Random replay symbol pool">
+            <option value="curated" selected>Mix</option>
+            <option value="wl">Watchlist</option>
+            <option value="all">All (24k)</option>
+            <option value="us">US</option>
+            <option value="hkcn">HK/CN</option>
+            <option value="crypto">Crypto</option>
+            <option value="fxfut">FX/Fut</option>
+            <option value="index">Indices</option>
+          </select>
+          <button type="button" class="db-btn" id="rp-rand" title="Pick a random hidden symbol and start near the first 50% of daily bars">Random</button>
+          <button type="button" class="db-btn active" id="rp-reveal" title="Reveal hidden symbol, date, and real prices" hidden>Reveal</button>
           <button type="button" class="db-btn danger" id="rp-exit" title="Exit replay (Esc)">Exit</button>
         </div>
         <div class="toast-wrap" id="toast-wrap"></div>
@@ -2565,7 +2582,30 @@
   const RIGHT_AXIS_W = 96;
   const CB_API = "https://api.exchange.coinbase.com";
   const WS_URL = "wss://ws-feed.exchange.coinbase.com";
+  const KRAKEN_API = "https://api.kraken.com/0/public";
+  const KRAKEN_WS_URL = "wss://ws.kraken.com/v2";
   const BITSTAMP_OHLC_API = "https://www.bitstamp.net/api/v2/ohlc";
+  const BITSTAMP_WS_URL = "wss://ws.bitstamp.net";
+  const BINANCE_US_API = "https://api.binance.us/api/v3";
+  const BINANCE_US_WS_URL = "wss://stream.binance.us:9443/ws";
+  const COINGECKO_GLOBAL_API = "https://api.coingecko.com/api/v3/global";
+  const SPOT_SOURCE_LABEL = { coinbase: "Coinbase", kraken: "Kraken", bitstamp: "Bitstamp", binanceus: "Binance.US" };
+  const CB_STALE_TRADE_MS = 90000;
+  const CB_HEALTH_UP_TTL_MS = 20000;
+  const CB_HEALTH_DOWN_TTL_MS = 10000;
+  const CB_RECOVERY_PROBE_MS = 30000;
+  const SPOT_FETCH_TIMEOUT_MS = 8000;
+  let activeSpotSource = "coinbase";
+  const cbHealth = { state: "unknown", checkedAt: 0, downSince: 0, reason: "", inFlight: null };
+  let cbWsFailCount = 0;
+  let cbWsDownUntil = 0;
+  let cbRecoveryTimer = null;
+  let activeWsProvider = null;
+  let wsGotFreshTick = false;
+  let _onCoinbaseStatusChange = null;
+  const krakenMissing = new Set();
+  const bitstampMissing = new Set();
+  const binanceUsPairCache = new Map();
   const BITSTAMP_BACKFILL = {
     "BTC-USD": { pair: "btcusd", startTs: 1313625600, earliestIso: "2011-08-18" },
     "XRP-USD": { pair: "xrpusd", startTs: 1483228800, earliestIso: "2017-01-01" },
@@ -2709,6 +2749,9 @@
   const rpStepBtn = document.getElementById("rp-step");
   const rpSpeedSel = document.getElementById("rp-speed");
   const rpPickBtn = document.getElementById("rp-pick");
+  const rpPoolSel = document.getElementById("rp-pool");
+  const rpRandBtn = document.getElementById("rp-rand");
+  const rpRevealBtn = document.getElementById("rp-reveal");
   const rpExitBtn = document.getElementById("rp-exit");
   const layoutBtn = document.getElementById("layout-btn");
   const layoutPop = document.getElementById("layout-pop");
@@ -3251,8 +3294,19 @@
 
   let replayActive = false;
   let replayPicking = false;
+  let replayLoading = false;
+  let replaySwitchingSym = false;
+  let replayBlind = false;
+  let replayPriceScale = 1;
+  let replayVolScale = 1;
+  let replayAnchorTs = null;
+  let replayAnchorDailyIdx = -1;
+  let blindDrawings = [];
+  let replayRandGen = 0;
   let replayCutoffTs = null;
+  let replayCutoffHourly = false;
   let replayTimer = null;
+  const isReplayBusy = () => replayActive || replayPicking || replaySwitchingSym || replayLoading;
 
   const EMA_SPECS = [
     { p: 9, color: "#0d9488" },
@@ -4688,6 +4742,7 @@
 
   function fmtPrice(v, refVal = v) {
     if (v === null || v === undefined || !Number.isFinite(v)) return "\u2014";
+    if (replayBlind) return formatNumWithDec(v, 2);
     const kind = activeSymbol.kind;
     if (kind === "mcap") return fmtCompact(v, false, "$", "full");
     if (kind === "pct") return `${v.toFixed(2)}%`;
@@ -4699,6 +4754,10 @@
     if (v === null || v === undefined || !Number.isFinite(v)) return "\u2014";
     const clean = Math.abs(v) < 1e-14 ? 0 : v;
     const abs = Math.abs(clean);
+    if (replayBlind) {
+      const sign = Number(abs.toFixed(2)) === 0 ? "" : clean < 0 ? "-" : "+";
+      return sign + formatNumWithDec(abs, 2);
+    }
     const kind = activeSymbol.kind;
     if (kind === "mcap") return fmtCompact(clean, true, "$", "full");
     if (kind === "pct") {
@@ -4729,6 +4788,7 @@
 
   function fmtPriceFull(v) {
     if (v === null || v === undefined || !Number.isFinite(v)) return "\u2014";
+    if (replayBlind) return fmtPrice(v);
     const kind = activeSymbol.kind;
     if (kind === "mcap" || kind === "pct" || isNoDollarKind(kind)) return fmtPrice(v);
     return currencyPrefix(activeSymbol) + fmtPrice(v);
@@ -4737,7 +4797,7 @@
   function fmtMacd(v, span = 0, refVal = 0) {
     if (v === null || v === undefined || !Number.isFinite(v)) return "\u2014";
     const clean = Math.abs(v) < 1e-14 ? 0 : v;
-    const kind = activeSymbol.kind;
+    const kind = replayBlind ? "spot" : activeSymbol.kind;
     if (kind === "mcap") return fmtCompact(clean, false, "", span > 0 ? "axis" : "full", span);
     if (kind === "pct") {
       if (span > 0 && span < 0.05) return clean.toFixed(4);
@@ -4755,6 +4815,11 @@
   }
 
   function fmtPriceAxis(v, span) {
+    if (replayBlind) {
+      if (v >= 100 && span >= 40) return fmtUsd0.format(v);
+      if (span < 0.5) return v.toFixed(3);
+      return fmtUsd2.format(v);
+    }
     const kind = activeSymbol.kind;
     if (kind === "mcap") return fmtCompact(v, false, "$", "axis", span);
     if (kind === "pct") return `${v.toFixed(span < 0.5 ? 2 : span < 5 ? 1 : 0)}%`;
@@ -4772,7 +4837,7 @@
 
   function fmtVolAxis(v) {
     if (!hasVolume()) return "\u2014";
-    const prefix = activeSymbol.volUnit === "USD" ? "$" : "";
+    const prefix = !replayBlind && activeSymbol.volUnit === "USD" ? "$" : "";
     if (v >= 1e12) return prefix + (v / 1e12).toFixed(1).replace(/\.0$/, "") + "T";
     if (v >= 1e9) return prefix + (v / 1e9).toFixed(v >= 1e10 ? 0 : 1).replace(/\.0$/, "") + "B";
     if (v >= 1e6) return prefix + (v / 1e6).toFixed(v >= 1e7 ? 0 : 1).replace(/\.0$/, "") + "M";
@@ -4782,6 +4847,7 @@
 
   function fmtVol(v, withUnit = true) {
     if (!hasVolume() || v === null || v === undefined || !Number.isFinite(v)) return "\u2014";
+    if (replayBlind) return fmtUsd0.format(Math.round(v));
     if (activeSymbol.volUnit === "USD") return fmtCompact(v, false, "$", "full");
     let num;
     if (v >= 1e6) num = fmtCompact(v, false, "", "full");
@@ -4815,9 +4881,20 @@
   const LOCAL_TZ = detectLocalTz();
 
   function updateTzMeta() {
+    if (replayBlind) {
+      tzMetaEl.textContent = "Blind Replay";
+      tzMetaEl.title = "Symbol, date/time, and real prices are hidden during Blind Replay";
+      return;
+    }
     if (isCoinbaseSymbol()) {
-      tzMetaEl.textContent = `Coinbase \u00b7 ${LOCAL_TZ.shortName}`;
-      tzMetaEl.title = `${LOCAL_TZ.iana} (${LOCAL_TZ.utcOff}) \u00b7 Hourly times shown in local time; daily+ candles follow UTC trading dates`;
+      const srcName = SPOT_SOURCE_LABEL[activeSpotSource] || "Coinbase";
+      const isFb = activeSpotSource !== "coinbase";
+      tzMetaEl.textContent = isFb
+        ? `${srcName} (fallback) \u00b7 ${LOCAL_TZ.shortName}`
+        : `Coinbase \u00b7 ${LOCAL_TZ.shortName}`;
+      tzMetaEl.title = isFb
+        ? `Fallback via ${srcName} while Coinbase is unavailable (${cbHealth.reason || "retrying automatically"}) \u00b7 ${LOCAL_TZ.iana} (${LOCAL_TZ.utcOff}) \u00b7 Hourly times in local time; daily+ follow UTC`
+        : `${LOCAL_TZ.iana} (${LOCAL_TZ.utcOff}) \u00b7 Hourly times shown in local time; daily+ candles follow UTC trading dates`;
     } else if (isPollSymbol()) {
       const srcName = isQqSymbol() ? "Tencent" : "CNBC";
       const left = activeSymbol.kind === "stock"
@@ -4843,7 +4920,7 @@
     } else {
       const liveSrc = cryptoIdxSourceLabel || "TradingView";
       tzMetaEl.textContent = `${liveSrc} \u00b7 UTC`;
-      tzMetaEl.title = `${activeSymbol.desc} \u00b7 Live daily updates via ${liveSrc} (Coinlore fallback; historical seed: ${activeSymbol.source}) \u00b7 UTC trading dates`;
+      tzMetaEl.title = `${activeSymbol.desc} \u00b7 Live daily updates via ${liveSrc} (Coinlore / CoinGecko fallback; historical seed: ${activeSymbol.source}) \u00b7 UTC trading dates`;
     }
   }
 
@@ -5046,15 +5123,13 @@
     return tbl;
   }
 
-  function resampleDaily(dailyRows, tf, divTbl = null) {
-    if (!dailyRows.length) return [];
+  function resampleDaily(dailyRows, tf, divTbl = null, maxLen = dailyRows.length, partialDay = null) {
+    const lim = Math.min(dailyRows.length, Math.max(0, maxLen));
+    if (!lim && !partialDay) return [];
     const facs = divTbl && divTbl.factors.length === dailyRows.length ? divTbl.factors : null;
+    const skipIso = partialDay ? partialDay[0] : null;
     const out = [];
-    for (let i = 0; i < dailyRows.length; i++) {
-      const row = dailyRows[i];
-      const d = row[0];
-      const f = facs ? facs[i] : 1;
-      const o = row[1] * f, h = row[2] * f, l = row[3] * f, c = row[4] * f, v = row[5];
+    const pushDay = (d, o, h, l, c, v) => {
       const key = bucketKey(d, tf);
       const prev = out.length ? out[out.length - 1] : null;
       if (prev && prev[0] === key) {
@@ -5066,19 +5141,30 @@
       } else {
         out.push([key, o, h, l, c, v, d, d, tsFromDateIso(key)]);
       }
+    };
+    for (let i = 0; i < lim; i++) {
+      const row = dailyRows[i];
+      const d = row[0];
+      if (skipIso && d >= skipIso) break;
+      const f = facs ? facs[i] : 1;
+      pushDay(d, row[1] * f, row[2] * f, row[3] * f, row[4] * f, row[5]);
+    }
+    if (partialDay) {
+      pushDay(partialDay[0], partialDay[1], partialDay[2], partialDay[3], partialDay[4], partialDay[5]);
     }
     return out;
   }
 
-  function resampleHourly(hourlyRows, tf, divTbl = null) {
-    if (!hourlyRows.length) return [];
+  function resampleHourly(hourlyRows, tf, divTbl = null, maxLen = hourlyRows.length) {
+    const lim = Math.min(hourlyRows.length, Math.max(0, maxLen));
+    if (!lim) return [];
     const tfSec = TF_META[tf].hours * HOUR_SEC;
     const stepTs = divTbl ? divTbl.stepTs : null;
     const stepFac = divTbl ? divTbl.stepFac : null;
     const stepLen = stepTs ? stepTs.length : 0;
     let si = 0;
     const out = [];
-    for (let i = 0; i < hourlyRows.length; i++) {
+    for (let i = 0; i < lim; i++) {
       const row = hourlyRows[i];
       const ts = row[0];
       while (si < stepLen && ts >= stepTs[si]) si++;
@@ -5099,11 +5185,77 @@
     return out;
   }
 
+  function dailyReplayLimit(cutoffTs) {
+    if (!DAILY.length) return 0;
+    const cutoffIso = isoFromTs(cutoffTs).slice(0, 10);
+    let lo = 0, hi = DAILY.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (DAILY[mid][0] <= cutoffIso) lo = mid + 1;
+      else hi = mid;
+    }
+    return Math.max(1, lo);
+  }
+
+  function hourlyReplayLimit(cutoffTs, exactHour) {
+    if (!HOURLY.length) return 0;
+    const cutTs = exactHour ? cutoffTs : (cutoffTs + DAY_SEC - 1);
+    let lo = 0, hi = HOURLY.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (HOURLY[mid][0] <= cutTs) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function partialDayFromHourly(cutoffTs, divTbl = null) {
+    if (!HOURLY.length) return null;
+    const cutoffIso = isoFromTs(cutoffTs).slice(0, 10);
+    const dayStart = tsFromDateIso(cutoffIso);
+    const lim = hourlyReplayLimit(cutoffTs, true);
+    if (!lim) return null;
+    let lo = 0, hi = lim;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (HOURLY[mid][0] < dayStart) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo >= lim) return null;
+    const stepTs = divTbl ? divTbl.stepTs : null;
+    const stepFac = divTbl ? divTbl.stepFac : null;
+    const stepLen = stepTs ? stepTs.length : 0;
+    let si = 0;
+    let o = 0, h = -Infinity, l = Infinity, c = 0, v = 0;
+    for (let i = lo; i < lim; i++) {
+      const r = HOURLY[i];
+      const ts = r[0];
+      while (si < stepLen && ts >= stepTs[si]) si++;
+      const f = si < stepLen ? stepFac[si] : 1;
+      const ro = r[1] * f, rh = r[2] * f, rl = r[3] * f, rc = r[4] * f;
+      if (i === lo) o = ro;
+      if (rh > h) h = rh;
+      if (rl < l) l = rl;
+      c = rc;
+      v += r[5];
+    }
+    return [cutoffIso, o, h, l, c, v];
+  }
+
   function resampleActive(tf) {
     const hourly = isHourly(tf);
     const divTbl = isDivAdjustActive() ? getDivFactorTable() : null;
     const adjTag = divTbl ? divTbl.ver : 0;
-    if (activeState && !(replayActive && replayCutoffTs !== null)) {
+    if (replayActive && replayCutoffTs !== null) {
+      if (hourly) {
+        const lim = hourlyReplayLimit(replayCutoffTs, replayCutoffHourly);
+        return resampleHourly(HOURLY, tf, divTbl, lim);
+      }
+      const lim = dailyReplayLimit(replayCutoffTs);
+      const partialDay = replayCutoffHourly ? partialDayFromHourly(replayCutoffTs, divTbl) : null;
+      return resampleDaily(DAILY, tf, divTbl, lim, partialDay);
+    }
+    if (activeState) {
       const ver = hourly ? activeState.hourlyVer : activeState.dailyVer;
       const hit = activeState.tfCache.get(tf);
       if (hit && hit.ver === ver && hit.adj === adjTag) return hit.rows.slice();
@@ -5260,13 +5412,11 @@
   }
 
   function setActiveData(tf) {
-    let rows = resampleActive(tf);
-    if (replayActive && replayCutoffTs !== null && rows.length > 0) {
-      let cut = rows.length;
-      for (let i = 0; i < rows.length; i++) {
-        if (rows[i][8] > replayCutoffTs) { cut = i; break; }
-      }
-      rows = rows.slice(0, Math.max(1, cut));
+    let rows = replayLoading ? [] : resampleActive(tf);
+    if (replayBlind && rows.length > 0) {
+      const ps = replayPriceScale;
+      const vs = replayVolScale;
+      rows = rows.map((r) => [r[0], r[1] * ps, r[2] * ps, r[3] * ps, r[4] * ps, r[5] * vs, r[6], r[7], r[8]]);
     }
     REAL_N = rows.length;
     const eff = projForTf(tf, REAL_N > 0 ? rows[REAL_N - 1][4] : NaN);
@@ -5294,7 +5444,70 @@
     }
   }
 
+  function blindAnchorBarIdx() {
+    if (!REAL_N || replayAnchorTs === null) return Math.max(0, REAL_N - 1);
+    let a = 0;
+    for (let i = 0; i < REAL_N; i++) {
+      if (DATA[i][8] <= replayAnchorTs) a = i; else break;
+    }
+    return a;
+  }
+
+  function blindRelOffsetForBar(bar) {
+    if (!bar || !N) return 0;
+    const ts = bar[8];
+    let idx = findTsIndex(ts);
+    if (DATA[idx] && DATA[idx][8] !== ts) {
+      for (let i = Math.max(0, idx - 2); i < Math.min(N, idx + 3); i++) {
+        if (DATA[i][8] === ts) { idx = i; break; }
+      }
+    }
+    return idx - blindAnchorBarIdx();
+  }
+
+  function fmtBlindOffset(off, withPrefix = true) {
+    const s = off > 0 ? `+${off}` : String(off);
+    return withPrefix ? `Bar ${s}` : s;
+  }
+
+  function daysInUtcMonth(year, month1) {
+    return new Date(Date.UTC(year, month1, 0)).getUTCDate();
+  }
+
+  function fmtBlindDayIso(dateIso) {
+    if (!dateIso || typeof dateIso !== "string" || dateIso.length < 10) return "";
+    const [y, m, d] = parseDateParts(dateIso);
+    const dow = WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+    const dim = daysInUtcMonth(y, m);
+    return `${dow} ${d}/${dim}`;
+  }
+
+  function fmtBlindHourTs(tsSec, withTime = true) {
+    const dt = new Date(tsSec * 1000);
+    const y = dt.getFullYear(), m = dt.getMonth() + 1, d = dt.getDate();
+    const dow = WEEKDAYS[dt.getDay()];
+    const dim = new Date(y, m, 0).getDate();
+    const base = `${dow} ${d}/${dim}`;
+    return withTime ? `${base} ${pad2(dt.getHours())}:${pad2(dt.getMinutes())}` : base;
+  }
+
+  function formatBlindBarLabel(bar, tf, compact = false) {
+    if (!bar) return "";
+    const meta = TF_META[tf];
+    if (meta.kind === "hourly") {
+      return fmtBlindHourTs(bar[7] || bar[8], true);
+    }
+    const endIso = (typeof bar[7] === "string" && bar[7].length >= 10) ? bar[7] : bar[0];
+    const startIso = (typeof bar[6] === "string" && bar[6].length >= 10) ? bar[6] : endIso;
+    const endStr = fmtBlindDayIso(endIso);
+    if (compact || (meta.unit === "day" && meta.step === 1) || !startIso || startIso === endIso) {
+      return endStr;
+    }
+    return `${fmtBlindDayIso(startIso)} \u2013 ${endStr}`;
+  }
+
   function formatBarLabel(bar, tf, compact = false) {
+    if (replayBlind) return formatBlindBarLabel(bar, tf, compact);
     const [key, , , , , , startDate, endDate] = bar;
     const meta = TF_META[tf];
     if (meta.kind === "hourly") {
@@ -5326,6 +5539,7 @@
   }
 
   function formatPillLabel(bar, tf) {
+    if (replayBlind) return formatBlindBarLabel(bar, tf, true);
     const base = formatBarLabel(bar, tf, true);
     const meta = TF_META[tf];
     if (meta.kind === "hourly") {
@@ -5384,7 +5598,9 @@
   }
 
   function hourlyTargetTsForBars(barCount) {
-    const anchorTs = REAL_N > 0 ? DATA[REAL_N - 1][8] : nowHourTs();
+    const anchorTs = REAL_N > 0
+      ? DATA[REAL_N - 1][8]
+      : (replayActive && replayCutoffTs !== null ? replayCutoffTs : nowHourTs());
     const mult = isPollSymbol() ? 2.5 : 1;
     return Math.max(hourlyEarliestBound(), anchorTs - Math.ceil(barCount * mult) * TF_META[timeframe].hours * HOUR_SEC);
   }
@@ -6139,11 +6355,17 @@
     if (nextKind === "hourly") {
       if (idlePrefetchTimer) { clearTimeout(idlePrefetchTimer); idlePrefetchTimer = null; }
       hourlyError = "";
-      if (N < targetBars && !hourlyExhausted && (hourlyEarliestTs === null || hourlyEarliestTs > hourlyEarliestBound())) {
-        pendingZoomSpan = targetBars;
+      const replayHourlyOob = replayActive && replayCutoffTs !== null &&
+        (replayCutoffHourly ? replayCutoffTs : (replayCutoffTs + DAY_SEC - 1)) < hourlyEarliestBound();
+      if (!replayHourlyOob) {
+        if (N < targetBars && !hourlyExhausted && (hourlyEarliestTs === null || hourlyEarliestTs > hourlyEarliestBound())) {
+          pendingZoomSpan = targetBars;
+        }
+        showLastBars(targetBars);
+        ensureHourlyRange(hourlyTargetTsForBars(targetBars));
+      } else {
+        showLastBars(targetBars);
       }
-      showLastBars(targetBars);
-      ensureHourlyRange(hourlyTargetTsForBars(targetBars));
     } else {
       if (isSpotSymbol() && !dailyFullyLoaded && N < targetBars) {
         pendingZoomSpan = targetBars;
@@ -6176,9 +6398,17 @@
     refreshTitle(true);
     if (REAL_N === 0) {
       lastReadoutHtml = "";
-      readoutEl.innerHTML = `<span class="date">${!isSpotSymbol() ? "Unavailable" : `Loading ${activeSymbol.label} ${tf}\u2026`}</span>`;
+      const emptyMsg = replayLoading
+        ? "Loading blind replay\u2026"
+        : (replayActive && replayCutoffTs !== null && isHourly(tf) && !hourlyAbort)
+          ? "No hourly data for this replay date"
+          : replayBlind
+            ? "Loading hourly blind replay\u2026"
+            : (!isSpotSymbol() ? "Unavailable" : `Loading ${activeSymbol.label} ${tf}\u2026`);
+      readoutEl.innerHTML = `<span class="date">${emptyMsg}</span>`;
     } else {
       updateReadout(null);
+      if (replayActive && rpDateEl) rpDateEl.textContent = formatBarLabel(DATA[REAL_N - 1], tf, true);
     }
   }
 
@@ -6226,7 +6456,7 @@
   function syncAdjBtn() {
     if (!adjBtn) return;
     const sym = activeSymbol;
-    if (!isDividendStock(sym)) {
+    if (replayBlind || !isDividendStock(sym)) {
       adjBtn.hidden = true;
       return;
     }
@@ -6423,7 +6653,7 @@
   }
 
   function updateReadoutMinWidth(tf = timeframe) {
-    const key = `${activeSymbol.id}|${tf}`;
+    const key = `${activeSymbol.id}|${tf}|${replayBlind ? 1 : 0}`;
     if (key !== readoutMinKey) {
       readoutMinKey = key;
       readoutMinRealN = -1;
@@ -6457,7 +6687,11 @@
       if (checkCrossYear && !hasCrossYear && typeof b[6] === "string" && typeof b[7] === "string" && b[6].slice(0, 4) !== b[7].slice(0, 4)) hasCrossYear = true;
     }
     let sampleLbl = formatBarLabel(DATA[REAL_N - 1], tf, false);
-    if (meta.kind === "hourly") sampleLbl = "2026-12-18 23:59";
+    if (replayBlind) {
+      if (meta.kind === "hourly") sampleLbl = "Thu 28/31 23:59";
+      else if (meta.unit === "day" && meta.step === 1) sampleLbl = "Thu 28/31";
+      else sampleLbl = "Thu 28/31 \u2013 Thu 28/31";
+    } else if (meta.kind === "hourly") sampleLbl = "2026-12-18 23:59";
     else if (meta.unit === "day" && meta.step === 1) sampleLbl = "2026-12-18";
     else if (meta.unit === "day" || meta.unit === "week") sampleLbl = hasCrossYear ? "2026-12-28 \u2013 2027-01-03" : "2026-12-14 \u2013 12-20";
     else if (meta.unit === "month") sampleLbl = meta.step === 1 ? "2026-12" : hasCrossYear ? "2026-10-01 \u2013 2027-03-31" : "2026-01-01 \u2013 06-30";
@@ -6729,11 +6963,29 @@
   }
 
   function updateOverlay() {
+    if (replayLoading) {
+      overlayEl.classList.add("visible");
+      overlayTextEl.textContent = replayBlind ? "Loading blind replay\u2026" : `Loading random replay (${activeSymbol.label})\u2026`;
+      overlayRetryBtn.hidden = true;
+      return;
+    }
     if (N > 0) {
       overlayEl.classList.remove("visible");
       return;
     }
     overlayEl.classList.add("visible");
+    if (replayActive && replayCutoffTs !== null && isHourly(timeframe)) {
+      overlayTextEl.textContent = hourlyAbort
+        ? (replayBlind ? "Loading hourly blind replay\u2026" : (hourlyProgress || `Loading ${activeSymbol.label} ${timeframe} candles\u2026`))
+        : "Hourly data unavailable for this replay date \u2014 switch to 1D or higher";
+      overlayRetryBtn.hidden = true;
+      return;
+    }
+    if (replayBlind) {
+      overlayTextEl.textContent = "Loading blind replay\u2026";
+      overlayRetryBtn.hidden = true;
+      return;
+    }
     if (!isSpotSymbol()) {
       overlayTextEl.textContent = `No embedded data for ${activeSymbol.label} \u2014 run update_crypto_indices.py and build_market_charts.py.`;
       overlayRetryBtn.hidden = true;
@@ -6759,7 +7011,14 @@
       ctx.fillRect(0, 0, width, height);
       const { err } = activeLoadState();
       lastReadoutHtml = "";
-      readoutEl.innerHTML = `<span class="date">${!isSpotSymbol() || err ? "Unavailable" : `Loading ${activeSymbol.label} ${timeframe}\u2026`}</span>`;
+      const emptyMsg = replayLoading
+        ? "Loading blind replay\u2026"
+        : (replayActive && replayCutoffTs !== null && isHourly(timeframe) && !hourlyAbort)
+          ? "No hourly data for this replay date"
+          : replayBlind
+            ? "Loading hourly blind replay\u2026"
+            : (!isSpotSymbol() || err ? "Unavailable" : `Loading ${activeSymbol.label} ${timeframe}\u2026`);
+      readoutEl.innerHTML = `<span class="date">${emptyMsg}</span>`;
       updateMaLegend(null);
       return;
     }
@@ -6777,7 +7036,7 @@
 
     // Resolve aligned compare series values (as normalized ratios relative to vis0)
     const alignedCompares = [];
-    if (compareList.length > 0 && scaleMode === "pct") {
+    if (!replayBlind && compareList.length > 0 && scaleMode === "pct") {
       const hourlyTf = isHourly(timeframe);
       for (const cmp of compareList) {
         const src = hourlyTf ? cmp.hourly : cmp.daily;
@@ -6994,7 +7253,48 @@
     const hourlyTf = isHourly(timeframe);
     const timeTicks = [];
 
-    if (timeframe === "1Y") {
+    if (replayBlind) {
+      const unit = TF_META[timeframe].unit;
+      if (hourlyTf && stepDays * 24 < 24) {
+        const tfHours = TF_META[timeframe].hours;
+        const stepHours = stepDays * 24;
+        const candidates = [1, 2, 3, 4, 6, 8, 12];
+        const hStep = candidates.find((h) => h >= stepHours && h >= tfHours) || 12;
+        let prevDayKey = "";
+        let prevBucket = -1;
+        for (let i = i0; i <= i1; i++) {
+          const { y, m, d, hr, min } = barDateParts(DATA[i], true);
+          const dayKey = `${y}-${m}-${d}`;
+          const bucket = Math.floor(hr / hStep);
+          if (dayKey !== prevDayKey) {
+            if (prevDayKey !== "") timeTicks.push([i, fmtBlindHourTs(DATA[i][8], false)]);
+            prevDayKey = dayKey;
+            prevBucket = bucket;
+          } else if (bucket !== prevBucket) {
+            timeTicks.push([i, `${pad2(hr)}:${pad2(min)}`]);
+            prevBucket = bucket;
+          }
+        }
+      } else {
+        const anchorIdx = blindAnchorBarIdx();
+        const rawStep = Math.max(1, span / approxLabels);
+        const pow = Math.pow(10, Math.floor(Math.log10(rawStep)));
+        const norm = rawStep / pow;
+        const barStep = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * pow;
+        const firstOff = Math.ceil((i0 - anchorIdx) / barStep) * barStep;
+        for (let off = firstOff; anchorIdx + off <= i1; off += barStep) {
+          const idx = anchorIdx + off;
+          if (idx >= i0 && idx <= i1) {
+            const tickLbl = (unit === "month" || unit === "year")
+              ? fmtBlindOffset(off, false)
+              : hourlyTf
+                ? fmtBlindHourTs(DATA[idx][7] || DATA[idx][8], false)
+                : formatBlindBarLabel(DATA[idx], timeframe, true);
+            timeTicks.push([idx, tickLbl]);
+          }
+        }
+      }
+    } else if (timeframe === "1Y") {
       const yearStep = stepDays >= 6500 ? 20 : stepDays >= 3200 ? 10 : stepDays >= 1500 ? 5 : stepDays >= 650 ? 2 : 1;
       for (let i = i0; i <= i1; i++) {
         const y = Number(DATA[i][0].slice(0, 4));
@@ -7686,7 +7986,7 @@
 
     // Strategy buy/sell/exit/dip-watch markers (1D only)
     let hoveredSignal = null;
-    if (timeframe === "1D" && strategySignals.length) {
+    if (timeframe === "1D" && !replayBlind && strategySignals.length) {
       const sR = barW >= 14 ? 6.2 : barW >= 6 ? 5.2 : barW >= 2.2 ? 4.2 : 3.2;
       const gap = sR + 5;
       const visibleSigs = [];
@@ -7794,7 +8094,7 @@
     }
     ctx.restore();
 
-    if (_drawAlerts) _drawAlerts(L, priceToY);
+    if (_drawAlerts && !replayBlind) _drawAlerts(L, priceToY);
     if (_drawUnderCross) _drawUnderCross(L, priceToY, idxToX);
 
     if (showLastBadge) {
@@ -8198,9 +8498,11 @@
       "M MACD",
     ];
     if (bounds.hasClippedOutlier) hintParts.push("Extreme outlier wick clipped");
-    const { err: loadErr, prog: loadProg } = activeLoadState();
-    if (loadProg) hintParts.push(loadProg);
-    else if (loadErr) hintParts.push(loadErr);
+    if (!replayLoading && !replayBlind) {
+      const { err: loadErr, prog: loadProg } = activeLoadState();
+      if (loadProg) hintParts.push(loadProg);
+      else if (loadErr) hintParts.push(loadErr);
+    }
     hintEl.textContent = hintParts.join(" \u00b7 ");
 
     // Crosshair + axis pills
@@ -8246,11 +8548,13 @@
         const p = yToPrice(mouseY);
         const label = isPct
           ? fmtPctTick((p / pctBase - 1) * 100)
-          : (activeSymbol.kind === "fx" || typeof activeSymbol.dec === "number")
-            ? fmtPrice(p, Math.max(Math.abs(p), priceSpan))
-            : (activeSymbol.kind === "spot" || activeSymbol.kind === "stock" || activeSymbol.kind === "stock_idx" || activeSymbol.kind === "fut") && p >= 1000
-              ? currencyPrefix(activeSymbol) + fmtUsd2.format(p)
-              : fmtPriceAxis(p, priceSpan);
+          : replayBlind
+            ? fmtPrice(p)
+            : (activeSymbol.kind === "fx" || typeof activeSymbol.dec === "number")
+              ? fmtPrice(p, Math.max(Math.abs(p), priceSpan))
+              : (activeSymbol.kind === "spot" || activeSymbol.kind === "stock" || activeSymbol.kind === "stock_idx" || activeSymbol.kind === "fut") && p >= 1000
+                ? currencyPrefix(activeSymbol) + fmtUsd2.format(p)
+                : fmtPriceAxis(p, priceSpan);
         drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, label, COLORS.pillBg, COLORS.pillText);
       } else if (inVol) {
         const v = Math.max(0, ((L.volBottom - mouseY) / volPlotH) * maxVol);
@@ -8480,7 +8784,12 @@
   let openNoteId = null;
   let editingNoteDraw = null;
 
+  function drawStoreKey() {
+    return replayBlind ? "__blind__" : (activeSymbol ? activeSymbol.id : "BTC-USD");
+  }
+
   function curDrawings() {
+    if (replayBlind) return blindDrawings;
     const id = activeSymbol ? activeSymbol.id : "BTC-USD";
     if (!Array.isArray(drawingsBySym[id])) drawingsBySym[id] = [];
     else if (drawingsBySym[id].some((d) => !d || !VALID_DRAW_TYPES.has(d.type))) {
@@ -8490,6 +8799,7 @@
   }
 
   function saveDrawings(symId = activeSymbol ? activeSymbol.id : "BTC-USD") {
+    if (replayBlind) return;
     const list = Array.isArray(drawingsBySym[symId]) ? drawingsBySym[symId] : [];
     const stored = lsGet("tv.drawings", {});
     const next = stored && typeof stored === "object" && !Array.isArray(stored) ? { ...stored } : {};
@@ -8502,7 +8812,7 @@
   }
 
   function pushUndo() {
-    const id = activeSymbol.id;
+    const id = drawStoreKey();
     let st = undoStacks.get(id);
     if (!st) { st = []; undoStacks.set(id, st); }
     st.push(JSON.stringify(curDrawings()));
@@ -8512,7 +8822,7 @@
   }
 
   function syncUndoBtns() {
-    const id = activeSymbol ? activeSymbol.id : "";
+    const id = drawStoreKey();
     const u = undoStacks.get(id);
     const r = redoStacks.get(id);
     if (undoBtn) undoBtn.disabled = !u || !u.length;
@@ -8520,26 +8830,30 @@
   }
 
   function undoDrawing() {
-    const id = activeSymbol.id;
+    const id = drawStoreKey();
     const u = undoStacks.get(id);
     if (!u || !u.length) return;
     let r = redoStacks.get(id);
     if (!r) { r = []; redoStacks.set(id, r); }
     r.push(JSON.stringify(curDrawings()));
-    drawingsBySym[id] = JSON.parse(u.pop());
+    const restored = JSON.parse(u.pop());
+    if (replayBlind) blindDrawings = restored;
+    else drawingsBySym[id] = restored;
     selectedDrawId = null;
     syncNoteAfterMutation();
     saveDrawings(); syncUndoBtns(); syncDrawBar(); scheduleDraw();
   }
 
   function redoDrawing() {
-    const id = activeSymbol.id;
+    const id = drawStoreKey();
     const r = redoStacks.get(id);
     if (!r || !r.length) return;
     let u = undoStacks.get(id);
     if (!u) { u = []; undoStacks.set(id, u); }
     u.push(JSON.stringify(curDrawings()));
-    drawingsBySym[id] = JSON.parse(r.pop());
+    const restored = JSON.parse(r.pop());
+    if (replayBlind) blindDrawings = restored;
+    else drawingsBySym[id] = restored;
     selectedDrawId = null;
     syncNoteAfterMutation();
     saveDrawings(); syncUndoBtns(); syncDrawBar(); scheduleDraw();
@@ -10062,8 +10376,9 @@
   }
   function requestDeleteDrawing(d, triggerEl = null) {
     if (!d || !activeSymbol) return;
+    const wasBlind = replayBlind;
     const symId = activeSymbol.id;
-    const symLabel = activeSymbol.label || symId;
+    const symLabel = wasBlind ? "Blind Replay" : (activeSymbol.label || symId);
     const drawId = d.id;
     const isNote = d.type === "note";
     const isText = d.type === "text";
@@ -10082,6 +10397,16 @@
       okLabel: "Delete",
       triggerEl,
       onConfirm: () => {
+        if (wasBlind && replayBlind) {
+          const next = blindDrawings.filter((x) => x && x.id !== drawId);
+          if (next.length === blindDrawings.length) return;
+          pushUndo();
+          blindDrawings = next;
+          if (openNoteId === drawId) closeNotePopover(false);
+          if (selectedDrawId === drawId) selectedDrawId = null;
+          syncUndoBtns(); syncDrawBar(); scheduleDraw();
+          return;
+        }
         const arr = Array.isArray(drawingsBySym[symId]) ? drawingsBySym[symId] : [];
         const next = arr.filter((x) => x && x.id !== drawId);
         if (next.length === arr.length) return;
@@ -10100,8 +10425,9 @@
   clearDrawBtn.addEventListener("click", () => {
     const list = curDrawings();
     if (!list.length || !activeSymbol) return;
+    const wasBlind = replayBlind;
     const symId = activeSymbol.id;
-    const symLabel = activeSymbol.label || symId;
+    const symLabel = wasBlind ? "Blind Replay" : (activeSymbol.label || symId);
     const total = list.length;
     const noteCnt = list.filter((x) => x && x.type === "note").length;
     const noteSuffix = noteCnt > 0 ? ` (including ${noteCnt} note${noteCnt === 1 ? "" : "s"})` : "";
@@ -10111,6 +10437,15 @@
       okLabel: "Remove all",
       triggerEl: clearDrawBtn,
       onConfirm: () => {
+        if (wasBlind && replayBlind) {
+          if (!blindDrawings.length) return;
+          pushUndo();
+          blindDrawings = [];
+          closeNotePopover(false);
+          selectedDrawId = null;
+          syncUndoBtns(); syncDrawBar(); scheduleDraw();
+          return;
+        }
         const cur = Array.isArray(drawingsBySym[symId]) ? drawingsBySym[symId] : [];
         if (!cur.length) return;
         if (activeSymbol && activeSymbol.id === symId) pushUndo();
@@ -11367,6 +11702,7 @@
     }, 1200);
   }
 
+  let dailyLoadPromise = null;
   let dailyFullyLoaded = false;
   let dailyProgress = "";
   let dailyError = "";
@@ -11861,6 +12197,10 @@
 
   function syncActiveQuoteDom() {
     if (!activeSymbol) return;
+    if (replayBlind) {
+      if (document.title !== "Blind Replay") document.title = "Blind Replay";
+      return;
+    }
     const q = displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id ? displayedActiveQuote : null;
     if ((hasLiveFeed() && !liveEnabled) || !q) {
       const idleTitle = `${shortTitleLabel(activeSymbol)} ${timeframe}`;
@@ -11925,7 +12265,7 @@
     bgClearTimeout(quoteFlushTimer);
     quoteFlushTimer = null;
     pendingActiveQuote = null;
-    const idleTitle = `${shortTitleLabel(activeSymbol)} ${timeframe}`;
+    const idleTitle = replayBlind ? "Blind Replay" : `${shortTitleLabel(activeSymbol)} ${timeframe}`;
     if (document.title !== idleTitle) document.title = idleTitle;
   }
 
@@ -12228,24 +12568,377 @@
     return added;
   }
 
-  async function fetchCoinbaseCandles(productId, granularity, startTs, endTs, signal) {
+  async function fetchWithTimeout(url, opts = {}, timeoutMs = SPOT_FETCH_TIMEOUT_MS) {
+    const ctrl = new AbortController();
+    const extSig = opts && opts.signal;
+    if (extSig && extSig.aborted) {
+      ctrl.abort();
+      return fetch(url, { ...opts, signal: ctrl.signal });
+    }
+    const onExtAbort = () => ctrl.abort();
+    if (extSig) extSig.addEventListener("abort", onExtAbort, { once: true });
+    const tm = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...opts, signal: ctrl.signal });
+    } finally {
+      clearTimeout(tm);
+      if (extSig) extSig.removeEventListener("abort", onExtAbort);
+    }
+  }
+
+  function setActiveSpotSource(src) {
+    const next = SPOT_SOURCE_LABEL[src] ? src : "coinbase";
+    if (activeSpotSource === next) return;
+    activeSpotSource = next;
+    if (isCoinbaseSymbol()) updateTzMeta();
+  }
+
+  function isCoinbasePreferred(forWs = false) {
+    if (cbHealth.state === "down") return false;
+    if (forWs && cbWsDownUntil > Date.now()) return false;
+    return true;
+  }
+
+  function scheduleCbRecoveryProbe(delayMs = CB_RECOVERY_PROBE_MS) {
+    bgClearTimeout(cbRecoveryTimer);
+    cbRecoveryTimer = null;
+    if (cbHealth.state !== "down" && cbWsDownUntil <= Date.now()) return;
+    if (!navigator.onLine) return;
+    cbRecoveryTimer = bgSetTimeout(async () => {
+      cbRecoveryTimer = null;
+      if (!navigator.onLine) return;
+      if (cbHealth.state === "down") {
+        const up = await probeCoinbaseHealth(true);
+        if (!up && cbHealth.state === "down") scheduleCbRecoveryProbe(CB_RECOVERY_PROBE_MS);
+      } else if (cbWsDownUntil > 0 && Date.now() >= cbWsDownUntil) {
+        cbWsDownUntil = 0;
+        cbWsFailCount = 0;
+        if (_onCoinbaseStatusChange) _onCoinbaseStatusChange("up");
+      } else if (cbWsDownUntil > Date.now()) {
+        scheduleCbRecoveryProbe(Math.max(2000, cbWsDownUntil - Date.now() + 200));
+      }
+    }, Math.max(2000, delayMs));
+  }
+
+  function markCoinbaseDown(reason = "unavailable") {
+    const wasDown = cbHealth.state === "down";
+    cbHealth.state = "down";
+    cbHealth.checkedAt = Date.now();
+    if (!cbHealth.downSince) cbHealth.downSince = cbHealth.checkedAt;
+    cbHealth.reason = reason;
+    scheduleCbRecoveryProbe(CB_RECOVERY_PROBE_MS);
+    if (isCoinbaseSymbol()) updateTzMeta();
+    if (!wasDown && _onCoinbaseStatusChange) _onCoinbaseStatusChange("down", reason);
+  }
+
+  function markCoinbaseUp() {
+    const wasDown = cbHealth.state === "down";
+    cbHealth.state = "up";
+    cbHealth.checkedAt = Date.now();
+    cbHealth.downSince = 0;
+    cbHealth.reason = "";
+    if (cbWsDownUntil <= Date.now()) {
+      bgClearTimeout(cbRecoveryTimer);
+      cbRecoveryTimer = null;
+    }
+    if (wasDown) {
+      cbWsFailCount = 0;
+      cbWsDownUntil = 0;
+      if (_onCoinbaseStatusChange) _onCoinbaseStatusChange("up");
+    }
+  }
+
+  function probeCoinbaseHealth(force = false) {
+    if (!navigator.onLine) return Promise.resolve(false);
+    const now = Date.now();
+    if (!force && cbHealth.state !== "unknown") {
+      const ttl = cbHealth.state === "up" ? CB_HEALTH_UP_TTL_MS : CB_HEALTH_DOWN_TTL_MS;
+      if (now - cbHealth.checkedAt < ttl) return Promise.resolve(cbHealth.state === "up");
+    }
+    if (cbHealth.inFlight) return cbHealth.inFlight;
+    const task = (async () => {
+      try {
+        const resp = await fetchWithTimeout(`${CB_API}/products/BTC-USD/ticker`, { cache: "no-store" }, 6000);
+        if (!resp.ok) {
+          markCoinbaseDown(`HTTP ${resp.status}`);
+          return false;
+        }
+        const d = await resp.json();
+        const px = Number(d && d.price);
+        const tMs = d && d.time ? Date.parse(d.time) : NaN;
+        if (!Number.isFinite(px) || px <= 0 || !Number.isFinite(tMs)) {
+          markCoinbaseDown("invalid ticker");
+          return false;
+        }
+        const ageMs = Date.now() - tMs;
+        if (ageMs > CB_STALE_TRADE_MS) {
+          const mins = Math.max(1, Math.round(ageMs / 60000));
+          markCoinbaseDown(`feed stale ${mins}m`);
+          return false;
+        }
+        markCoinbaseUp();
+        return true;
+      } catch (_) {
+        markCoinbaseDown("unreachable");
+        return false;
+      }
+    })();
+    cbHealth.inFlight = task;
+    task.finally(() => { if (cbHealth.inFlight === task) cbHealth.inFlight = null; });
+    return task;
+  }
+
+  async function fetchCoinbaseCandlesRaw(productId, granularity, startTs, endTs, signal) {
     const url =
       `${candlesUrl(productId)}?granularity=${granularity}` +
       `&start=${encodeURIComponent(isoFromTs(startTs))}` +
       `&end=${encodeURIComponent(isoFromTs(endTs))}`;
-    for (let attempt = 1; attempt <= 4; attempt++) {
-      const resp = await fetch(url, { signal });
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const resp = await fetchWithTimeout(url, { signal }, SPOT_FETCH_TIMEOUT_MS);
       if (resp.ok) {
         const payload = await resp.json();
         if (!Array.isArray(payload)) throw new Error("Unexpected candle payload");
         return payload;
       }
       const retryable = resp.status === 429 || resp.status >= 500;
-      if (!retryable || attempt === 4) throw new Error(`HTTP ${resp.status}`);
+      if (!retryable || attempt === 2) {
+        const err = new Error(`HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
+      }
       const retryAfter = Number(resp.headers.get("Retry-After"));
-      await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 500 * attempt);
+      await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(3000, retryAfter * 1000) : 400);
     }
     return [];
+  }
+
+  async function fetchKrakenCandles(productId, granularity, startTs, endTs, signal) {
+    if (krakenMissing.has(productId)) return null;
+    if (granularity !== DAY_SEC && granularity !== HOUR_SEC) return null;
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (endTs < nowSec - 700 * granularity) return null;
+    const pair = productId.replace("-", "");
+    const interval = granularity === DAY_SEC ? 1440 : 60;
+    const since = Math.max(0, startTs - granularity);
+    try {
+      const resp = await fetchWithTimeout(
+        `${KRAKEN_API}/OHLC?pair=${encodeURIComponent(pair)}&interval=${interval}&since=${since}`,
+        { signal },
+        SPOT_FETCH_TIMEOUT_MS
+      );
+      if (!resp.ok) return null;
+      const json = await resp.json();
+      if (Array.isArray(json && json.error) && json.error.length > 0) {
+        if (json.error.some((e) => /Unknown asset pair/i.test(String(e)))) krakenMissing.add(productId);
+        return null;
+      }
+      const res = json && json.result;
+      const rk = res ? Object.keys(res).find((k) => k !== "last") : null;
+      const list = rk && Array.isArray(res[rk]) ? res[rk] : null;
+      if (!list) return null;
+      const rows = [];
+      for (const item of list) {
+        if (!Array.isArray(item) || item.length < 7) continue;
+        const ts = Number(item[0]);
+        if (!Number.isInteger(ts) || ts < startTs || ts > endTs) continue;
+        rows.push([ts, Number(item[3]), Number(item[2]), Number(item[1]), Number(item[4]), Number(item[6])]);
+      }
+      return { rows, source: "kraken" };
+    } catch (e) {
+      if (signal && signal.aborted) throw e;
+      return null;
+    }
+  }
+
+  async function fetchBitstampCandles(productId, granularity, startTs, endTs, signal) {
+    if (bitstampMissing.has(productId)) return null;
+    if (granularity !== DAY_SEC && granularity !== HOUR_SEC) return null;
+    const pair = productId.replace("-", "").toLowerCase();
+    const limit = Math.min(1000, Math.max(2, Math.ceil((endTs - startTs) / granularity) + 2));
+    const endParam = endTs + granularity;
+    try {
+      const resp = await fetchWithTimeout(
+        `${BITSTAMP_OHLC_API}/${encodeURIComponent(pair)}/?step=${granularity}&limit=${limit}&start=${startTs}&end=${endParam}`,
+        { signal },
+        SPOT_FETCH_TIMEOUT_MS
+      );
+      if (resp.status === 404 || resp.status === 400) {
+        bitstampMissing.add(productId);
+        return null;
+      }
+      if (!resp.ok) return null;
+      const json = await resp.json();
+      const ohlc = json && json.data && Array.isArray(json.data.ohlc) ? json.data.ohlc : null;
+      if (!ohlc) return null;
+      const rows = [];
+      for (const item of ohlc) {
+        const ts = Number(item && item.timestamp);
+        if (!Number.isInteger(ts) || ts < startTs || ts > endTs) continue;
+        rows.push([ts, Number(item.low), Number(item.high), Number(item.open), Number(item.close), Number(item.volume)]);
+      }
+      return { rows, source: "bitstamp" };
+    } catch (e) {
+      if (signal && signal.aborted) throw e;
+      return null;
+    }
+  }
+
+  async function fetchBinanceUsCandles(productId, granularity, startTs, endTs, signal) {
+    if (granularity !== DAY_SEC && granularity !== HOUR_SEC) return null;
+    const cached = binanceUsPairCache.get(productId);
+    if (cached === null) return null;
+    const base = productId.split("-")[0];
+    const candidates = cached ? [cached] : [`${base}USD`, `${base}USDT`];
+    const interval = granularity === DAY_SEC ? "1d" : "1h";
+    const startMs = startTs * 1000;
+    const endMs = (endTs + granularity - 1) * 1000;
+    let invalidCount = 0;
+    for (const sym of candidates) {
+      try {
+        const resp = await fetchWithTimeout(
+          `${BINANCE_US_API}/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&startTime=${startMs}&endTime=${endMs}&limit=1000`,
+          { signal },
+          SPOT_FETCH_TIMEOUT_MS
+        );
+        if (resp.status === 400) {
+          invalidCount++;
+          continue;
+        }
+        if (!resp.ok) return null;
+        const list = await resp.json();
+        if (!Array.isArray(list)) return null;
+        binanceUsPairCache.set(productId, sym);
+        const rows = [];
+        for (const item of list) {
+          if (!Array.isArray(item) || item.length < 6) continue;
+          const ts = Math.floor(Number(item[0]) / 1000);
+          if (!Number.isInteger(ts) || ts < startTs || ts > endTs) continue;
+          rows.push([ts, Number(item[3]), Number(item[2]), Number(item[1]), Number(item[4]), Number(item[5])]);
+        }
+        return { rows, source: "binanceus" };
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+        return null;
+      }
+    }
+    if (!cached && invalidCount === candidates.length) binanceUsPairCache.set(productId, null);
+    return null;
+  }
+
+  async function fetchCoinbaseCandles(productId, granularity, startTs, endTs, signal, opts = null) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const isRecent = opts && opts.isTip !== undefined ? opts.isTip : (endTs >= nowSec - 2 * DAY_SEC);
+    const forActiveTip = Boolean(opts && opts.forActiveTip);
+    if (isRecent && cbHealth.state === "unknown") {
+      await probeCoinbaseHealth(false);
+      if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+    }
+    const skipCbPrimary = isRecent && cbHealth.state === "down";
+    let cbErr = null;
+    if (!skipCbPrimary) {
+      try {
+        const payload = await fetchCoinbaseCandlesRaw(productId, granularity, startTs, endTs, signal);
+        if (forActiveTip) setActiveSpotSource("coinbase");
+        return payload;
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+        cbErr = e;
+        if (!e || e.status !== 404) probeCoinbaseHealth(true);
+      }
+    }
+
+    let emptyResult = null;
+    for (const fn of [fetchKrakenCandles, fetchBitstampCandles, fetchBinanceUsCandles]) {
+      if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+      const res = await fn(productId, granularity, startTs, endTs, signal);
+      if (!res) continue;
+      if (res.rows.length > 0) {
+        if (forActiveTip) setActiveSpotSource(res.source);
+        return res.rows;
+      }
+      if (!emptyResult) emptyResult = res;
+    }
+
+    if (emptyResult) {
+      if (forActiveTip && !skipCbPrimary) setActiveSpotSource(emptyResult.source);
+      return [];
+    }
+
+    // Rare Coinbase-only token while Coinbase live feed is stale: try Coinbase raw as last resort
+    if (skipCbPrimary) {
+      try {
+        const payload = await fetchCoinbaseCandlesRaw(productId, granularity, startTs, endTs, signal);
+        if (forActiveTip) setActiveSpotSource("coinbase");
+        return payload;
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+        cbErr = e;
+      }
+    }
+    throw cbErr || new Error("All crypto candle providers unavailable");
+  }
+
+  async function fetchSpotTickerStats(productId) {
+    if (isCoinbasePreferred(false)) {
+      try {
+        const r = await fetchWithTimeout(`${CB_API}/products/${encodeURIComponent(productId)}/stats`, {}, 5000);
+        if (r.ok) {
+          const d = await r.json();
+          const px = Number(d.last), op = Number(d.open);
+          if (Number.isFinite(px) && px > 0) return { px, op, source: "coinbase" };
+        } else if (r.status === 429 || r.status >= 500) {
+          probeCoinbaseHealth(true);
+        }
+      } catch (_) {
+        probeCoinbaseHealth(true);
+      }
+    }
+    if (!krakenMissing.has(productId)) {
+      try {
+        const pair = productId.replace("-", "");
+        const r = await fetchWithTimeout(`${KRAKEN_API}/Ticker?pair=${encodeURIComponent(pair)}`, {}, 5000);
+        if (r.ok) {
+          const j = await r.json();
+          if (Array.isArray(j && j.error) && j.error.some((e) => /Unknown asset pair/i.test(String(e)))) {
+            krakenMissing.add(productId);
+          } else {
+            const rk = j && j.result ? Object.keys(j.result)[0] : null;
+            const t = rk ? j.result[rk] : null;
+            const px = Number(t && t.c && t.c[0]), op = Number(t && t.o);
+            if (Number.isFinite(px) && px > 0) return { px, op, source: "kraken" };
+          }
+        }
+      } catch (_) {}
+    }
+    const cachedBu = binanceUsPairCache.get(productId);
+    if (cachedBu !== null) {
+      const base = productId.split("-")[0];
+      const cands = cachedBu ? [cachedBu] : [`${base}USD`, `${base}USDT`];
+      let inv = 0;
+      for (const sym of cands) {
+        try {
+          const r = await fetchWithTimeout(`${BINANCE_US_API}/ticker/24hr?symbol=${encodeURIComponent(sym)}`, {}, 5000);
+          if (r.status === 400) { inv++; continue; }
+          if (r.ok) {
+            const d = await r.json();
+            const px = Number(d && d.lastPrice), op = Number(d && d.openPrice);
+            if (Number.isFinite(px) && px > 0) {
+              binanceUsPairCache.set(productId, sym);
+              return { px, op, source: "binanceus" };
+            }
+          }
+        } catch (_) { break; }
+      }
+      if (!cachedBu && inv === cands.length) binanceUsPairCache.set(productId, null);
+    }
+    if (!bitstampMissing.has(productId)) {
+      const res = await fetchBitstampCandles(productId, DAY_SEC, tsFromDateIso(addDaysIso(utcTodayIso(), -1)), tsFromDateIso(utcTodayIso()));
+      if (res && res.rows.length) {
+        const last = res.rows[res.rows.length - 1];
+        if (Number.isFinite(last[4]) && last[4] > 0) return { px: last[4], op: last[3], source: "bitstamp" };
+      }
+    }
+    return null;
   }
 
   function parseDailyPayload(payload, today) {
@@ -12268,6 +12961,7 @@
       dailyAbort.abort();
       dailyAbort = null;
     }
+    dailyLoadPromise = null;
     dailyProgress = "";
   }
 
@@ -13049,7 +13743,7 @@
       scheduleIdbSave("daily", symId, 300);
       refreshTitle(true);
       scheduleDraw();
-      if (liveEnabled && activeSymbol.id === symId) {
+      if (liveEnabled && activeSymbol.id === symId && !isReplayBusy()) {
         syncCnbcQuote(false);
         scheduleIdleHourlyPrefetch();
       }
@@ -13059,7 +13753,7 @@
       pendingZoomSpan = null;
       if (DAILY.length === 0) {
         dailyError = `Unable to load ${sym.label} from CNBC \u2014 check network.`;
-        if (liveEnabled) setLiveStatus("offline", "Offline", `Unable to load ${sym.label} \u00b7 Click Retry or check network`);
+        if (liveEnabled && !isReplayBusy()) setLiveStatus("offline", "Offline", `Unable to load ${sym.label} \u00b7 Click Retry or check network`);
       }
       scheduleDraw();
     } finally {
@@ -13534,7 +14228,7 @@
       scheduleIdbSave("daily", symId, 300);
       refreshTitle(true);
       scheduleDraw();
-      if (liveEnabled && activeSymbol.id === symId) {
+      if (liveEnabled && activeSymbol.id === symId && !isReplayBusy()) {
         syncQqQuote(false);
         scheduleIdleHourlyPrefetch();
       }
@@ -13544,7 +14238,7 @@
       pendingZoomSpan = null;
       if (DAILY.length === 0) {
         dailyError = `Unable to load ${sym.label} from Tencent \u2014 check network.`;
-        if (liveEnabled) setLiveStatus("offline", "Offline", `Unable to load ${sym.label} \u00b7 Check network`);
+        if (liveEnabled && !isReplayBusy()) setLiveStatus("offline", "Offline", `Unable to load ${sym.label} \u00b7 Check network`);
       }
       scheduleDraw();
     } finally {
@@ -13775,12 +14469,12 @@
         if (wantHist) {
           cols.push("open[1]", "high[1]", "low[1]", "close[1]", "volume[1]", "open[2]", "high[2]", "low[2]", "close[2]", "volume[2]");
         }
-        const resp = await fetch(TV_SCAN_API, {
+        const resp = await fetchWithTimeout(TV_SCAN_API, {
           method: "POST",
           headers: { "Content-Type": "text/plain;charset=UTF-8" },
           body: JSON.stringify({ symbols: { tickers }, columns: cols }),
           cache: "no-store",
-        });
+        }, 8000);
         if (!resp.ok) throw new Error(`TV HTTP ${resp.status}`);
         const json = await resp.json();
         const rows = Array.isArray(json && json.data) ? json.data : [];
@@ -13826,21 +14520,12 @@
         }
       } catch (_) {}
 
-      // 2. Fallback: Coinlore global metrics + DefiLlama stablecoin supply
-      try {
-        const r = await fetch(COINLORE_GLOBAL_API, { cache: "no-store" });
-        if (!r.ok) throw new Error(`Coinlore HTTP ${r.status}`);
-        const arr = await r.json();
-        const g = Array.isArray(arr) ? arr[0] : null;
-        const tot = Number(g && g.total_mcap);
-        const btcD = Number(g && g.btc_d);
-        const ethD = Number(g && g.eth_d);
-        const vol = Number(g && g.total_volume);
-        const mChg = Number(g && g.mcap_change);
-        if (!Number.isFinite(tot) || tot <= 0) throw new Error("Coinlore invalid total");
+      // 2. Fallback: Coinlore (or CoinGecko) global metrics + DefiLlama stablecoin supply
+      const applyGlobalFallback = async (srcLabel, tot, btcD, ethD, vol, mChg) => {
+        if (!Number.isFinite(tot) || tot <= 0) return null;
         if (!Number.isFinite(defillamaStableUsd) || Date.now() - defillamaStableMs > 15 * 60000) {
           try {
-            const dr = await fetch(DEFILLAMA_STABLES_API, { cache: "no-store" });
+            const dr = await fetchWithTimeout(DEFILLAMA_STABLES_API, { cache: "no-store" }, 8000);
             if (dr.ok) {
               const dl = await dr.json();
               const last = Array.isArray(dl) && dl.length ? dl[dl.length - 1] : null;
@@ -13875,16 +14560,49 @@
             chgPct = mChg;
             pc = c / (1 + mChg / 100);
           }
-          map.set(id, { date: today, o: NaN, h: c, l: c, c, v: Number.isFinite(v) && v >= 0 ? v : 0, pc, chgPct, histBars: [], src: "Coinlore" });
+          map.set(id, { date: today, o: NaN, h: c, l: c, c, v: Number.isFinite(v) && v >= 0 ? v : 0, pc, chgPct, histBars: [], src: srcLabel });
         }
         if (map.size > 0) {
           cryptoIdxBackoff = 0;
-          cryptoIdxSourceLabel = "Coinlore";
+          cryptoIdxSourceLabel = srcLabel;
           cryptoIdxLastFetchMs = Date.now();
           cryptoIdxLastMap = map;
           applyCryptoIndexBatch(map);
           return map;
         }
+        return null;
+      };
+      try {
+        const r = await fetchWithTimeout(COINLORE_GLOBAL_API, { cache: "no-store" }, 8000);
+        if (!r.ok) throw new Error(`Coinlore HTTP ${r.status}`);
+        const arr = await r.json();
+        const g = Array.isArray(arr) ? arr[0] : null;
+        const map = await applyGlobalFallback(
+          "Coinlore",
+          Number(g && g.total_mcap),
+          Number(g && g.btc_d),
+          Number(g && g.eth_d),
+          Number(g && g.total_volume),
+          Number(g && g.mcap_change)
+        );
+        if (map) return map;
+      } catch (_) {}
+
+      // 3. Tertiary fallback: CoinGecko global metrics
+      try {
+        const r = await fetchWithTimeout(COINGECKO_GLOBAL_API, { cache: "no-store" }, 8000);
+        if (!r.ok) throw new Error(`CoinGecko HTTP ${r.status}`);
+        const j = await r.json();
+        const g = j && j.data;
+        const map = await applyGlobalFallback(
+          "CoinGecko",
+          Number(g && g.total_market_cap && g.total_market_cap.usd),
+          Number(g && g.market_cap_percentage && g.market_cap_percentage.btc),
+          Number(g && g.market_cap_percentage && g.market_cap_percentage.eth),
+          Number(g && g.total_volume && g.total_volume.usd),
+          Number(g && g.market_cap_change_percentage_24h_usd)
+        );
+        if (map) return map;
       } catch (_) {}
 
       cryptoIdxBackoff = Math.min(4, cryptoIdxBackoff + 1);
@@ -14081,10 +14799,21 @@
     }
   }
 
-  async function ensureDailyHistory(symId) {
+  function ensureDailyHistory(symId) {
+    if (!isSpotSymbol() || activeSymbol.id !== symId || dailyFullyLoaded) return Promise.resolve();
+    if (dailyAbort) return dailyLoadPromise || Promise.resolve();
+    const p = isCnbcSymbol()
+      ? ensureCnbcDaily(symId)
+      : isQqSymbol()
+        ? ensureQqDaily(symId)
+        : ensureCoinbaseDaily(symId);
+    dailyLoadPromise = p;
+    p.finally(() => { if (dailyLoadPromise === p) dailyLoadPromise = null; });
+    return p;
+  }
+
+  async function ensureCoinbaseDaily(symId) {
     if (!isSpotSymbol() || activeSymbol.id !== symId || dailyFullyLoaded || dailyAbort) return;
-    if (isCnbcSymbol()) return ensureCnbcDaily(symId);
-    if (isQqSymbol()) return ensureQqDaily(symId);
     const controller = new AbortController();
     dailyAbort = controller;
     dailyError = "";
@@ -14094,9 +14823,9 @@
       if (controller.signal.aborted || activeSymbol.id !== symId) return;
       if (dailyFullyLoaded && DAILY.length > 0) {
         if (dailyAbort === controller) dailyAbort = null;
-        if (liveEnabled && activeSymbol.id === symId) {
+        if (liveEnabled && activeSymbol.id === symId && !isReplayBusy()) {
           const ok = await syncFromRest(false);
-          if (ok && liveEnabled && activeSymbol.id === symId) ensureWsSubscribed();
+          if (ok && liveEnabled && activeSymbol.id === symId && !isReplayBusy()) ensureWsSubscribed();
           scheduleIdleHourlyPrefetch();
         }
         return;
@@ -14135,7 +14864,8 @@
       const fetchOne = async (idx) => {
         const [cStart, cEndItem] = chunks[idx];
         const startedMs = Date.now();
-        const payload = await fetchCoinbaseCandles(symId, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEndItem), controller.signal);
+        const isTip = idx === 0 && cEndItem >= addDaysIso(today, -2);
+        const payload = await fetchCoinbaseCandles(symId, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEndItem), controller.signal, { isTip, forActiveTip: isTip });
         return { idx, startedMs, rows: parseDailyPayload(payload, today) };
       };
 
@@ -14156,8 +14886,8 @@
         if (first.rows.length > 0) recordCbPrevCloseFromRows(symId, first.rows, first.startedMs);
         lastSyncTime = formatLocalClock(new Date());
         refreshTitle(true);
-        if (liveEnabled && isSpotSymbol()) ensureWsSubscribed();
-      } else if (liveEnabled && activeSymbol.id === symId && !syncAbort) {
+        if (liveEnabled && isSpotSymbol() && !isReplayBusy()) ensureWsSubscribed();
+      } else if (liveEnabled && activeSymbol.id === symId && !syncAbort && !isReplayBusy()) {
         syncFromRest(false);
       }
 
@@ -14221,7 +14951,7 @@
       pendingZoomSpan = null;
       if (DAILY.length === 0) {
         dailyError = `Unable to load ${activeSymbol.label} daily candles \u2014 check network.`;
-        if (liveEnabled && isSpotSymbol()) {
+        if (liveEnabled && isSpotSymbol() && !isReplayBusy()) {
           setLiveStatus("offline", "Offline", `Unable to load ${activeSymbol.label} \u00b7 Click Retry or check network`);
         }
       }
@@ -14310,7 +15040,8 @@
         const fetchOne = async (idx) => {
           const [cStart, cEndItem] = chunks[idx];
           const startedMs = Date.now();
-          const payload = await fetchCoinbaseCandles(symId, HOUR_SEC, cStart, cEndItem, controller.signal);
+          const isTip = idx === 0 && cEndItem >= curHour - 2 * HOUR_SEC;
+          const payload = await fetchCoinbaseCandles(symId, HOUR_SEC, cStart, cEndItem, controller.signal, { isTip, forActiveTip: isTip });
           return { idx, cStart, cEndItem, startedMs, rows: parseHourlyPayload(payload, nowHourTs()) };
         };
         const applyCommitted = (res, immediate) => {
@@ -14421,7 +15152,7 @@
       if (!liveEnabled || activeSymbol.id !== symId || (signal && signal.aborted)) return;
       const cEnd = Math.min(curHour, cStart + minSpanSec);
       if (reqCount > 0) await sleep(HOURLY_CHUNK_DELAY_MS);
-      const payload = await fetchCoinbaseCandles(symId, HOUR_SEC, cStart, cEnd, signal);
+      const payload = await fetchCoinbaseCandles(symId, HOUR_SEC, cStart, cEnd, signal, { isTip: true, forActiveTip: true });
       reqCount++;
       collected.push(...parseHourlyPayload(payload, curHour));
       cStart = cEnd + HOUR_SEC;
@@ -14441,10 +15172,13 @@
     const controller = new AbortController();
     syncAbort = controller;
     if (showSyncing) {
-      setLiveStatus("syncing", "Syncing", `Fetching latest ${symLabel} candles from Coinbase...`);
+      const srcName = isCoinbasePreferred(false) ? "Coinbase" : (SPOT_SOURCE_LABEL[activeSpotSource] || "fallback");
+      setLiveStatus("syncing", "Syncing", `Fetching latest ${symLabel} candles from ${srcName}...`);
     }
     const syncStartedMs = Date.now();
     try {
+      await probeCoinbaseHealth(false);
+      if (!liveEnabled || activeSymbol.id !== symId || controller.signal.aborted) return false;
       const today = utcTodayIso();
       if (DAILY.length > 0) {
         let cur = addDaysIso(DAILY[DAILY.length - 1][0], -1);
@@ -14464,7 +15198,8 @@
             DAY_SEC,
             tsFromDateIso(cur),
             tsFromDateIso(chunkEnd),
-            controller.signal
+            controller.signal,
+            { isTip: true, forActiveTip: true }
           );
           reqCount++;
           collected.push(...parseDailyPayload(payload, today));
@@ -14487,7 +15222,7 @@
       }
       if (REAL_N > 0 || DAILY.length > 0) refreshActiveQuoteFromBars(true, { syncStartedMs });
       if (ws && ws.readyState === WebSocket.OPEN && wsSubscribedId === symId) {
-        setLiveStatus("live", "Live", `Streaming ${symLabel} live from Coinbase \u00b7 REST synced ${lastSyncTime || "just now"} \u00b7 Click to pause`);
+        setSpotLiveStatus(activeWsProvider || activeSpotSource);
       } else if (showSyncing) {
         setLiveStatus("syncing", "Syncing", `REST synced ${lastSyncTime || "just now"} \u00b7 Connecting WebSocket...`);
       }
@@ -14500,11 +15235,134 @@
     }
   }
 
+  const wsFallbackSkip = new Set();
+  let wsLastTargetId = null;
+
+  function setSpotLiveStatus(provider) {
+    const src = SPOT_SOURCE_LABEL[provider] ? provider : "coinbase";
+    setActiveSpotSource(src);
+    const srcLabel = SPOT_SOURCE_LABEL[src] || "Coinbase";
+    const last = lastSyncTime || "just now";
+    const detail = src === "coinbase"
+      ? `Streaming ${activeSymbol.label} live from Coinbase \u00b7 REST synced ${last} \u00b7 Click to pause`
+      : `Streaming ${activeSymbol.label} live from ${srcLabel} (fallback \u00b7 auto-returning to Coinbase) \u00b7 REST synced ${last} \u00b7 Click to pause`;
+    setLiveStatus("live", "Live", detail);
+  }
+
+  function pickActiveWsProvider(symId) {
+    if (isCoinbasePreferred(true)) return "coinbase";
+    if (!krakenMissing.has(symId) && !wsFallbackSkip.has("kraken")) return "kraken";
+    if (!bitstampMissing.has(symId) && !wsFallbackSkip.has("bitstamp")) return "bitstamp";
+    if (binanceUsPairCache.get(symId) !== null && !wsFallbackSkip.has("binanceus")) return "binanceus";
+    return null;
+  }
+
+  function applySpotLiveTick(symId, { price, volDelta = 0, tickMs = Date.now(), open24h = NaN, tradeId = 0, source = "coinbase" }) {
+    if (!liveEnabled || !isCoinbaseSymbol() || !activeSymbol || activeSymbol.id !== symId) return;
+    if (!Number.isFinite(price) || price <= 0) return;
+
+    if (tradeId > 0 && tradeId <= lastTradeId) return;
+
+    const ms = Number.isFinite(tickMs) ? tickMs : Date.now();
+    const applyDaily = lastDailyRestSyncMs > 0 && ms >= lastDailyRestSyncMs;
+    const applyHourly = hourlyLatestTs !== null && lastHourlyRestSyncMs > 0 && ms >= lastHourlyRestSyncMs;
+    if (!applyDaily && !applyHourly) return;
+    if (tradeId > 0) lastTradeId = tradeId;
+
+    if (liveLabelEl.textContent !== "Live" || activeSpotSource !== source) {
+      reconnectAttempt = 0;
+      setSpotLiveStatus(source);
+    }
+
+    const vDelta = Number.isFinite(volDelta) && volDelta > 0 ? volDelta : 0;
+    const tickDate = new Date(ms).toISOString().slice(0, 10);
+    let updatedActive = false;
+
+    if (applyDaily) {
+      const lastDaily = DAILY.length > 0 ? DAILY[DAILY.length - 1] : null;
+      if (lastDaily && tickDate === lastDaily[0]) {
+        if (price > lastDaily[2]) lastDaily[2] = price;
+        if (price < lastDaily[3]) lastDaily[3] = price;
+        lastDaily[4] = price;
+        lastDaily[5] += vDelta;
+        if (!isHourly(timeframe)) {
+          const key = bucketKey(tickDate, timeframe);
+          if (REAL_N > 0 && DATA[REAL_N - 1][0] === key) {
+            const bar = DATA[REAL_N - 1];
+            if (price > bar[2]) bar[2] = price;
+            if (price < bar[3]) bar[3] = price;
+            bar[4] = price;
+            bar[5] += vDelta;
+            bumpGranularityVer(false, true);
+            patchTailIndicators(price);
+          } else {
+            bumpGranularityVer(false, false);
+            rebuildTimeframe();
+          }
+          updatedActive = true;
+        } else {
+          bumpGranularityVer(false, false);
+        }
+      } else if (!lastDaily || tickDate > lastDaily[0]) {
+        upsertDailyCandles([[tickDate, price, price, price, price, vDelta]]);
+        if (!isHourly(timeframe)) updatedActive = true;
+        clearTimeout(rolloverTimer);
+        rolloverTimer = setTimeout(() => {
+          rolloverTimer = null;
+          if (liveEnabled) syncFromRest(false);
+        }, 1500);
+      }
+    }
+
+    if (applyHourly) {
+      const tickHourTs = Math.floor(ms / (HOUR_SEC * 1000)) * HOUR_SEC;
+      const lastH = HOURLY.length > 0 ? HOURLY[HOURLY.length - 1] : null;
+      if (lastH && tickHourTs === lastH[0]) {
+        if (price > lastH[2]) lastH[2] = price;
+        if (price < lastH[3]) lastH[3] = price;
+        lastH[4] = price;
+        lastH[5] += vDelta;
+        if (isHourly(timeframe)) {
+          const tfSec = TF_META[timeframe].hours * HOUR_SEC;
+          const bTs = tickHourTs - (tickHourTs % tfSec);
+          if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
+            const bar = DATA[REAL_N - 1];
+            if (price > bar[2]) bar[2] = price;
+            if (price < bar[3]) bar[3] = price;
+            bar[4] = price;
+            bar[5] += vDelta;
+            bumpGranularityVer(true, true);
+            patchTailIndicators(price);
+          } else {
+            bumpGranularityVer(true, false);
+            rebuildTimeframe();
+          }
+          updatedActive = true;
+        } else {
+          bumpGranularityVer(true, false);
+        }
+      } else if (!lastH || tickHourTs > lastH[0]) {
+        hourlyLatestTs = Math.max(hourlyLatestTs, tickHourTs);
+        upsertHourlyCandles([[tickHourTs, price, price, price, price, vDelta]]);
+        if (isHourly(timeframe)) updatedActive = true;
+        clearTimeout(hourlyRolloverTimer);
+        hourlyRolloverTimer = setTimeout(() => {
+          hourlyRolloverTimer = null;
+          if (liveEnabled) syncFromRest(false);
+        }, 1500);
+      }
+    }
+
+    if (updatedActive || applyDaily) publishActiveQuote(price, getActiveDailyPrevClose(open24h, true), { src: "api" });
+    if (_checkAlerts) _checkAlerts(activeSymbol.id, price);
+  }
+
   function resetStaleTimer(timeoutMs = WS_STALE_MS) {
     clearTimeout(staleTimer);
     if (!liveEnabled) return;
     staleTimer = setTimeout(() => {
       if (ws && liveEnabled) {
+        if (activeWsProvider === "coinbase") probeCoinbaseHealth(true);
         try { ws.close(); } catch (_) {}
       }
     }, timeoutMs);
@@ -14514,6 +15372,8 @@
     clearTimeout(staleTimer);
     staleTimer = null;
     wsSubscribedId = null;
+    activeWsProvider = null;
+    wsGotFreshTick = false;
     if (!ws) return;
     const sock = ws;
     ws = null;
@@ -14524,29 +15384,47 @@
   function ensureWsSubscribed() {
     if (!liveEnabled || !isCoinbaseSymbol()) return;
     const targetId = activeSymbol.id;
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (targetId !== wsLastTargetId) {
+      wsLastTargetId = targetId;
+      wsFallbackSkip.clear();
+    }
+    const wantProvider = pickActiveWsProvider(targetId);
+    if (ws && ws.readyState === WebSocket.OPEN && activeWsProvider === wantProvider) {
       if (wsSubscribedId === targetId) return;
       try {
-        if (wsSubscribedId) {
-          ws.send(JSON.stringify({
-            type: "unsubscribe",
-            product_ids: [wsSubscribedId],
-            channels: ["ticker"],
-          }));
+        if (activeWsProvider === "coinbase") {
+          if (wsSubscribedId) {
+            ws.send(JSON.stringify({ type: "unsubscribe", product_ids: [wsSubscribedId], channels: ["ticker"] }));
+          }
+          ws.send(JSON.stringify({ type: "subscribe", product_ids: [targetId], channels: ["ticker"] }));
+          wsSubscribedId = targetId;
+          wsGotFreshTick = false;
+          resetStaleTimer();
+          return;
         }
-        ws.send(JSON.stringify({
-          type: "subscribe",
-          product_ids: [targetId],
-          channels: ["ticker"],
-        }));
-        wsSubscribedId = targetId;
-        resetStaleTimer();
+        if (activeWsProvider === "kraken") {
+          if (wsSubscribedId) {
+            const oldKr = wsSubscribedId.replace("-", "/");
+            ws.send(JSON.stringify({ method: "unsubscribe", params: { channel: "ticker", symbol: [oldKr] } }));
+            ws.send(JSON.stringify({ method: "unsubscribe", params: { channel: "trade", symbol: [oldKr] } }));
+          }
+          const newKr = targetId.replace("-", "/");
+          ws.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: [newKr] } }));
+          ws.send(JSON.stringify({ method: "subscribe", params: { channel: "trade", symbol: [newKr], snapshot: false } }));
+          wsSubscribedId = targetId;
+          wsGotFreshTick = false;
+          lastTradeId = 0;
+          resetStaleTimer();
+          return;
+        }
       } catch (_) {
         connectWs();
+        return;
       }
+      connectWs();
       return;
     }
-    if (!ws) connectWs();
+    if (!ws || (ws.readyState === WebSocket.OPEN && activeWsProvider !== wantProvider)) connectWs();
   }
 
   function scheduleReconnect() {
@@ -14561,6 +15439,7 @@
     reconnectTimer = bgSetTimeout(async () => {
       reconnectTimer = null;
       if (!liveEnabled || !isCoinbaseSymbol()) return;
+      wsFallbackSkip.clear();
       const ok = await syncFromRest(true);
       if (!liveEnabled || !isCoinbaseSymbol()) return;
       if (ok) connectWs();
@@ -14571,29 +15450,78 @@
   function connectWs() {
     closeWs();
     if (!liveEnabled || !isCoinbaseSymbol()) return;
+    const targetId = activeSymbol.id;
+    if (targetId !== wsLastTargetId) {
+      wsLastTargetId = targetId;
+      wsFallbackSkip.clear();
+    }
+    const provider = pickActiveWsProvider(targetId);
+    if (!provider) {
+      // No WS provider supports this symbol right now; keep REST polling active
+      const last = lastSyncTime || "just now";
+      const srcLabel = SPOT_SOURCE_LABEL[activeSpotSource] || "fallback";
+      setLiveStatus("live", "Live", `${activeSymbol.label} REST polling via ${srcLabel} \u00b7 Last synced ${last} \u00b7 Click to pause`);
+      return;
+    }
+    const wsUrl = provider === "coinbase"
+      ? WS_URL
+      : provider === "kraken"
+        ? KRAKEN_WS_URL
+        : provider === "bitstamp"
+          ? BITSTAMP_WS_URL
+          : BINANCE_US_WS_URL;
     let sock;
     try {
-      sock = new WebSocket(WS_URL);
+      sock = new WebSocket(wsUrl);
     } catch (_) {
-      scheduleReconnect();
+      if (provider !== "coinbase") {
+        wsFallbackSkip.add(provider);
+        connectWs();
+      } else {
+        cbWsFailCount++;
+        if (cbWsFailCount >= 2) {
+          cbWsDownUntil = Date.now() + CB_RECOVERY_PROBE_MS;
+          scheduleCbRecoveryProbe(CB_RECOVERY_PROBE_MS);
+          connectWs();
+        } else {
+          scheduleReconnect();
+        }
+      }
       return;
     }
     ws = sock;
+    activeWsProvider = provider;
+    wsGotFreshTick = false;
     resetStaleTimer(WS_CONNECT_TIMEOUT_MS);
 
+    const krSym = targetId.replace("-", "/");
+    const bsPair = targetId.replace("-", "").toLowerCase();
+    const buPair = (binanceUsPairCache.get(targetId) || `${targetId.split("-")[0]}USD`).toLowerCase();
+
     sock.onopen = () => {
-      if (ws !== sock || !liveEnabled || !isCoinbaseSymbol()) {
+      if (ws !== sock || !liveEnabled || !isCoinbaseSymbol() || activeSymbol.id !== targetId) {
         try { sock.close(); } catch (_) {}
         return;
       }
-      const targetId = activeSymbol.id;
       wsSubscribedId = targetId;
       lastWsMsgMs = Date.now();
-      sock.send(JSON.stringify({
-        type: "subscribe",
-        product_ids: [targetId],
-        channels: ["ticker"],
-      }));
+      try {
+        if (provider === "coinbase") {
+          sock.send(JSON.stringify({ type: "subscribe", product_ids: [targetId], channels: ["ticker"] }));
+        } else if (provider === "kraken") {
+          sock.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: [krSym] } }));
+          sock.send(JSON.stringify({ method: "subscribe", params: { channel: "trade", symbol: [krSym], snapshot: false } }));
+        } else if (provider === "bitstamp") {
+          sock.send(JSON.stringify({ event: "bts:subscribe", data: { channel: `live_trades_${bsPair}` } }));
+        } else {
+          sock.send(JSON.stringify({ method: "SUBSCRIBE", params: [`${buPair}@miniTicker`], id: 1 }));
+          reconnectAttempt = 0;
+          setSpotLiveStatus("binanceus");
+        }
+      } catch (_) {
+        try { sock.close(); } catch (_) {}
+        return;
+      }
       resetStaleTimer();
     };
 
@@ -14604,115 +15532,131 @@
       let msg;
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
 
-      if (msg.type === "subscriptions") {
-        reconnectAttempt = 0;
-        const last = lastSyncTime || "just now";
-        setLiveStatus("live", "Live", `Streaming ${activeSymbol.label} live from Coinbase \u00b7 REST synced ${last} \u00b7 Click to pause`);
+      if (provider === "coinbase") {
+        if (msg.type === "subscriptions") {
+          reconnectAttempt = 0;
+          if (cbHealth.state === "up") setSpotLiveStatus("coinbase");
+          return;
+        }
+        if (msg.type !== "ticker" || msg.product_id !== activeSymbol.id) return;
+        const price = Number(msg.price);
+        if (!Number.isFinite(price) || price <= 0) return;
+        const parsedMs = msg.time ? Date.parse(msg.time) : Date.now();
+        const tickMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+        const ageMs = Date.now() - tickMs;
+        if (ageMs > CB_STALE_TRADE_MS) {
+          if (msg.product_id === "BTC-USD") {
+            const mins = Math.max(1, Math.round(ageMs / 60000));
+            markCoinbaseDown(`feed stale ${mins}m`);
+          } else {
+            probeCoinbaseHealth(true);
+          }
+          return;
+        }
+        wsGotFreshTick = true;
+        cbWsFailCount = 0;
+        cbWsDownUntil = 0;
+        if (msg.product_id === "BTC-USD") {
+          cbHealth.state = "up";
+          cbHealth.checkedAt = Date.now();
+        }
+        if (liveLabelEl.textContent !== "Live" || activeSpotSource !== "coinbase") {
+          reconnectAttempt = 0;
+          setSpotLiveStatus("coinbase");
+        }
+        applySpotLiveTick(msg.product_id, {
+          price,
+          volDelta: Number(msg.last_size),
+          tickMs,
+          open24h: Number(msg.open_24h),
+          tradeId: typeof msg.trade_id === "number" ? msg.trade_id : 0,
+          source: "coinbase",
+        });
         return;
       }
-      if (msg.type !== "ticker" || msg.product_id !== activeSymbol.id) return;
 
-      if (liveLabelEl.textContent !== "Live") {
-        reconnectAttempt = 0;
-        const last = lastSyncTime || "just now";
-        setLiveStatus("live", "Live", `Streaming ${activeSymbol.label} live from Coinbase \u00b7 REST synced ${last} \u00b7 Click to pause`);
-      }
-
-      const price = Number(msg.price);
-      if (!Number.isFinite(price) || price <= 0) return;
-
-      const tradeId = typeof msg.trade_id === "number" ? msg.trade_id : 0;
-      if (tradeId > 0 && tradeId <= lastTradeId) return;
-
-      const parsedMs = msg.time ? Date.parse(msg.time) : Date.now();
-      const tickMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
-      const applyDaily = lastDailyRestSyncMs > 0 && tickMs >= lastDailyRestSyncMs;
-      const applyHourly = hourlyLatestTs !== null && lastHourlyRestSyncMs > 0 && tickMs >= lastHourlyRestSyncMs;
-      if (!applyDaily && !applyHourly) return;
-      if (tradeId > 0) lastTradeId = tradeId;
-
-      const size = Number(msg.last_size);
-      const volDelta = Number.isFinite(size) && size > 0 ? size : 0;
-      const tickDate = msg.time ? msg.time.slice(0, 10) : utcTodayIso();
-      let updatedActive = false;
-
-      if (applyDaily) {
-        const lastDaily = DAILY.length > 0 ? DAILY[DAILY.length - 1] : null;
-        if (lastDaily && tickDate === lastDaily[0]) {
-          if (price > lastDaily[2]) lastDaily[2] = price;
-          if (price < lastDaily[3]) lastDaily[3] = price;
-          lastDaily[4] = price;
-          lastDaily[5] += volDelta;
-          if (!isHourly(timeframe)) {
-            const key = bucketKey(tickDate, timeframe);
-            if (REAL_N > 0 && DATA[REAL_N - 1][0] === key) {
-              const bar = DATA[REAL_N - 1];
-              if (price > bar[2]) bar[2] = price;
-              if (price < bar[3]) bar[3] = price;
-              bar[4] = price;
-              bar[5] += volDelta;
-              bumpGranularityVer(false, true);
-              patchTailIndicators(price);
-            } else {
-              bumpGranularityVer(false, false);
-              rebuildTimeframe();
-            }
-            updatedActive = true;
-          } else {
-            bumpGranularityVer(false, false);
+      if (provider === "kraken") {
+        if (msg.channel === "heartbeat" || msg.channel === "status") return;
+        if (msg.method === "subscribe") {
+          if (msg.success === false && msg.symbol === activeSymbol.id.replace("-", "/")) {
+            krakenMissing.add(activeSymbol.id);
+            wsFallbackSkip.add("kraken");
+            connectWs();
+          } else if (msg.success === true && msg.result && msg.result.channel === "ticker") {
+            reconnectAttempt = 0;
+            setSpotLiveStatus("kraken");
           }
-        } else if (!lastDaily || tickDate > lastDaily[0]) {
-          upsertDailyCandles([[tickDate, price, price, price, price, volDelta]]);
-          if (!isHourly(timeframe)) updatedActive = true;
-          clearTimeout(rolloverTimer);
-          rolloverTimer = setTimeout(() => {
-            rolloverTimer = null;
-            if (liveEnabled) syncFromRest(false);
-          }, 1500);
+          return;
         }
-      }
-
-      if (applyHourly) {
-        const tickHourTs = Math.floor(tickMs / (HOUR_SEC * 1000)) * HOUR_SEC;
-        const lastH = HOURLY.length > 0 ? HOURLY[HOURLY.length - 1] : null;
-        if (lastH && tickHourTs === lastH[0]) {
-          if (price > lastH[2]) lastH[2] = price;
-          if (price < lastH[3]) lastH[3] = price;
-          lastH[4] = price;
-          lastH[5] += volDelta;
-          if (isHourly(timeframe)) {
-            const tfSec = TF_META[timeframe].hours * HOUR_SEC;
-            const bTs = tickHourTs - (tickHourTs % tfSec);
-            if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
-              const bar = DATA[REAL_N - 1];
-              if (price > bar[2]) bar[2] = price;
-              if (price < bar[3]) bar[3] = price;
-              bar[4] = price;
-              bar[5] += volDelta;
-              bumpGranularityVer(true, true);
-              patchTailIndicators(price);
-            } else {
-              bumpGranularityVer(true, false);
-              rebuildTimeframe();
-            }
-            updatedActive = true;
-          } else {
-            bumpGranularityVer(true, false);
+        const curKr = activeSymbol.id.replace("-", "/");
+        if (msg.channel === "ticker" && Array.isArray(msg.data)) {
+          for (const d of msg.data) {
+            if (!d || d.symbol !== curKr) continue;
+            const px = Number(d.last);
+            if (!Number.isFinite(px) || px <= 0) continue;
+            wsGotFreshTick = true;
+            const chg = Number(d.change);
+            const op = Number.isFinite(chg) ? px - chg : NaN;
+            const tMs = d.timestamp ? Date.parse(d.timestamp) : Date.now();
+            applySpotLiveTick(activeSymbol.id, { price: px, volDelta: 0, tickMs: tMs, open24h: op, tradeId: 0, source: "kraken" });
           }
-        } else if (!lastH || tickHourTs > lastH[0]) {
-          hourlyLatestTs = Math.max(hourlyLatestTs, tickHourTs);
-          upsertHourlyCandles([[tickHourTs, price, price, price, price, volDelta]]);
-          if (isHourly(timeframe)) updatedActive = true;
-          clearTimeout(hourlyRolloverTimer);
-          hourlyRolloverTimer = setTimeout(() => {
-            hourlyRolloverTimer = null;
-            if (liveEnabled) syncFromRest(false);
-          }, 1500);
+        } else if (msg.channel === "trade" && Array.isArray(msg.data)) {
+          for (const d of msg.data) {
+            if (!d || d.symbol !== curKr) continue;
+            const px = Number(d.price);
+            if (!Number.isFinite(px) || px <= 0) continue;
+            wsGotFreshTick = true;
+            const tMs = d.timestamp ? Date.parse(d.timestamp) : Date.now();
+            applySpotLiveTick(activeSymbol.id, {
+              price: px,
+              volDelta: Number(d.qty),
+              tickMs: tMs,
+              open24h: NaN,
+              tradeId: Number(d.trade_id) || 0,
+              source: "kraken",
+            });
+          }
         }
+        return;
       }
 
-      if (updatedActive || applyDaily) publishActiveQuote(price, getActiveDailyPrevClose(Number(msg.open_24h), true), { src: "api" });
-      if (_checkAlerts) _checkAlerts(activeSymbol.id, price);
+      if (provider === "bitstamp") {
+        if (msg.event === "bts:subscription_succeeded") {
+          reconnectAttempt = 0;
+          setSpotLiveStatus("bitstamp");
+          return;
+        }
+        if (msg.event === "trade" && msg.data) {
+          const px = Number(msg.data.price);
+          if (!Number.isFinite(px) || px <= 0) return;
+          wsGotFreshTick = true;
+          const tSec = Number(msg.data.timestamp);
+          const tMs = Number.isFinite(tSec) && tSec > 1e9 ? tSec * 1000 : Date.now();
+          applySpotLiveTick(activeSymbol.id, {
+            price: px,
+            volDelta: Number(msg.data.amount),
+            tickMs: tMs,
+            open24h: NaN,
+            tradeId: Number(msg.data.id) || 0,
+            source: "bitstamp",
+          });
+        }
+        return;
+      }
+
+      if (provider === "binanceus" && msg.e === "24hrMiniTicker") {
+        const px = Number(msg.c);
+        if (!Number.isFinite(px) || px <= 0) return;
+        wsGotFreshTick = true;
+        applySpotLiveTick(activeSymbol.id, {
+          price: px,
+          volDelta: 0,
+          tickMs: Number(msg.E) || Date.now(),
+          open24h: Number(msg.o),
+          tradeId: 0,
+          source: "binanceus",
+        });
+      }
     };
 
     sock.onerror = () => {
@@ -14723,21 +15667,107 @@
 
     sock.onclose = () => {
       if (ws !== sock) return;
+      const hadFresh = wsGotFreshTick;
+      const closedProvider = activeWsProvider;
       ws = null;
       wsSubscribedId = null;
+      activeWsProvider = null;
+      wsGotFreshTick = false;
       clearTimeout(staleTimer);
       staleTimer = null;
-      if (liveEnabled && isCoinbaseSymbol()) scheduleReconnect();
+      if (!liveEnabled || !isCoinbaseSymbol()) return;
+      if (closedProvider === "coinbase") {
+        if (!hadFresh) {
+          cbWsFailCount++;
+          probeCoinbaseHealth(true).then((up) => {
+            if (!liveEnabled || !isCoinbaseSymbol() || ws) return;
+            if (!up) {
+              connectWs();
+            } else if (cbWsFailCount >= 2) {
+              cbWsDownUntil = Date.now() + CB_RECOVERY_PROBE_MS;
+              scheduleCbRecoveryProbe(CB_RECOVERY_PROBE_MS);
+              connectWs();
+            } else {
+              scheduleReconnect();
+            }
+          });
+          return;
+        }
+        scheduleReconnect();
+        return;
+      }
+      if (!hadFresh) {
+        wsFallbackSkip.add(closedProvider);
+        const nextProv = pickActiveWsProvider(activeSymbol.id);
+        if (nextProv) { connectWs(); return; }
+      }
+      scheduleReconnect();
     };
   }
+
+  _onCoinbaseStatusChange = (status) => {
+    if (status === "down") {
+      if (liveEnabled && isCoinbaseSymbol()) {
+        if (activeWsProvider === "coinbase") closeWs();
+        wsFallbackSkip.clear();
+        lastTradeId = 0;
+        if (!syncAbort && !dailyAbort) {
+          syncFromRest(false).then((ok) => {
+            if (!liveEnabled || !isCoinbaseSymbol()) return;
+            if (ok && (!ws || activeWsProvider === "coinbase")) connectWs();
+            else if (!ws && !reconnectTimer) connectWs();
+          });
+        } else if (!ws) {
+          connectWs();
+        }
+      }
+      if (typeof isWatchlistVisible === "function" && isWatchlistVisible() && wlWsProvider === "coinbase") {
+        closeWatchlistWs();
+        wlWsRetry = 0;
+        syncWatchlistWs();
+        ensureWatchlistCbPrevCloses(false);
+      }
+    } else if (status === "up") {
+      wsFallbackSkip.clear();
+      cbPrevCloseFailed.clear();
+      if (liveEnabled && isCoinbaseSymbol()) {
+        const wasOnFallback = activeWsProvider && activeWsProvider !== "coinbase";
+        const wasRestFallback = activeSpotSource !== "coinbase";
+        if (wasOnFallback || wasRestFallback || !ws) {
+          if (syncAbort) { syncAbort.abort(); syncAbort = null; }
+          closeWs();
+          lastTradeId = 0;
+          reconnectAttempt = 0;
+          setActiveSpotSource("coinbase");
+          syncFromRest(false).then((ok) => {
+            if (!liveEnabled || !isCoinbaseSymbol()) return;
+            if (ok && !ws) connectWs();
+            else if (!ws && !reconnectTimer) scheduleReconnect();
+          });
+        }
+      } else if (isCoinbaseSymbol()) {
+        setActiveSpotSource("coinbase");
+      }
+      if (typeof isWatchlistVisible === "function" && isWatchlistVisible() && wlWsProvider !== "coinbase") {
+        closeWatchlistWs();
+        wlWsRetry = 0;
+        syncWatchlistWs();
+        ensureWatchlistCbPrevCloses(true);
+      }
+    }
+  };
 
   function ensureReconcileTimer() {
     bgClearTimeout(reconcileTimer);
     reconcileTimer = bgSetTimeout(async () => {
       if (!liveEnabled || !isCoinbaseSymbol()) return;
       if (IS_EMBED && document.hidden) return;
+      if (cbHealth.state === "down" || cbWsDownUntil > 0) {
+        if (!cbRecoveryTimer) scheduleCbRecoveryProbe(CB_RECOVERY_PROBE_MS);
+      }
       const wsOpen = ws && ws.readyState === WebSocket.OPEN;
       if (wsOpen && lastWsMsgMs > 0 && Date.now() - lastWsMsgMs > WS_STALE_MS) {
+        if (activeWsProvider === "coinbase") probeCoinbaseHealth(true);
         try { ws.close(); } catch (_) {}
         return;
       }
@@ -14858,8 +15888,10 @@
       return;
     }
     reconnectAttempt = 0;
+    wsFallbackSkip.clear();
     bgClearTimeout(reconnectTimer);
     reconnectTimer = null;
+    if (cbHealth.state === "down") await probeCoinbaseHealth(true);
     const ok = await syncFromRest(!ws);
     if (!liveEnabled || !isCoinbaseSymbol()) return;
     if (ok && !ws) connectWs();
@@ -14870,7 +15902,8 @@
     if (!liveEnabled || !hasLiveFeed()) return;
     bgClearTimeout(cnbcPollTimer);
     bgClearTimeout(cryptoIdxTimer);
-    cnbcPollTimer = cryptoIdxTimer = null;
+    bgClearTimeout(cbRecoveryTimer);
+    cnbcPollTimer = cryptoIdxTimer = cbRecoveryTimer = null;
     closeWs();
     const last = lastSyncTime || (activeSymbol.id === "BTC-USD" || isIndexSymbol() ? "embedded CSV" : "cache");
     setLiveStatus("offline", "Offline", `Waiting for network \u00b7 Last synced ${last} \u00b7 Click to pause`);
@@ -14884,6 +15917,9 @@
       scheduleDraw();
     }
     syncActiveQuoteDom();
+    if (cbHealth.state === "down" && navigator.onLine && Date.now() - cbHealth.checkedAt >= CB_RECOVERY_PROBE_MS) {
+      probeCoinbaseHealth(true);
+    }
     if (!liveEnabled || !hasLiveFeed()) return;
     if (isIndexSymbol()) {
       if (Date.now() - cryptoIdxLastFetchMs >= CRYPTO_IDX_POLL_MS) {
@@ -14937,7 +15973,7 @@
     productsFetchState = "loading";
     if (pickerOpen) renderSymbolList();
     try {
-      const resp = await fetch(`${CB_API}/products`);
+      const resp = await fetchWithTimeout(`${CB_API}/products`, {}, SPOT_FETCH_TIMEOUT_MS);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const list = await resp.json();
       if (!Array.isArray(list)) throw new Error("Unexpected products payload");
@@ -15574,6 +16610,7 @@
     try {
       const rawHash = (window.location.hash || "").replace(/^#/, "").trim();
       if (rawHash) {
+        if (rawHash.toUpperCase() === "BLIND") return "";
         const decoded = decodeURIComponent(rawHash);
         if (decoded.includes("=")) {
           const params = new URLSearchParams(decoded);
@@ -15596,9 +16633,16 @@
     try {
       const params = new URLSearchParams(window.location.search || "");
       const hasQuerySym = Boolean(params.get("symbol") || params.get("s") || params.get("pair"));
-      const tok = urlTokenForSymbol(sym);
-      const encTok = encodeURIComponent(tok).replace(/%3A/gi, ":").replace(/%40/gi, "@");
-      const wantHash = sym.id === DEFAULT_SYMBOL_ID && !hasQuerySym ? "" : `#${encTok}`;
+      let wantHash;
+      let encTok;
+      if (replayBlind || replaySwitchingSym) {
+        encTok = "BLIND";
+        wantHash = "#BLIND";
+      } else {
+        const tok = urlTokenForSymbol(sym);
+        encTok = encodeURIComponent(tok).replace(/%3A/gi, ":").replace(/%40/gi, "@");
+        wantHash = sym.id === DEFAULT_SYMBOL_ID && !hasQuerySym ? "" : `#${encTok}`;
+      }
       if ((window.location.hash || "") === wantHash) return;
       if (window.history && typeof window.history.replaceState === "function") {
         const target = wantHash || window.location.href.split("#")[0];
@@ -15661,8 +16705,13 @@
     hourlyError = "";
     symbolInitialized = true;
 
-    symLabelEl.textContent = sym.label;
-    symBtn.title = `${sym.label} \u2014 ${sym.desc || sym.source} (click or press / to switch)`;
+    if (replayBlind || replaySwitchingSym) {
+      symLabelEl.textContent = "HIDDEN";
+      symBtn.title = "Hidden symbol (Blind Replay) \u2014 click Reveal or Exit to show";
+    } else {
+      symLabelEl.textContent = sym.label;
+      symBtn.title = `${sym.label} \u2014 ${sym.desc || sym.source} (click or press / to switch)`;
+    }
     writeSymbolToUrl(sym);
     updateTzMeta();
     autoScale = true;
@@ -15670,7 +16719,7 @@
 
     if (!jumpingToNote) pendingFocusNote = null;
     loadProjForActiveSymbol(sym.id);
-    const nextTf = !isSpotSymbol(sym) && isHourly(timeframe) ? "1D" : timeframe;
+    const nextTf = replaySwitchingSym || (!isSpotSymbol(sym) && isHourly(timeframe)) ? "1D" : timeframe;
     setTimeframe(nextTf);
     if (needsDivAdjust(sym)) {
       if (adjDiv) {
@@ -15683,7 +16732,7 @@
     syncAdjBtn();
     if (REAL_N === 0) {
       lastReadoutHtml = "";
-      readoutEl.innerHTML = `<span class="date">${!isSpotSymbol(sym) ? "Unavailable" : `Loading ${sym.label} ${nextTf}\u2026`}</span>`;
+      readoutEl.innerHTML = `<span class="date">${replayLoading || replayBlind ? "Loading blind replay\u2026" : (!isSpotSymbol(sym) ? "Unavailable" : `Loading ${sym.label} ${nextTf}\u2026`)}</span>`;
     }
     if (maPop && !maPop.hidden) syncMaPopUi(true);
     if (_onSymbolChangedTv) _onSymbolChangedTv(sym, "after");
@@ -15695,14 +16744,14 @@
         reconcileTimer = null;
         closeWs();
       }
-      if (liveEnabled) {
+      if (liveEnabled && !replaySwitchingSym) {
         if (DAILY.length === 0 && !isHourly(nextTf) && !isIndexSymbol(sym)) {
           if (isCoinbaseSymbol(sym)) ensureReconcileTimer();
           setLiveStatus("syncing", "Syncing", `Loading ${sym.label} from ${sym.source}...`);
         } else {
           startLive();
         }
-      } else {
+      } else if (!replaySwitchingSym) {
         const last = lastSyncTime || (sym.id === "BTC-USD" || isIndexSymbol(sym) ? "embedded CSV" : "cache");
         setLiveStatus("paused", "Paused", `Live sync paused \u00b7 Last synced ${last} \u00b7 Click to resume`);
       }
@@ -15714,6 +16763,7 @@
   }
 
   window.addEventListener("hashchange", () => {
+    if (replayBlind && (window.location.hash || "").toUpperCase() === "#BLIND") return;
     setSymbol(readSymbolFromUrl() || DEFAULT_SYMBOL, true);
   });
 
@@ -15825,7 +16875,7 @@
     const hasTarget = projTarget !== null || projLegacyPct !== 0;
     const dispTarget = eff.target;
     const basePrice = currentProjBasePrice();
-    if (projPopHdr) projPopHdr.textContent = activeSymbol ? `Projected \u00b7 ${activeSymbol.label}` : "Projected Candles";
+    if (projPopHdr) projPopHdr.textContent = replayBlind ? "Projected \u00b7 HIDDEN" : (activeSymbol ? `Projected \u00b7 ${activeSymbol.label}` : "Projected Candles");
     if (forceInputs || document.activeElement !== projCountIn) projCountIn.value = String(eff.count);
     if (forceInputs || (document.activeElement !== projTargetIn && !projTargetTimer)) {
       if (dispTarget === null) projTargetIn.value = "";
@@ -16438,6 +17488,58 @@
   }
 
   // Bar Replay
+  function syncReplayBtns() {
+    const dis = !replayActive || replayLoading;
+    rpBackBtn.disabled = dis;
+    rpPlayBtn.disabled = dis;
+    rpStepBtn.disabled = dis;
+    if (rpRevealBtn) rpRevealBtn.hidden = !(replayBlind && replayActive && !replayLoading);
+  }
+
+  function clearBlindReplayState(restoreChrome = true) {
+    const wasBlind = replayBlind;
+    replayBlind = false;
+    replayPriceScale = 1;
+    replayVolScale = 1;
+    replayAnchorTs = null;
+    replayAnchorDailyIdx = -1;
+    blindDrawings = [];
+    undoStacks.delete("__blind__");
+    redoStacks.delete("__blind__");
+    if (rpRevealBtn) rpRevealBtn.hidden = true;
+    if (cmpPillsEl) cmpPillsEl.hidden = false;
+    if (wasBlind && restoreChrome && activeSymbol) {
+      symLabelEl.textContent = activeSymbol.label;
+      symBtn.title = `${activeSymbol.label} \u2014 ${activeSymbol.desc || activeSymbol.source} (click or press / to switch)`;
+      writeSymbolToUrl(activeSymbol);
+      updateTzMeta();
+      syncAdjBtn();
+      syncUndoBtns();
+      syncDrawBar();
+      if (sidePanel && !sidePanel.hidden) { renderWatchlist(); updateStatsBox(); }
+    }
+  }
+
+  function revealBlindReplay() {
+    if (!replayBlind || replayLoading) return;
+    stopReplayTimer();
+    const curCutoff = replayCutoffTs;
+    const curHourly = replayCutoffHourly;
+    clearBlindReplayState(true);
+    autoScale = true;
+    if (replayActive && curCutoff !== null) {
+      applyReplayCutoff(curCutoff, curHourly);
+      resetTitle();
+      if (REAL_N > 0) {
+        const dtLbl = formatBarLabel(DATA[REAL_N - 1], timeframe, true);
+        showToast(`Revealed \u00b7 ${activeSymbol.label}${activeSymbol.desc ? ` (${activeSymbol.desc})` : ""} \u00b7 ${dtLbl}`);
+      }
+    } else {
+      rebuildTimeframe();
+      refreshTitle(true);
+    }
+  }
+
   function stopReplayTimer() {
     clearInterval(replayTimer);
     replayTimer = null;
@@ -16446,70 +17548,285 @@
 
   function fullResampledForReplay() {
     const saved = replayActive;
+    const savedLoad = replayLoading;
     replayActive = false;
+    replayLoading = false;
     const rows = resampleActive(timeframe);
     replayActive = saved;
+    replayLoading = savedLoad;
     return rows;
   }
 
-  function applyReplayCutoff(ts) {
+  function replayBarEndTs(row, tf = timeframe) {
+    if (!row) return null;
+    return isHourly(tf) ? row[7] : tsFromDateIso(row[7] || row[0]);
+  }
+
+  function applyReplayCutoff(ts, isHr = replayCutoffHourly) {
+    replayLoading = false;
     replayCutoffTs = ts;
+    replayCutoffHourly = Boolean(isHr);
     replayActive = true;
     replayPicking = false;
+    rpBadgeEl.textContent = replayBlind ? "BLIND REPLAY" : "REPLAY";
     rpBadgeEl.hidden = false;
-    const prevSpan = Math.max(20, viewEnd - viewStart);
+    const curSpan = viewEnd - viewStart;
+    const prevSpan = curSpan >= 20 ? curSpan : preferredBarsFor(timeframe);
     setActiveData(timeframe);
     if (projPop && !projPop.hidden) syncProjUi(false);
     MIN_BARS = Math.max(1, Math.min(TF_META[timeframe].minBars, N || 1));
     recomputeMas(); recomputeVolMa(); recomputeMacd(); recomputeSignals();
     viewEnd = N + Math.max(1, prevSpan * 0.08);
     viewStart = Math.max(0, viewEnd - prevSpan);
-    if (REAL_N > 0) rpDateEl.textContent = formatBarLabel(DATA[REAL_N - 1], timeframe, true);
+    if (REAL_N > 0) {
+      rpDateEl.textContent = formatBarLabel(DATA[REAL_N - 1], timeframe, true);
+      updateReadout(null);
+    }
+    syncReplayBtns();
     scheduleDraw();
   }
 
   function stepReplay(delta) {
-    if (!replayActive) return;
+    if (!replayActive || replayLoading || replayCutoffTs === null) return;
     const rows = fullResampledForReplay();
     if (!rows.length) return;
+    const hourlyTf = isHourly(timeframe);
+    const effCutTs = hourlyTf
+      ? (replayCutoffHourly ? replayCutoffTs : (replayCutoffTs + DAY_SEC - 1))
+      : tsFromDateIso(isoFromTs(replayCutoffTs).slice(0, 10));
+    if (rows[0][8] > effCutTs) {
+      stopReplayTimer();
+      return;
+    }
     let curIdx = 0;
     for (let i = 0; i < rows.length; i++) {
-      if (rows[i][8] <= replayCutoffTs) curIdx = i; else break;
+      if (rows[i][8] <= effCutTs) curIdx = i; else break;
     }
-    const nxt = curIdx + delta;
+    const curEndTs = replayBarEndTs(rows[curIdx], timeframe);
+    const isPartial = hourlyTf
+      ? (effCutTs < curEndTs)
+      : (effCutTs < curEndTs || (effCutTs === curEndTs && replayCutoffHourly));
+    const nxt = delta > 0
+      ? (isPartial ? curIdx + delta - 1 : curIdx + delta)
+      : (curIdx + delta);
     if (nxt >= rows.length - 1) {
       stopReplayTimer();
-      applyReplayCutoff(rows[rows.length - 1][8]);
+      applyReplayCutoff(replayBarEndTs(rows[rows.length - 1], timeframe), hourlyTf);
       showToast("Replay reached latest bar");
       return;
     }
     if (nxt < 0) return;
-    applyReplayCutoff(rows[nxt][8]);
+    applyReplayCutoff(replayBarEndTs(rows[nxt], timeframe), hourlyTf);
   }
 
   function exitReplay() {
-    if (!replayActive && !replayPicking) return;
+    if (!replayActive && !replayPicking && !replayLoading && !replayBlind) return;
+    replayRandGen++;
     stopReplayTimer();
     replayActive = false;
     replayPicking = false;
+    replayLoading = false;
+    replaySwitchingSym = false;
     replayCutoffTs = null;
+    replayCutoffHourly = false;
     replayBar.hidden = true;
     rpBadgeEl.hidden = true;
     replayBtn.classList.remove("active");
+    clearBlindReplayState(true);
+    syncReplayBtns();
+    autoScale = true;
     rebuildTimeframe();
     syncActiveQuoteDom();
     if (liveEnabled && hasLiveFeed()) startLive();
   }
 
+  function getRandomReplayPool(scope = "curated") {
+    const out = [];
+    const seen = new Set();
+    const add = (sym) => {
+      if (!sym || !sym.id || seen.has(sym.id)) return;
+      seen.add(sym.id);
+      out.push(sym);
+    };
+    if (scope === "wl") {
+      for (const id of watchlist) add(resolveInitialSymbol(id));
+      if (out.length) return out;
+    }
+    if (scope === "us") {
+      ensureStocksParsed();
+      for (const s of POPULAR_STOCKS) add(s);
+      for (const s of allUsStocks) add(s);
+      return out;
+    }
+    if (scope === "hkcn") {
+      ensureStocksParsed();
+      for (const s of POPULAR_HK_STOCKS) add(s);
+      for (const s of allHkStocks) add(s);
+      for (const s of POPULAR_CN_STOCKS) add(s);
+      for (const s of allCnStocks) add(s);
+      return out;
+    }
+    if (scope === "crypto") {
+      for (const s of POPULAR_COINS) add(s);
+      for (const s of allCoinbaseProducts) add(s);
+      for (const s of INDEX_DEFS) add(s);
+      return out;
+    }
+    if (scope === "fxfut") {
+      for (const s of FX_POPULAR) add(s);
+      for (const s of allFx) add(s);
+      for (const s of FUT_DEFS) add(s);
+      return out;
+    }
+    if (scope === "index") {
+      for (const s of US_INDEX_DEFS) add(s);
+      for (const s of GLOBAL_INDEX_DEFS) add(s);
+      for (const s of INDEX_DEFS) add(s);
+      return out;
+    }
+    if (scope === "all") {
+      ensureStocksParsed();
+      for (const s of SYMBOL_BY_ID.values()) add(s);
+      return out;
+    }
+    // Default "curated" (Mix): user's watchlists + liquid popular symbols across all markets
+    for (const wl of watchlists) {
+      for (const id of wl.items) add(resolveInitialSymbol(id));
+    }
+    for (const grp of [POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, INDEX_DEFS]) {
+      for (const s of grp) add(s);
+    }
+    return out;
+  }
+
+  function pickRandomDailyIndex(total) {
+    if (total <= 2) return Math.max(0, total - 1);
+    const lo = Math.max(1, Math.floor((total - 1) * 0.35));
+    const hi = Math.max(lo, Math.min(total - 2, Math.floor((total - 1) * 0.50)));
+    return lo + Math.floor(Math.random() * (hi - lo + 1));
+  }
+
+  async function startRandomReplay() {
+    const gen = ++replayRandGen;
+    stopReplayTimer();
+    stopLiveTimersAndAbort();
+    closeWs();
+    replayActive = false;
+    replayCutoffTs = null;
+    replayCutoffHourly = false;
+    replayPicking = true;
+    replayLoading = true;
+    replayBlind = true;
+    replayPriceScale = 1;
+    replayVolScale = 1;
+    replayAnchorTs = null;
+    replayAnchorDailyIdx = -1;
+    blindDrawings = [];
+    undoStacks.delete("__blind__");
+    redoStacks.delete("__blind__");
+    replayBar.hidden = false;
+    rpBadgeEl.textContent = replayBlind ? "BLIND REPLAY" : "REPLAY";
+    rpBadgeEl.hidden = false;
+    replayBtn.classList.add("active");
+    if (cmpPillsEl) cmpPillsEl.hidden = true;
+    symLabelEl.textContent = "HIDDEN";
+    symBtn.title = "Hidden symbol (Blind Replay) \u2014 click Reveal or Exit to show";
+    document.title = "Blind Replay";
+    updateTzMeta();
+    syncAdjBtn();
+    setLiveStatus("paused", "Replay", "Blind Bar Replay active \u2014 live feed paused");
+    syncReplayBtns();
+    if (sidePanel && !sidePanel.hidden) { renderWatchlist(); updateStatsBox(); }
+
+    const scope = rpPoolSel ? rpPoolSel.value : "curated";
+    const pool = getRandomReplayPool(scope);
+    if (!pool.length) {
+      replayLoading = false;
+      clearBlindReplayState(true);
+      rpDateEl.textContent = "Click a bar\u2026";
+      syncReplayBtns();
+      showToast("No symbols available for random replay");
+      return;
+    }
+
+    const tried = new Set();
+    if (pool.length > 1 && activeSymbol) tried.add(activeSymbol.id);
+    const maxAttempts = Math.min(6, pool.length);
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (gen !== replayRandGen) return;
+      const avail = pool.filter((s) => !tried.has(s.id));
+      const pickPool = avail.length ? avail : pool;
+      const sym = pickPool[Math.floor(Math.random() * pickPool.length)];
+      tried.add(sym.id);
+
+      rpDateEl.textContent = "Loading\u2026";
+      replaySwitchingSym = true;
+      try {
+        setSymbol(sym.id);
+        if (timeframe !== "1D") setTimeframe("1D");
+      } finally {
+        replaySwitchingSym = false;
+      }
+      if (gen !== replayRandGen) return;
+      stopLiveTimersAndAbort();
+      closeWs();
+      scheduleDraw();
+
+      if (isSpotSymbol(sym) && !dailyFullyLoaded) {
+        const p = dailyLoadPromise || ensureDailyHistory(sym.id);
+        await Promise.race([p, sleep(15000)]);
+      }
+      if (gen !== replayRandGen || !activeSymbol || activeSymbol.id !== sym.id) return;
+
+      const minNeeded = attempt === maxAttempts - 1 ? 10 : 20;
+      if (DAILY.length >= minNeeded) {
+        const total = DAILY.length;
+        const idx = pickRandomDailyIndex(total);
+        const cutoffTs = tsFromDateIso(DAILY[idx][0]);
+        const divTbl = isDivAdjustActive() ? getDivFactorTable() : null;
+        const f0 = divTbl && divTbl.factors.length === total ? divTbl.factors[idx] : 1;
+        const rawClose = DAILY[idx][4] * f0;
+        replayPriceScale = Number.isFinite(rawClose) && rawClose > 0 ? 100 / rawClose : 1;
+        let vSum = 0, vCnt = 0;
+        for (let j = Math.max(0, idx - 59); j <= idx; j++) {
+          if (DAILY[j][5] > 0) { vSum += DAILY[j][5]; vCnt++; }
+        }
+        replayVolScale = vCnt > 0 && vSum > 0 ? 100 / (vSum / vCnt) : 1;
+        replayAnchorTs = cutoffTs;
+        replayAnchorDailyIdx = idx;
+        stopLiveTimersAndAbort();
+        closeWs();
+        autoScale = true;
+        applyReplayCutoff(cutoffTs, false);
+        setLiveStatus("paused", "Replay", "Blind Bar Replay active \u2014 live feed paused");
+        if (sidePanel && !sidePanel.hidden) { renderWatchlist(); updateStatsBox(); }
+        const startLbl = REAL_N > 0 ? formatBarLabel(DATA[REAL_N - 1], timeframe, true) : "";
+        showToast(`Blind Replay ready${startLbl ? ` \u00b7 ${startLbl}` : ""} (click Reveal anytime to uncover)`);
+        return;
+      }
+    }
+
+    if (gen !== replayRandGen) return;
+    replayLoading = false;
+    clearBlindReplayState(true);
+    replayPicking = true;
+    rpBadgeEl.hidden = true;
+    rpDateEl.textContent = "Click a bar\u2026";
+    syncReplayBtns();
+    rebuildTimeframe();
+    showToast("Could not load enough daily history \u2014 try Random again");
+  }
+
   _onReplayPick = (idx) => {
-    if (idx >= 0 && idx < REAL_N) {
+    if (!replayLoading && idx >= 0 && idx < REAL_N) {
       stopLiveTimersAndAbort(); closeWs();
-      applyReplayCutoff(DATA[idx][8]);
+      applyReplayCutoff(replayBarEndTs(DATA[idx], timeframe), isHourly(timeframe));
     }
   };
 
   _drawReplayGuide = (L, idxToX) => {
-    if (!replayPicking || hoverIdx === null) return;
+    if (!replayPicking || replayLoading || hoverIdx === null) return;
     const x = Math.floor(idxToX(hoverIdx)) + 0.5;
     ctx.save();
     ctx.fillStyle = "rgba(15, 23, 42, 0.08)";
@@ -16520,37 +17837,47 @@
   };
 
   replayBtn.addEventListener("click", () => {
-    if (replayActive || replayPicking) { exitReplay(); return; }
-    if (REAL_N < 5) return;
+    if (replayActive || replayPicking || replayLoading) { exitReplay(); return; }
     replayPicking = true;
     replayBar.hidden = false;
     rpDateEl.textContent = "Click a bar\u2026";
     replayBtn.classList.add("active");
-    showToast("Click any candle to start Bar Replay");
+    if (cmpPillsEl) cmpPillsEl.hidden = true;
+    syncReplayBtns();
+    showToast("Click any candle or press Random to start Bar Replay");
     scheduleDraw();
   });
   rpPickBtn.addEventListener("click", () => {
+    replayRandGen++;
     stopReplayTimer();
-    replayActive = false; replayCutoffTs = null; replayPicking = true;
+    replayLoading = false; replaySwitchingSym = false;
+    replayActive = false; replayCutoffTs = null; replayCutoffHourly = false; replayPicking = true;
+    rpBadgeEl.hidden = true;
+    clearBlindReplayState(true);
     rpDateEl.textContent = "Click a bar\u2026";
+    syncReplayBtns();
+    autoScale = true;
     rebuildTimeframe();
   });
+  rpRandBtn.addEventListener("click", startRandomReplay);
+  if (rpRevealBtn) rpRevealBtn.addEventListener("click", revealBlindReplay);
   rpStepBtn.addEventListener("click", () => stepReplay(1));
   rpBackBtn.addEventListener("click", () => stepReplay(-1));
   rpPlayBtn.addEventListener("click", () => {
-    if (!replayActive) return;
+    if (!replayActive || replayLoading) return;
     if (replayTimer) { stopReplayTimer(); return; }
     rpPlayBtn.textContent = "Pause";
-    replayTimer = setInterval(() => stepReplay(1), Number(rpSpeedSel.value) || 350);
+    replayTimer = setInterval(() => stepReplay(1), Number(rpSpeedSel.value) || 800);
   });
   rpSpeedSel.addEventListener("change", () => {
     if (replayTimer) {
       stopReplayTimer();
       rpPlayBtn.textContent = "Pause";
-      replayTimer = setInterval(() => stepReplay(1), Number(rpSpeedSel.value) || 350);
+      replayTimer = setInterval(() => stepReplay(1), Number(rpSpeedSel.value) || 800);
     }
   });
   rpExitBtn.addEventListener("click", exitReplay);
+  syncReplayBtns();
 
   // Multi-chart split layout (1x1, 1x2, 2x1, 2x2)
   let currentLayout = "1x1";
@@ -16624,13 +17951,16 @@
       octx.drawImage(canvas, 0, 0);
       octx.scale(dpr, dpr);
       const last = REAL_N > 0 ? DATA[REAL_N - 1] : null;
-      const wm = `${activeSymbol.label} \u00b7 ${timeframe}` + (last ? ` \u00b7 ${fmtPriceFull(last[4])} \u00b7 ${formatBarLabel(last, timeframe, true)}` : "");
+      const wmSym = replayBlind ? "Blind Replay" : activeSymbol.label;
+      const wm = `${wmSym} \u00b7 ${timeframe}` + (last ? ` \u00b7 ${fmtPriceFull(last[4])} \u00b7 ${formatBarLabel(last, timeframe, true)}` : "");
       octx.font = `600 12px ${COLORS.mono}`;
       octx.fillStyle = "rgba(15, 23, 42, 0.45)";
       octx.fillText(wm, 12, 18);
       const a = document.createElement("a");
       a.href = off.toDataURL("image/png");
-      a.download = `${activeSymbol.label.replace(/[^A-Z0-9._-]/gi, "-")}_${timeframe}_${utcTodayIso()}.png`;
+      a.download = replayBlind
+        ? `blind-replay_${timeframe}.png`
+        : `${activeSymbol.label.replace(/[^A-Z0-9._-]/gi, "-")}_${timeframe}_${utcTodayIso()}.png`;
       a.click();
       showToast(`Saved ${a.download}`);
     } catch (_) {
@@ -16651,6 +17981,7 @@
   // Go to date
   gotoBtn.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (replayBlind) { showToast("Go to date is hidden during Blind Replay"); return; }
     const open = gotoPop.hidden;
     closeAllPopovers();
     if (open) {
@@ -16854,10 +18185,16 @@
   }
 
   const WL_CNBC_POLL_MS = 1000;
+  const WL_FALLBACK_CRYPTO_POLL_MS = 5000;
   let wlWs = null;
+  let wlWsProvider = null;
+  let wlWsGotFresh = false;
+  let wlWsStaleTimer = null;
   let wlWsSubs = new Set();
   let wlWsReconnectTimer = null;
   let wlWsRetry = 0;
+  let wlFbCryptoLastMs = 0;
+  let wlFbCryptoInFlight = false;
   let wlCnbcBackoff = 0;
   let wlCnbcInFlight = false;
   let wlCnbcReqId = 0;
@@ -16876,12 +18213,26 @@
 
   function closeWatchlistWs() {
     clearTimeout(wlWsReconnectTimer); wlWsReconnectTimer = null;
+    clearTimeout(wlWsStaleTimer); wlWsStaleTimer = null;
     wlWsSubs.clear();
     wlCbLastTradeId.clear();
+    wlWsProvider = null;
+    wlWsGotFresh = false;
     if (!wlWs) return;
     const s = wlWs; wlWs = null;
     s.onopen = s.onmessage = s.onerror = s.onclose = null;
     try { s.close(); } catch (_) {}
+  }
+
+  function resetWlWsStaleTimer(ms = WS_STALE_MS) {
+    clearTimeout(wlWsStaleTimer);
+    if (!wlWs || !isWatchlistVisible()) return;
+    wlWsStaleTimer = setTimeout(() => {
+      if (wlWs && isWatchlistVisible()) {
+        if (wlWsProvider === "coinbase") probeCoinbaseHealth(true);
+        try { wlWs.close(); } catch (_) {}
+      }
+    }, ms);
   }
 
   function syncWatchlistWs() {
@@ -16898,18 +18249,46 @@
       closeWatchlistWs();
       return;
     }
+    if (cbHealth.state === "unknown" && !wlWs) {
+      probeCoinbaseHealth(false).then(() => {
+        if (isWatchlistVisible() && !wlWs) syncWatchlistWs();
+      });
+      return;
+    }
+    const wantProvider = isCoinbasePreferred(true) ? "coinbase" : "kraken";
+    const wantFiltered = wantProvider === "kraken"
+      ? new Set(Array.from(want).filter((id) => !krakenMissing.has(id)))
+      : want;
+    if (!wantFiltered.size) {
+      closeWatchlistWs();
+      return;
+    }
+    if (wlWs && wlWsProvider !== wantProvider) {
+      closeWatchlistWs();
+    }
     if (wlWs && wlWs.readyState === WebSocket.OPEN) {
       const toAdd = [], toRem = [];
-      for (const id of want) if (!wlWsSubs.has(id)) toAdd.push(id);
-      for (const id of wlWsSubs) if (!want.has(id)) toRem.push(id);
+      for (const id of wantFiltered) if (!wlWsSubs.has(id)) toAdd.push(id);
+      for (const id of wlWsSubs) if (!wantFiltered.has(id)) toRem.push(id);
       try {
-        if (toRem.length) {
-          wlWs.send(JSON.stringify({ type: "unsubscribe", product_ids: toRem, channels: ["ticker"] }));
-          for (const id of toRem) { wlWsSubs.delete(id); wlCbLastTradeId.delete(id); }
-        }
-        if (toAdd.length) {
-          wlWs.send(JSON.stringify({ type: "subscribe", product_ids: toAdd, channels: ["ticker"] }));
-          for (const id of toAdd) wlWsSubs.add(id);
+        if (wantProvider === "coinbase") {
+          if (toRem.length) {
+            wlWs.send(JSON.stringify({ type: "unsubscribe", product_ids: toRem, channels: ["ticker"] }));
+            for (const id of toRem) { wlWsSubs.delete(id); wlCbLastTradeId.delete(id); }
+          }
+          if (toAdd.length) {
+            wlWs.send(JSON.stringify({ type: "subscribe", product_ids: toAdd, channels: ["ticker"] }));
+            for (const id of toAdd) wlWsSubs.add(id);
+          }
+        } else {
+          if (toRem.length) {
+            wlWs.send(JSON.stringify({ method: "unsubscribe", params: { channel: "ticker", symbol: toRem.map((id) => id.replace("-", "/")) } }));
+            for (const id of toRem) wlWsSubs.delete(id);
+          }
+          if (toAdd.length) {
+            wlWs.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: toAdd.map((id) => id.replace("-", "/")) } }));
+            for (const id of toAdd) wlWsSubs.add(id);
+          }
         }
       } catch (_) {
         closeWatchlistWs();
@@ -16920,47 +18299,130 @@
     if (wlWs && wlWs.readyState === WebSocket.CONNECTING) return;
     clearTimeout(wlWsReconnectTimer); wlWsReconnectTimer = null;
     let sock;
-    try { sock = new WebSocket(WS_URL); } catch (_) { return; }
+    try { sock = new WebSocket(wantProvider === "coinbase" ? WS_URL : KRAKEN_WS_URL); } catch (_) { return; }
     wlWs = sock;
+    wlWsProvider = wantProvider;
+    wlWsGotFresh = false;
+    resetWlWsStaleTimer(WS_CONNECT_TIMEOUT_MS);
     sock.onopen = () => {
       if (wlWs !== sock || !isWatchlistVisible()) { try { sock.close(); } catch (_) {} return; }
       wlWsRetry = 0;
       const ids = [];
       for (const id of watchlist) {
         const sym = resolveInitialSymbol(id);
-        if (sym && sym.provider === "coinbase") ids.push(sym.id);
+        if (sym && sym.provider === "coinbase" && (wantProvider === "coinbase" || !krakenMissing.has(sym.id))) ids.push(sym.id);
       }
       if (!ids.length) { closeWatchlistWs(); return; }
       wlWsSubs = new Set(ids);
-      try { sock.send(JSON.stringify({ type: "subscribe", product_ids: ids, channels: ["ticker"] })); } catch (_) {}
+      try {
+        if (wantProvider === "coinbase") {
+          sock.send(JSON.stringify({ type: "subscribe", product_ids: ids, channels: ["ticker"] }));
+        } else {
+          sock.send(JSON.stringify({ method: "subscribe", params: { channel: "ticker", symbol: ids.map((id) => id.replace("-", "/")) } }));
+        }
+      } catch (_) {}
+      resetWlWsStaleTimer();
     };
     sock.onmessage = (ev) => {
       if (wlWs !== sock || !isWatchlistVisible()) return;
+      resetWlWsStaleTimer();
       let msg;
       try { msg = JSON.parse(ev.data); } catch (_) { return; }
-      if (msg.type !== "ticker" || !msg.product_id) return;
-      const pid = msg.product_id;
-      const tradeId = typeof msg.trade_id === "number" ? msg.trade_id : 0;
-      if (tradeId > 0) {
-        const prevTid = wlCbLastTradeId.get(pid) || 0;
-        if (tradeId < prevTid) return;
-        wlCbLastTradeId.set(pid, tradeId);
+      if (wantProvider === "coinbase") {
+        if (msg.type !== "ticker" || !msg.product_id) return;
+        const pid = msg.product_id;
+        const tMs = msg.time ? Date.parse(msg.time) : Date.now();
+        if (Number.isFinite(tMs) && Date.now() - tMs > CB_STALE_TRADE_MS) {
+          if (pid === "BTC-USD" || pid === "ETH-USD") probeCoinbaseHealth(true);
+          return;
+        }
+        wlWsGotFresh = true;
+        const tradeId = typeof msg.trade_id === "number" ? msg.trade_id : 0;
+        if (tradeId > 0) {
+          const prevTid = wlCbLastTradeId.get(pid) || 0;
+          if (tradeId < prevTid) return;
+          wlCbLastTradeId.set(pid, tradeId);
+        }
+        if (activeSymbol && pid === activeSymbol.id && isCoinbaseSymbol(activeSymbol)) return;
+        const px = Number(msg.price);
+        if (!Number.isFinite(px) || px <= 0) return;
+        applyCbWatchlistQuote(pid, px, Number(msg.open_24h), "ws");
+      } else {
+        if (msg.method === "subscribe" && msg.success === false && msg.symbol) {
+          const pid = String(msg.symbol).replace("/", "-");
+          krakenMissing.add(pid);
+          wlWsSubs.delete(pid);
+          return;
+        }
+        if (msg.channel !== "ticker" || !Array.isArray(msg.data)) return;
+        for (const d of msg.data) {
+          if (!d || !d.symbol) continue;
+          const pid = String(d.symbol).replace("/", "-");
+          if (activeSymbol && pid === activeSymbol.id && isCoinbaseSymbol(activeSymbol)) continue;
+          const px = Number(d.last);
+          if (!Number.isFinite(px) || px <= 0) continue;
+          wlWsGotFresh = true;
+          const chg = Number(d.change);
+          const op = Number.isFinite(chg) ? px - chg : NaN;
+          applyCbWatchlistQuote(pid, px, op, "ws");
+        }
       }
-      if (activeSymbol && pid === activeSymbol.id && isCoinbaseSymbol(activeSymbol)) return;
-      const px = Number(msg.price);
-      if (!Number.isFinite(px) || px <= 0) return;
-      applyCbWatchlistQuote(pid, px, Number(msg.open_24h), "ws");
     };
     sock.onerror = () => { if (wlWs === sock) { try { sock.close(); } catch (_) {} } };
     sock.onclose = () => {
       if (wlWs !== sock) return;
+      const closedProv = wlWsProvider;
+      const hadFresh = wlWsGotFresh;
+      clearTimeout(wlWsStaleTimer); wlWsStaleTimer = null;
       wlWs = null;
+      wlWsProvider = null;
+      wlWsGotFresh = false;
       wlWsSubs.clear();
-      if (isWatchlistVisible() && navigator.onLine) {
-        const delay = Math.min(10000, 2000 * Math.pow(2, wlWsRetry++));
-        wlWsReconnectTimer = setTimeout(() => { wlWsReconnectTimer = null; syncWatchlistWs(); }, delay);
+      if (!isWatchlistVisible() || !navigator.onLine) return;
+      if (closedProv === "coinbase" && !hadFresh) {
+        probeCoinbaseHealth(true).then((up) => {
+          if (!isWatchlistVisible() || wlWs) return;
+          if (!up) { wlWsRetry = 0; syncWatchlistWs(); return; }
+          const delay = Math.min(10000, 2000 * Math.pow(2, wlWsRetry++));
+          wlWsReconnectTimer = setTimeout(() => { wlWsReconnectTimer = null; syncWatchlistWs(); }, delay);
+        });
+        return;
       }
+      const delay = Math.min(10000, 2000 * Math.pow(2, wlWsRetry++));
+      wlWsReconnectTimer = setTimeout(() => { wlWsReconnectTimer = null; syncWatchlistWs(); }, delay);
     };
+  }
+
+  async function refreshWatchlistFallbackCrypto() {
+    if (wlFbCryptoInFlight || !isWatchlistVisible() || !navigator.onLine) return;
+    if (Date.now() - wlFbCryptoLastMs < WL_FALLBACK_CRYPTO_POLL_MS) return;
+    const missing = [];
+    const wsOpen = Boolean(wlWs && wlWs.readyState === WebSocket.OPEN);
+    for (const id of watchlist) {
+      const sym = resolveInitialSymbol(id);
+      if (!sym || sym.provider !== "coinbase") continue;
+      if (activeSymbol && sym.id === activeSymbol.id) continue;
+      if (wsOpen && wlWsSubs.has(sym.id) && (wlWsProvider !== "coinbase" || cbHealth.state !== "down")) continue;
+      missing.push(sym.id);
+    }
+    if (!missing.length) return;
+    wlFbCryptoInFlight = true;
+    wlFbCryptoLastMs = Date.now();
+    try {
+      let i = 0;
+      const worker = async () => {
+        while (i < missing.length && isWatchlistVisible()) {
+          const pid = missing[i++];
+          const st = await fetchSpotTickerStats(pid);
+          if (st && isWatchlistVisible() && (!activeSymbol || pid !== activeSymbol.id)) {
+            applyCbWatchlistQuote(pid, st.px, st.op, "stats");
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(3, missing.length) }, worker));
+    } finally {
+      wlFbCryptoInFlight = false;
+    }
   }
 
   function applyCbWatchlistQuote(pid, px, op, src) {
@@ -17187,7 +18649,7 @@
       }
       const idxInterval = CRYPTO_IDX_POLL_MS * Math.pow(2, cryptoIdxBackoff);
       const wantIdx = Date.now() - cryptoIdxLastFetchMs >= idxInterval && watchlist.some((id) => isIndexSymbol(resolveInitialSymbol(id)));
-      const jobs = [refreshWatchlistCnbc(false), refreshWatchlistQq(false)];
+      const jobs = [refreshWatchlistCnbc(false), refreshWatchlistQq(false), refreshWatchlistFallbackCrypto()];
       if (wantIdx) jobs.push(refreshWatchlistCryptoIdx(false));
       await Promise.all(jobs);
       if (isWatchlistVisible()) scheduleWlCnbcPoll();
@@ -17767,7 +19229,7 @@
 
     items.forEach((it, idx) => {
       const row = document.createElement("div");
-      row.className = "wl-row" + (it.sym.id === activeSymbol.id ? " active" : "");
+      row.className = "wl-row" + (!replayBlind && it.sym.id === activeSymbol.id ? " active" : "");
       row.dataset.wlIdx = String(idx);
       const chg = it.q ? it.q.chgPct : NaN;
       const chgCls = pctChangeClass(chg);
@@ -17834,10 +19296,17 @@
       wlListEl.appendChild(emp);
     }
     if (wlAddBtn && activeSymbol) {
-      const inList = watchlist.some((x) => wlItemMatches(x, activeSymbol.id));
-      const curName = activeWatchlist().name;
-      wlAddBtn.textContent = inList ? "\u2713 In list" : "+ Add current";
-      wlAddBtn.title = inList ? `Remove ${activeSymbol.label} from "${curName}"` : `Add ${activeSymbol.label} to "${curName}"`;
+      if (replayBlind) {
+        wlAddBtn.disabled = true;
+        wlAddBtn.textContent = "Blind Replay";
+        wlAddBtn.title = "Symbol hidden during Blind Replay";
+      } else {
+        wlAddBtn.disabled = false;
+        const inList = watchlist.some((x) => wlItemMatches(x, activeSymbol.id));
+        const curName = activeWatchlist().name;
+        wlAddBtn.textContent = inList ? "\u2713 In list" : "+ Add current";
+        wlAddBtn.title = inList ? `Remove ${activeSymbol.label} from "${curName}"` : `Add ${activeSymbol.label} to "${curName}"`;
+      }
     }
     fitSidePanelWidth();
   }
@@ -18122,11 +19591,10 @@
           const curQ = wlQuotes.get(s.id);
           if (curQ && curQ.src === "ws" && wsOpen) continue;
           try {
-            const r = await fetch(`${CB_API}/products/${encodeURIComponent(s.id)}/stats`);
-            if (r.ok && gen === wlRefreshGen) {
+            const st = await fetchSpotTickerStats(s.id);
+            if (st && gen === wlRefreshGen) {
               if (activeSymbol && s.id === activeSymbol.id) continue;
-              const d = await r.json();
-              const px = Number(d.last), op = Number(d.open);
+              const px = st.px, op = st.op;
               const prevQ = wlQuotes.get(s.id);
               const wsLive = Boolean(wlWs && wlWs.readyState === WebSocket.OPEN && wlWsSubs.has(s.id));
               if (prevQ && prevQ.src === "ws" && wsLive) {
@@ -18259,6 +19727,11 @@
 
   function updateStatsBox() {
     if (!statsGridEl || sidePanel.hidden || !showWlDetails) return;
+    if (replayBlind) {
+      statsTitleEl.textContent = "Blind Replay \u00b7 Details";
+      statsGridEl.innerHTML = '<div style="grid-column:1/-1;color:var(--muted);font-size:11px;">Symbol & real prices hidden — click Reveal to show.</div>';
+      return;
+    }
     statsTitleEl.textContent = `${activeSymbol.label} \u00b7 Details`;
     if (REAL_N === 0) { statsGridEl.innerHTML = ""; return; }
     const look = isPollSymbol() ? 252 : 365;
@@ -18465,7 +19938,7 @@
       };
       addOpt("", `All symbols (${symCounts.size})`);
       if (activeSymbol) {
-        addOpt("__cur__", `Current: ${activeSymbol.label}`);
+        addOpt("__cur__", replayBlind ? "Current: HIDDEN" : `Current: ${activeSymbol.label}`);
       }
       const sortedSyms = Array.from(symCounts.keys()).sort((a, b) => symLabels.get(a).localeCompare(symLabels.get(b)));
       for (const sid of sortedSyms) {
@@ -18810,7 +20283,7 @@
         const d = { id: newDrawId(), type: "hline", p1: { ts: idxToTs(Math.max(0, hoverIdx || 0)), price: p }, color: drawColor, width: drawWidth, style: drawStyle };
         curDrawings().push(d); selectedDrawId = d.id; saveDrawings(); syncDrawBar(); scheduleDraw();
       });
-      if (!IS_EMBED) {
+      if (!IS_EMBED && !replayBlind) {
         addItem(`Add alert at ${pTxt}`, () => {
           openSidePanel("al", false);
           alPriceIn.value = String(Number(p.toPrecision(8)));
@@ -18842,15 +20315,19 @@
       addSep();
     }
     if (!IS_EMBED) {
-      const inWl = watchlist.some((x) => wlItemMatches(x, activeSymbol.id));
-      const wlTarget = watchlists.length > 1 ? `"${activeWatchlist().name}"` : "watchlist";
-      addItem(inWl ? `Remove ${activeSymbol.label} from ${wlTarget}` : `Add ${activeSymbol.label} to ${wlTarget}`, () => {
-        toggleSymbolInWatchlist(activeSymbol.id);
-      });
-      addItem(`Open ${activeSymbol.label} in new tab`, () => {
-        const base = window.location.href.split("#")[0].split("?")[0];
-        window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(activeSymbol)).replace(/%3A/gi, ":")}`, "_blank");
-      });
+      if (replayBlind) {
+        addItem("Reveal hidden symbol", () => revealBlindReplay());
+      } else {
+        const inWl = watchlist.some((x) => wlItemMatches(x, activeSymbol.id));
+        const wlTarget = watchlists.length > 1 ? `"${activeWatchlist().name}"` : "watchlist";
+        addItem(inWl ? `Remove ${activeSymbol.label} from ${wlTarget}` : `Add ${activeSymbol.label} to ${wlTarget}`, () => {
+          toggleSymbolInWatchlist(activeSymbol.id);
+        });
+        addItem(`Open ${activeSymbol.label} in new tab`, () => {
+          const base = window.location.href.split("#")[0].split("?")[0];
+          window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(activeSymbol)).replace(/%3A/gi, ":")}`, "_blank");
+        });
+      }
       addSep();
     }
     addItem("Reset price scale (Auto)", () => { autoScale = true; syncButtons(); scheduleDraw(); });
@@ -18867,9 +20344,12 @@
       else updateNoteTabCount();
       return;
     }
-    if (replayActive || replayPicking) {
-      stopReplayTimer(); replayActive = false; replayPicking = false; replayCutoffTs = null;
+    if (!replaySwitchingSym && (replayActive || replayPicking || replayLoading || replayBlind)) {
+      replayRandGen++;
+      stopReplayTimer(); replayActive = false; replayPicking = false; replayLoading = false; replayCutoffTs = null; replayCutoffHourly = false;
       replayBar.hidden = true; rpBadgeEl.hidden = true; replayBtn.classList.remove("active");
+      clearBlindReplayState(false);
+      syncReplayBtns();
     }
     closeNotePopover(true);
     selectedDrawId = null; draftDraw = null; measureState = null;
