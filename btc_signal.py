@@ -1,0 +1,711 @@
+#!/usr/bin/env python3
+"""Daily BTC/USD strategy signal & alert CLI (stdlib-only Python 3).
+
+Evaluates three daily-close strategies plus an informational Dip Watch alert
+using the exact indicator formulas from build_market_charts.py (Monday-anchored
+completed 1W UTC bars, 1D SMA, and SMA-seeded EMA MACD), with zero look-ahead:
+
+  hybrid  (default) Regime-Asymmetric SAR (Long/Short, no stops):
+            Macro bull = completed 1W MACD(12,26,9) > Signal AND 1D Close > MA(182).
+            If macro bull -> LONG (+1).
+            Else -> 1D MACD(5,13,5) > Signal ? LONG (+1) : SHORT (-1).
+
+  r2      Contrarian-with-1W-Trend SAR (Long/Short, no stops):
+            Completed 1W MACD > Signal AND 1D MACD(12,26,9) crosses BELOW Signal -> LONG (+1).
+            Completed 1W MACD < Signal AND 1D MACD(12,26,9) crosses ABOVE Signal -> SHORT (-1).
+            Otherwise hold prior position.
+
+  s8c     Core Swing (Long-Only / Cash):
+            Completed 1W MACD > Signal AND 1D Close > MA(182) AND 1D MACD(12,26,9) > 0 -> LONG (+1).
+            Else -> CASH (0).
+
+  dip     Informational Dip Watch (always shown alongside the chosen strategy):
+            Completed 1W MACD > Signal > 0 (Q1) AND 1D MACD(12,26,9) crosses BELOW Signal.
+            Also flags extreme green-day volume spikes (Vol > 2.0 * Vol MA(20) and Close > Open).
+
+Intended to run once daily just after 00:00 UTC (e.g. cron at 00:02 UTC).
+Research/alerting tool only — does not execute orders and is not financial advice.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_CSV = BASE_DIR / "btc_daily.csv"
+UPDATER_SCRIPT = BASE_DIR / "update_btc_daily.py"
+API_URL = "https://api.exchange.coinbase.com/products/BTC-USD/candles"
+GRANULARITY_SEC = 86400
+MAX_CANDLES_PER_REQ = 300
+STRATEGIES = ("hybrid", "r2", "s8c")
+STRATEGY_NAMES = {
+    "hybrid": "Hybrid M(5,13,5) SAR",
+    "r2": "R2 Contrarian SAR",
+    "s8c": "S8c Long-Only",
+}
+
+
+def utc_today() -> dt.date:
+  return dt.datetime.now(dt.timezone.utc).date()
+
+
+def load_csv(path: Path) -> list[tuple[dt.date, float, float, float, float, float]]:
+  rows: list[tuple[dt.date, float, float, float, float, float]] = []
+  with path.open("r", encoding="utf-8", newline="") as f:
+    reader = csv.DictReader(f)
+    for r in reader:
+      rows.append((
+          dt.date.fromisoformat(r["date"]),
+          float(r["open"]),
+          float(r["high"]),
+          float(r["low"]),
+          float(r["close"]),
+          float(r["volume"]),
+      ))
+  rows.sort(key=lambda x: x[0])
+  return rows
+
+
+def _fetch_chunk(start: dt.date, end: dt.date) -> list[list]:
+  params = urllib.parse.urlencode({
+      "granularity": GRANULARITY_SEC,
+      "start": f"{start.isoformat()}T00:00:00Z",
+      "end": f"{end.isoformat()}T00:00:00Z",
+  })
+  url = f"{API_URL}?{params}"
+  headers = {"Accept": "application/json", "User-Agent": "btc-signal/1.0"}
+  for attempt in range(1, 5):
+    req = urllib.request.Request(url, headers=headers)
+    try:
+      with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+      if not isinstance(data, list):
+        raise ValueError(f"Unexpected payload: {data!r}")
+      return data
+    except urllib.error.HTTPError as exc:
+      if exc.code not in (429, 500, 502, 503, 504) or attempt == 4:
+        raise RuntimeError(f"Coinbase HTTP {exc.code} for {start}..{end}") from exc
+      ra = exc.headers.get("Retry-After")
+      time.sleep(float(ra) if ra else 1.5 * attempt)
+    except (urllib.error.URLError, TimeoutError) as exc:
+      if attempt == 4:
+        raise RuntimeError(f"Network error for {start}..{end}: {exc}") from exc
+      time.sleep(1.5 * attempt)
+  return []
+
+
+def sync_in_memory(
+    rows: list[tuple[dt.date, float, float, float, float, float]],
+    include_today: bool,
+) -> tuple[list[tuple[dt.date, float, float, float, float, float]], int]:
+  today = utc_today()
+  target_end = today if include_today else today - dt.timedelta(days=1)
+  by_date = {r[0]: r for r in rows}
+  start = (rows[-1][0] - dt.timedelta(days=1)) if rows else dt.date(2015, 7, 20)
+  if start > target_end:
+    return [r for r in rows if r[0] <= target_end], 0
+
+  added_or_updated = 0
+  cur = start
+  while cur <= target_end:
+    chunk_end = min(target_end, cur + dt.timedelta(days=MAX_CANDLES_PER_REQ - 1))
+    payload = _fetch_chunk(cur, chunk_end)
+    for item in payload:
+      if not isinstance(item, list) or len(item) < 6:
+        continue
+      ts, lo, hi, op, cl, vol = item
+      if not isinstance(ts, int) or ts % GRANULARITY_SEC != 0:
+        continue
+      d = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).date()
+      if d > target_end:
+        continue
+      rec = (d, float(op), float(hi), float(lo), float(cl), max(0.0, float(vol)))
+      if by_date.get(d) != rec:
+        added_or_updated += 1
+      by_date[d] = rec
+    cur = chunk_end + dt.timedelta(days=1)
+    if cur <= target_end:
+      time.sleep(0.2)
+
+  merged = [by_date[d] for d in sorted(by_date) if d <= target_end]
+  return merged, added_or_updated
+
+
+def sma(values: list[float], period: int) -> list[float | None]:
+  n = len(values)
+  out: list[float | None] = [None] * n
+  if n < period:
+    return out
+  prefix = [0.0] * (n + 1)
+  acc = 0.0
+  for i, x in enumerate(values):
+    acc += x
+    prefix[i + 1] = acc
+  for i in range(period - 1, n):
+    out[i] = (prefix[i + 1] - prefix[i + 1 - period]) / period
+  return out
+
+
+def compute_macd(
+    closes: list[float], fast: int, slow: int, signal_p: int
+) -> tuple[list[float | None], list[float | None], list[float | None]]:
+  """SMA-seeded EMA MACD matching build_market_charts.py."""
+  n = len(closes)
+  ef: list[float | None] = [None] * n
+  es: list[float | None] = [None] * n
+  line: list[float | None] = [None] * n
+  sig: list[float | None] = [None] * n
+  hist: list[float | None] = [None] * n
+  kf = 2.0 / (fast + 1)
+  ks = 2.0 / (slow + 1)
+  kg = 2.0 / (signal_p + 1)
+
+  if n >= fast:
+    ef[fast - 1] = sum(closes[:fast]) / fast
+    for i in range(fast, n):
+      ef[i] = closes[i] * kf + ef[i - 1] * (1.0 - kf)  # type: ignore[operator]
+  if n >= slow:
+    es[slow - 1] = sum(closes[:slow]) / slow
+    line[slow - 1] = ef[slow - 1] - es[slow - 1]  # type: ignore[operator]
+    for i in range(slow, n):
+      es[i] = closes[i] * ks + es[i - 1] * (1.0 - ks)  # type: ignore[operator]
+      line[i] = ef[i] - es[i]  # type: ignore[operator]
+  sig_start = slow + signal_p - 2
+  if n > sig_start:
+    sig[sig_start] = sum(line[slow - 1 : sig_start + 1]) / signal_p  # type: ignore[arg-type]
+    hist[sig_start] = line[sig_start] - sig[sig_start]  # type: ignore[operator]
+    for i in range(sig_start + 1, n):
+      sig[i] = line[i] * kg + sig[i - 1] * (1.0 - kg)  # type: ignore[operator]
+      hist[i] = line[i] - sig[i]  # type: ignore[operator]
+  return line, sig, hist
+
+
+def find_crosses(
+    a: list[float | None], b: list[float | None]
+) -> tuple[list[bool], list[bool]]:
+  n = len(a)
+  bull = [False] * n
+  bear = [False] * n
+  prev = 0
+  for i in range(n):
+    fa, fb = a[i], b[i]
+    if fa is None or fb is None:
+      continue
+    diff = fa - fb
+    sign = 1 if diff > 0 else (-1 if diff < 0 else 0)
+    if sign != 0 and prev != 0 and sign != prev:
+      if sign > 0:
+        bull[i] = True
+      else:
+        bear[i] = True
+    if sign != 0:
+      prev = sign
+  return bull, bear
+
+
+def compute_completed_weekly_macd(
+    dates: list[dt.date], closes: list[float]
+) -> tuple[list[float | None], list[float | None], list[dt.date | None]]:
+  """Return (w_line, w_sig, w_end_date) for the latest completed Mon-Sun UTC week <= day i."""
+  wk_keys: list[dt.date] = []
+  wk_closes: list[float] = []
+  wk_ends: list[dt.date] = []
+  day_to_wk: list[int] = []
+  for d, cl in zip(dates, closes):
+    monday = d - dt.timedelta(days=d.weekday())
+    if not wk_keys or wk_keys[-1] != monday:
+      wk_keys.append(monday)
+      wk_closes.append(cl)
+      wk_ends.append(d)
+    else:
+      wk_closes[-1] = cl
+      wk_ends[-1] = d
+    day_to_wk.append(len(wk_keys) - 1)
+
+  wl_c, ws_c, _ = compute_macd(wk_closes, 12, 26, 9)
+  n = len(dates)
+  out_l: list[float | None] = [None] * n
+  out_s: list[float | None] = [None] * n
+  out_d: list[dt.date | None] = [None] * n
+  for i, d in enumerate(dates):
+    w = day_to_wk[i]
+    cw = w if d.weekday() == 6 else w - 1
+    if cw >= 0:
+      out_l[i] = wl_c[cw]
+      out_s[i] = ws_c[cw]
+      out_d[i] = wk_ends[cw]
+  return out_l, out_s, out_d
+
+
+def compute_all_indicators(
+    rows: list[tuple[dt.date, float, float, float, float, float]]
+) -> dict:
+  dates = [r[0] for r in rows]
+  opens = [r[1] for r in rows]
+  closes = [r[4] for r in rows]
+  vols = [r[5] for r in rows]
+  m12_l, m12_s, m12_h = compute_macd(closes, 12, 26, 9)
+  m5_l, m5_s, m5_h = compute_macd(closes, 5, 13, 5)
+  m12_bull, m12_bear = find_crosses(m12_l, m12_s)
+  w_l, w_s, w_end = compute_completed_weekly_macd(dates, closes)
+  ma182 = sma(closes, 182)
+  vol3 = sma(vols, 3)
+  vol20 = sma(vols, 20)
+  return {
+      "dates": dates,
+      "opens": opens,
+      "closes": closes,
+      "vols": vols,
+      "m12_l": m12_l,
+      "m12_s": m12_s,
+      "m12_h": m12_h,
+      "m12_bull": m12_bull,
+      "m12_bear": m12_bear,
+      "m5_l": m5_l,
+      "m5_s": m5_s,
+      "m5_h": m5_h,
+      "w_l": w_l,
+      "w_s": w_s,
+      "w_end": w_end,
+      "ma182": ma182,
+      "vol3": vol3,
+      "vol20": vol20,
+  }
+
+
+def pos_label(pos: int) -> str:
+  return "LONG" if pos > 0 else ("SHORT" if pos < 0 else "CASH")
+
+
+def action_label(prev_pos: int, new_pos: int) -> str:
+  if prev_pos == new_pos:
+    return "HOLD"
+  if prev_pos == 0:
+    return f"ENTER {pos_label(new_pos)}"
+  if new_pos == 0:
+    return "EXIT TO CASH"
+  return f"FLIP {pos_label(prev_pos)} -> {pos_label(new_pos)}"
+
+
+def evaluate_strategy(ind: dict, name: str) -> tuple[list[int], list[dict]]:
+  closes = ind["closes"]
+  dates = ind["dates"]
+  w_l, w_s = ind["w_l"], ind["w_s"]
+  ma182 = ind["ma182"]
+  m12_l = ind["m12_l"]
+  m12_bull, m12_bear = ind["m12_bull"], ind["m12_bear"]
+  m5_l, m5_s = ind["m5_l"], ind["m5_s"]
+  n = len(closes)
+
+  positions = [0] * n
+  events: list[dict] = []
+  cur = 0
+  entry_idx: int | None = None
+  entry_price: float | None = None
+
+  for i in range(n):
+    wl, ws = w_l[i], w_s[i]
+    nxt = cur
+    if name == "hybrid":
+      if (
+          wl is not None
+          and ws is not None
+          and ma182[i] is not None
+          and m5_l[i] is not None
+          and m5_s[i] is not None
+      ):
+        macro_bull = wl > ws and closes[i] > ma182[i]
+        nxt = 1 if (macro_bull or m5_l[i] > m5_s[i]) else -1
+    elif name == "r2":
+      if wl is not None and ws is not None:
+        if wl > ws and m12_bear[i]:
+          nxt = 1
+        elif wl < ws and m12_bull[i]:
+          nxt = -1
+    elif name == "s8c":
+      if (
+          wl is not None
+          and ws is not None
+          and ma182[i] is not None
+          and m12_l[i] is not None
+      ):
+        nxt = 1 if (wl > ws and closes[i] > ma182[i] and m12_l[i] > 0) else 0
+    else:
+      raise ValueError(f"Unknown strategy: {name}")
+
+    positions[i] = nxt
+    if nxt != cur:
+      prev_pnl_pct: float | None = None
+      prev_hold_days: int | None = None
+      if cur != 0 and entry_price is not None and entry_idx is not None:
+        prev_pnl_pct = cur * (closes[i] / entry_price - 1.0) * 100.0
+        prev_hold_days = i - entry_idx
+      events.append({
+          "idx": i,
+          "date": dates[i].isoformat(),
+          "prev_pos": cur,
+          "new_pos": nxt,
+          "action": action_label(cur, nxt),
+          "price": closes[i],
+          "prev_pnl_pct": prev_pnl_pct,
+          "prev_hold_days": prev_hold_days,
+      })
+      if nxt != 0:
+        entry_idx = i
+        entry_price = closes[i]
+      else:
+        entry_idx = None
+        entry_price = None
+      cur = nxt
+
+  return positions, events
+
+
+def evaluate_alerts(ind: dict, i: int) -> dict:
+  wl, ws = ind["w_l"][i], ind["w_s"][i]
+  dip_watch = bool(
+      wl is not None
+      and ws is not None
+      and wl > 0
+      and ws > 0
+      and wl > ws
+      and ind["m12_bear"][i]
+  )
+  vol20 = ind["vol20"][i]
+  vol_spike_up = bool(
+      vol20 is not None
+      and vol20 > 0
+      and ind["vols"][i] > 2.0 * vol20
+      and ind["closes"][i] > ind["opens"][i]
+  )
+  vol_spike_down = bool(
+      vol20 is not None
+      and vol20 > 0
+      and ind["vols"][i] > 2.0 * vol20
+      and ind["closes"][i] < ind["opens"][i]
+  )
+  return {
+      "dip_watch": dip_watch,
+      "vol_spike_up": vol_spike_up,
+      "vol_spike_down": vol_spike_down,
+  }
+
+
+def build_summary(ind: dict, name: str, i: int, history: int) -> dict:
+  positions, events = evaluate_strategy(ind, name)
+  cur_pos = positions[i]
+  prev_pos = positions[i - 1] if i > 0 else 0
+  act = action_label(prev_pos, cur_pos)
+  changed = cur_pos != prev_pos
+  past_events = [e for e in events if e["idx"] <= i]
+  last_ev = past_events[-1] if past_events else None
+  days_in_pos = (i - last_ev["idx"]) if last_ev is not None else 0
+  unrealized_pct: float | None = None
+  if cur_pos != 0 and last_ev is not None and last_ev["price"] > 0:
+    unrealized_pct = cur_pos * (ind["closes"][i] / last_ev["price"] - 1.0) * 100.0
+  return {
+      "strategy": name,
+      "label": STRATEGY_NAMES[name],
+      "position": pos_label(cur_pos),
+      "pos_code": cur_pos,
+      "prev_position": pos_label(prev_pos),
+      "action": act,
+      "changed": changed,
+      "since_date": last_ev["date"] if last_ev else None,
+      "entry_price": last_ev["price"] if (last_ev and cur_pos != 0) else None,
+      "days_in_position": days_in_pos,
+      "unrealized_pct": unrealized_pct,
+      "recent_events": past_events[-history:] if history > 0 else [],
+  }
+
+
+def _fmt_num(x: float | None, decimals: int = 2, signed: bool = False) -> str:
+  if x is None:
+    return "n/a"
+  fmt = f"{{:{'+' if signed else ''},.{decimals}f}}"
+  return fmt.format(x)
+
+
+def format_report(
+    ind: dict,
+    i: int,
+    is_forming: bool,
+    summaries: list[dict],
+    alerts: dict,
+) -> str:
+  d = ind["dates"][i]
+  cl = ind["closes"][i]
+  prev_cl = ind["closes"][i - 1] if i > 0 else ind["opens"][i]
+  day_pct = (cl / prev_cl - 1.0) * 100.0 if prev_cl > 0 else 0.0
+  wl, ws, wend = ind["w_l"][i], ind["w_s"][i], ind["w_end"][i]
+  ma182 = ind["ma182"][i]
+  ma_gap = ((cl / ma182 - 1.0) * 100.0) if (ma182 and ma182 > 0) else None
+  vol = ind["vols"][i]
+  vol3 = ind["vol3"][i]
+  vol20 = ind["vol20"][i]
+  macro_bull = bool(wl is not None and ws is not None and ma182 is not None and wl > ws and cl > ma182)
+
+  lines = [
+      f"BTC/USD Daily Signal — {d.isoformat()} ({d.strftime('%a')}) UTC "
+      f"[{'LIVE FORMING' if is_forming else 'COMPLETED'}]",
+      f"Close: ${cl:,.2f} ({day_pct:+.2f}% vs prior day)  |  "
+      f"Macro regime: {'BULL' if macro_bull else 'NON-BULL'}",
+      f"  1W completed ({wend.isoformat() if wend else 'n/a'}): "
+      f"MACD {_fmt_num(wl, 0, True)}  Signal {_fmt_num(ws, 0, True)}  "
+      f"({'M>S' if (wl is not None and ws is not None and wl > ws) else 'M<=S'})",
+      f"  1D trend:     Close ${cl:,.2f} vs MA(182) ${_fmt_num(ma182)} "
+      f"({_fmt_num(ma_gap, 1, True)}%)",
+      f"  1D MACD(12,26,9): {_fmt_num(ind['m12_l'][i], 1, True)}  "
+      f"Sig {_fmt_num(ind['m12_s'][i], 1, True)}  "
+      f"Hist {_fmt_num(ind['m12_h'][i], 1, True)}"
+      + ("  [CROSS UP]" if ind["m12_bull"][i] else "  [CROSS DOWN]" if ind["m12_bear"][i] else ""),
+      f"  1D MACD(5,13,5):  {_fmt_num(ind['m5_l'][i], 1, True)}  "
+      f"Sig {_fmt_num(ind['m5_s'][i], 1, True)}  "
+      f"Hist {_fmt_num(ind['m5_h'][i], 1, True)}",
+      f"  1D Volume:    {vol:,.2f} BTC  (MA3 {_fmt_num(vol3)}, MA20 {_fmt_num(vol20)})",
+      "",
+  ]
+
+  for s in summaries:
+    banner = f"  >>> ACTION: {s['action']} <<<" if s["changed"] else "  (HOLD)"
+    since = ""
+    if s["since_date"]:
+      if s["pos_code"] != 0 and s["entry_price"] is not None:
+        since = (
+            f"since {s['since_date']} @ ${s['entry_price']:,.2f} "
+            f"({s['days_in_position']}d, {_fmt_num(s['unrealized_pct'], 2, True)}%)"
+        )
+      else:
+        since = f"since {s['since_date']} ({s['days_in_position']}d)"
+    lines.append(f"[{s['label']}]  Position: {s['position']:<5}{banner}")
+    if since:
+      lines.append(f"  {since}")
+    if s["recent_events"]:
+      lines.append("  Recent signals:")
+      for ev in reversed(s["recent_events"]):
+        pnl = ""
+        if ev["prev_pnl_pct"] is not None:
+          pnl = f"  (closed prev: {ev['prev_pnl_pct']:+.2f}%, {ev['prev_hold_days']}d)"
+        lines.append(
+            f"    {ev['date']}  {ev['action']:<20} @ ${ev['price']:,.2f}{pnl}"
+        )
+    lines.append("")
+
+  alert_msgs = []
+  if alerts["dip_watch"]:
+    alert_msgs.append(
+        "DIP WATCH: 1W completed MACD > Signal > 0 (Q1) AND 1D MACD(12,26,9) crossed BELOW Signal."
+    )
+  if alerts["vol_spike_up"]:
+    alert_msgs.append(
+        "VOL CAUTION: Green candle volume > 2.0x Vol MA(20) (historically weak next-day returns)."
+    )
+  if alerts["vol_spike_down"]:
+    alert_msgs.append(
+        "VOL SPIKE: Red candle volume > 2.0x Vol MA(20) (high-volume selloff/capitulation)."
+    )
+  if alert_msgs:
+    lines.append("Alerts:")
+    for msg in alert_msgs:
+      lines.append(f"  * {msg}")
+  else:
+    lines.append("Alerts: none (no Dip Watch or >2x volume spike).")
+
+  return "\n".join(lines)
+
+
+def send_desktop_notification(title: str, body: str) -> None:
+  binary = shutil.which("notify-send")
+  if not binary:
+    return
+  try:
+    subprocess.run([binary, title, body], check=False, timeout=5)
+  except OSError:
+    pass
+
+
+def write_state_atomic(path: Path, payload: dict) -> None:
+  path.parent.mkdir(parents=True, exist_ok=True)
+  fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+  try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+      json.dump(payload, f, indent=2, sort_keys=True)
+      f.write("\n")
+    os.replace(tmp, path)
+  except BaseException:
+    if os.path.exists(tmp):
+      os.unlink(tmp)
+    raise
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+  p = argparse.ArgumentParser(
+      description="Daily BTC/USD strategy signal & alert CLI."
+  )
+  p.add_argument(
+      "-i", "--input", type=Path, default=DEFAULT_CSV,
+      help=f"Input daily CSV (default: {DEFAULT_CSV}).",
+  )
+  p.add_argument(
+      "-s", "--strategy", choices=STRATEGIES + ("all",), default="hybrid",
+      help="Strategy to report (default: hybrid).",
+  )
+  p.add_argument(
+      "--no-sync", action="store_true",
+      help="Use local CSV only without fetching new bars from Coinbase.",
+  )
+  p.add_argument(
+      "--update-csv", action="store_true",
+      help="Run update_btc_daily.py first to persist new completed UTC bars.",
+  )
+  p.add_argument(
+      "--include-today", action="store_true",
+      help="Include today's in-progress UTC candle (for live preview only).",
+  )
+  p.add_argument(
+      "--date", type=str, default=None,
+      help="Evaluate as of a specific historical YYYY-MM-DD date.",
+  )
+  p.add_argument(
+      "--history", type=int, default=5,
+      help="Number of recent signal transitions to display (default: 5).",
+  )
+  p.add_argument(
+      "--only-on-change", action="store_true",
+      help="Print output only when a strategy position changes or Dip Watch fires.",
+  )
+  p.add_argument(
+      "--exit-code-on-change", action="store_true",
+      help="Exit with code 2 when a strategy position changes or Dip Watch fires.",
+  )
+  p.add_argument(
+      "--notify", action="store_true",
+      help="Send a desktop notification (via notify-send) when an action/alert fires.",
+  )
+  p.add_argument(
+      "--state-file", type=Path, default=None,
+      help="Optional JSON file to deduplicate repeated cron alerts for the same bar.",
+  )
+  p.add_argument(
+      "--json", dest="as_json", action="store_true",
+      help="Output machine-readable JSON.",
+  )
+  return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+  args = parse_args(argv)
+
+  if args.update_csv and UPDATER_SCRIPT.exists():
+    subprocess.run(
+        [sys.executable, "-B", str(UPDATER_SCRIPT), "-o", str(args.input)],
+        check=True,
+    )
+
+  if not args.input.exists():
+    print(f"CSV not found: {args.input}", file=sys.stderr)
+    return 1
+
+  rows = load_csv(args.input)
+  if not args.no_sync and args.date is None:
+    try:
+      rows, _ = sync_in_memory(rows, include_today=args.include_today)
+    except RuntimeError as exc:
+      print(f"Warning: sync failed ({exc}); falling back to local CSV.", file=sys.stderr)
+
+  if not rows:
+    print("No candle rows available.", file=sys.stderr)
+    return 1
+
+  if args.date is not None:
+    target = dt.date.fromisoformat(args.date)
+    rows = [r for r in rows if r[0] <= target]
+    if not rows:
+      print(f"No rows on or before {target}.", file=sys.stderr)
+      return 1
+
+  ind = compute_all_indicators(rows)
+  i = len(rows) - 1
+  is_forming = rows[i][0] == utc_today()
+  chosen = list(STRATEGIES) if args.strategy == "all" else [args.strategy]
+  summaries = [build_summary(ind, name, i, args.history) for name in chosen]
+  alerts = evaluate_alerts(ind, i)
+
+  triggered = any(s["changed"] for s in summaries) or alerts["dip_watch"]
+  sig_key = {
+      "date": rows[i][0].isoformat(),
+      "actions": {s["strategy"]: s["action"] for s in summaries},
+      "dip_watch": alerts["dip_watch"],
+  }
+
+  already_alerted = False
+  if args.state_file is not None and args.state_file.exists():
+    try:
+      prev_state = json.loads(args.state_file.read_text(encoding="utf-8"))
+      already_alerted = prev_state == sig_key
+    except (OSError, ValueError):
+      already_alerted = False
+
+  if args.state_file is not None and not is_forming:
+    write_state_atomic(args.state_file, sig_key)
+
+  effective_trigger = triggered and not already_alerted
+
+  if args.only_on_change and not effective_trigger:
+    return 0
+
+  if args.as_json:
+    payload = {
+        "date": rows[i][0].isoformat(),
+        "is_forming": is_forming,
+        "close": ind["closes"][i],
+        "volume": ind["vols"][i],
+        "indicators": {
+            "w1_end_date": ind["w_end"][i].isoformat() if ind["w_end"][i] else None,
+            "w1_macd": ind["w_l"][i],
+            "w1_signal": ind["w_s"][i],
+            "d1_ma182": ind["ma182"][i],
+            "d1_macd_12_26_9": ind["m12_l"][i],
+            "d1_signal_12_26_9": ind["m12_s"][i],
+            "d1_macd_5_13_5": ind["m5_l"][i],
+            "d1_signal_5_13_5": ind["m5_s"][i],
+            "d1_vol_ma3": ind["vol3"][i],
+            "d1_vol_ma20": ind["vol20"][i],
+        },
+        "strategies": summaries,
+        "alerts": alerts,
+        "triggered": effective_trigger,
+    }
+    print(json.dumps(payload, indent=2))
+  else:
+    print(format_report(ind, i, is_forming, summaries, alerts))
+
+  if args.notify and effective_trigger:
+    parts = [f"{s['strategy'].upper()}: {s['action']}" for s in summaries if s["changed"]]
+    if alerts["dip_watch"]:
+      parts.append("DIP WATCH")
+    send_desktop_notification(
+        f"BTC/USD Signal ({rows[i][0].isoformat()})",
+        f"${ind['closes'][i]:,.2f} — " + " | ".join(parts),
+    )
+
+  if args.exit_code_on_change and effective_trigger:
+    return 2
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())

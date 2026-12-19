@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# OS / archives / temp
+.DS_Store
+*.zip
+*.log
+
+# Accidental ImageMagick desktop screenshots (not project artifacts)
+/logging
+/pd
