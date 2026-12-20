@@ -148,8 +148,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .tf-strip button {
-    font-size: 11px;
-    padding: 3.5px 4.8px;
+    font-size: 13px;
+    padding: 0 7px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .sym-wrap {
@@ -163,17 +167,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    height: 34px;
     margin: 0;
-    padding: 3px 8px 3px 9px;
+    padding: 0 10px 0 11px;
     border: 1px solid var(--border);
     border-radius: 5px;
     background: var(--bg);
     color: var(--text);
     font-family: var(--sans);
-    font-size: 14.5px;
+    font-size: 15px;
     font-weight: 600;
     letter-spacing: 0.01em;
-    line-height: 1.25;
+    line-height: 1.2;
     cursor: pointer;
     white-space: nowrap;
     transition: background 0.1s ease, border-color 0.1s ease;
@@ -186,7 +191,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .sym-btn .chev {
-    font-size: 11px;
+    font-size: 12px;
     color: var(--muted);
     line-height: 1;
   }
@@ -401,14 +406,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .btn-group button {
     appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 32px;
     border: 0;
     border-right: 1px solid var(--border);
     background: transparent;
     color: var(--muted);
     font-family: var(--sans);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
-    padding: 5px 9px;
+    padding: 0 10px;
     cursor: pointer;
     transition: background 0.1s ease, color 0.1s ease;
   }
@@ -436,14 +445,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .sig-select {
     appearance: none;
     -webkit-appearance: none;
+    height: 34px;
     border: 1px solid var(--border);
     border-radius: 5px;
-    background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 7px center;
+    background: var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 8px center;
     color: var(--muted);
     font-family: var(--sans);
-    font-size: 11px;
+    font-size: 13px;
     font-weight: 500;
-    padding: 4px 18px 4px 6px;
+    padding: 0 24px 0 9px;
     cursor: pointer;
     transition: background-color 0.1s ease, color 0.1s ease, border-color 0.1s ease;
   }
@@ -469,14 +479,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    height: 34px;
     border: 1px solid var(--border);
     border-radius: 5px;
     background: var(--bg);
     color: var(--muted);
     font-family: var(--sans);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
-    padding: 5px 9px;
+    padding: 0 11px;
     cursor: pointer;
     white-space: nowrap;
     transition: background 0.1s ease, color 0.1s ease, border-color 0.1s ease;
@@ -493,8 +504,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .live-btn .dot {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: var(--muted);
     flex-shrink: 0;
@@ -660,16 +671,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    height: 26px;
-    min-width: 26px;
-    padding: 0 6px;
+    gap: 5px;
+    height: 34px;
+    min-width: 36px;
+    padding: 0 8px;
     border: 1px solid var(--border);
     border-radius: 5px;
     background: var(--bg);
     color: var(--muted);
     font-family: var(--sans);
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -678,26 +689,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .icon-btn:hover { background: var(--btn-hover); color: var(--text); }
   .icon-btn.active { background: var(--btn-active); color: var(--text); border-color: var(--btn-active-border); }
-  .icon-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  .icon-btn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
 
   .btn-group .icon-btn {
     border: 0;
     border-right: 1px solid var(--border);
     border-radius: 0;
-    height: 25px;
-    padding: 0 6px;
+    height: 32px;
+    min-width: 36px;
+    padding: 0 8px;
   }
   .btn-group.pop-group { overflow: visible; }
   .btn-group.pop-group > :first-child > .icon-btn,
   .btn-group.pop-group > .icon-btn:first-child { border-top-left-radius: 4px; border-bottom-left-radius: 4px; }
   .btn-group.pop-group > :last-child > .icon-btn,
   .btn-group.pop-group > .icon-btn:last-child { border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-right: 0; }
-  .btn-group .icon-btn:last-child { border-right: 0; }
-  .btn-group.ma-group #ma-btn { padding-right: 6px; border-right: 0; }
-  .btn-group.proj-group #proj-btn { padding: 0 5px 0 6px; min-width: 24px; border-right: 0; }
+  .btn-group > .icon-btn:last-child { border-right: 0; }
+  .btn-group.ma-group #ma-btn { padding: 0 6px 0 10px; border-right: 0; }
+  .btn-group.proj-group #proj-btn { padding: 0 6px 0 8px; min-width: 34px; border-right: 0; }
   .btn-group.ma-group .ma-cfg-btn,
   .btn-group.proj-group .ma-cfg-btn {
-    padding: 0 4px; font-size: 9px; line-height: 1;
+    padding: 0 6px; font-size: 11px; line-height: 1;
     display: inline-flex; align-items: center; justify-content: center;
   }
   .btn-group.ma-group .ma-cfg-btn.custom,
@@ -1541,10 +1553,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   .state-btn-dot {
     position: absolute;
-    top: 3px;
-    right: 3px;
-    width: 6px;
-    height: 6px;
+    top: 4px;
+    right: 4px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     display: none;
     pointer-events: none;
@@ -2303,8 +2315,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   body.embed .title { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
   body.embed .tf-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   body.embed .tf-strip::-webkit-scrollbar { display: none; }
-  body.embed .tf-strip button { padding: 2.5px 4px; font-size: 10.5px; }
-  body.embed .sym-btn { font-size: 12.5px; padding: 2px 6px; }
+  body.embed .tf-strip button { height: 22px; padding: 0 4px; font-size: 10.5px; }
+  body.embed .sym-btn { height: 24px; font-size: 12.5px; padding: 0 6px; }
+  body.embed .btn-group button { height: 22px; padding: 0 6px; font-size: 11px; }
+  body.embed .icon-btn { height: 24px; min-width: 26px; padding: 0 5px; font-size: 11px; }
+  body.embed .btn-group .icon-btn { height: 22px; min-width: 25px; padding: 0 5px; }
+  body.embed .icon-btn svg { width: 15px; height: 15px; }
+  body.embed .live-btn { height: 24px; padding: 0 7px; font-size: 11px; }
   body.embed .sig-select { display: none; }
   body.embed .statusbar { padding: 0 6px; height: 22px; }
   body.embed .statusbar .hint,
@@ -2646,15 +2663,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     .corr-pane-norm { border-right: 0; border-bottom: 1px solid #e2e8f0; }
   }
 
-  @media (max-width: 1480px) {
+  @media (max-width: 1120px) {
     .header-top { gap: 4px 6px; }
-    .tf-strip button { padding: 3px 3px; font-size: 10.5px; }
-    .sym-btn { font-size: 13px; padding: 2px 6px; }
-    .btn-group button { padding: 4px 6px; font-size: 11px; }
-    .btn-group.ma-group #ma-btn { padding-right: 4px; }
-    .btn-group.ma-group .ma-cfg-btn { padding: 0 3px; }
-    .icon-btn { min-width: 23px; padding: 0 4px; }
-    .live-btn { padding: 4px 6px; font-size: 11px; }
+    .tf-strip button { padding: 0 5px; font-size: 12px; }
+    .sym-btn { font-size: 14px; padding: 0 8px; }
+    .btn-group button { padding: 0 7px; font-size: 12px; }
+    .btn-group.ma-group #ma-btn { padding: 0 5px 0 8px; }
+    .btn-group.ma-group .ma-cfg-btn,
+    .btn-group.proj-group .ma-cfg-btn { padding: 0 4px; }
+    .icon-btn,
+    .btn-group .icon-btn { min-width: 32px; padding: 0 6px; }
+    .live-btn { padding: 0 8px; font-size: 12px; }
   }
   @media (max-width: 1380px) {
     .draw-bar, .db-line-grp, .db-note-grp { gap: 2px; }
@@ -2869,7 +2888,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </select>
         <div class="btn-group pop-group" role="group" aria-label="Chart tools">
           <div class="pop-wrap hide-split">
-            <button type="button" id="cmp-btn" class="icon-btn" title="Compare / overlay symbol (separate scales or %)" aria-haspopup="true" aria-expanded="false" style="border:0;border-right:1px solid var(--border);border-radius:0;height:25px;">
+            <button type="button" id="cmp-btn" class="icon-btn" title="Compare / overlay symbol (separate scales or %)" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
             </button>
             <div id="cmp-pop" class="pop-menu right" style="width:260px;" hidden>
@@ -2893,7 +2912,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <svg viewBox="0 0 16 16"><path d="M3 4v8M13 4L7.5 8 13 12V4z"/></svg>
           </button>
           <div class="pop-wrap hide-embed">
-            <button type="button" id="layout-btn" class="icon-btn" title="Multi-chart layout" aria-haspopup="true" aria-expanded="false" style="border:0;border-right:1px solid var(--border);border-radius:0;height:25px;">
+            <button type="button" id="layout-btn" class="icon-btn" title="Multi-chart layout" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 16 16"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1"/><path d="M8 2.5v11"/></svg>
             </button>
             <div id="layout-pop" class="pop-menu right" hidden>
@@ -2911,7 +2930,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
             <svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
           </button>
           <div class="pop-wrap hide-embed">
-            <button type="button" id="state-btn" class="icon-btn" title="Data &amp; backup (user_state.json)" aria-haspopup="true" aria-expanded="false" aria-label="Data and backup" style="border:0;border-right:1px solid var(--border);border-radius:0;height:25px;position:relative;">
+            <button type="button" id="state-btn" class="icon-btn" title="Data &amp; backup (user_state.json)" aria-haspopup="true" aria-expanded="false" aria-label="Data and backup" style="position:relative;">
               <svg viewBox="0 0 16 16"><path d="M3 2.5h7.8l2.2 2.2v8.3a.5.5 0 01-.5.5h-9a.5.5 0 01-.5-.5V3a.5.5 0 01.5-.5z"/><path d="M5.5 2.5v3.2h4.2V2.5M5 13.5V9.2h6v4.3"/></svg>
               <span class="state-btn-dot" id="state-btn-dot" aria-hidden="true"></span>
             </button>
