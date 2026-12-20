@@ -10642,6 +10642,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         drawPill(px, L.axisY + 4, pw, 20, pillStr, COLORS.pillBg, COLORS.pillText);
       }
 
+      const drawCursorRightPill = (cy, text, bg, fg, axX = L.axisX, axW = RIGHT_AXIS_W) => {
+        ctx.save();
+        ctx.font = `16.5px ${COLORS.mono}`;
+        ctx.textAlign = "center";
+        const ph = 26;
+        const pw = Math.max(axW - 4, Math.ceil(ctx.measureText(text).width) + 14);
+        const px = Math.max(2, axX + axW - 2 - pw);
+        const py = Math.max(2, Math.min(L.axisY - ph - 2, cy - ph / 2));
+        drawPill(px, py, pw, ph, text, bg, fg);
+        ctx.restore();
+      };
+
       if (inPrice) {
         const p = yToPrice(mouseY);
         const label = isPct
@@ -10653,24 +10665,24 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               : (activeSymbol.kind === "spot" || activeSymbol.kind === "stock" || activeSymbol.kind === "stock_idx" || activeSymbol.kind === "fut") && p >= 1000
                 ? currencyPrefix(activeSymbol) + fmtUsd2.format(p)
                 : fmtPriceAxis(p, priceSpan);
-        drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, label, COLORS.pillBg, COLORS.pillText);
+        drawCursorRightPill(mouseY, label, COLORS.pillBg, COLORS.pillText, L.axisX, RIGHT_AXIS_W);
         if (dualCompareMode && L.cmpAxisW > 0 && axisCompare) {
           const cp = axisCompare.fromY(mouseY);
           const cLbl = fmtSymAxis(axisCompare.cmp.sym, cp, axisCompare.bounds.hi - axisCompare.bounds.lo);
-          drawPill(L.cmpAxisX + 2, mouseY - 9, L.cmpAxisW - 4, 18, cLbl, axisCompare.cmp.color, "#ffffff");
+          drawCursorRightPill(mouseY, cLbl, axisCompare.cmp.color, "#ffffff", L.cmpAxisX, L.cmpAxisW);
         }
       } else if (inVol) {
         const v = Math.max(0, ((L.volBottom - mouseY) / volPlotH) * maxVol);
-        drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, fmtVolAxis(v), COLORS.pillBg, COLORS.pillText);
+        drawCursorRightPill(mouseY, fmtVolAxis(v), COLORS.pillBg, COLORS.pillText);
       } else if (inMacd) {
         const mv = macdState.yToMacd(mouseY);
-        drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, fmtMacd(mv, macdState.mSpan), COLORS.pillBg, COLORS.pillText);
+        drawCursorRightPill(mouseY, fmtMacd(mv, macdState.mSpan), COLORS.pillBg, COLORS.pillText);
       } else if (inRsi) {
-        drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, rsiState.fromY(mouseY).toFixed(2), COLORS.pillBg, COLORS.pillText);
+        drawCursorRightPill(mouseY, rsiState.fromY(mouseY).toFixed(2), COLORS.pillBg, COLORS.pillText);
       } else if (inStoch) {
-        drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, stochState.fromY(mouseY).toFixed(2), COLORS.pillBg, COLORS.pillText);
+        drawCursorRightPill(mouseY, stochState.fromY(mouseY).toFixed(2), COLORS.pillBg, COLORS.pillText);
       } else if (inAtr) {
-        drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, atrState.fmtFn(atrState.fromY(mouseY)), COLORS.pillBg, COLORS.pillText);
+        drawCursorRightPill(mouseY, atrState.fmtFn(atrState.fromY(mouseY)), COLORS.pillBg, COLORS.pillText);
       }
     }
 
@@ -10707,7 +10719,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const pLabel = isPct
           ? fmtPctTick((activePt.price / pctBase - 1) * 100)
           : fmtPrice(activePt.price, Math.max(Math.abs(activePt.price), priceSpan));
-        drawPill(L.axisX + 2, Math.max(L.priceTop, Math.min(L.priceBottom - 18, py - 9)), RIGHT_AXIS_W - 4, 18, pLabel, "#0284c7", "#ffffff");
+        ctx.save();
+        ctx.font = `16.5px ${COLORS.mono}`;
+        ctx.textAlign = "center";
+        const pH = 26;
+        const pW = Math.max(RIGHT_AXIS_W - 4, Math.ceil(ctx.measureText(pLabel).width) + 14);
+        const pX = Math.max(2, L.axisX + RIGHT_AXIS_W - 2 - pW);
+        drawPill(pX, Math.max(L.priceTop, Math.min(L.priceBottom - pH, py - pH / 2)), pW, pH, pLabel, "#0284c7", "#ffffff");
+        ctx.restore();
 
         const pctFromBase = ((activePt.price / pwGeom.basePrice) - 1) * 100;
         const pctStr = (pctFromBase >= 0 ? "+" : "") + pctFromBase.toFixed(Math.abs(pctFromBase) >= 100 ? 0 : 1) + "%";
