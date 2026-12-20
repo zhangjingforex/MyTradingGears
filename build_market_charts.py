@@ -234,12 +234,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .sym-tabs {
     display: flex;
-    gap: 4px;
+    gap: 3px;
     margin-top: 6px;
   }
 
   .sym-tab {
-    flex: 1 1 0;
+    flex: 1 0 auto;
     appearance: none;
     border: 1px solid var(--border);
     border-radius: 4px;
@@ -2303,7 +2303,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           </button>
           <div id="sym-pop" class="sym-pop" hidden>
             <div class="sym-search-wrap">
-              <input id="sym-search" class="sym-search" type="text" placeholder="Search crypto, US/HK/CN stocks, FX, futures (BTC, AAPL, 0700.HK, 600519, 茅台…)" autocomplete="off" spellcheck="false" aria-label="Search crypto, US, HK, or China stocks, forex, futures, or indices">
+              <input id="sym-search" class="sym-search" type="text" placeholder="Search crypto, stocks, commodities, indices (BTC, AAPL, Oil, Gold, BCOM, SPX…)" autocomplete="off" spellcheck="false" aria-label="Search crypto, US, HK, or China stocks, forex, commodities, futures, or indices">
               <div class="sym-tabs" id="sym-tabs" role="tablist" aria-label="Symbol category">
                 <button type="button" class="sym-tab active" data-cat="all" role="tab" aria-selected="true">All</button>
                 <button type="button" class="sym-tab" data-cat="crypto" role="tab" aria-selected="false">Crypto</button>
@@ -2311,6 +2311,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 <button type="button" class="sym-tab" data-cat="hk" role="tab" aria-selected="false">HK</button>
                 <button type="button" class="sym-tab" data-cat="cn" role="tab" aria-selected="false">CN</button>
                 <button type="button" class="sym-tab" data-cat="fx" role="tab" aria-selected="false">FX</button>
+                <button type="button" class="sym-tab" data-cat="comm" role="tab" aria-selected="false">Commodities</button>
                 <button type="button" class="sym-tab" data-cat="fut" role="tab" aria-selected="false">Futures</button>
                 <button type="button" class="sym-tab" data-cat="index" role="tab" aria-selected="false">Indices</button>
               </div>
@@ -4417,6 +4418,54 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     { id: ".DXY",  label: "DXY",  cnbcSym: ".DXY",  provider: "cnbc", kind: "stock_idx", volUnit: "",   source: "CNBC", tag: "INDEX", desc: "ICE US Dollar Index",           aliases: ["DXY", "USDX"], dec: 3 },
   ];
 
+  const COMMODITY_INDEX_DEFS = [
+    // Broad Commodity Benchmarks
+    { id: ".BCOM",     label: "BCOM",     cnbcSym: ".BCOM",     provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Commodity Index",                    aliases: ["BCOM", "BLOOMBERGCOMMODITY", "COMMODITYINDEX", "COMMODITIES"] },
+    { id: ".BCOMTR",   label: "BCOMTR",   cnbcSym: ".BCOMTR",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Commodity Index Total Return",       aliases: ["BCOMTR"] },
+    { id: ".BCOMSP",   label: "BCOMSP",   cnbcSym: ".BCOMSP",   provider: "cnbc", kind: "stock_idx", noHourly: true, closeOnly: true,  volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Commodity Spot Index",               aliases: ["BCOMSP", "BCOMSPOT"] },
+    { id: ".SPGSCI",   label: "SPGSCI",   cnbcSym: ".SPGSCI",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Commodity Index Spot",                aliases: ["SPGSCI", "GSCI", "COMMODITYINDEX", "COMMODITIES"] },
+    { id: ".SPGSCITR", label: "SPGSCITR", cnbcSym: ".SPGSCITR", provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Commodity Total Return Index",        aliases: ["SPGSCITR", "GSCITR"] },
+    { id: ".SPGSNE",   label: "SPGSNE",   cnbcSym: ".SPGSNE",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Non-Energy Commodity Index",          aliases: ["SPGSNE", "GSCINONENERGY"] },
+    // Sector Commodity Sub-Indices (Bloomberg & S&P GSCI)
+    { id: ".BCOMEN",   label: "BCOMEN",   cnbcSym: ".BCOMEN",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Energy Subindex",                    aliases: ["BCOMEN", "ENERGYINDEX"] },
+    { id: ".BCOMPR",   label: "BCOMPR",   cnbcSym: ".BCOMPR",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Precious Metals Subindex",           aliases: ["BCOMPR", "PRECIOUSMETALS"] },
+    { id: ".BCOMIN",   label: "BCOMIN",   cnbcSym: ".BCOMIN",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Industrial Metals Subindex",         aliases: ["BCOMIN", "INDUSTRIALMETALS", "BASEMETALS"] },
+    { id: ".BCOMAG",   label: "BCOMAG",   cnbcSym: ".BCOMAG",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Agriculture Subindex",               aliases: ["BCOMAG", "AGRICULTURE", "AGRI"] },
+    { id: ".BCOMGR",   label: "BCOMGR",   cnbcSym: ".BCOMGR",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Grains Subindex",                    aliases: ["BCOMGR", "GRAINS"] },
+    { id: ".BCOMSO",   label: "BCOMSO",   cnbcSym: ".BCOMSO",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Softs Subindex",                     aliases: ["BCOMSO", "SOFTS"] },
+    { id: ".BCOMLI",   label: "BCOMLI",   cnbcSym: ".BCOMLI",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Bloomberg Livestock Subindex",                 aliases: ["BCOMLI", "LIVESTOCK"] },
+    { id: ".SPGSEN",   label: "SPGSEN",   cnbcSym: ".SPGSEN",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Energy Index Spot",                   aliases: ["SPGSEN", "GSCIENERGY"] },
+    { id: ".SPGSPT",   label: "SPGSPT",   cnbcSym: ".SPGSPT",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Petroleum Index Spot",                aliases: ["SPGSPT", "PETROLEUM"] },
+    { id: ".SPGSPM",   label: "SPGSPM",   cnbcSym: ".SPGSPM",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Precious Metals Index Spot",          aliases: ["SPGSPM", "GSCIPRECIOUS"] },
+    { id: ".SPGSIN",   label: "SPGSIN",   cnbcSym: ".SPGSIN",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Industrial Metals Index Spot",        aliases: ["SPGSIN", "GSIN", "GSCIINDUSTRIAL"] },
+    { id: ".SPGSAG",   label: "SPGSAG",   cnbcSym: ".SPGSAG",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Agriculture Index Spot",              aliases: ["SPGSAG", "GSCIAGRI"] },
+    { id: ".SPGSGR",   label: "SPGSGR",   cnbcSym: ".SPGSGR",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Grains Index Spot",                   aliases: ["SPGSGR", "GSCIGRAINS"] },
+    { id: ".SPGSLV",   label: "SPGSLV",   cnbcSym: ".SPGSLV",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Livestock Index Spot",                aliases: ["SPGSLV", "GSCILIVESTOCK"] },
+    // Single-Commodity S&P GSCI Spot Benchmark Indices (history back to 1980)
+    { id: ".SPGSCL",   label: "SPGSCL",   cnbcSym: ".SPGSCL",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI WTI Crude Oil Spot Index",            aliases: ["SPGSCL", "OILINDEX", "CRUDEINDEX"] },
+    { id: ".SPGSBR",   label: "SPGSBR",   cnbcSym: ".SPGSBR",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Brent Crude Spot Index",              aliases: ["SPGSBR", "BRENTINDEX"] },
+    { id: ".SPGSNG",   label: "SPGSNG",   cnbcSym: ".SPGSNG",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Natural Gas Spot Index",              aliases: ["SPGSNG", "GASINDEX", "NATGASINDEX"] },
+    { id: ".SPGSHO",   label: "SPGSHO",   cnbcSym: ".SPGSHO",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Heating Oil Spot Index",              aliases: ["SPGSHO"] },
+    { id: ".SPGSGC",   label: "SPGSGC",   cnbcSym: ".SPGSGC",   provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Gold Spot Index",                     aliases: ["SPGSGC", "GOLDINDEX"] },
+    { id: ".SPGSSI",   label: "SPGSSI",   cnbcSym: ".SPGSSI",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Silver Spot Index",                   aliases: ["SPGSSI", "SILVERINDEX"] },
+    { id: ".SPGSHG",   label: "SPGSHG",   cnbcSym: ".SPGSHG",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Copper Spot Index",                   aliases: ["SPGSHG", "COPPERINDEX"] },
+    { id: ".SPGSIA",   label: "SPGSIA",   cnbcSym: ".SPGSIA",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Aluminum Spot Index",                 aliases: ["SPGSIA", "ALUMINUMINDEX"] },
+    { id: ".SPGSWH",   label: "SPGSWH",   cnbcSym: ".SPGSWH",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Wheat Spot Index",                    aliases: ["SPGSWH", "WHEATINDEX"] },
+    { id: ".SPGSCN",   label: "SPGSCN",   cnbcSym: ".SPGSCN",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Corn Spot Index",                     aliases: ["SPGSCN", "CORNINDEX"] },
+    { id: ".SPGSSO",   label: "SPGSSO",   cnbcSym: ".SPGSSO",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Soybeans Spot Index",                 aliases: ["SPGSSO", "SOYBEANSINDEX"] },
+    { id: ".SPGSKC",   label: "SPGSKC",   cnbcSym: ".SPGSKC",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Coffee Spot Index",                   aliases: ["SPGSKC", "COFFEEINDEX"] },
+    { id: ".SPGSSB",   label: "SPGSSB",   cnbcSym: ".SPGSSB",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Sugar Spot Index",                    aliases: ["SPGSSB", "SUGARINDEX"] },
+    { id: ".SPGSCC",   label: "SPGSCC",   cnbcSym: ".SPGSCC",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Cocoa Spot Index",                    aliases: ["SPGSCC", "COCOAINDEX"] },
+    { id: ".SPGSCT",   label: "SPGSCT",   cnbcSym: ".SPGSCT",   provider: "cnbc", kind: "stock_idx", noHourly: true,                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "S&P GSCI Cotton Spot Index",                   aliases: ["SPGSCT", "COTTONINDEX"] },
+    // Shipping, Gold & Oil Equity Benchmark Indices
+    { id: ".BADI",     label: "BDI",      cnbcSym: ".BADI",     provider: "cnbc", kind: "stock_idx", noHourly: true, closeOnly: true,  volUnit: "", dec: 0, source: "CNBC", tag: "CMDTY IDX", desc: "Baltic Dry Index (Shipping / Commodities)",    aliases: ["BDI", "BADI", "BALTICDRY", "SHIPPING"] },
+    { id: ".HUI",      label: "HUI",      cnbcSym: ".HUI",      provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "NYSE Arca Gold BUGS Index",                    aliases: ["HUI", "GOLDBUGS"] },
+    { id: ".XAU",      label: "XAU.IDX",  cnbcSym: ".XAU",      provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Philadelphia Gold & Silver Index",             aliases: ["XAUIDX", "PHLXGOLD", "GOLDSILVERIDX"] },
+    { id: ".GDM",      label: "GDM",      cnbcSym: ".GDM",      provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "NYSE Arca Gold Miners Index",                  aliases: ["GDM", "GOLDMINERS"] },
+    { id: ".XOI",      label: "XOI",      cnbcSym: ".XOI",      provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "NYSE Arca Oil Index",                          aliases: ["XOI", "AMEXOIL", "OILSTOCKS"] },
+    { id: ".OSX",      label: "OSX",      cnbcSym: ".OSX",      provider: "cnbc", kind: "stock_idx",                                   volUnit: "", dec: 2, source: "CNBC", tag: "CMDTY IDX", desc: "Philadelphia Oil Service Index",               aliases: ["OSX", "OILSERVICE"] },
+  ];
+
   const SENTIMENT_INDEX_DEFS = [
     {
       id: "CRYPTO_FNG",
@@ -4838,6 +4887,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     makeFx("GBP/JPY", "GBPJPY=", "British Pound / Japanese Yen"       , [], "FX"),
     makeFx("XAU/USD", "XAU="   , "Gold / US Dollar Spot"              , ["GOLD", "XAU"], "METAL"),
     makeFx("XAG/USD", "XAG="   , "Silver / US Dollar Spot"            , ["SILVER", "XAG"], "METAL"),
+    makeFx("XPT/USD", "XPT="   , "Platinum / US Dollar Spot"          , ["PLATINUM", "XPT"], "METAL"),
     makeFx("XPD/USD", "XPD="   , "Palladium / US Dollar Spot"         , ["PALLADIUM", "XPD"], "METAL"),
   ];
 
@@ -5047,9 +5097,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     makeFut("NQ1!"  , "@ND.1" , "E-mini NASDAQ-100 Futures"      , "CME"  , ["NQ1", "NQ=F", "ND1!", "NQ", "NASDAQ100"], "ct", null),
     makeFut("YM1!"  , "@DJ.1" , "E-mini Dow Jones Futures"       , "CBOT" , ["YM1", "YM=F", "DJ1!", "YM", "DOW"], "ct", null),
     makeFut("RTY1!" , "@TFS.1", "E-mini Russell 2000 Futures"    , "ICE"  , ["RTY1", "RTY=F", "TFS1!", "RTY", "RUSSELL"], "ct", null),
-    makeFut("CL1!"  , "@CL.1" , "WTI Crude Oil Futures"          , "NYMEX", ["CL1", "CL=F", "CL", "WTI", "CRUDE"], "ct", null),
-    makeFut("BRN1!" , "@LCO.1", "ICE Brent Crude Oil Futures"    , "ICE"  , ["BZ1!", "BZ1", "BZ=F", "BRN1", "LCO1!", "BRENT"], "ct", null),
-    makeFut("NG1!"  , "@NG.1" , "Henry Hub Natural Gas Futures"  , "NYMEX", ["NG1", "NG=F", "NG", "NATGAS"], "ct", 3),
+    makeFut("CL1!"  , "@CL.1" , "WTI Crude Oil Futures"          , "NYMEX", ["CL1", "CL=F", "CL", "WTI", "CRUDE", "OIL", "USOIL", "CRUDEOIL", "WTIOIL"], "ct", null),
+    makeFut("BRN1!" , "@LCO.1", "ICE Brent Crude Oil Futures"    , "ICE"  , ["BZ1!", "BZ1", "BZ=F", "BRN1", "LCO1!", "BRENT", "UKOIL", "BRENTOIL", "OIL"], "ct", null),
+    makeFut("NG1!"  , "@NG.1" , "Henry Hub Natural Gas Futures"  , "NYMEX", ["NG1", "NG=F", "NG", "NATGAS", "GAS", "NATURALGAS", "HENRYHUB"], "ct", 3),
     makeFut("GC1!"  , "@GC.1" , "Gold Futures"                   , "COMEX", ["GC1", "GC=F", "GC", "GOLD"], "ct", null),
     makeFut("SI1!"  , "@SI.1" , "Silver Futures"                 , "COMEX", ["SI1", "SI=F", "SI", "SILVER"], "ct", 3),
     makeFut("HG1!"  , "@HG.1" , "High Grade Copper Futures"      , "COMEX", ["HG1", "HG=F", "HG", "COPPER"], "ct", 4),
@@ -5061,7 +5111,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     makeFut("6J1!"  , "@JY.1" , "Japanese Yen Futures"           , "CME"  , ["6J1", "6J=F", "JY1!", "6J"], "ct", 6),
     makeFut("VX1!"  , "@VX.1" , "CBOE VIX Futures"               , "CFE"  , ["VX1", "VX=F", "VX", "VIX"], "ct", null),
     makeFut("ZC1!"  , "@C.1"  , "Corn Futures"                   , "CBOT" , ["ZC1", "ZC=F", "C1!", "ZC", "CORN"], "ct", null),
-    makeFut("ZS1!"  , "@S.1"  , "Soybean Futures"                , "CBOT" , ["ZS1", "ZS=F", "S1!", "ZS", "SOYBEANS"], "ct", null),
+    makeFut("ZS1!"  , "@S.1"  , "Soybean Futures"                , "CBOT" , ["ZS1", "ZS=F", "S1!", "ZS", "SOYBEANS", "SOY", "SOYBEAN"], "ct", null),
     makeFut("ZW1!"  , "@W.1"  , "Chicago SRW Wheat Futures"      , "CBOT" , ["ZW1", "ZW=F", "W1!", "ZW", "WHEAT"], "ct", null),
     makeFut("BTC1!" , "@BTC.1", "CME Bitcoin Futures"            , "CME"  , ["BTC1", "BTC=F"], "ct", null),
     makeFut("ETH1!" , "@ETH.1", "CME Ether Futures"              , "CME"  , ["ETH1", "ETH=F"], "ct", null),
@@ -5073,8 +5123,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     makeFut("FCE1!" , "@FCE.1", "CAC 40 Index Futures"           , "ENXT" , ["FCE1", "CAC40"], ""  , null),
     makeFut("AP1!"  , "@SPI.1", "SPI 200 Index Futures"          , "ASX"  , ["SPI1!", "SPI1", "ASX200"], "ct", null),
     makeFut("YAP1!" , "@YAP.1", "S&P/ASX 200 Futures"            , "ASX"  , ["YAP1"], ""  , null),
-    makeFut("RB1!"  , "@RB.1" , "RBOB Gasoline Futures"          , "NYMEX", ["RB1", "RB=F", "RB", "GASOLINE"], "ct", 4),
-    makeFut("HO1!"  , "@HO.1" , "ULSD Heating Oil Futures"       , "NYMEX", ["HO1", "HO=F", "HO", "HEATINGOIL"], "ct", 4),
+    makeFut("RB1!"  , "@RB.1" , "RBOB Gasoline Futures"          , "NYMEX", ["RB1", "RB=F", "RB", "GASOLINE", "GAS", "RBOB"], "ct", 4),
+    makeFut("HO1!"  , "@HO.1" , "ULSD Heating Oil Futures"       , "NYMEX", ["HO1", "HO=F", "HO", "HEATINGOIL", "DIESEL"], "ct", 4),
     makeFut("QM1!"  , "@QM.1" , "E-mini Crude Oil Futures"       , "NYMEX", ["QM1", "QM=F", "QM"], ""  , null),
     makeFut("G1!"   , "@GAS.1", "ICE Low Sulphur Gasoil Futures" , "ICE"  , ["GAS1!", "GAS1", "GASOIL"], "ct", null),
     makeFut("CB1!"  , "@CB.1" , "LA CARBOB Gasoline Futures"     , "NYMEX", ["CARBOB"], ""  , 4),
@@ -5174,6 +5224,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     SYMBOL_BY_ID.set(s.id, s);
   }
   for (const s of US_INDEX_DEFS) SYMBOL_BY_ID.set(s.id, s);
+  for (const s of COMMODITY_INDEX_DEFS) {
+    s.descL = (s.desc || s.label).toLowerCase();
+    SYMBOL_BY_ID.set(s.id, s);
+    if (s.cnbcSym) CNBC_BY_SYM.set(s.cnbcSym.toUpperCase(), s);
+  }
   for (const s of SENTIMENT_INDEX_DEFS) {
     s.descL = (s.desc || s.label).toLowerCase();
     SYMBOL_BY_ID.set(s.id, s);
@@ -5206,6 +5261,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     POPULAR_CN_IDS.add(s.id);
     QQ_BY_SYM.set(s.qqSym.toLowerCase(), s);
   }
+
+  const COMMODITY_GROUPS = [
+    { title: "Energy", ids: ["FUT:CL1!", "FUT:BRN1!", "FUT:NG1!", "FUT:RB1!", "FUT:HO1!", "FUT:G1!", "FUT:QM1!", "FUT:CB1!", "FUT:UX1!"] },
+    { title: "Precious Metals", ids: ["FUT:GC1!", "FX:XAUUSD", "FUT:SI1!", "FX:XAGUSD", "FUT:PL1!", "FX:XPTUSD", "FUT:PA1!", "FX:XPDUSD", "FUT:MGC1!"] },
+    { title: "Industrial Metals", ids: ["FUT:HG1!", "FUT:ALI1!", "FUT:LAL1!", "FUT:HRC1!", "FUT:TIO1!", "FUT:NI1!", "FUT:LZN1!", "FUT:LSN1!", "FUT:LLH1!"] },
+    { title: "Grains & Oilseeds", ids: ["FUT:ZC1!", "FUT:ZW1!", "FUT:KE1!", "FUT:ZS1!", "FUT:ZM1!", "FUT:ZL1!", "FUT:ZO1!", "FUT:ZR1!"] },
+    { title: "Softs & Livestock", ids: ["FUT:KC1!", "FUT:RC1!", "FUT:SB1!", "FUT:CC1!", "FUT:LCC1!", "FUT:CT1!", "FUT:OJ1!", "FUT:LBR1!", "FUT:LE1!", "FUT:GF1!", "FUT:HE1!", "FUT:DC1!"] },
+  ].map((g) => ({ title: g.title, items: g.ids.map((id) => SYMBOL_BY_ID.get(id)).filter(Boolean) }));
+  const ALL_COMMODITY_ITEMS = COMMODITY_GROUPS.flatMap((g) => g.items);
+  const POPULAR_COMMODITIES = ["FUT:CL1!", "FUT:BRN1!", "FUT:NG1!", "FUT:GC1!", "FUT:SI1!", "FUT:HG1!", "FUT:ZW1!", "FUT:ZC1!"]
+    .map((id) => SYMBOL_BY_ID.get(id)).filter(Boolean);
 
   let stocksParsed = false;
   let allUsStocks = [];
@@ -5589,7 +5655,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     for (const s of SENTIMENT_INDEX_DEFS) {
       if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || (s.aliases && s.aliases.includes(q))) return s;
     }
-    for (const grp of [CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS]) {
+    for (const grp of [CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, COMMODITY_INDEX_DEFS]) {
       for (const s of grp) {
         if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || s.id === "." + q || (s.aliases && s.aliases.includes(q))) return s;
       }
@@ -18205,6 +18271,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const list = pickerCat === "all" ? FX_POPULAR.slice(0, 5) : FX_POPULAR;
         for (const s of list) appendOpt(s);
       }
+      if (pickerCat === "all" || pickerCat === "comm") {
+        if (pickerCat === "all") {
+          appendSection("Popular Commodities & Commodity Indices");
+          for (const s of [...POPULAR_COMMODITIES.slice(0, 6), COMMODITY_INDEX_DEFS[0], COMMODITY_INDEX_DEFS[3], COMMODITY_INDEX_DEFS[35]]) appendOpt(s);
+        } else {
+          appendSection(`Commodity Indices (${COMMODITY_INDEX_DEFS.length})`);
+          for (const s of COMMODITY_INDEX_DEFS) appendOpt(s);
+          for (const g of COMMODITY_GROUPS) {
+            appendSection(`${g.title} (${g.items.length})`);
+            for (const s of g.items) appendOpt(s);
+          }
+        }
+      }
       if (pickerCat === "all" || pickerCat === "fut") {
         appendSection(pickerCat === "all" ? "Popular Futures" : "Popular Continuous Futures");
         const list = pickerCat === "all" ? FUT_POPULAR.slice(0, 5) : FUT_POPULAR;
@@ -18230,6 +18309,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         appendSection("US Market & Dollar Indices");
         const uList = pickerCat === "all" ? US_INDEX_DEFS.slice(0, 4).concat([US_INDEX_DEFS[US_INDEX_DEFS.length - 1]]) : US_INDEX_DEFS;
         for (const s of uList) appendOpt(s);
+        appendSection(`Commodity Indices (${COMMODITY_INDEX_DEFS.length})`);
+        const cmList = pickerCat === "all"
+          ? [COMMODITY_INDEX_DEFS[0], COMMODITY_INDEX_DEFS[3], COMMODITY_INDEX_DEFS[6], COMMODITY_INDEX_DEFS[7], COMMODITY_INDEX_DEFS[8], COMMODITY_INDEX_DEFS[9], COMMODITY_INDEX_DEFS[35]]
+          : COMMODITY_INDEX_DEFS;
+        for (const s of cmList) appendOpt(s);
         if (pickerCat === "all") {
           appendSection("Global Market Indices (CN / HK / JP / KR / DE)");
           for (const s of [
@@ -18334,8 +18418,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           addPool(DEFI_INDEX_DEFS, 0);
           addPool(INDEX_DEFS, 0);
           addPool(US_INDEX_DEFS, 0);
+          addPool(COMMODITY_INDEX_DEFS, 0);
         }
         addPool(GLOBAL_INDEX_DEFS, 0);
+      }
+      if ((allowAll || onlyFut || onlyFx) && pickerCat === "comm") {
+        addPool(ALL_COMMODITY_ITEMS, 0);
+        addPool(COMMODITY_INDEX_DEFS, 1);
       }
       if (allowAll && pickerCat === "crypto") {
         addPool([SENTIMENT_INDEX_DEFS[0], ...CRYPTO_BENCH_DEFS, ...CRYPTO_INST_INDEX_DEFS, ...DEFI_INDEX_DEFS, ...INDEX_DEFS], 1);
@@ -18587,7 +18676,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     for (const s of SENTIMENT_INDEX_DEFS) {
       if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || (s.aliases && s.aliases.includes(q))) return s;
     }
-    for (const grp of [CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS]) {
+    for (const grp of [CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, COMMODITY_INDEX_DEFS]) {
       for (const s of grp) {
         if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || s.id === "." + q || (s.aliases && s.aliases.includes(q))) return s;
       }
@@ -19727,13 +19816,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     cmpListEl.innerHTML = "";
     let pool = [];
     if (!raw) {
-      pool = [...POPULAR_COINS.slice(0, 4), ...POPULAR_STOCKS.slice(0, 4), ...FX_POPULAR.slice(0, 3), ...FUT_POPULAR.slice(0, 4), ...US_INDEX_DEFS.slice(0, 3), US_INDEX_DEFS[US_INDEX_DEFS.length - 1], ...SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS[0], CRYPTO_INST_INDEX_DEFS[0], DEFI_INDEX_DEFS[0], ...INDEX_DEFS.slice(0, 2)];
+      pool = [...POPULAR_COINS.slice(0, 4), ...POPULAR_STOCKS.slice(0, 4), ...FX_POPULAR.slice(0, 3), ...FUT_POPULAR.slice(0, 4), COMMODITY_INDEX_DEFS[0], COMMODITY_INDEX_DEFS[3], ...US_INDEX_DEFS.slice(0, 3), US_INDEX_DEFS[US_INDEX_DEFS.length - 1], ...SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS[0], CRYPTO_INST_INDEX_DEFS[0], DEFI_INDEX_DEFS[0], ...INDEX_DEFS.slice(0, 2)];
     } else {
       const u = raw.toUpperCase();
       const q = normNoDot(u), qDot = normQuery(u.replace(/[-$]/g, ".")), qBase = q.endsWith("USD") && q.length > 3 ? q.slice(0, -3) : q, qL = raw.toLowerCase();
       const seen = new Set();
       const scored = [];
-      for (const arr of [SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
+      for (const arr of [SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, COMMODITY_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
         for (const s of arr) {
           if (seen.has(s.id)) continue;
           const sc = matchScore(s, q, qDot, qBase, qL, false);
@@ -20018,7 +20107,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     for (const wl of watchlists) {
       for (const id of wl.items) add(resolveInitialSymbol(id));
     }
-    for (const grp of [POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, INDEX_DEFS]) {
+    for (const grp of [POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, US_INDEX_DEFS, COMMODITY_INDEX_DEFS, GLOBAL_INDEX_DEFS, INDEX_DEFS]) {
       for (const s of grp) add(s);
     }
     return out;
@@ -20353,6 +20442,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const DEFAULT_WATCHLIST = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "DOGE-USD", "US:AAPL", "US:NVDA", "US:SPY", "US:QQQ", ".SPX", "TOTALES", "TOTAL2ES", "BTC.D"];
   const CRYPTO_WL_ID = "wl_crypto";
   const STOCK_INDICES_WL_ID = "wl_stock_indices";
+  const COMMODITIES_WL_ID = "wl_commodities";
   // All 54 crypto indices + 24 major cryptocurrencies ordered by market cap / coverage capacity (descending)
   const DEFAULT_CRYPTO_WATCHLIST = [
     // Market Cap & On-Chain TVL / Volume Indices ($ descending)
@@ -20390,9 +20480,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     // Germany
     ".GDAXI", ".MDAXI", ".SDAXI", ".TECDAX",
   ];
+  // Major commodities & commodity indices (broad/sector indices, energy, metals, grains, softs & livestock)
+  const DEFAULT_COMMODITIES_WATCHLIST = [
+    // Broad & Sector Commodity Indices + Shipping/Gold/Oil Benchmarks (15)
+    ".BCOM", ".SPGSCI", ".BCOMEN", ".BCOMPR", ".BCOMIN", ".BCOMAG", ".BCOMGR", ".BCOMSO", ".BCOMLI",
+    ".BADI", ".HUI", ".XAU", ".GDM", ".XOI", ".OSX",
+    // Energy (6)
+    "FUT:CL1!", "FUT:BRN1!", "FUT:NG1!", "FUT:RB1!", "FUT:HO1!", "FUT:UX1!",
+    // Precious Metals (8)
+    "FUT:GC1!", "FX:XAUUSD", "FUT:SI1!", "FX:XAGUSD", "FUT:PL1!", "FX:XPTUSD", "FUT:PA1!", "FX:XPDUSD",
+    // Industrial Metals (8)
+    "FUT:HG1!", "FUT:ALI1!", "FUT:HRC1!", "FUT:TIO1!", "FUT:NI1!", "FUT:LZN1!", "FUT:LSN1!", "FUT:LLH1!",
+    // Grains & Oilseeds (8)
+    "FUT:ZC1!", "FUT:ZW1!", "FUT:KE1!", "FUT:ZS1!", "FUT:ZM1!", "FUT:ZL1!", "FUT:ZO1!", "FUT:ZR1!",
+    // Softs & Livestock (10)
+    "FUT:KC1!", "FUT:SB1!", "FUT:CC1!", "FUT:CT1!", "FUT:OJ1!", "FUT:LBR1!", "FUT:LE1!", "FUT:GF1!", "FUT:HE1!", "FUT:DC1!",
+  ];
   const BUILTIN_EXTRA_WATCHLISTS = [
     { id: CRYPTO_WL_ID, name: "Crypto", items: DEFAULT_CRYPTO_WATCHLIST },
     { id: STOCK_INDICES_WL_ID, name: "Stock Indices", items: DEFAULT_STOCK_INDICES_WATCHLIST },
+    { id: COMMODITIES_WL_ID, name: "Commodities", items: DEFAULT_COMMODITIES_WATCHLIST },
   ];
   function newWlId() {
     return "wl_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
@@ -21962,35 +22069,46 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     try {
       let anyUpdated = false;
       if (quoteList.length) {
-        const qs = quoteList.map((s) => s.cnbcSym || s.ticker).join("|");
-        const r = await fetch(`${CNBC_QUOTE_API}?symbols=${encodeURIComponent(qs)}&output=json&exthrs=1`, { cache: "no-store" });
-        if (r.status === 429 || r.status >= 500) {
+        const CNBC_BATCH_MAX = 30;
+        const chunks = [];
+        for (let i = 0; i < quoteList.length; i += CNBC_BATCH_MAX) {
+          chunks.push(quoteList.slice(i, i + CNBC_BATCH_MAX));
+        }
+        let sawBackoff = false;
+        const results = await Promise.all(chunks.map(async (chunk) => {
+          const qs = chunk.map((s) => s.cnbcSym || s.ticker).join("|");
+          const r = await fetch(`${CNBC_QUOTE_API}?symbols=${encodeURIComponent(qs)}&output=json&exthrs=1`, { cache: "no-store" });
+          if (r.status === 429 || r.status >= 500) { sawBackoff = true; return []; }
+          if (!r.ok || gen !== wlRefreshGen || reqId !== wlCnbcReqId) return [];
+          const d = await r.json();
+          const fqs = d?.FormattedQuoteResult?.FormattedQuote;
+          return Array.isArray(fqs) ? fqs : fqs ? [fqs] : [];
+        }));
+        if (sawBackoff) {
           wlCnbcBackoff = Math.min(4, wlCnbcBackoff + 1);
           return;
         }
-        if (!r.ok || gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
+        if (gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
         wlCnbcBackoff = 0;
         const nowMs = Date.now();
-        const d = await r.json();
-        if (gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
-        const fqs = d?.FormattedQuoteResult?.FormattedQuote;
-        const arr = Array.isArray(fqs) ? fqs : fqs ? [fqs] : [];
-        for (const fq of arr) {
-          const parsed = parseCnbcQuote(fq);
-          if (!parsed) continue;
-          const fqSym = String(fq.symbol || "").toUpperCase();
-          const sym = quoteList.find((s) => (s.cnbcSym || s.ticker).toUpperCase() === fqSym);
-          if (!sym) continue;
-          if (activeSymbol && sym.id === activeSymbol.id) {
-            if (liveEnabled && !replayActive) {
-              cnbcQuoteBackoff = 0;
-              applyActiveCnbcQuote(parsed, sym.id);
+        for (const arr of results) {
+          for (const fq of arr) {
+            const parsed = parseCnbcQuote(fq);
+            if (!parsed) continue;
+            const fqSym = String(fq.symbol || "").toUpperCase();
+            const sym = quoteList.find((s) => (s.cnbcSym || s.ticker).toUpperCase() === fqSym);
+            if (!sym) continue;
+            if (activeSymbol && sym.id === activeSymbol.id) {
+              if (liveEnabled && !replayActive) {
+                cnbcQuoteBackoff = 0;
+                applyActiveCnbcQuote(parsed, sym.id);
+              }
+              continue;
             }
-            continue;
+            wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: parsed.ext, status: parsed.status, src: "api", ts: nowMs });
+            anyUpdated = true;
+            if (!fullRender) scheduleWlPatch(sym.id);
           }
-          wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: parsed.ext, status: parsed.status, src: "api", ts: nowMs });
-          anyUpdated = true;
-          if (!fullRender) scheduleWlPatch(sym.id);
         }
       }
       if (dailyList.length) {
@@ -25424,6 +25542,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         ...POPULAR_STOCKS.slice(0, 5),
         ...FX_POPULAR.slice(0, 3),
         ...FUT_POPULAR.slice(0, 4),
+        COMMODITY_INDEX_DEFS[0], COMMODITY_INDEX_DEFS[3],
         ...SENTIMENT_INDEX_DEFS,
         ...INDEX_DEFS.slice(0, 3),
         INDEX_DEFS[12], INDEX_DEFS[17],
@@ -25434,7 +25553,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const q = normNoDot(u), qDot = normQuery(u.replace(/[-$]/g, ".")), qBase = q.endsWith("USD") && q.length > 3 ? q.slice(0, -3) : q, qL = raw.toLowerCase();
       const seen = new Set();
       const scored = [];
-      for (const arr of [SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
+      for (const arr of [SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, COMMODITY_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
         for (const s of arr) {
           if (seen.has(s.id)) continue;
           const sc = matchScore(s, q, qDot, qBase, qL, false);
