@@ -32,13 +32,21 @@ import urllib.request
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_INDICES_OUTPUT = BASE_DIR / "crypto_indices_daily.csv"
+DEFAULT_BENCHMARKS_OUTPUT = BASE_DIR / "crypto_benchmarks_daily.csv"
 EARLIEST_DATE = dt.date(2015, 7, 20)
 
 # Indices endpoints
 CMC_URL = "https://api.coinmarketcap.com/data-api/v3/global-metrics/quotes/historical"
+CMC_COIN_HIST_URL = "https://api.coinmarketcap.com/data-api/v3/cryptocurrency/historical"
+CMC_ALTSEASON_URL = "https://api.coinmarketcap.com/data-api/v3/altcoin-season/chart"
+CMC_TOP100_URL = "https://api.coinmarketcap.com/data-api/v3/top100/historical/chart"
+CMC_TOP20_URL = "https://api.coinmarketcap.com/data-api/v3/top20/historical/chart"
 DEFILLAMA_STABLES_URL = "https://stablecoins.llama.fi/stablecoincharts/all"
+DEFILLAMA_STABLE_COIN_URL = "https://stablecoins.llama.fi/stablecoin"
 CMC_HOURLY_CHUNK_DAYS = 85  # 85*24 + 1 = 2041 < CMC's ~2200 point cap
+CMC_DAILY_CHUNK_DAYS = 700  # CMC cryptocurrency/historical returns up to ~730 daily bars per call
 CMC_WORKERS = 4
+CMC_COIN_WORKERS = 6
 
 # Spot OHLCV endpoints (Coinbase primary -> Kraken -> Bitstamp fallback)
 COINBASE_API = "https://api.exchange.coinbase.com/products"
@@ -49,7 +57,7 @@ MAX_CANDLES_PER_REQUEST = 300
 REQUEST_DELAY_SECONDS = 0.25
 
 SPOT_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
-INDEX_COLUMNS = [
+BASE_INDEX_COLUMNS = [
     "date",
     "total_usd",
     "alt_usd",
@@ -74,6 +82,69 @@ INDEX_COLUMNS = [
     "eth_dom_o",
     "eth_dom_h",
     "eth_dom_l",
+]
+EXTRA_INDEX_COLUMNS = [
+    "usdt_usd",
+    "usdc_usd",
+    "others_usd",
+    "sol_dom",
+    "bnb_dom",
+    "xrp_dom",
+    "doge_dom",
+    "trx_dom",
+    "ada_dom",
+    "link_dom",
+    "avax_dom",
+    "ltc_dom",
+    "bch_dom",
+    "sui_dom",
+    "shib_dom",
+]
+INDEX_COLUMNS = BASE_INDEX_COLUMNS + EXTRA_INDEX_COLUMNS
+BENCHMARK_COLUMNS = ["date", "altseason", "cmc100", "cmc20"]
+
+# Major altcoins tracked for individual dominance indices (col_name -> CMC id)
+ALT_DOM_COINS: list[tuple[str, int]] = [
+    ("sol_dom", 5426),
+    ("bnb_dom", 1839),
+    ("xrp_dom", 52),
+    ("doge_dom", 74),
+    ("trx_dom", 1958),
+    ("ada_dom", 2010),
+    ("link_dom", 1975),
+    ("avax_dom", 5805),
+    ("ltc_dom", 2),
+    ("bch_dom", 1831),
+    ("sui_dom", 20947),
+    ("shib_dom", 5994),
+]
+
+# Additional historical Top-10 non-BTC/ETH coins used so OTHERS (= TOTAL - Top 10) is accurate 2015..present
+TOP10_EXTRA_CMC_IDS: list[tuple[str, int]] = [
+    ("USDT", 825),
+    ("USDC", 3408),
+    ("HYPE", 32196),
+    ("ZEC", 1437),
+    ("LEO", 3957),
+    ("XMR", 328),
+    ("USDE", 29470),
+    ("DAI", 4943),
+    ("TON", 11419),
+    ("DOT", 6636),
+    ("XLM", 512),
+    ("UNI", 7083),
+    ("EOS", 1765),
+    ("BSV", 3602),
+    ("DASH", 131),
+    ("NEO", 1376),
+    ("XEM", 873),
+    ("IOTA", 1720),
+    ("LUNC", 4172),
+    ("USTC", 7129),
+    ("BUSD", 4687),
+    ("ETC", 1321),
+    ("MATIC", 3890),
+    ("HBAR", 4642),
 ]
 
 KRAKEN_BASE_ALIAS = {
@@ -557,15 +628,168 @@ def fetch_defillama_stables() -> dict[str, float]:
   return out
 
 
-def load_existing_indices(path: Path) -> dict[str, dict[str, str]] | None:
+def fetch_defillama_stablecoin(coin_id: int) -> dict[str, float]:
+  payload = _get_json(f"{DEFILLAMA_STABLE_COIN_URL}/{coin_id}", timeout=30)
+  tokens = payload.get("tokens") if isinstance(payload, dict) else None
+  if not isinstance(tokens, list):
+    return {}
+  out: dict[str, float] = {}
+  for row in tokens:
+    raw_ts = row.get("date")
+    if raw_ts is None:
+      continue
+    circ = row.get("circulating") or {}
+    val = float(circ.get("peggedUSD") or 0.0)
+    if val <= 0:
+      continue
+    d_iso = dt.datetime.fromtimestamp(int(raw_ts), tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    out[d_iso] = val
+  return out
+
+
+def fetch_cmc_coin_mcap_history(cmc_id: int, start: dt.date, end: dt.date) -> dict[str, float]:
+  """Fetch daily USD market cap history for a single CMC coin ID over [start, end]."""
+  out: dict[str, float] = {}
+  cur = start
+  step = dt.timedelta(days=CMC_DAILY_CHUNK_DAYS)
+  one_day = dt.timedelta(days=1)
+  while cur <= end:
+    c_end = min(end, cur + step)
+    t0 = int(dt.datetime(cur.year, cur.month, cur.day, tzinfo=dt.timezone.utc).timestamp())
+    t1 = int(dt.datetime(c_end.year, c_end.month, c_end.day, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp())
+    params = urllib.parse.urlencode({
+        "id": cmc_id,
+        "convertId": 2781,
+        "timeStart": t0,
+        "timeEnd": t1,
+        "interval": "1d",
+    })
+    try:
+      j = _get_json(f"{CMC_COIN_HIST_URL}?{params}", timeout=25, retries=3)
+      quotes = ((j.get("data") or {}).get("quotes") or []) if isinstance(j, dict) else []
+      for q in quotes:
+        to = str(q.get("timeOpen") or "")[:10]
+        if len(to) != 10:
+          continue
+        mc = float((q.get("quote") or {}).get("marketCap") or 0.0)
+        if mc > 0:
+          out[to] = mc
+    except Exception:
+      pass
+    cur = c_end + one_day
+  return out
+
+
+def fetch_all_coin_mcaps(start: dt.date, end: dt.date) -> dict[int, dict[str, float]]:
+  """Concurrently fetch daily market caps for all tracked dominance & historical Top-10 coins."""
+  ids: list[tuple[str, int]] = []
+  seen: set[int] = set()
+  for name, cid in ALT_DOM_COINS + TOP10_EXTRA_CMC_IDS:
+    if cid not in seen:
+      seen.add(cid)
+      ids.append((name, cid))
+  results: dict[int, dict[str, float]] = {}
+  with ThreadPoolExecutor(max_workers=CMC_COIN_WORKERS) as ex:
+    futs = {ex.submit(fetch_cmc_coin_mcap_history, cid, start, end): (name, cid) for name, cid in ids}
+    done = 0
+    for fut in as_completed(futs):
+      name, cid = futs[fut]
+      try:
+        results[cid] = fut.result()
+      except Exception:
+        results[cid] = {}
+      done += 1
+      if done % 10 == 0 or done == len(ids):
+        print(f"  fetched coin market-cap histories ({done}/{len(ids)})...", flush=True)
+  return results
+
+
+def fetch_cmc_benchmarks(end_date: dt.date) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
+  """Fetch Altcoin Season Index, CMC 100, and CMC 20 historical series from CoinMarketCap."""
+  alt_map: dict[str, float] = {}
+  cmc100_map: dict[str, float] = {}
+  cmc20_map: dict[str, float] = {}
+  end_ts = int(dt.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp())
+
+  try:
+    j = _get_json(f"{CMC_ALTSEASON_URL}?start=1514764800&end={end_ts}", timeout=25)
+    for pt in ((j.get("data") or {}).get("points") or []):
+      ts = int(pt.get("timestamp") or 0)
+      val = float(pt.get("altcoinIndex") or -1)
+      if ts > 0 and 0.0 <= val <= 100.0:
+        d_iso = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+        alt_map[d_iso] = val
+  except Exception as exc:
+    print(f"Warning: Altcoin Season fetch failed: {exc}", file=sys.stderr)
+
+  for url, target in ((CMC_TOP100_URL, cmc100_map), (CMC_TOP20_URL, cmc20_map)):
+    for rng in ("ALL", "1Y"):
+      try:
+        j = _get_json(f"{url}?range={rng}", timeout=25)
+        for pt in ((j.get("data") or {}).get("values") or []):
+          ts = int(pt.get("timestamp") or 0)
+          val = float(pt.get("value") or 0.0)
+          if ts > 0 and val > 0:
+            d_iso = dt.datetime.fromtimestamp(ts, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+            target[d_iso] = val
+      except Exception as exc:
+        print(f"Warning: {url}?range={rng} failed: {exc}", file=sys.stderr)
+
+  return alt_map, cmc100_map, cmc20_map
+
+
+def update_benchmarks(output: Path, end_date: dt.date) -> int:
+  existing: dict[str, dict[str, str]] = {}
+  if output.exists():
+    with output.open("r", encoding="utf-8", newline="") as f:
+      reader = csv.DictReader(f)
+      if reader.fieldnames == BENCHMARK_COLUMNS:
+        for r in reader:
+          existing[r["date"]] = r
+
+  alt_map, c100_map, c20_map = fetch_cmc_benchmarks(end_date)
+  end_iso = end_date.isoformat()
+  all_dates = set(existing.keys()) | set(alt_map.keys()) | set(c100_map.keys()) | set(c20_map.keys())
+  rows: dict[str, dict[str, str]] = {}
+  for d in sorted(all_dates):
+    if d > end_iso:
+      continue
+    prev = existing.get(d, {})
+    a_v = f"{alt_map[d]:.1f}" if d in alt_map else prev.get("altseason", "")
+    c1_v = f"{c100_map[d]:.2f}" if d in c100_map else prev.get("cmc100", "")
+    c2_v = f"{c20_map[d]:.2f}" if d in c20_map else prev.get("cmc20", "")
+    if a_v or c1_v or c2_v:
+      rows[d] = {"date": d, "altseason": a_v, "cmc100": c1_v, "cmc20": c2_v}
+
+  if not rows:
+    return 0
+  _write_csv_atomic(output, BENCHMARK_COLUMNS, rows)
+  dates_sorted = sorted(rows)
+  n_alt = sum(1 for r in rows.values() if r["altseason"])
+  n_100 = sum(1 for r in rows.values() if r["cmc100"])
+  n_20 = sum(1 for r in rows.values() if r["cmc20"])
+  last = rows[dates_sorted[-1]]
+  print(
+      f"Wrote {output} ({len(rows)} rows, {dates_sorted[0]}..{dates_sorted[-1]}): "
+      f"ALTSEASON={n_alt} (last={last['altseason']}), CMC100={n_100} (last={last['cmc100']}), CMC20={n_20} (last={last['cmc20']})"
+  )
+  return 0
+
+
+def load_existing_indices(path: Path) -> tuple[dict[str, dict[str, str]] | None, bool]:
+  """Load existing crypto_indices_daily.csv. Returns (rows, needs_extra_backfill)."""
   rows: dict[str, dict[str, str]] = {}
   with path.open("r", encoding="utf-8", newline="") as f:
     reader = csv.DictReader(f)
-    if reader.fieldnames != INDEX_COLUMNS:
-      return None
-    for r in reader:
-      rows[r["date"]] = r
-  return rows
+    if reader.fieldnames == INDEX_COLUMNS:
+      for r in reader:
+        rows[r["date"]] = r
+      return rows, False
+    if reader.fieldnames == BASE_INDEX_COLUMNS:
+      for r in reader:
+        rows[r["date"]] = r
+      return rows, True
+    return None, True
 
 
 def fmt_usd(v: float) -> str:
@@ -584,13 +808,18 @@ def update_indices(output: Path, full: bool = False, include_today: bool = False
 
   existing: dict[str, dict[str, str]] = {}
   force_full = full
+  needs_extra_backfill = full
   if not force_full and output.exists():
-    loaded = load_existing_indices(output)
+    loaded, needs_extra = load_existing_indices(output)
     if loaded is None:
       print("Detected legacy close-only CSV schema; performing full OHLCV rebuild from 2015-07-20...", flush=True)
       force_full = True
+      needs_extra_backfill = True
     else:
       existing = loaded
+      needs_extra_backfill = needs_extra
+      if needs_extra:
+        print("Upgrading CSV schema with USDT/USDC/OTHERS & altcoin dominance histories...", flush=True)
 
   if existing and not force_full:
     last_saved = dt.date.fromisoformat(max(existing))
@@ -600,13 +829,18 @@ def update_indices(output: Path, full: bool = False, include_today: bool = False
 
   cmc_new = fetch_cmc_daily_ohlcv(start_date, end_date) if start_date <= end_date else {}
   stables = fetch_defillama_stables()
+  dl_usdt = fetch_defillama_stablecoin(1)
+  dl_usdc = fetch_defillama_stablecoin(2)
 
-  def _stable_close(d_iso: str) -> float:
+  coin_start = EARLIEST_DATE if (needs_extra_backfill or not existing) else start_date
+  coin_mcaps = fetch_all_coin_mcaps(coin_start, end_date) if coin_start <= end_date else {}
+
+  def _dl_close(src: dict[str, float], d_iso: str) -> float:
     nxt = (dt.date.fromisoformat(d_iso) + dt.timedelta(days=1)).isoformat()
-    return stables.get(nxt, stables.get(d_iso, 0.0))
+    return src.get(nxt, src.get(d_iso, 0.0))
 
   for d_iso, m in cmc_new.items():
-    st_val = _stable_close(d_iso)
+    st_val = _dl_close(stables, d_iso)
     existing[d_iso] = {
         "date": d_iso,
         "total_usd": f"{m['total_usd']:.2f}",
@@ -634,6 +868,38 @@ def update_indices(output: Path, full: bool = False, include_today: bool = False
         "eth_dom_l": f"{m['eth_dom_l']:.4f}",
     }
 
+  # Populate USDT/USDC/OTHERS and 12 altcoin dominances across updated/backfilled dates
+  coin_start_iso = coin_start.isoformat()
+  all_tracked_ids = sorted(coin_mcaps.keys())
+  for d_iso, row in existing.items():
+    if not needs_extra_backfill and d_iso < coin_start_iso and row.get("others_usd"):
+      continue
+    tot = float(row.get("total_usd") or 0.0)
+    t3 = float(row.get("t3_usd") or 0.0)
+    usdt_v = _dl_close(dl_usdt, d_iso) or coin_mcaps.get(825, {}).get(d_iso, 0.0)
+    usdc_v = _dl_close(dl_usdc, d_iso) or coin_mcaps.get(3408, {}).get(d_iso, 0.0)
+    row["usdt_usd"] = f"{usdt_v:.2f}"
+    row["usdc_usd"] = f"{usdc_v:.2f}"
+    # Sum top 8 non-BTC/ETH market caps on date d_iso -> OTHERS = max(0, TOTAL3 - top8)
+    day_caps: list[float] = []
+    for cid in all_tracked_ids:
+      if cid == 825:
+        v = usdt_v
+      elif cid == 3408:
+        v = usdc_v
+      else:
+        v = coin_mcaps.get(cid, {}).get(d_iso, 0.0)
+      if v > 0:
+        day_caps.append(v)
+    day_caps.sort(reverse=True)
+    top8 = sum(day_caps[:8])
+    others_v = max(0.0, t3 - top8)
+    row["others_usd"] = f"{others_v:.2f}"
+    for col, cid in ALT_DOM_COINS:
+      mc = coin_mcaps.get(cid, {}).get(d_iso, 0.0)
+      dom = (mc / tot * 100.0) if (tot > 0 and mc > 0) else 0.0
+      row[col] = f"{dom:.4f}"
+
   end_iso = end_date.isoformat()
   cleaned = {d: r for d, r in existing.items() if d <= end_iso}
   if not cleaned:
@@ -649,13 +915,19 @@ def update_indices(output: Path, full: bool = False, include_today: bool = False
   eth_d = float(last["eth_dom"])
   btc_d = float(last["btc_dom"])
   st_v = float(last["stable_usd"])
+  oth_v = float(last["others_usd"])
+  usdt_v = float(last["usdt_usd"])
+  usdc_v = float(last["usdc_usd"])
   print(
       f"Wrote {output} ({len(cleaned)} rows, {dates_sorted[0]}..{dates_sorted[-1]})\n"
       f"  TOTAL={fmt_usd(tot)} (O={fmt_usd(float(last['total_o']))} H={fmt_usd(float(last['total_h']))} L={fmt_usd(float(last['total_l']))})\n"
       f"  TOTALES={fmt_usd(max(0.0, tot - st_v))}  TOTAL2={fmt_usd(alt)}  TOTAL2ES={fmt_usd(max(0.0, alt - st_v))}  "
-      f"TOTAL3={fmt_usd(tot3)}  TOTAL3ES={fmt_usd(max(0.0, tot3 - st_v))}\n"
-      f"  STABLES={fmt_usd(st_v)}  BTC.D={btc_d:.2f}%  ETH.D={eth_d:.2f}%"
+      f"TOTAL3={fmt_usd(tot3)}  TOTAL3ES={fmt_usd(max(0.0, tot3 - st_v))}  OTHERS={fmt_usd(oth_v)} ({oth_v / tot * 100.0:.2f}%)\n"
+      f"  STABLES={fmt_usd(st_v)} ({st_v / tot * 100.0:.2f}%)  USDT={fmt_usd(usdt_v)} ({usdt_v / tot * 100.0:.2f}%)  "
+      f"USDC={fmt_usd(usdc_v)} ({usdc_v / tot * 100.0:.2f}%)\n"
+      f"  BTC.D={btc_d:.2f}%  ETH.D={eth_d:.2f}%  SOL.D={float(last['sol_dom']):.2f}%  BNB.D={float(last['bnb_dom']):.2f}%  XRP.D={float(last['xrp_dom']):.2f}%"
   )
+  update_benchmarks(DEFAULT_BENCHMARKS_OUTPUT, end_date)
   return 0
 
 

@@ -29,6 +29,7 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_INDICES = BASE_DIR / "crypto_indices_daily.csv"
+DEFAULT_BENCHMARKS = BASE_DIR / "crypto_benchmarks_daily.csv"
 DEFAULT_STOCKS = BASE_DIR / "us_stocks_list.csv"
 DEFAULT_HKCN_STOCKS = BASE_DIR / "hk_cn_stocks_list.csv"
 DEFAULT_OUTPUT = BASE_DIR / "market_charts.html"
@@ -42,6 +43,12 @@ INDEX_OHLC_COLUMNS = (
     "t3_o", "t3_h", "t3_l", "t3_usd",
     "btc_dom_o", "btc_dom_h", "btc_dom_l",
     "eth_dom_o", "eth_dom_h", "eth_dom_l",
+)
+INDEX_EXTRA_COLUMNS = (
+    "usdt_usd", "usdc_usd", "others_usd",
+    "sol_dom", "bnb_dom", "xrp_dom", "doge_dom",
+    "trx_dom", "ada_dom", "link_dom", "avax_dom",
+    "ltc_dom", "bch_dom", "sui_dom", "shib_dom",
 )
 HOURLY_TIMEFRAMES = ("1H", "2H", "3H", "4H", "6H", "8H", "12H")
 DAILY_TIMEFRAMES = (
@@ -739,6 +746,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     white-space: nowrap;
   }
   .pop-item:hover { background: var(--btn-hover); }
+  .pop-item:disabled { opacity: 0.4; cursor: default; pointer-events: none; }
   .pop-item.active { background: var(--btn-active); font-weight: 600; }
   .pop-item .pop-k { font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
   .pop-item input[type="checkbox"] { margin: 0 4px 0 0; accent-color: #0284c7; cursor: pointer; }
@@ -1483,7 +1491,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .side-bar-acts { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
   .wl-cols {
     display: grid;
-    grid-template-columns: 1fr var(--wl-col-px, 72px) var(--wl-col-chg, 56px) var(--wl-col-act, 28px);
+    grid-template-columns: 1fr var(--wl-col-px, 72px) var(--wl-col-chg, 56px) var(--wl-col-act, 58px);
     gap: 4px;
     padding: calc(4px * var(--wl-scale, 1)) 8px;
     border-bottom: 1px solid var(--border);
@@ -1504,7 +1512,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   .wl-row {
     display: grid;
-    grid-template-columns: 1fr var(--wl-col-px, 72px) var(--wl-col-chg, 56px) var(--wl-col-act, 28px);
+    grid-template-columns: 1fr var(--wl-col-px, 72px) var(--wl-col-chg, 56px) var(--wl-col-act, 58px);
     align-items: center;
     gap: 4px;
     padding: calc(5px * var(--wl-scale, 1)) 8px;
@@ -1557,13 +1565,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     line-height: 1.35;
   }
   .wl-ext-val { font-size: calc(9.5px * var(--wl-scale, 1)); color: var(--muted); opacity: 0.9; line-height: 1.2; }
-  .wl-acts { display: inline-flex; justify-content: flex-end; gap: 1px; opacity: 0; }
+  .wl-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 1px; opacity: 0; }
   .wl-row:hover .wl-acts { opacity: 1; }
   .wl-acts button {
     appearance: none; border: 0; background: transparent; color: var(--muted);
-    font-size: calc(11px * var(--wl-scale, 1)); cursor: pointer; padding: 1px 2px; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: calc(11px * var(--wl-scale, 1)); cursor: pointer; padding: 1px 1.5px; line-height: 1;
   }
+  .wl-acts button svg { width: calc(11px * var(--wl-scale, 1)); height: calc(11px * var(--wl-scale, 1)); display: block; }
   .wl-acts button:hover { color: var(--text); }
+  .wl-acts button:disabled { opacity: 0.24; cursor: default; pointer-events: none; }
 
   .stats-box {
     border-top: 1px solid var(--border);
@@ -2785,8 +2796,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <!--__SERVER_STATE__-->
 <script>
 (() => {
-  // Embedded daily index rows: [date, totalB, altB, btcDom, ethDom, totalVolB, altVolB, stableB]
+  // Embedded daily index rows: [date, totalB, altB, btcDom, ethDom, totalVolB, altVolB, stableB, ...ohlc, ...extra]
   const INDICES_RAW = __INDICES_JSON__;
+  // Embedded daily crypto benchmark rows: [date, altseason, cmc100, cmc20]
+  const BENCHMARKS_RAW = __BENCHMARKS_JSON__;
   // Packed newline-delimited US stocks & ETFs: "SYMBOL|Name|ExchCode"
   const STOCKS_RAW = __STOCKS_RAW_JSON__;
   // Packed newline-delimited HK/CN stocks & ETFs: "SYMBOL|Name|Exch|Cur[|Y]"
@@ -3037,6 +3050,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const TV_SCAN_API = "https://scanner.tradingview.com/global/scan";
   const CRYPTO_FNG_API = "https://api.alternative.me/fng/?limit=0";
   const US_FNG_CSV_URL = "https://raw.githubusercontent.com/whit3rabbit/fear-greed-data/main/fear-greed.csv";
+  const DEFILLAMA_TVL_ALL_API = "https://api.llama.fi/v2/historicalChainTvl";
+  const DEFILLAMA_TVL_ETH_API = "https://api.llama.fi/v2/historicalChainTvl/Ethereum";
+  const DEFILLAMA_TVL_SOL_API = "https://api.llama.fi/v2/historicalChainTvl/Solana";
+  const DEFILLAMA_DEX_VOL_API = "https://api.llama.fi/overview/dexs?excludeTotalDataChart=false&excludeTotalDataChartBreakdown=true";
+  const CMC_PUB_ALTSEASON_API = "https://pro-api.coinmarketcap.com/public-api/v1/altcoin-season-index/latest";
+  const CMC_PUB_CMC100_API = "https://pro-api.coinmarketcap.com/public-api/v3/index/cmc100-latest";
+  const CMC_PUB_CMC20_API = "https://pro-api.coinmarketcap.com/public-api/v3/index/cmc20-latest";
   const FNG_POLL_MS = 15 * 60 * 1000;
   const FNG_CACHE_TTL_MS = 5 * 60 * 1000;
   const COINLORE_GLOBAL_API = "https://api.coinlore.net/api/global/";
@@ -3878,7 +3898,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     return Math.max(MA_MIN_PERIOD, Math.min(MA_MAX_PERIOD, n));
   }
   function isFiveDaySymbol(sym = activeSymbol) {
-    return Boolean(sym && (sym.kind === "stock" || sym.kind === "stock_idx" || sym.kind === "fx" || sym.kind === "fut" || sym.id === "US_FNG"));
+    if (!sym || sym.crypto7d) return false;
+    return Boolean(sym.kind === "stock" || sym.kind === "stock_idx" || sym.kind === "fx" || sym.kind === "fut" || sym.id === "US_FNG");
   }
   function isDailyMaTf(tf) {
     return DAILY_MA_TF_SET.has(tf);
@@ -4016,15 +4037,68 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const EXCH_LABEL = { Q: "NASDAQ", N: "NYSE", P: "ARCA", Z: "CBOE", A: "AMEX", V: "IEX", F: "US" };
 
   const INDEX_DEFS = [
-    { id: "TOTAL",    label: "TOTAL",    tvSym: "CRYPTOCAP:TOTAL",    provider: "index", kind: "mcap", volUnit: "USD", source: "CMC",                  tag: "INDEX", desc: "Total Crypto Market Cap",                aliases: ["TOTALMCAP", "MCAP"] },
-    { id: "TOTALES",  label: "TOTALES",  tvSym: "CRYPTOCAP:TOTALES",  provider: "index", kind: "mcap", volUnit: "USD", source: "CMC \u00b7 DefiLlama", tag: "INDEX", desc: "Total Market Cap Excl. Stablecoins",     aliases: ["TOTALE", "TOTALEXS", "TOTALEXCLSTABLES"] },
-    { id: "TOTAL2",   label: "TOTAL2",   tvSym: "CRYPTOCAP:TOTAL2",   provider: "index", kind: "mcap", volUnit: "USD", source: "CMC",                  tag: "INDEX", desc: "Total Market Cap Excl. BTC",             aliases: ["ALTS", "ALTMCAP"] },
-    { id: "TOTAL2ES", label: "TOTAL2ES", tvSym: "CRYPTOCAP:TOTAL2ES", provider: "index", kind: "mcap", volUnit: "USD", source: "CMC \u00b7 DefiLlama", tag: "INDEX", desc: "Market Cap Excl. BTC & Stablecoins",     aliases: ["TOTAL2E", "TOTAL2EXS"] },
-    { id: "TOTAL3",   label: "TOTAL3",   tvSym: "CRYPTOCAP:TOTAL3",   provider: "index", kind: "mcap", volUnit: "USD", source: "CMC",                  tag: "INDEX", desc: "Total Market Cap Excl. BTC & ETH",       aliases: [] },
-    { id: "TOTAL3ES", label: "TOTAL3ES", tvSym: "CRYPTOCAP:TOTAL3ES", provider: "index", kind: "mcap", volUnit: "USD", source: "CMC \u00b7 DefiLlama", tag: "INDEX", desc: "Market Cap Excl. BTC, ETH & Stables",    aliases: ["TOTAL3E", "TOTAL3EXS"] },
-    { id: "STABLES",  label: "STABLES",  tvSym: "CRYPTOCAP:STABLE.C", provider: "index", kind: "mcap", volUnit: "",    source: "DefiLlama",            tag: "INDEX", desc: "Tracked Stablecoin Supply",              aliases: ["STABLECOINS", "STABLE"] },
-    { id: "BTC.D",    label: "BTC.D",    tvSym: "CRYPTOCAP:BTC.D",    provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "INDEX", desc: "Bitcoin Dominance (%)",                  aliases: ["BTCD", "BTCDOM"] },
-    { id: "ETH.D",    label: "ETH.D",    tvSym: "CRYPTOCAP:ETH.D",    provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "INDEX", desc: "Ethereum Dominance (%)",                 aliases: ["ETHD", "ETHDOM"] },
+    { id: "TOTAL",     label: "TOTAL",     tvSym: "CRYPTOCAP:TOTAL",      provider: "index", kind: "mcap", volUnit: "USD", source: "CMC",                  tag: "INDEX", desc: "Total Crypto Market Cap",                     aliases: ["TOTALMCAP", "MCAP"] },
+    { id: "TOTALES",   label: "TOTALES",   tvSym: "CRYPTOCAP:TOTALES",    provider: "index", kind: "mcap", volUnit: "USD", source: "CMC \u00b7 DefiLlama", tag: "INDEX", desc: "Total Market Cap Excl. Stablecoins",          aliases: ["TOTALE", "TOTALEXS", "TOTALEXCLSTABLES"] },
+    { id: "TOTAL2",    label: "TOTAL2",    tvSym: "CRYPTOCAP:TOTAL2",     provider: "index", kind: "mcap", volUnit: "USD", source: "CMC",                  tag: "INDEX", desc: "Total Market Cap Excl. BTC",                  aliases: ["ALTS", "ALTMCAP"] },
+    { id: "TOTAL2ES",  label: "TOTAL2ES",  tvSym: "CRYPTOCAP:TOTAL2ES",   provider: "index", kind: "mcap", volUnit: "USD", source: "CMC \u00b7 DefiLlama", tag: "INDEX", desc: "Market Cap Excl. BTC & Stablecoins",          aliases: ["TOTAL2E", "TOTAL2EXS"] },
+    { id: "TOTAL3",    label: "TOTAL3",    tvSym: "CRYPTOCAP:TOTAL3",     provider: "index", kind: "mcap", volUnit: "USD", source: "CMC",                  tag: "INDEX", desc: "Total Market Cap Excl. BTC & ETH",            aliases: [] },
+    { id: "TOTAL3ES",  label: "TOTAL3ES",  tvSym: "CRYPTOCAP:TOTAL3ES",   provider: "index", kind: "mcap", volUnit: "USD", source: "CMC \u00b7 DefiLlama", tag: "INDEX", desc: "Market Cap Excl. BTC, ETH & Stables",         aliases: ["TOTAL3E", "TOTAL3EXS"] },
+    { id: "OTHERS",    label: "OTHERS",    tvSym: "CRYPTOCAP:OTHERS",     provider: "index", kind: "mcap", volUnit: "",    source: "CMC",                  tag: "INDEX", desc: "Total Market Cap Excl. Top 10",               aliases: ["OTHERSMCAP", "ALTSOTHERS"] },
+    { id: "BTC.M",     label: "BTC.M",     tvSym: "CRYPTOCAP:BTC",        provider: "index", kind: "mcap", volUnit: "",    source: "CMC",                  tag: "INDEX", desc: "Bitcoin Market Cap ($)",                      aliases: ["BTCMCAP", "BTCCAP", "BTCMARKETCAP"] },
+    { id: "ETH.M",     label: "ETH.M",     tvSym: "CRYPTOCAP:ETH",        provider: "index", kind: "mcap", volUnit: "",    source: "CMC",                  tag: "INDEX", desc: "Ethereum Market Cap ($)",                     aliases: ["ETHMCAP", "ETHCAP", "ETHMARKETCAP"] },
+    { id: "STABLES",   label: "STABLES",   tvSym: "CRYPTOCAP:STABLE.C",   provider: "index", kind: "mcap", volUnit: "",    source: "DefiLlama",            tag: "INDEX", desc: "Tracked Stablecoin Supply ($)",               aliases: ["STABLECOINS", "STABLE", "STABLEC"] },
+    { id: "USDT.M",    label: "USDT.M",    tvSym: "CRYPTOCAP:USDT",       provider: "index", kind: "mcap", volUnit: "",    source: "DefiLlama",            tag: "INDEX", desc: "Tether (USDT) Market Cap ($)",                aliases: ["USDTMCAP", "USDTCAP", "TETHERCAP"] },
+    { id: "USDC.M",    label: "USDC.M",    tvSym: "CRYPTOCAP:USDC",       provider: "index", kind: "mcap", volUnit: "",    source: "DefiLlama",            tag: "INDEX", desc: "USD Coin (USDC) Market Cap ($)",              aliases: ["USDCMCAP", "USDCCAP"] },
+    { id: "BTC.D",     label: "BTC.D",     tvSym: "CRYPTOCAP:BTC.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Bitcoin Dominance (%)",                       aliases: ["BTCD", "BTCDOM"] },
+    { id: "ETH.D",     label: "ETH.D",     tvSym: "CRYPTOCAP:ETH.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Ethereum Dominance (%)",                      aliases: ["ETHD", "ETHDOM"] },
+    { id: "OTHERS.D",  label: "OTHERS.D",  tvSym: "CRYPTOCAP:OTHERS.D",   provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Altcoins Excl. Top 10 Dominance (%)",         aliases: ["OTHERSD", "OTHERSDOM"] },
+    { id: "STABLES.D", label: "STABLES.D", tvSym: "CRYPTOCAP:STABLE.C.D", provider: "index", kind: "pct",  volUnit: "",    source: "CMC \u00b7 DefiLlama", tag: "DOM",   desc: "Stablecoins Dominance (%)",                   aliases: ["STABLESD", "STABLECD", "STABLEDOM"] },
+    { id: "TOTALES.D", label: "TOTALES.D", tvSym: "CRYPTOCAP:TOTALES.D",  provider: "index", kind: "pct",  volUnit: "",    source: "CMC \u00b7 DefiLlama", tag: "DOM",   desc: "Crypto Excl. Stablecoins Dominance (%)",      aliases: ["TOTALESD"] },
+    { id: "USDT.D",    label: "USDT.D",    tvSym: "CRYPTOCAP:USDT.D",     provider: "index", kind: "pct",  volUnit: "",    source: "CMC \u00b7 DefiLlama", tag: "DOM",   desc: "Tether (USDT) Dominance (%)",                 aliases: ["USDTD", "USDTDOM", "TETHERDOM"] },
+    { id: "USDC.D",    label: "USDC.D",    tvSym: "CRYPTOCAP:USDC.D",     provider: "index", kind: "pct",  volUnit: "",    source: "CMC \u00b7 DefiLlama", tag: "DOM",   desc: "USD Coin (USDC) Dominance (%)",               aliases: ["USDCD", "USDCDOM"] },
+    { id: "SOL.D",     label: "SOL.D",     tvSym: "CRYPTOCAP:SOL.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Solana (SOL) Dominance (%)",                  aliases: ["SOLD", "SOLDOM"] },
+    { id: "BNB.D",     label: "BNB.D",     tvSym: "CRYPTOCAP:BNB.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "BNB Dominance (%)",                           aliases: ["BNBD", "BNBDOM"] },
+    { id: "XRP.D",     label: "XRP.D",     tvSym: "CRYPTOCAP:XRP.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "XRP Dominance (%)",                           aliases: ["XRPD", "XRPDOM"] },
+    { id: "DOGE.D",    label: "DOGE.D",    tvSym: "CRYPTOCAP:DOGE.D",     provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Dogecoin (DOGE) Dominance (%)",               aliases: ["DOGED", "DOGEDOM"] },
+    { id: "TRX.D",     label: "TRX.D",     tvSym: "CRYPTOCAP:TRX.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "TRON (TRX) Dominance (%)",                    aliases: ["TRXD", "TRXDOM"] },
+    { id: "ADA.D",     label: "ADA.D",     tvSym: "CRYPTOCAP:ADA.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Cardano (ADA) Dominance (%)",                 aliases: ["ADAD", "ADADOM"] },
+    { id: "LINK.D",    label: "LINK.D",    tvSym: "CRYPTOCAP:LINK.D",     provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Chainlink (LINK) Dominance (%)",              aliases: ["LINKD", "LINKDOM"] },
+    { id: "AVAX.D",    label: "AVAX.D",    tvSym: "CRYPTOCAP:AVAX.D",     provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Avalanche (AVAX) Dominance (%)",              aliases: ["AVAXD", "AVAXDOM"] },
+    { id: "LTC.D",     label: "LTC.D",     tvSym: "CRYPTOCAP:LTC.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Litecoin (LTC) Dominance (%)",                aliases: ["LTCD", "LTCDOM"] },
+    { id: "BCH.D",     label: "BCH.D",     tvSym: "CRYPTOCAP:BCH.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Bitcoin Cash (BCH) Dominance (%)",            aliases: ["BCHD", "BCHDOM"] },
+    { id: "SUI.D",     label: "SUI.D",     tvSym: "CRYPTOCAP:SUI.D",      provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Sui (SUI) Dominance (%)",                     aliases: ["SUID", "SUIDOM"] },
+    { id: "SHIB.D",    label: "SHIB.D",    tvSym: "CRYPTOCAP:SHIB.D",     provider: "index", kind: "pct",  volUnit: "",    source: "CMC",                  tag: "DOM",   desc: "Shiba Inu (SHIB) Dominance (%)",              aliases: ["SHIBD", "SHIBDOM"] },
+  ];
+
+  const CRYPTO_BENCH_DEFS = [
+    { id: "ALTSEASON", label: "ALTSEASON", provider: "index", benchCol: 1, kind: "fng", fngBandMode: "altseason", crypto7d: true, volUnit: "", dec: 0, source: "CoinMarketCap", tag: "BREADTH",    desc: "CMC Altcoin Season Index (0\u2013100)",        aliases: ["ALTCOINSEASON", "ALTINDEX", "ASI"] },
+    { id: "CMC100",    label: "CMC100",    provider: "index", benchCol: 2, kind: "stock_idx",                     crypto7d: true, volUnit: "", dec: 2, source: "CoinMarketCap", tag: "CRYPTO IDX", desc: "CoinMarketCap 100 Index (Top 100 Crypto)",     aliases: ["TOP100", "CMCTOP100"] },
+    { id: "CMC20",     label: "CMC20",     provider: "index", benchCol: 3, kind: "stock_idx",                     crypto7d: true, volUnit: "", dec: 2, source: "CoinMarketCap", tag: "CRYPTO IDX", desc: "CoinMarketCap 20 Index (Top 20 Crypto)",       aliases: ["TOP20", "CMCTOP20"] },
+  ];
+
+  const CRYPTO_INST_INDEX_DEFS = [
+    { id: ".CD20",     label: "CD20",     cnbcSym: ".CD20",     provider: "cnbc", kind: "stock_idx", crypto7d: true,                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "CoinDesk 20 Crypto Index",                             aliases: ["CD20", "COINDESK20"] },
+    { id: ".CD5",      label: "CD5",      cnbcSym: ".CD5",      provider: "cnbc", kind: "stock_idx",                                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "CoinDesk 5 Crypto Index",                              aliases: ["CD5", "COINDESK5"] },
+    { id: ".CMBI10",   label: "CMBI10",   cnbcSym: ".CMBI10",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "Coin Metrics CMBI Top 10 Crypto Index",                aliases: ["CMBI10", "CRYPTO10", "TOP10", "COINMETRICS10"] },
+    { id: ".CMBI10EX", label: "CMBI10EX", cnbcSym: ".CMBI10EX", provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "Coin Metrics CMBI Top 10 ex-Bitcoin Index",            aliases: ["CMBI10EX", "CRYPTO10EXBTC", "TOP10EXBTC"] },
+    { id: ".MVDA10",   label: "MVDA10",   cnbcSym: ".MVDA10",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "MarketVector Digital Assets 10 Index",                 aliases: ["MVDA10", "MVIS10", "MARKETVECTOR10", "CRYPTO10"] },
+    { id: ".MVDA25",   label: "MVDA25",   cnbcSym: ".MVDA25",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "MarketVector Digital Assets 25 Index",                 aliases: ["MVDA25", "MVIS25", "MARKETVECTOR25"] },
+    { id: ".MVDA",     label: "MVDA",     cnbcSym: ".MVDA",     provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "MarketVector Digital Assets 100 Index",                aliases: ["MVDA", "MVDA100", "MVIS100", "MARKETVECTOR100"] },
+    { id: ".MVDALC",   label: "MVDALC",   cnbcSym: ".MVDALC",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "MarketVector Digital Assets 100 Large-Cap Index",      aliases: ["MVDALC", "MARKETVECTORLC"] },
+    { id: ".MVDAMC",   label: "MVDAMC",   cnbcSym: ".MVDAMC",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "MarketVector Digital Assets 100 Mid-Cap Index",        aliases: ["MVDAMC", "MARKETVECTORMC"] },
+    { id: ".MVDASC",   label: "MVDASC",   cnbcSym: ".MVDASC",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "MarketVector Digital Assets 100 Small-Cap Index",      aliases: ["MVDASC", "MARKETVECTORSC"] },
+    { id: ".NCIS",     label: "NCIS",     cnbcSym: ".NCIS",     provider: "cnbc", kind: "stock_idx",                 noHourly: true, closeOnly: true,     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "Nasdaq Crypto Index (Settlement)",                     aliases: ["NCIS", "NCI", "NASDAQCRYPTO"] },
+    { id: ".SPCMC",    label: "SPCMC",    cnbcSym: ".SPCMC",    provider: "cnbc", kind: "stock_idx",                 noHourly: true,                      volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "S&P Crypto MegaCap Index (Cap-Weighted)",              aliases: ["SPCMC", "SPMEGACAPCAP"] },
+    { id: ".SPCM",     label: "SPCM",     cnbcSym: ".SPCM",     provider: "cnbc", kind: "stock_idx",                                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "S&P Crypto MegaCap Equal Weight Index",                aliases: ["SPCM", "SPMEGACAP", "SPCRYPTO"] },
+    { id: ".SPBTC",    label: "SPBTC",    cnbcSym: ".SPBTC",    provider: "cnbc", kind: "stock_idx",                                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "S&P Bitcoin Index (USD)",                              aliases: ["SPBTC", "SPBITCOIN"] },
+    { id: ".SPETH",    label: "SPETH",    cnbcSym: ".SPETH",    provider: "cnbc", kind: "stock_idx",                                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "S&P Ethereum Index (USD)",                             aliases: ["SPETH", "SPETHEREUM"] },
+  ];
+
+  const DEFI_INDEX_DEFS = [
+    { id: "DEFI.TVL", label: "DEFI.TVL", provider: "fng", fngSrc: "defi_tvl", kind: "mcap", crypto7d: true, volUnit: "", source: "DefiLlama", tag: "DEFI", desc: "Total DeFi TVL Across All Chains ($)",         aliases: ["DEFITVL", "TVL", "TOTALTVL", "DEFI"] },
+    { id: "ETH.TVL",  label: "ETH.TVL",  provider: "fng", fngSrc: "eth_tvl",  kind: "mcap", crypto7d: true, volUnit: "", source: "DefiLlama", tag: "DEFI", desc: "Ethereum DeFi Total Value Locked ($)",         aliases: ["ETHTVL", "ETHEREUMTVL"] },
+    { id: "SOL.TVL",  label: "SOL.TVL",  provider: "fng", fngSrc: "sol_tvl",  kind: "mcap", crypto7d: true, volUnit: "", source: "DefiLlama", tag: "DEFI", desc: "Solana DeFi Total Value Locked ($)",           aliases: ["SOLTVL", "SOLANATVL"] },
+    { id: "DEX.VOL",  label: "DEX.VOL",  provider: "fng", fngSrc: "dex_vol",  kind: "mcap", crypto7d: true, volUnit: "", source: "DefiLlama", tag: "DEFI", desc: "Global Daily DEX Trading Volume ($)",          aliases: ["DEXVOL", "DEXVOLUME", "DEX"] },
   ];
 
   const US_INDEX_DEFS = [
@@ -4324,23 +4398,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const POPULAR_COINS = [
     makeSpot("BTC",  "Bitcoin", ["XBT", "BITCOIN"]),
     makeSpot("ETH",  "Ethereum", ["ETHEREUM"]),
+    makeSpot("BNB",  "BNB"),
     makeSpot("XRP",  "XRP", ["RIPPLE"]),
     makeSpot("SOL",  "Solana", ["SOLANA"]),
+    makeSpot("HYPE", "Hyperliquid", ["HYPERLIQUID"]),
+    makeSpot("ZEC",  "Zcash", ["ZCASH"]),
     makeSpot("DOGE", "Dogecoin", ["DODGE", "DODGEUSD", "DOGECOIN"]),
-    makeSpot("BNB",  "BNB"),
-    makeSpot("ADA",  "Cardano", ["CARDANO"]),
-    makeSpot("SUI",  "Sui"),
     makeSpot("LINK", "Chainlink", ["CHAINLINK"]),
-    makeSpot("AVAX", "Avalanche", ["AVALANCHE"]),
-    makeSpot("LTC",  "Litecoin", ["LITECOIN"]),
-    makeSpot("BCH",  "Bitcoin Cash"),
+    makeSpot("ADA",  "Cardano", ["CARDANO"]),
     makeSpot("XLM",  "Stellar", ["STELLAR"]),
+    makeSpot("BCH",  "Bitcoin Cash"),
+    makeSpot("LTC",  "Litecoin", ["LITECOIN"]),
+    makeSpot("NEAR", "NEAR Protocol", ["NEARPROTOCOL"]),
+    makeSpot("UNI",  "Uniswap", ["UNISWAP"]),
+    makeSpot("AVAX", "Avalanche", ["AVALANCHE"]),
+    makeSpot("SUI",  "Sui"),
     makeSpot("HBAR", "Hedera", ["HEDERA"]),
+    makeSpot("TAO",  "Bittensor", ["BITTENSOR"]),
+    makeSpot("SHIB", "Shiba Inu", ["SHIBA"]),
     makeSpot("DOT",  "Polkadot", ["POLKADOT"]),
     makeSpot("TON",  "Toncoin", ["TONCOIN"]),
-    makeSpot("UNI",  "Uniswap", ["UNISWAP"]),
     makeSpot("AAVE", "Aave"),
-    makeSpot("SHIB", "Shiba Inu", ["SHIBA"]),
     makeSpot("PEPE", "Pepe"),
   ];
 
@@ -4773,7 +4851,23 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     POPULAR_IDS.add(s.id);
     POPULAR_BASES.add(s.base);
   }
-  for (const s of INDEX_DEFS) SYMBOL_BY_ID.set(s.id, s);
+  for (const s of INDEX_DEFS) {
+    s.descL = (s.desc || s.label).toLowerCase();
+    SYMBOL_BY_ID.set(s.id, s);
+  }
+  for (const s of CRYPTO_BENCH_DEFS) {
+    s.descL = (s.desc || s.label).toLowerCase();
+    SYMBOL_BY_ID.set(s.id, s);
+  }
+  for (const s of CRYPTO_INST_INDEX_DEFS) {
+    s.descL = (s.desc || s.label).toLowerCase();
+    SYMBOL_BY_ID.set(s.id, s);
+    if (s.cnbcSym) CNBC_BY_SYM.set(s.cnbcSym.toUpperCase(), s);
+  }
+  for (const s of DEFI_INDEX_DEFS) {
+    s.descL = (s.desc || s.label).toLowerCase();
+    SYMBOL_BY_ID.set(s.id, s);
+  }
   for (const s of US_INDEX_DEFS) SYMBOL_BY_ID.set(s.id, s);
   for (const s of SENTIMENT_INDEX_DEFS) {
     s.descL = (s.desc || s.label).toLowerCase();
@@ -4918,7 +5012,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function hasHourlyData(sym = activeSymbol) {
-    return isSpotSymbol(sym) && !isFngSymbol(sym);
+    return isSpotSymbol(sym) && !isFngSymbol(sym) && !(sym && sym.noHourly);
   }
 
   function hasLiveFeed(sym = activeSymbol) {
@@ -5190,6 +5284,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     for (const s of SENTIMENT_INDEX_DEFS) {
       if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || (s.aliases && s.aliases.includes(q))) return s;
     }
+    for (const grp of [CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS]) {
+      for (const s of grp) {
+        if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || s.id === "." + q || (s.aliases && s.aliases.includes(q))) return s;
+      }
+    }
     for (const s of INDEX_DEFS) {
       if (normNoDot(s.id) === q || (s.aliases && s.aliases.includes(q))) return s;
     }
@@ -5221,16 +5320,26 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   const isNoDollarKind = (kind) => kind === "stock_idx" || kind === "fx" || kind === "fut" || kind === "fng";
-  function fngRating(v) {
+  function fngRating(v, sym = activeSymbol) {
     if (!Number.isFinite(v)) return "";
+    if (sym && sym.fngBandMode === "altseason") {
+      if (v >= 75) return "Altcoin Season";
+      if (v <= 25) return "Bitcoin Season";
+      return "Neutral";
+    }
     if (v <= 24) return "Extreme Fear";
     if (v <= 44) return "Fear";
     if (v <= 55) return "Neutral";
     if (v <= 74) return "Greed";
     return "Extreme Greed";
   }
-  function fngRatingClass(v) {
+  function fngRatingClass(v, sym = activeSymbol) {
     if (!Number.isFinite(v)) return "";
+    if (sym && sym.fngBandMode === "altseason") {
+      if (v >= 75) return "up";
+      if (v <= 25) return "down";
+      return "";
+    }
     if (v <= 44) return "down";
     if (v >= 56) return "up";
     return "";
@@ -5488,12 +5597,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               : activeSymbol.market === "de"
                 ? "Central European Time (CET/CEST)"
                 : "US Eastern";
-      tzMetaEl.textContent = `${left} \u00b7 ${LOCAL_TZ.shortName}`;
-      tzMetaEl.title = `${activeSymbol.desc} \u00b7 ${srcName} market data \u00b7 Daily dates are ${dayTz}; hourly shown in ${LOCAL_TZ.shortName}`;
+      tzMetaEl.textContent = activeSymbol.cnbcDailyOnly ? `${left} \u00b7 Daily` : `${left} \u00b7 ${LOCAL_TZ.shortName}`;
+      tzMetaEl.title = activeSymbol.cnbcDailyOnly
+        ? `${activeSymbol.desc} \u00b7 Daily fixing index via ${srcName} (${activeSymbol.crypto7d ? "7d/wk" : dayTz})`
+        : `${activeSymbol.desc} \u00b7 ${srcName} market data \u00b7 Daily dates are ${dayTz}; hourly shown in ${LOCAL_TZ.shortName}`;
     } else if (isFngSymbol()) {
       const tzTag = activeSymbol.fngSrc === "us" ? "Daily (US)" : "Daily (UTC)";
       tzMetaEl.textContent = `${activeSymbol.source} \u00b7 ${tzTag}`;
       tzMetaEl.title = `${activeSymbol.desc} \u00b7 Updated daily from ${activeSymbol.source} (${tzTag})`;
+    } else if (isIndexSymbol() && activeSymbol.benchCol) {
+      tzMetaEl.textContent = `${activeSymbol.source} \u00b7 Daily (UTC)`;
+      tzMetaEl.title = `${activeSymbol.desc} \u00b7 Daily history embedded from ${activeSymbol.source}`;
     } else {
       const liveSrc = cryptoIdxSourceLabel || "TradingView";
       tzMetaEl.textContent = `${liveSrc} \u00b7 UTC`;
@@ -7126,7 +7240,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const dis = !canHr && isHourly(b.dataset.tf);
       b.disabled = dis;
       b.title = dis
-        ? (isFngSymbol() ? "Hourly history is unavailable for daily sentiment indices" : "Hourly history is unavailable for crypto market-cap indices")
+        ? (isFngSymbol()
+            ? (activeSymbol.kind === "fng" ? "Hourly history is unavailable for daily sentiment indices" : "Hourly history is unavailable for daily on-chain indices")
+            : activeSymbol.noHourly
+              ? "Hourly history is unavailable for daily-fixing indices"
+              : "Hourly history is unavailable for crypto market-cap indices")
         : (b.dataset.baseTitle || b.title);
     }
     for (const b of scaleBtns) b.classList.toggle("active", b.dataset.scale === scaleMode);
@@ -7950,9 +8068,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           ctx.fillText(text, 8, py + (above ? -3 : 3));
         }
       };
-      drawFngRef(75, "rgba(8, 153, 129, 0.55)", "Extreme Greed 75", true);
+      const isAlt = activeSymbol.fngBandMode === "altseason";
+      drawFngRef(75, "rgba(8, 153, 129, 0.55)", isAlt ? "Altcoin Season 75" : "Extreme Greed 75", true);
       drawFngRef(50, "rgba(100, 116, 139, 0.42)", "Neutral 50", true);
-      drawFngRef(25, "rgba(217, 45, 32, 0.55)", "Extreme Fear 25", false);
+      drawFngRef(25, "rgba(217, 45, 32, 0.55)", isAlt ? "Bitcoin Season 25" : "Extreme Fear 25", false);
       ctx.restore();
     }
 
@@ -12906,22 +13025,58 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     else if (!idxBarsSaveTimer) idxBarsSaveTimer = setTimeout(flushSavedIdxBars, 15000);
   }
 
+  const ALT_DOM_IDX_MAP = {
+    "SOL.D": 27, "BNB.D": 28, "XRP.D": 29, "DOGE.D": 30,
+    "TRX.D": 31, "ADA.D": 32, "LINK.D": 33, "AVAX.D": 34,
+    "LTC.D": 35, "BCH.D": 36, "SUI.D": 37, "SHIB.D": 38,
+  };
+  const BENCH_COL_MAP = { ALTSEASON: 1, CMC100: 2, CMC20: 3 };
+
   function buildIndexRows(symId) {
     const out = [];
     let prev = null;
+    if (Object.prototype.hasOwnProperty.call(BENCH_COL_MAP, symId)) {
+      const col = BENCH_COL_MAP[symId];
+      const allowZero = symId === "ALTSEASON";
+      for (const r of BENCHMARKS_RAW) {
+        const date = r[0];
+        const c = Number(r[col]);
+        if (r[col] === null || r[col] === undefined || !Number.isFinite(c) || (allowZero ? c < 0 : c <= 0)) continue;
+        const o = prev !== null ? prev : c;
+        out.push([date, o, Math.max(o, c), Math.min(o, c), c, 0]);
+        prev = c;
+      }
+      const extraB = savedIdxBars[symId];
+      if (Array.isArray(extraB) && extraB.length) {
+        let lastD = out.length > 0 ? out[out.length - 1][0] : "";
+        for (const r of extraB) {
+          if (!Array.isArray(r) || r.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(r[0]) || r[0] <= lastD) continue;
+          const c = Number(r[4]);
+          if (!Number.isFinite(c) || (allowZero ? c < 0 : c <= 0)) continue;
+          const o = prev !== null ? prev : c;
+          out.push([r[0], o, Math.max(o, c), Math.min(o, c), c, 0]);
+          lastD = r[0];
+          prev = c;
+        }
+      }
+      return out;
+    }
     let prevStB = null;
     for (const r of INDICES_RAW) {
       const [date, totB, altB, btcDom, ethDom, tvolB, avolB, stableB] = r;
       const hasOhlc = r.length >= 24;
+      const hasExtra = r.length >= 39;
       const stO = prevStB !== null ? prevStB : stableB;
       const stMid = 0.5 * (stO + stableB);
       let o = 0, h = 0, l = 0, c = 0, vol = 0;
+      let ohlcSet = false;
       const setScaled = (bo, bh, bl, bc, subO, subMid, subC, v) => {
         c = Math.max(0, bc - subC) * 1e9;
         o = Math.max(0, bo - subO) * 1e9;
         h = Math.max(o, c, Math.max(0, bh - subMid) * 1e9);
         l = Math.min(o, c, Math.max(0, bl - subMid) * 1e9);
         vol = v * 1e9;
+        ohlcSet = true;
       };
       const t3Def = Math.max(0, altB - totB * (ethDom / 100));
       if (symId === "TOTAL") {
@@ -12942,21 +13097,52 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       } else if (symId === "TOTAL3ES") {
         if (hasOhlc) setScaled(r[14], r[15], r[16], r[17], stO, stMid, stableB, avolB);
         else { c = Math.max(0, t3Def - stableB) * 1e9; vol = avolB * 1e9; }
+      } else if (symId === "OTHERS") {
+        if (hasExtra) c = r[26] * 1e9;
+      } else if (symId === "OTHERS.D") {
+        if (hasExtra && totB > 0 && r[26] > 0) c = (r[26] / totB) * 100;
+      } else if (symId === "BTC.M") {
+        c = totB * (btcDom / 100) * 1e9;
+        if (hasOhlc) {
+          o = r[8] * (r[18] / 100) * 1e9;
+          h = Math.max(o, c, r[9] * (r[19] / 100) * 1e9);
+          l = Math.min(o, c, r[10] * (r[20] / 100) * 1e9);
+          ohlcSet = true;
+        }
+      } else if (symId === "ETH.M") {
+        c = totB * (ethDom / 100) * 1e9;
+        if (hasOhlc) {
+          o = r[8] * (r[21] / 100) * 1e9;
+          h = Math.max(o, c, r[9] * (r[22] / 100) * 1e9);
+          l = Math.min(o, c, r[10] * (r[23] / 100) * 1e9);
+          ohlcSet = true;
+        }
       } else if (symId === "STABLES") {
         c = stableB * 1e9;
-        o = prevStB !== null ? prevStB * 1e9 : c;
-        h = Math.max(o, c);
-        l = Math.min(o, c);
+      } else if (symId === "STABLES.D") {
+        if (totB > 0 && stableB > 0) c = (stableB / totB) * 100;
+      } else if (symId === "TOTALES.D") {
+        if (totB > 0 && stableB > 0) c = Math.max(0, (totB - stableB) / totB) * 100;
+      } else if (symId === "USDT.M") {
+        if (hasExtra) c = r[24] * 1e9;
+      } else if (symId === "USDC.M") {
+        if (hasExtra) c = r[25] * 1e9;
+      } else if (symId === "USDT.D") {
+        if (hasExtra && totB > 0 && r[24] > 0) c = (r[24] / totB) * 100;
+      } else if (symId === "USDC.D") {
+        if (hasExtra && totB > 0 && r[25] > 0) c = (r[25] / totB) * 100;
       } else if (symId === "BTC.D") {
         c = btcDom;
-        if (hasOhlc) { o = r[18]; h = Math.max(o, c, r[19]); l = Math.min(o, c, r[20]); }
+        if (hasOhlc) { o = r[18]; h = Math.max(o, c, r[19]); l = Math.min(o, c, r[20]); ohlcSet = true; }
       } else if (symId === "ETH.D") {
         c = ethDom;
-        if (hasOhlc) { o = r[21]; h = Math.max(o, c, r[22]); l = Math.min(o, c, r[23]); }
+        if (hasOhlc) { o = r[21]; h = Math.max(o, c, r[22]); l = Math.min(o, c, r[23]); ohlcSet = true; }
+      } else if (hasExtra && Object.prototype.hasOwnProperty.call(ALT_DOM_IDX_MAP, symId)) {
+        c = r[ALT_DOM_IDX_MAP[symId]];
       }
       prevStB = stableB;
       if (!Number.isFinite(c) || c <= 0) continue;
-      if (!hasOhlc && symId !== "STABLES") {
+      if (!ohlcSet) {
         o = prev !== null ? prev : c;
         h = Math.max(o, c);
         l = Math.min(o, c);
@@ -14777,10 +14963,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           const oRaw = parseCnbcNum(b.open);
           const hRaw = parseCnbcNum(b.high);
           const lRaw = parseCnbcNum(b.low);
-          // Historical pre-1992 NASDAQ / pre-1962 index bars often report 0 for missing open/high/low.
-          const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (prevClose !== null ? prevClose : c);
-          const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
-          const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+          // Historical pre-1992 NASDAQ / pre-1962 index bars often report 0 (or -999301 / flat settlement) for missing OHLC.
+          const flatOnly = Boolean(sym.closeOnly);
+          const o = !flatOnly && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (prevClose !== null ? prevClose : c);
+          const h = !flatOnly && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+          const l = !flatOnly && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
           const vRaw = parseCnbcNum(b.volume);
           const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
           out.push([dateIso, o, h, l, c, v]);
@@ -14867,7 +15054,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       scheduleIdbSave("daily", symId, 300);
       refreshTitle(true);
       scheduleDraw();
-      if (liveEnabled && activeSymbol.id === symId && !isReplayBusy()) {
+      if (sym.cnbcDailyOnly && DAILY.length > 0) {
+        const c = DAILY[DAILY.length - 1][4];
+        const pc = DAILY.length >= 2 ? DAILY[DAILY.length - 2][4] : DAILY[DAILY.length - 1][1];
+        publishActiveQuote(c, pc, { force: true, src: "api" });
+        if (liveEnabled && activeSymbol.id === symId && !isReplayBusy()) {
+          setLiveStatus("live", "Daily", `Daily fixing via CNBC \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
+          scheduleCnbcPoll(FNG_POLL_MS);
+        }
+      } else if (liveEnabled && activeSymbol.id === symId && !isReplayBusy()) {
         syncCnbcQuote(false);
         scheduleIdleHourlyPrefetch();
       }
@@ -15070,11 +15265,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const lastDaily = DAILY[DAILY.length - 1];
       if (rawDate === lastDaily[0]) {
         const prevO = lastDaily[1], prevH = lastDaily[2], prevL = lastDaily[3], prevC = lastDaily[4], prevV = lastDaily[5];
-        if (Number.isFinite(qOpen) && qOpen > 0) lastDaily[1] = qOpen;
-        if (Number.isFinite(qHigh) && qHigh > 0) lastDaily[2] = Math.max(qHigh, last, lastDaily[2]);
-        else lastDaily[2] = Math.max(lastDaily[2], last);
-        if (Number.isFinite(qLow) && qLow > 0) lastDaily[3] = Math.min(qLow, last, lastDaily[3]);
-        else lastDaily[3] = Math.min(lastDaily[3], last);
+        if (!activeSymbol.closeOnly && Number.isFinite(qOpen) && qOpen > 0) lastDaily[1] = qOpen;
+        if (!activeSymbol.closeOnly && Number.isFinite(qHigh) && qHigh > 0) lastDaily[2] = Math.max(qHigh, last, lastDaily[2]);
+        else lastDaily[2] = Math.max(lastDaily[1], lastDaily[2], last);
+        if (!activeSymbol.closeOnly && Number.isFinite(qLow) && qLow > 0) lastDaily[3] = Math.min(qLow, last, lastDaily[3]);
+        else lastDaily[3] = Math.min(lastDaily[1], lastDaily[3], last);
         lastDaily[4] = last;
         if (Number.isFinite(qVol) && qVol > 0 && qVol >= lastDaily[5]) lastDaily[5] = qVol;
         const dChanged = lastDaily[1] !== prevO || lastDaily[2] !== prevH || lastDaily[3] !== prevL || lastDaily[4] !== prevC || lastDaily[5] !== prevV;
@@ -15099,9 +15294,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           }
         }
       } else if (rawDate > lastDaily[0] && (status === "REG_MKT" || (Number.isFinite(qOpen) && qOpen > 0))) {
-        const o = Number.isFinite(qOpen) && qOpen > 0 ? qOpen : last;
-        const h = Math.max(o, last, Number.isFinite(qHigh) && qHigh > 0 ? qHigh : last);
-        const l = Math.min(o, last, Number.isFinite(qLow) && qLow > 0 ? qLow : last);
+        const o = activeSymbol.closeOnly ? lastDaily[4] : (Number.isFinite(qOpen) && qOpen > 0 ? qOpen : last);
+        const h = activeSymbol.closeOnly ? Math.max(o, last) : Math.max(o, last, Number.isFinite(qHigh) && qHigh > 0 ? qHigh : last);
+        const l = activeSymbol.closeOnly ? Math.min(o, last) : Math.min(o, last, Number.isFinite(qLow) && qLow > 0 ? qLow : last);
         const v = Number.isFinite(qVol) && qVol > 0 ? qVol : 0;
         upsertDailyCandles([[rawDate, o, h, l, last, v]]);
       }
@@ -15157,6 +15352,52 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     syncAbort = controller;
     if (showSyncing) {
       setLiveStatus("syncing", "Syncing", `Fetching latest ${sym.label} quote from CNBC...`);
+    }
+    if (sym.cnbcDailyOnly) {
+      try {
+        const startStr = addDaysIso(utcTodayIso(), -14).replace(/-/g, "") + "000000";
+        const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
+        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", controller.signal);
+        if (!liveEnabled || activeSymbol.id !== symId || controller.signal.aborted) return false;
+        const rows = [];
+        let prevClose = DAILY.length >= 2 ? DAILY[DAILY.length - 2][4] : null;
+        for (const b of bars) {
+          const tt = String(b && b.tradeTime || "");
+          if (tt.length < 8) continue;
+          const c = parseCnbcNum(b.close);
+          if (!Number.isFinite(c) || c <= 0) continue;
+          const oRaw = parseCnbcNum(b.open), hRaw = parseCnbcNum(b.high), lRaw = parseCnbcNum(b.low), vRaw = parseCnbcNum(b.volume);
+          const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (prevClose !== null ? prevClose : c);
+          const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+          const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+          rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0]);
+          prevClose = c;
+        }
+        if (rows.length) {
+          upsertDailyCandles(rows, true, false);
+          scheduleIdbSave("daily", symId, 300);
+        }
+        if (DAILY.length > 0) {
+          cnbcQuoteBackoff = 0;
+          lastSyncTime = formatLocalClock(new Date());
+          const c = DAILY[DAILY.length - 1][4];
+          const pc = DAILY.length >= 2 ? DAILY[DAILY.length - 2][4] : DAILY[DAILY.length - 1][1];
+          publishActiveQuote(c, pc, { force: true, src: "api" });
+          setLiveStatus("live", "Daily", `Daily fixing via CNBC \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
+          scheduleCnbcPoll(FNG_POLL_MS);
+          return true;
+        }
+      } catch (_) {
+        if (!liveEnabled || activeSymbol.id !== symId || controller.signal.aborted) return false;
+        const last = lastSyncTime || "cache";
+        cnbcQuoteBackoff = Math.min(4, cnbcQuoteBackoff + 1);
+        setLiveStatus("offline", navigator.onLine ? "Retrying" : "Offline", `CNBC daily sync error \u00b7 Last ${last} \u00b7 Click to pause`);
+        scheduleCnbcPoll(CNBC_POLL_IDLE_MS);
+        return false;
+      } finally {
+        if (syncAbort === controller) syncAbort = null;
+      }
+      return false;
     }
     try {
       const url = `${CNBC_QUOTE_API}?symbols=${encodeURIComponent(sym.cnbcSym || sym.ticker)}&output=json&exthrs=1`;
@@ -15665,15 +15906,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const t3 = Math.max(0, alt - ethCap);
         const today = utcTodayIso();
         const vals = {
-          TOTAL:    [tot, vol],
-          TOTALES:  [Math.max(0, tot - stable), vol],
-          TOTAL2:   [alt, vol],
-          TOTAL2ES: [Math.max(0, alt - stable), vol],
-          TOTAL3:   [t3, vol],
-          TOTAL3ES: [Math.max(0, t3 - stable), vol],
-          STABLES:  [stable, 0],
-          "BTC.D":  [btcD, 0],
-          "ETH.D":  [ethD, 0],
+          TOTAL:      [tot, vol],
+          TOTALES:    [Math.max(0, tot - stable), vol],
+          TOTAL2:     [alt, vol],
+          TOTAL2ES:   [Math.max(0, alt - stable), vol],
+          TOTAL3:     [t3, vol],
+          TOTAL3ES:   [Math.max(0, t3 - stable), vol],
+          "BTC.M":    [btcCap, 0],
+          "ETH.M":    [ethCap, 0],
+          STABLES:    [stable, 0],
+          "STABLES.D":[tot > 0 && stable > 0 ? (stable / tot) * 100 : 0, 0],
+          "TOTALES.D":[tot > 0 && stable > 0 ? Math.max(0, (tot - stable) / tot) * 100 : 0, 0],
+          "BTC.D":    [btcD, 0],
+          "ETH.D":    [ethD, 0],
         };
         const map = new Map();
         for (const [id, [c, v]] of Object.entries(vals)) {
@@ -15839,7 +16084,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const prevClose = Number.isFinite(q.pc) && q.pc > 0 ? q.pc : getActiveDailyPrevClose();
     publishActiveQuote(q.c, prevClose, { pctOverride: q.chgPct, ext: null, status: "REG_MKT", src: "api", force: true });
     if (_checkAlerts) _checkAlerts(symId, q.c);
-    setLiveStatus("live", "Live", `${q.src} real-time quote (${lastSyncTime}) \u00b7 polls every ${CRYPTO_IDX_POLL_MS / 1000}s \u00b7 Click to pause`);
+    const pollLabel = activeSymbol.benchCol ? "30m" : `${CRYPTO_IDX_POLL_MS / 1000}s`;
+    setLiveStatus("live", "Live", `${q.src} ${activeSymbol.benchCol ? "live index" : "real-time quote"} (${lastSyncTime}) \u00b7 polls every ${pollLabel} \u00b7 Click to pause`);
     updateTzMeta();
     return true;
   }
@@ -15856,10 +16102,51 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }, delayMs);
   }
 
+  const cmcBenchLastMs = new Map();
+  async function syncCmcBenchQuote(sym) {
+    if (!sym || !sym.benchCol || !liveEnabled || !activeSymbol || activeSymbol.id !== sym.id) return false;
+    const lastTry = cmcBenchLastMs.get(sym.id) || 0;
+    const url = sym.id === "ALTSEASON" ? CMC_PUB_ALTSEASON_API : sym.id === "CMC100" ? CMC_PUB_CMC100_API : CMC_PUB_CMC20_API;
+    if (Date.now() - lastTry >= 30 * 60000) {
+      cmcBenchLastMs.set(sym.id, Date.now());
+      try {
+        const resp = await fetchWithTimeout(url, { cache: "no-store" }, 7000);
+        if (resp.ok) {
+          const j = await resp.json();
+          const d = j && j.data;
+          if (d && activeSymbol && activeSymbol.id === sym.id) {
+            const c = sym.id === "ALTSEASON" ? Number(d.altcoin_index) : Number(d.value);
+            const rawTs = d.snapshot_time || d.last_update || "";
+            const date = /^\d{4}-\d{2}-\d{2}/.test(String(rawTs)) ? String(rawTs).slice(0, 10) : utcTodayIso();
+            if (Number.isFinite(c) && (sym.id === "ALTSEASON" ? c >= 0 : c > 0)) {
+              const pc = prevClosedIndexClose(sym.id, date);
+              const apiChg = Number(d.value_24h_percentage_change);
+              const chgPct = Number.isFinite(pc) && pc > 0
+                ? ((c - pc) / pc) * 100
+                : (Number.isFinite(apiChg) ? apiChg : NaN);
+              if (!EMBEDDED_INDEX_LAST_DATE || date > EMBEDDED_INDEX_LAST_DATE) {
+                recordIdxBar(sym.id, [date, c, c, c, c, 0]);
+              }
+              applyActiveCryptoIdxQuote({ date, o: NaN, h: c, l: c, c, v: 0, pc, chgPct, histBars: [], src: "CoinMarketCap" }, sym.id);
+              scheduleCryptoIdxPoll(30 * 60000);
+              return true;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (activeSymbol && activeSymbol.id === sym.id) {
+      const lastDate = DAILY.length > 0 ? DAILY[DAILY.length - 1][0] : "none";
+      setLiveStatus("snapshot", "Daily", `Embedded ${sym.source} history through ${lastDate} \u00b7 Run update_crypto_data.py to refresh`);
+    }
+    return false;
+  }
+
   async function syncCryptoIdxQuote(showSyncing = false) {
     if (!liveEnabled || !isIndexSymbol()) return false;
     const sym = activeSymbol;
     const symId = sym.id;
+    if (sym.benchCol) return syncCmcBenchQuote(sym);
     if (showSyncing && !cryptoIdxLastMap) {
       setLiveStatus("syncing", "Syncing", `Fetching live ${sym.label} quote...`);
     }
@@ -15975,6 +16262,52 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     return rows;
   }
 
+  function parseDefiLlamaTvlRows(arr) {
+    if (!Array.isArray(arr)) return [];
+    const byDate = new Map();
+    for (const item of arr) {
+      if (!item) continue;
+      const ts = Number(item.date);
+      const val = Number(item.tvl);
+      if (!Number.isFinite(ts) || ts <= 0 || !Number.isFinite(val) || val <= 0) continue;
+      const iso = new Date(ts * 1000).toISOString().slice(0, 10);
+      byDate.set(iso, val);
+    }
+    const dates = Array.from(byDate.keys()).sort();
+    const rows = [];
+    let prev = null;
+    for (const iso of dates) {
+      const c = byDate.get(iso);
+      const o = prev !== null ? prev : c;
+      rows.push([iso, o, Math.max(o, c), Math.min(o, c), c, 0]);
+      prev = c;
+    }
+    return rows;
+  }
+
+  function parseDefiLlamaDexVolRows(json) {
+    const arr = json && Array.isArray(json.totalDataChart) ? json.totalDataChart : [];
+    const byDate = new Map();
+    for (const item of arr) {
+      if (!Array.isArray(item) || item.length < 2) continue;
+      const ts = Number(item[0]);
+      const val = Number(item[1]);
+      if (!Number.isFinite(ts) || ts <= 0 || !Number.isFinite(val) || val <= 0) continue;
+      const iso = new Date(ts * 1000).toISOString().slice(0, 10);
+      byDate.set(iso, val);
+    }
+    const dates = Array.from(byDate.keys()).sort();
+    const rows = [];
+    let prev = null;
+    for (const iso of dates) {
+      const c = byDate.get(iso);
+      const o = prev !== null ? prev : c;
+      rows.push([iso, o, Math.max(o, c), Math.min(o, c), c, 0]);
+      prev = c;
+    }
+    return rows;
+  }
+
   async function fetchFngRows(sym, signal = undefined, force = false) {
     if (!sym || sym.provider !== "fng") return [];
     const cached = fngFetchCache.get(sym.id);
@@ -15985,12 +16318,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return fngInFlight.get(sym.id);
     }
     const run = (async () => {
-      const url = sym.fngSrc === "us" ? US_FNG_CSV_URL : CRYPTO_FNG_API;
+      const src = sym.fngSrc;
+      const url = src === "us" ? US_FNG_CSV_URL
+        : src === "defi_tvl" ? DEFILLAMA_TVL_ALL_API
+        : src === "eth_tvl" ? DEFILLAMA_TVL_ETH_API
+        : src === "sol_tvl" ? DEFILLAMA_TVL_SOL_API
+        : src === "dex_vol" ? DEFILLAMA_DEX_VOL_API
+        : CRYPTO_FNG_API;
       const resp = await fetch(url, { signal });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const rows = sym.fngSrc === "us"
-        ? parseUsFngCsv(await resp.text())
-        : parseCryptoFngRows(await resp.json());
+      let rows;
+      if (src === "us") rows = parseUsFngCsv(await resp.text());
+      else if (src === "defi_tvl" || src === "eth_tvl" || src === "sol_tvl") rows = parseDefiLlamaTvlRows(await resp.json());
+      else if (src === "dex_vol") rows = parseDefiLlamaDexVolRows(await resp.json());
+      else rows = parseCryptoFngRows(await resp.json());
       if (rows.length > 0) {
         fngFetchCache.set(sym.id, { ts: Date.now(), rows });
       }
@@ -16030,8 +16371,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const c = rows[rows.length - 1][4];
         const pc = rows.length >= 2 ? rows[rows.length - 2][4] : rows[rows.length - 1][1];
         publishActiveQuote(c, pc, { force: true, src: "api" });
-        const rating = fngRating(c);
-        setLiveStatus("live", "Live", `Daily sentiment via ${sym.source}${rating ? ` \u00b7 ${rating}` : ""} \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
+        const rating = sym.kind === "fng" ? fngRating(c, sym) : "";
+        const kindLabel = sym.kind === "fng" ? "Daily sentiment" : "Daily on-chain data";
+        setLiveStatus("live", "Live", `${kindLabel} via ${sym.source}${rating ? ` \u00b7 ${rating}` : ""} \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
         scheduleFngPoll(FNG_POLL_MS);
         return true;
       }
@@ -16081,8 +16423,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         const pc = DAILY.length >= 2 ? DAILY[DAILY.length - 2][4] : DAILY[DAILY.length - 1][1];
         publishActiveQuote(c, pc, { force: true, src: "api" });
         if (liveEnabled && !isReplayBusy()) {
-          const rating = fngRating(c);
-          setLiveStatus("live", "Live", `Daily sentiment via ${sym.source}${rating ? ` \u00b7 ${rating}` : ""} \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
+          const rating = sym.kind === "fng" ? fngRating(c, sym) : "";
+          const kindLabel = sym.kind === "fng" ? "Daily sentiment" : "Daily on-chain data";
+          setLiveStatus("live", "Live", `${kindLabel} via ${sym.source}${rating ? ` \u00b7 ${rating}` : ""} \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
           scheduleFngPoll(FNG_POLL_MS);
         }
       }
@@ -17551,8 +17894,22 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         for (const s of list) appendOpt(s);
       }
       if (pickerCat === "all" || pickerCat === "index") {
-        appendSection("Sentiment Indices (Fear & Greed)");
+        appendSection("Sentiment & Breadth Indices");
         for (const s of SENTIMENT_INDEX_DEFS) appendOpt(s);
+        appendOpt(CRYPTO_BENCH_DEFS[0]); // ALTSEASON
+        appendSection(pickerCat === "all" ? "Crypto Benchmark & Institutional Indices" : `Crypto Benchmark & Institutional Indices (${CRYPTO_INST_INDEX_DEFS.length + CRYPTO_BENCH_DEFS.length - 1})`);
+        const bList = pickerCat === "all"
+          ? [CRYPTO_INST_INDEX_DEFS[0], CRYPTO_INST_INDEX_DEFS[2], CRYPTO_INST_INDEX_DEFS[4], CRYPTO_INST_INDEX_DEFS[6], CRYPTO_INST_INDEX_DEFS[10], CRYPTO_BENCH_DEFS[1]]
+          : [...CRYPTO_INST_INDEX_DEFS, ...CRYPTO_BENCH_DEFS.slice(1)];
+        for (const s of bList) appendOpt(s);
+        appendSection(INDICES_RAW.length > 0 ? `Crypto Market Cap & Dominance (${INDEX_DEFS.length})` : "Crypto Indices (no CSV)");
+        const cList = pickerCat === "all"
+          ? [INDEX_DEFS[0], INDEX_DEFS[1], INDEX_DEFS[2], INDEX_DEFS[6], INDEX_DEFS[12], INDEX_DEFS[13], INDEX_DEFS[14], INDEX_DEFS[17]]
+          : INDEX_DEFS;
+        for (const s of cList) appendOpt(s);
+        appendSection("Crypto DeFi & On-Chain Indices");
+        const dList = pickerCat === "all" ? DEFI_INDEX_DEFS.slice(0, 2) : DEFI_INDEX_DEFS;
+        for (const s of dList) appendOpt(s);
         appendSection("US Market & Dollar Indices");
         const uList = pickerCat === "all" ? US_INDEX_DEFS.slice(0, 4).concat([US_INDEX_DEFS[US_INDEX_DEFS.length - 1]]) : US_INDEX_DEFS;
         for (const s of uList) appendOpt(s);
@@ -17575,9 +17932,6 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           appendSection(`Germany Indices (${DE_INDEX_DEFS.length})`);
           for (const s of DE_INDEX_DEFS) appendOpt(s);
         }
-        appendSection(INDICES_RAW.length > 0 ? "Crypto Market Cap & Dominance" : "Crypto Indices (no CSV)");
-        const cList = pickerCat === "all" ? INDEX_DEFS.slice(0, 4) : INDEX_DEFS;
-        for (const s of cList) appendOpt(s);
       }
       if (pickerCat === "crypto") {
         if (productsFetchState === "loaded") {
@@ -17658,13 +18012,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if ((allowAll || onlyHk || onlyCn) && (pickerCat === "all" || pickerCat === "index")) {
         if (allowAll) {
           addPool(SENTIMENT_INDEX_DEFS, 0);
+          addPool(CRYPTO_BENCH_DEFS, 0);
+          addPool(CRYPTO_INST_INDEX_DEFS, 0);
+          addPool(DEFI_INDEX_DEFS, 0);
           addPool(INDEX_DEFS, 0);
           addPool(US_INDEX_DEFS, 0);
         }
         addPool(GLOBAL_INDEX_DEFS, 0);
       }
       if (allowAll && pickerCat === "crypto") {
-        addPool([SENTIMENT_INDEX_DEFS[0]], 1);
+        addPool([SENTIMENT_INDEX_DEFS[0], ...CRYPTO_BENCH_DEFS, ...CRYPTO_INST_INDEX_DEFS, ...DEFI_INDEX_DEFS, ...INDEX_DEFS], 1);
       }
       if (allowAll && pickerCat === "stock") {
         addPool([SENTIMENT_INDEX_DEFS[1]], 1);
@@ -17877,7 +18234,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   function isIndexLike(raw) {
     const d = normQuery(raw);
-    return d.endsWith(".D") || d === "STABLES" || d === "STABLECOINS" || d.includes("FNG") || d.includes("FEARGREED");
+    return d.endsWith(".D") || d.endsWith(".M") || d.endsWith(".TVL") || d.endsWith(".VOL") || d === "STABLES" || d === "STABLECOINS" || d === "OTHERS" || d === "ALTSEASON" || d === "CMC100" || d === "CMC20" || d.includes("FNG") || d.includes("FEARGREED");
   }
 
   function resolveInitialSymbol(raw) {
@@ -17912,6 +18269,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     for (const s of SENTIMENT_INDEX_DEFS) {
       if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || (s.aliases && s.aliases.includes(q))) return s;
+    }
+    for (const grp of [CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS]) {
+      for (const s of grp) {
+        if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || s.id === "." + q || (s.aliases && s.aliases.includes(q))) return s;
+      }
     }
     for (const s of INDEX_DEFS) {
       if (normNoDot(s.id) === q || (s.aliases && s.aliases.includes(q))) return s;
@@ -18886,7 +19248,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
         cmp.daily = rows;
       }
-      if (isHourly(timeframe) && sym.provider !== "index" && sym.provider !== "fng") {
+      if (isHourly(timeframe) && hasHourlyData(sym)) {
         await loadCompareHourly(cmp);
       }
     } catch (_) {
@@ -19048,13 +19410,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     cmpListEl.innerHTML = "";
     let pool = [];
     if (!raw) {
-      pool = [...POPULAR_COINS.slice(0, 4), ...POPULAR_STOCKS.slice(0, 4), ...FX_POPULAR.slice(0, 3), ...FUT_POPULAR.slice(0, 4), ...US_INDEX_DEFS.slice(0, 3), US_INDEX_DEFS[US_INDEX_DEFS.length - 1], ...SENTIMENT_INDEX_DEFS, ...INDEX_DEFS.slice(0, 2)];
+      pool = [...POPULAR_COINS.slice(0, 4), ...POPULAR_STOCKS.slice(0, 4), ...FX_POPULAR.slice(0, 3), ...FUT_POPULAR.slice(0, 4), ...US_INDEX_DEFS.slice(0, 3), US_INDEX_DEFS[US_INDEX_DEFS.length - 1], ...SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS[0], CRYPTO_INST_INDEX_DEFS[0], DEFI_INDEX_DEFS[0], ...INDEX_DEFS.slice(0, 2)];
     } else {
       const u = raw.toUpperCase();
       const q = normNoDot(u), qDot = normQuery(u.replace(/[-$]/g, ".")), qBase = q.endsWith("USD") && q.length > 3 ? q.slice(0, -3) : q, qL = raw.toLowerCase();
       const seen = new Set();
       const scored = [];
-      for (const arr of [SENTIMENT_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
+      for (const arr of [SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
         for (const s of arr) {
           if (seen.has(s.id)) continue;
           const sc = matchScore(s, q, qDot, qBase, qL, false);
@@ -19290,7 +19652,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const out = [];
     const seen = new Set();
     const add = (sym) => {
-      if (!sym || !sym.id || sym.provider === "fng" || seen.has(sym.id)) return;
+      if (!sym || !sym.id || sym.provider === "fng" || sym.kind === "fng" || seen.has(sym.id)) return;
       seen.add(sym.id);
       out.push(sym);
     };
@@ -19672,6 +20034,49 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   // Watchlist & Alerts sidebar
   const DEFAULT_WATCHLIST = ["BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD", "DOGE-USD", "US:AAPL", "US:NVDA", "US:SPY", "US:QQQ", ".SPX", "TOTALES", "TOTAL2ES", "BTC.D"];
+  const CRYPTO_WL_ID = "wl_crypto";
+  const STOCK_INDICES_WL_ID = "wl_stock_indices";
+  // All 54 crypto indices + 24 major cryptocurrencies ordered by market cap / coverage capacity (descending)
+  const DEFAULT_CRYPTO_WATCHLIST = [
+    // Market Cap & On-Chain TVL / Volume Indices ($ descending)
+    "TOTAL", "TOTALES", "BTC.M", "TOTAL2", "TOTAL3", "TOTAL2ES", "TOTAL3ES",
+    "STABLES", "ETH.M", "USDT.M", "OTHERS", "USDC.M",
+    "DEFI.TVL", "ETH.TVL", "DEX.VOL", "SOL.TVL",
+    // Broad & Institutional Benchmark Indices (coverage scope descending) + Breadth/Sentiment
+    "CMC100", ".MVDA", ".MVDALC", ".MVDAMC", ".MVDASC", ".MVDA25",
+    ".CD20", "CMC20", ".NCIS", ".CMBI10", ".CMBI10EX", ".MVDA10",
+    ".CD5", ".SPCMC", ".SPCM", ".SPBTC", ".SPETH",
+    "ALTSEASON", "CRYPTO_FNG",
+    // Dominance Indices (% share descending)
+    "TOTALES.D", "BTC.D", "STABLES.D", "ETH.D", "USDT.D", "OTHERS.D", "USDC.D",
+    "BNB.D", "XRP.D", "SOL.D", "TRX.D", "DOGE.D", "LINK.D", "ADA.D",
+    "BCH.D", "LTC.D", "AVAX.D", "SUI.D", "SHIB.D",
+    // Major Cryptocurrencies (USD market cap descending)
+    "BTC-USD", "ETH-USD", "BNB-USD", "XRP-USD", "SOL-USD", "HYPE-USD", "ZEC-USD",
+    "DOGE-USD", "LINK-USD", "ADA-USD", "XLM-USD", "BCH-USD", "LTC-USD", "NEAR-USD",
+    "UNI-USD", "AVAX-USD", "SUI-USD", "HBAR-USD", "TAO-USD", "SHIB-USD",
+    "DOT-USD", "TON-USD", "AAVE-USD", "PEPE-USD",
+  ];
+  // Major stock market indices across US, China, Hong Kong, Japan, South Korea & Germany
+  const DEFAULT_STOCK_INDICES_WATCHLIST = [
+    // US
+    ".SPX", ".NDX", ".IXIC", ".DJI", ".RUT", ".SOX", ".VIX", "US_FNG",
+    // China
+    "SH:000001.IDX", "SH:000300.IDX", "SZ:399001.IDX", "SZ:399006.IDX", "SH:000688.IDX",
+    "SH:000016.IDX", "SH:000905.IDX", "SH:000852.IDX", "SH:000510.IDX", "BJ:899050.IDX", ".FTXIN9",
+    // Hong Kong
+    ".HSI", ".HSTECH", ".HSCE", ".HSCI", ".HSCC",
+    // Japan
+    ".N225", ".TOPX", ".JPXNK400", ".MTHR",
+    // South Korea
+    ".KS11", ".KS200", ".KQ11", ".KQ150", ".KRX300",
+    // Germany
+    ".GDAXI", ".MDAXI", ".SDAXI", ".TECDAX",
+  ];
+  const BUILTIN_EXTRA_WATCHLISTS = [
+    { id: CRYPTO_WL_ID, name: "Crypto", items: DEFAULT_CRYPTO_WATCHLIST },
+    { id: STOCK_INDICES_WL_ID, name: "Stock Indices", items: DEFAULT_STOCK_INDICES_WATCHLIST },
+  ];
   function newWlId() {
     return "wl_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
   }
@@ -19689,20 +20094,44 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         lists.push({ id, name, items });
       }
       if (lists.length) {
+        const seeded = Array.isArray(saved.seeded) ? saved.seeded.filter((x) => typeof x === "string" && x) : [];
+        let didSeed = false;
+        for (const def of BUILTIN_EXTRA_WATCHLISTS) {
+          if (!seeded.includes(def.id)) {
+            const exists = lists.some((l) => l.id === def.id || l.name.toLowerCase() === def.name.toLowerCase());
+            if (!exists) {
+              lists.push({ id: def.id, name: def.name, items: def.items.slice() });
+            }
+            seeded.push(def.id);
+            didSeed = true;
+          }
+        }
         const activeId = lists.some((l) => l.id === saved.activeId) ? saved.activeId : lists[0].id;
-        return { activeId, lists };
+        return { activeId, lists, seeded, didSeed };
       }
     }
     const legacy = lsGet("tv.watchlist", null);
     const items = Array.isArray(legacy) && legacy.length
       ? legacy.filter((x) => typeof x === "string" && x)
       : DEFAULT_WATCHLIST.slice();
-    return { activeId: "wl_default", lists: [{ id: "wl_default", name: "Watchlist", items: items.length ? items : DEFAULT_WATCHLIST.slice() }] };
+    return {
+      activeId: "wl_default",
+      seeded: BUILTIN_EXTRA_WATCHLISTS.map((d) => d.id),
+      didSeed: false,
+      lists: [
+        { id: "wl_default", name: "Watchlist", items: items.length ? items : DEFAULT_WATCHLIST.slice() },
+        ...BUILTIN_EXTRA_WATCHLISTS.map((d) => ({ id: d.id, name: d.name, items: d.items.slice() })),
+      ],
+    };
   }
   const _wlInit = loadWatchlistsState();
   let watchlists = _wlInit.lists;
+  let wlSeeded = _wlInit.seeded;
   let activeWlId = _wlInit.activeId;
   let watchlist = (watchlists.find((l) => l.id === activeWlId) || watchlists[0]).items;
+  if (_wlInit.didSeed) {
+    lsSet("tv.watchlists", { activeId: activeWlId, lists: watchlists, seeded: wlSeeded });
+  }
   let wlMenuMode = null; // null | { type: "rename" | "delete", id } | { type: "create" }
   function activeWatchlist() {
     return watchlists.find((l) => l.id === activeWlId) || watchlists[0];
@@ -19714,14 +20143,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   function mutateWatchlists(mutator) {
     const latest = loadWatchlistsState();
     const lists = latest.lists;
+    const seeded = Array.isArray(latest.seeded) ? latest.seeded.slice() : wlSeeded.slice();
     const targetId = lists.some((l) => l.id === activeWlId) ? activeWlId : latest.activeId;
     const res = mutator(lists, targetId);
     if (res === false || !lists.length) return false;
     const wantId = res && typeof res === "object" && typeof res.activeId === "string" ? res.activeId : targetId;
     activeWlId = lists.some((l) => l.id === wantId) ? wantId : lists[0].id;
     watchlists = lists;
+    wlSeeded = seeded;
     watchlist = (watchlists.find((l) => l.id === activeWlId) || watchlists[0]).items;
-    lsSet("tv.watchlists", { activeId: activeWlId, lists: watchlists });
+    lsSet("tv.watchlists", { activeId: activeWlId, lists: watchlists, seeded: wlSeeded });
     return true;
   }
   function saveWatchlists() {
@@ -19741,9 +20172,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const nextActiveId = saved.lists.some((l) => l.id === activeWlId) ? activeWlId : saved.activeId;
     const prevJson = JSON.stringify(watchlists);
     const nextJson = JSON.stringify(saved.lists);
+    if (saved.didSeed) {
+      wlSeeded = saved.seeded;
+      lsSet("tv.watchlists", { activeId: nextActiveId, lists: saved.lists, seeded: wlSeeded }, { skipServer: true, skipFileSave: true });
+    }
     if (prevJson === nextJson && nextActiveId === activeWlId) return;
     const prevIds = new Set(watchlist.map((id) => resolveInitialSymbol(id).id));
     watchlists = saved.lists;
+    wlSeeded = saved.seeded;
     activeWlId = nextActiveId;
     watchlist = (watchlists.find((l) => l.id === activeWlId) || watchlists[0]).items;
     const hasNew = watchlist.some((id) => !prevIds.has(resolveInitialSymbol(id).id));
@@ -20257,7 +20693,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   let wlQqReqId = 0;
 
   _isWatchlistOwnedCnbc = () => {
-    if (!isWatchlistVisible() || !activeSymbol || !isPollSymbol(activeSymbol)) return false;
+    if (!isWatchlistVisible() || !activeSymbol || !isPollSymbol(activeSymbol) || activeSymbol.cnbcDailyOnly) return false;
     if (isQqSymbol(activeSymbol) ? wlQqBackoff > 0 : wlCnbcBackoff > 0) return false;
     return watchlist.some((id) => resolveInitialSymbol(id).id === activeSymbol.id);
   };
@@ -20309,7 +20745,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         }
       }
       const idxInterval = CRYPTO_IDX_POLL_MS * Math.pow(2, cryptoIdxBackoff);
-      const wantIdx = Date.now() - cryptoIdxLastFetchMs >= idxInterval && watchlist.some((id) => isIndexSymbol(resolveInitialSymbol(id)));
+      const wantIdx = Date.now() - cryptoIdxLastFetchMs >= idxInterval && watchlist.some((id) => { const s = resolveInitialSymbol(id); return isIndexSymbol(s) && !s.benchCol; });
       const jobs = [refreshWatchlistCnbc(false), refreshWatchlistQq(false), refreshWatchlistFallbackCrypto()];
       if (wantIdx) jobs.push(refreshWatchlistCryptoIdx(false));
       await Promise.all(jobs);
@@ -20371,7 +20807,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       wlColChgW = Math.round(56 * scale);
       tabEl.style.setProperty("--wl-col-px", `${wlColPxW}px`);
       tabEl.style.setProperty("--wl-col-chg", `${wlColChgW}px`);
-      tabEl.style.setProperty("--wl-col-act", `${Math.round(28 * scale)}px`);
+      tabEl.style.setProperty("--wl-col-act", `${Math.round(58 * scale)}px`);
     }
     if (persist) lsSet("tv.wlFontSize", wlFontSize);
     syncWlFontUi();
@@ -20865,6 +21301,65 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   let wlJustDragged = false;
   let wlRenderPending = false;
 
+  function moveWatchlistItem(itemId, dest) {
+    if (!itemId || (dest !== "top" && dest !== "bottom")) return;
+    if (wlDrag) finishWlDrag(false);
+    let changed = false;
+    mutateWatchlists((lists, tid) => {
+      const wl = lists.find((l) => l.id === tid);
+      if (!wl || wl.items.length < 2) return false;
+      const idx = wl.items.indexOf(itemId);
+      if (idx < 0) return false;
+      if (dest === "top" && idx === 0 && !wlSort.col) return false;
+      if (dest === "bottom" && idx === wl.items.length - 1 && !wlSort.col) return false;
+      const next = wl.items.filter((x) => x !== itemId);
+      if (dest === "top") next.unshift(itemId);
+      else next.push(itemId);
+      wl.items = next;
+      changed = true;
+    });
+    if (!changed && !wlSort.col) return;
+    const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
+    wlSort = { col: null, dir: 1 };
+    renderWatchlist();
+    if (wlListEl) wlListEl.scrollTop = prevScroll;
+  }
+
+  function openWatchlistRowContextMenu(e, it, idx, total) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeAllPopovers();
+    ctxMenu.innerHTML = "";
+    const addItem = (label, fn, { danger = false, disabled = false } = {}) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "pop-item";
+      if (danger) b.style.color = "var(--down)";
+      if (disabled) b.disabled = true;
+      b.textContent = label;
+      if (!disabled) b.addEventListener("click", () => { ctxMenu.hidden = true; fn(); });
+      ctxMenu.appendChild(b);
+    };
+    const addSep = () => { const s = document.createElement("div"); s.className = "pop-sep"; ctxMenu.appendChild(s); };
+    const atTop = total < 2 || (!wlSort.col && idx === 0);
+    const atBot = total < 2 || (!wlSort.col && idx === total - 1);
+    addItem("Move to top", () => moveWatchlistItem(it.id, "top"), { disabled: atTop });
+    addItem("Move to bottom", () => moveWatchlistItem(it.id, "bottom"), { disabled: atBot });
+    addSep();
+    addItem(`Open ${it.sym.label} in new tab`, () => {
+      const base = window.location.href.split("#")[0].split("?")[0];
+      window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(it.sym)).replace(/%3A/gi, ":")}`, "_blank");
+    });
+    const wlName = activeWatchlist().name;
+    addItem(`Remove ${it.sym.label} from "${wlName}"`, () => {
+      removeSymbolFromWatchlistConfirmed(it.sym.id, null);
+    }, { danger: true });
+    ctxMenu.hidden = false;
+    const mw = ctxMenu.offsetWidth || 190, mh = ctxMenu.offsetHeight || 160;
+    ctxMenu.style.left = `${Math.max(6, Math.min(window.innerWidth - mw - 6, e.clientX))}px`;
+    ctxMenu.style.top = `${Math.max(6, Math.min(window.innerHeight - mh - 6, e.clientY))}px`;
+  }
+
   function renderWatchlist() {
     if (!wlListEl) return;
     if (wlDrag) { wlRenderPending = true; return; }
@@ -20925,11 +21420,15 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         extPxHtml = `<span class="wl-ext-val" title="${tip}">${ePxTxt}</span>`;
         extChgHtml = `<span class="wl-ext-val ${eCls}" title="${tip}">${ePctTxt}</span>`;
       }
+      const atTop = items.length < 2 || (!wlSort.col && idx === 0);
+      const atBot = items.length < 2 || (!wlSort.col && idx === items.length - 1);
+      const topIcon = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5h7M6 4.5v5.5M3.5 7L6 4.5 8.5 7"/></svg>`;
+      const botIcon = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 9.5h7M6 2v5.5M3.5 5L6 7.5 8.5 5"/></svg>`;
       row.innerHTML =
         `<span class="wl-sym-col"><span class="wl-lead"><span class="wl-grip" aria-hidden="true" title="Drag to reorder">\u22ee\u22ee</span><span class="wl-sym" title="${it.sym.desc || it.sym.label}">${it.sym.label}</span></span>${extTagHtml}</span>` +
         `<span class="wl-px"><span>${it.q ? fmtWlPrice(it.sym, it.q.px) : "\u2014"}</span>${extPxHtml}</span>` +
         `<span class="wl-chg"><span class="${chgCls}">${chgTxt}</span>${extChgHtml}</span>` +
-        `<span class="wl-acts"><button type="button" class="wl-open" title="Open in new tab">\u2197</button><button type="button" class="wl-rm" title="Remove">\u00d7</button></span>`;
+        `<span class="wl-acts"><button type="button" class="wl-top" title="Move to top"${atTop ? " disabled" : ""}>${topIcon}</button><button type="button" class="wl-bot" title="Move to bottom"${atBot ? " disabled" : ""}>${botIcon}</button><button type="button" class="wl-open" title="Open in new tab">\u2197</button><button type="button" class="wl-rm" title="Remove">\u00d7</button></span>`;
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
         wlDrag = {
@@ -20942,9 +21441,18 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           pointerId: e.pointerId,
         };
       });
+      row.addEventListener("contextmenu", (e) => openWatchlistRowContextMenu(e, it, idx, items.length));
       row.addEventListener("click", () => {
         if (wlJustDragged) return;
         setSymbol(it.sym.id);
+      });
+      row.querySelector(".wl-top").addEventListener("click", (e) => {
+        e.stopPropagation();
+        moveWatchlistItem(it.id, "top");
+      });
+      row.querySelector(".wl-bot").addEventListener("click", (e) => {
+        e.stopPropagation();
+        moveWatchlistItem(it.id, "bottom");
       });
       row.querySelector(".wl-open").addEventListener("click", (e) => {
         e.stopPropagation();
@@ -21020,7 +21528,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const colsEl = tabEl.querySelector(".wl-cols");
     const colPx = Math.max(Math.round(72 * scale), Math.ceil(maxPxW + 2));
     const colChg = Math.max(Math.round(56 * scale), Math.ceil(maxChgW + 2));
-    const colAct = Math.round(28 * scale);
+    const colAct = Math.round(58 * scale);
     wlColPxW = colPx;
     wlColChgW = colChg;
     tabEl.style.setProperty("--wl-col-px", `${colPx}px`);
@@ -21116,47 +21624,86 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   let wlRefreshGen = 0;
 
+  const wlCnbcDailyFetchMs = new Map();
+
   async function refreshWatchlistCnbc(fullRender = false, gen = wlRefreshGen) {
     if (wlCnbcInFlight && !fullRender) return;
-    const cnbcList = [];
+    const quoteList = [];
+    const dailyList = [];
     for (const id of watchlist) {
       const s = resolveInitialSymbol(id);
-      if (s && s.provider === "cnbc") cnbcList.push(s);
+      if (!s || s.provider !== "cnbc") continue;
+      if (s.cnbcDailyOnly) dailyList.push(s);
+      else quoteList.push(s);
     }
-    if (!cnbcList.length) return;
+    if (!quoteList.length && !dailyList.length) return;
     const reqId = ++wlCnbcReqId;
     wlCnbcInFlight = true;
     try {
-      const qs = cnbcList.map((s) => s.cnbcSym || s.ticker).join("|");
-      const r = await fetch(`${CNBC_QUOTE_API}?symbols=${encodeURIComponent(qs)}&output=json&exthrs=1`, { cache: "no-store" });
-      if (r.status === 429 || r.status >= 500) {
-        wlCnbcBackoff = Math.min(4, wlCnbcBackoff + 1);
-        return;
-      }
-      if (!r.ok || gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
-      wlCnbcBackoff = 0;
-      const nowMs = Date.now();
-      const d = await r.json();
-      if (gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
-      const fqs = d?.FormattedQuoteResult?.FormattedQuote;
-      const arr = Array.isArray(fqs) ? fqs : fqs ? [fqs] : [];
-      for (const fq of arr) {
-        const parsed = parseCnbcQuote(fq);
-        if (!parsed) continue;
-        const fqSym = String(fq.symbol || "").toUpperCase();
-        const sym = cnbcList.find((s) => (s.cnbcSym || s.ticker).toUpperCase() === fqSym);
-        if (!sym) continue;
-        if (activeSymbol && sym.id === activeSymbol.id) {
-          if (liveEnabled && !replayActive) {
-            cnbcQuoteBackoff = 0;
-            applyActiveCnbcQuote(parsed, sym.id);
-          }
-          continue;
+      let anyUpdated = false;
+      if (quoteList.length) {
+        const qs = quoteList.map((s) => s.cnbcSym || s.ticker).join("|");
+        const r = await fetch(`${CNBC_QUOTE_API}?symbols=${encodeURIComponent(qs)}&output=json&exthrs=1`, { cache: "no-store" });
+        if (r.status === 429 || r.status >= 500) {
+          wlCnbcBackoff = Math.min(4, wlCnbcBackoff + 1);
+          return;
         }
-        wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: parsed.ext, status: parsed.status, src: "api", ts: nowMs });
-        if (!fullRender) scheduleWlPatch(sym.id);
+        if (!r.ok || gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
+        wlCnbcBackoff = 0;
+        const nowMs = Date.now();
+        const d = await r.json();
+        if (gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
+        const fqs = d?.FormattedQuoteResult?.FormattedQuote;
+        const arr = Array.isArray(fqs) ? fqs : fqs ? [fqs] : [];
+        for (const fq of arr) {
+          const parsed = parseCnbcQuote(fq);
+          if (!parsed) continue;
+          const fqSym = String(fq.symbol || "").toUpperCase();
+          const sym = quoteList.find((s) => (s.cnbcSym || s.ticker).toUpperCase() === fqSym);
+          if (!sym) continue;
+          if (activeSymbol && sym.id === activeSymbol.id) {
+            if (liveEnabled && !replayActive) {
+              cnbcQuoteBackoff = 0;
+              applyActiveCnbcQuote(parsed, sym.id);
+            }
+            continue;
+          }
+          wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: parsed.ext, status: parsed.status, src: "api", ts: nowMs });
+          anyUpdated = true;
+          if (!fullRender) scheduleWlPatch(sym.id);
+        }
       }
-      if (fullRender && gen === wlRefreshGen) renderWatchlist();
+      if (dailyList.length) {
+        const nowMs = Date.now();
+        const due = dailyList.filter((s) => {
+          if (activeSymbol && s.id === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === s.id) return false;
+          const lastMs = wlCnbcDailyFetchMs.get(s.id) || 0;
+          return !wlQuotes.has(s.id) || nowMs - lastMs >= FNG_POLL_MS;
+        });
+        if (due.length) {
+          const startStr = addDaysIso(utcTodayIso(), -14).replace(/-/g, "") + "000000";
+          const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
+          await Promise.all(due.map(async (s) => {
+            wlCnbcDailyFetchMs.set(s.id, nowMs);
+            try {
+              const { bars } = await fetchCnbcBars(s.cnbcSym || s.ticker, "1D", startStr, endIso, "EST5EDT");
+              if (gen !== wlRefreshGen) return;
+              const closes = [];
+              for (const b of bars) {
+                const c = parseCnbcNum(b && b.close);
+                if (Number.isFinite(c) && c > 0) closes.push(c);
+              }
+              if (!closes.length) return;
+              const c = closes[closes.length - 1];
+              const pc = closes.length >= 2 ? closes[closes.length - 2] : c;
+              wlQuotes.set(s.id, { px: c, prevClose: pc, chgPct: pc > 0 ? ((c - pc) / pc) * 100 : 0, ext: null, src: "api", ts: Date.now() });
+              anyUpdated = true;
+              if (!fullRender) scheduleWlPatch(s.id);
+            } catch (_) {}
+          }));
+        }
+      }
+      if ((fullRender || anyUpdated) && fullRender && gen === wlRefreshGen) renderWatchlist();
     } catch (_) {
       wlCnbcBackoff = Math.min(4, wlCnbcBackoff + 1);
     } finally {
@@ -21249,7 +21796,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   async function refreshWatchlistCryptoIdx(fullRender = false, gen = wlRefreshGen) {
-    const hasIdx = watchlist.some((id) => isIndexSymbol(resolveInitialSymbol(id)));
+    const hasIdx = watchlist.some((id) => { const s = resolveInitialSymbol(id); return isIndexSymbol(s) && !s.benchCol; });
     if (!hasIdx) return;
     const qMap = await fetchCryptoIndexBatch(false);
     if (!qMap || gen !== wlRefreshGen) return;
@@ -23314,7 +23861,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
     if (!Object.prototype.hasOwnProperty.call(state, "tv.watchlists") && Array.isArray(watchlists) && watchlists.length) {
-      state["tv.watchlists"] = { activeId: activeWlId, lists: watchlists };
+      state["tv.watchlists"] = { activeId: activeWlId, lists: watchlists, seeded: wlSeeded };
       count++;
     }
     return { payload: { version: 1, updatedMs: Date.now(), state }, count };
@@ -23705,6 +24252,7 @@ def load_indices(path: Path) -> list[list]:
           f"found {reader.fieldnames}"
       )
     has_ohlc = all(c in reader.fieldnames for c in INDEX_OHLC_COLUMNS)
+    has_extra = has_ohlc and all(c in reader.fieldnames for c in INDEX_EXTRA_COLUMNS)
     for row in reader:
       entry = [
           row["date"],
@@ -23735,7 +24283,54 @@ def load_indices(path: Path) -> list[list]:
             round(float(row["eth_dom_h"]), 4),
             round(float(row["eth_dom_l"]), 4),
         ])
+      if has_extra:
+        entry.extend([
+            round(float(row["usdt_usd"]) / 1e9, 4),
+            round(float(row["usdc_usd"]) / 1e9, 4),
+            round(float(row["others_usd"]) / 1e9, 4),
+            round(float(row["sol_dom"]), 4),
+            round(float(row["bnb_dom"]), 4),
+            round(float(row["xrp_dom"]), 4),
+            round(float(row["doge_dom"]), 4),
+            round(float(row["trx_dom"]), 4),
+            round(float(row["ada_dom"]), 4),
+            round(float(row["link_dom"]), 4),
+            round(float(row["avax_dom"]), 4),
+            round(float(row["ltc_dom"]), 4),
+            round(float(row["bch_dom"]), 4),
+            round(float(row["sui_dom"]), 4),
+            round(float(row["shib_dom"]), 4),
+        ])
       rows.append(entry)
+  rows.sort(key=lambda r: r[0])
+  return rows
+
+
+def load_benchmarks(path: Path) -> list[list]:
+  if not path.is_file():
+    return []
+  rows: list[list] = []
+  with path.open("r", encoding="utf-8", newline="") as f:
+    reader = csv.DictReader(f)
+    if not reader.fieldnames or "date" not in reader.fieldnames:
+      return []
+    for row in reader:
+      d = (row.get("date") or "").strip()
+      if len(d) != 10:
+        continue
+      def _opt(key: str, dec: int):
+        raw = (row.get(key) or "").strip()
+        if not raw:
+          return None
+        try:
+          return round(float(raw), dec)
+        except ValueError:
+          return None
+      a_v = _opt("altseason", 1)
+      c1_v = _opt("cmc100", 2)
+      c2_v = _opt("cmc20", 2)
+      if a_v is not None or c1_v is not None or c2_v is not None:
+        rows.append([d, a_v, c1_v, c2_v])
   rows.sort(key=lambda r: r[0])
   return rows
 
@@ -23803,6 +24398,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
       help=f"Optional crypto indices daily CSV path (default: {DEFAULT_INDICES})",
   )
   parser.add_argument(
+      "--benchmarks",
+      type=Path,
+      default=DEFAULT_BENCHMARKS,
+      help=f"Optional crypto benchmarks daily CSV path (default: {DEFAULT_BENCHMARKS})",
+  )
+  parser.add_argument(
       "--stocks",
       type=Path,
       default=DEFAULT_STOCKS,
@@ -23861,14 +24462,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
   args = parse_args(argv)
   indices = load_indices(args.indices)
+  benchmarks = load_benchmarks(args.benchmarks)
   stocks_packed, stocks_count = load_stocks_packed(args.stocks)
   hkcn_packed, hkcn_count = load_hkcn_stocks_packed(args.hkcn_stocks)
   indices_json = json.dumps(indices, separators=(",", ":")).replace("</", "<\\/")
+  benchmarks_json = json.dumps(benchmarks, separators=(",", ":")).replace("</", "<\\/")
   stocks_json = json.dumps(stocks_packed).replace("</", "<\\/")
   hkcn_json = json.dumps(hkcn_packed).replace("</", "<\\/")
   html = (
       HTML_TEMPLATE
       .replace("__INDICES_JSON__", indices_json)
+      .replace("__BENCHMARKS_JSON__", benchmarks_json)
       .replace("__STOCKS_RAW_JSON__", stocks_json)
       .replace("__HKCN_STOCKS_RAW_JSON__", hkcn_json)
       .replace("__DEFAULT_SYMBOL_JSON__", json.dumps(args.default_symbol))
@@ -23880,6 +24484,8 @@ def main(argv: list[str] | None = None) -> int:
   parts = []
   if indices:
     parts.append(f"{len(indices)} crypto index days ({indices[0][0]}..{indices[-1][0]})")
+  if benchmarks:
+    parts.append(f"{len(benchmarks)} crypto benchmark days")
   if stocks_count:
     parts.append(f"{stocks_count} US stocks/ETFs")
   if hkcn_count:
