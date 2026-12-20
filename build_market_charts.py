@@ -119,41 +119,51 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     flex-shrink: 0;
   }
 
-  .header-top,
+  .header-top {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
   .header-bottom {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 5px 10px;
-  }
-
-  .header-bottom {
-    min-height: 22px;
     justify-content: flex-start;
+    gap: 5px 10px;
+    min-height: 22px;
   }
 
   .title {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 4px;
+    flex: 0 1 auto;
+    min-width: 0;
   }
 
   .tf-strip {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 3px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
+  .tf-strip::-webkit-scrollbar { display: none; }
 
-  .tf-strip button {
-    font-size: 13px;
-    padding: 0 7px;
+  .tf-strip .btn-group button {
+    font-size: 12.5px;
+    padding: 0 5.5px;
     height: 32px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    flex-shrink: 0;
   }
 
   .sym-wrap {
@@ -394,6 +404,149 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
+  }
+
+  .ctrl-bar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .ctrl-lbl,
+  .ctrl-k {
+    display: none;
+  }
+
+  .ctrl-short {
+    display: inline;
+  }
+
+  .more-wrap[hidden] {
+    display: none;
+  }
+
+  .more-btn {
+    position: relative;
+  }
+
+  .more-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #0284c7;
+    display: none;
+    pointer-events: none;
+    box-shadow: 0 0 0 1.5px var(--bg);
+  }
+
+  .more-btn.has-active .more-dot {
+    display: block;
+  }
+
+  .more-pop {
+    width: 224px;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: calc(100vh - 64px);
+    overflow-y: auto;
+  }
+
+  .more-pop[hidden] {
+    display: none;
+  }
+
+  .more-pop .ctrl-item {
+    width: 100%;
+  }
+
+  .more-pop .pop-wrap.ctrl-item {
+    display: flex;
+    width: 100%;
+  }
+
+  .more-pop .ctrl-lbl {
+    display: inline;
+    flex: 1 1 auto;
+    text-align: left;
+    font-size: 13px;
+    color: var(--text);
+  }
+
+  .more-pop .ctrl-short {
+    display: none;
+  }
+
+  .more-pop .ctrl-k {
+    display: inline;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+
+  .more-pop .icon-btn {
+    width: 100%;
+    justify-content: flex-start;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    padding: 0 8px;
+    gap: 9px;
+    height: 34px;
+  }
+
+  .more-pop .icon-btn:hover {
+    background: var(--btn-hover);
+    color: var(--text);
+  }
+
+  .more-pop .icon-btn.active {
+    background: var(--btn-active);
+    color: var(--text);
+  }
+
+  .more-pop .btn-group {
+    width: 100%;
+  }
+
+  .more-pop .btn-group .icon-btn {
+    height: 32px;
+    border-radius: 4px 0 0 4px;
+  }
+
+  .more-pop .btn-group.proj-group #proj-btn {
+    flex: 1 1 auto;
+    justify-content: flex-start;
+    padding: 0 8px;
+    gap: 9px;
+  }
+
+  .more-pop .btn-group.ma-group #ma-btn,
+  .more-pop .btn-group.ma-group #macd-btn {
+    flex: 1 1 0;
+  }
+
+  .more-pop .sig-select {
+    width: 100%;
+    height: 32px;
+    margin: 2px 0;
+  }
+
+  .more-pop .state-btn-dot {
+    top: 6px;
+    left: 23px;
+    right: auto;
+  }
+
+  #more-wrap > .pop-menu {
+    left: auto;
+    right: 0;
   }
 
   .btn-group {
@@ -674,7 +827,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     gap: 5px;
     height: 34px;
     min-width: 36px;
-    padding: 0 8px;
+    padding: 0 7px;
     border: 1px solid var(--border);
     border-radius: 5px;
     background: var(--bg);
@@ -705,11 +858,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .btn-group.pop-group > :last-child > .icon-btn,
   .btn-group.pop-group > .icon-btn:last-child { border-top-right-radius: 4px; border-bottom-right-radius: 4px; border-right: 0; }
   .btn-group > .icon-btn:last-child { border-right: 0; }
-  .btn-group.ma-group #ma-btn { padding: 0 6px 0 10px; border-right: 0; }
-  .btn-group.proj-group #proj-btn { padding: 0 6px 0 8px; min-width: 34px; border-right: 0; }
+  .btn-group.ma-group #ma-btn { padding: 0 4px 0 8px; border-right: 0; }
+  .btn-group.ma-group #macd-btn { padding: 0 8px; }
+  .btn-group.proj-group #proj-btn { padding: 0 5px 0 7px; min-width: 34px; border-right: 0; }
   .btn-group.ma-group .ma-cfg-btn,
   .btn-group.proj-group .ma-cfg-btn {
-    padding: 0 6px; font-size: 11px; line-height: 1;
+    padding: 0 5px; font-size: 11px; line-height: 1;
     display: inline-flex; align-items: center; justify-content: center;
   }
   .btn-group.ma-group .ma-cfg-btn.custom,
@@ -2311,11 +2465,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   body.embed .hide-embed { display: none !important; }
   body.embed .draw-rail { display: none; }
   body.embed header { padding: 4px 6px; gap: 3px; }
-  body.embed .header-top { flex-wrap: nowrap; gap: 4px; overflow: hidden; }
-  body.embed .title { flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+  body.embed .header-top { flex-wrap: nowrap; gap: 4px; overflow: visible; }
+  body.embed .title { flex-wrap: nowrap; min-width: 0; overflow: visible; }
   body.embed .tf-strip { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   body.embed .tf-strip::-webkit-scrollbar { display: none; }
-  body.embed .tf-strip button { height: 22px; padding: 0 4px; font-size: 10.5px; }
+  body.embed .tf-strip .btn-group button { height: 22px; padding: 0 4px; font-size: 10.5px; }
   body.embed .sym-btn { height: 24px; font-size: 12.5px; padding: 0 6px; }
   body.embed .btn-group button { height: 22px; padding: 0 6px; font-size: 11px; }
   body.embed .icon-btn { height: 24px; min-width: 26px; padding: 0 5px; font-size: 11px; }
@@ -2416,6 +2570,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     .proj-switch-track { background: #3f4754; }
     .proj-switch[aria-checked="true"] .proj-switch-track { background: #0284c7; }
+    .more-dot { background: #38bdf8; }
     .proj-switch:focus-visible .proj-switch-track { outline-color: #38bdf8; }
     .proj-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
     .proj-chip.active.up { background: rgba(24, 184, 154, 0.18); border-color: var(--up); color: var(--up); }
@@ -2665,7 +2820,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   @media (max-width: 1120px) {
     .header-top { gap: 4px 6px; }
-    .tf-strip button { padding: 0 5px; font-size: 12px; }
+    .tf-strip .btn-group button { padding: 0 4.5px; font-size: 12px; }
     .sym-btn { font-size: 14px; padding: 0 8px; }
     .btn-group button { padding: 0 7px; font-size: 12px; }
     .btn-group.ma-group #ma-btn { padding: 0 5px 0 8px; }
@@ -2765,131 +2920,118 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           </div>
         </div>
       </div>
-      <div class="controls">
-        <div class="pop-wrap hide-split">
-          <div class="btn-group ma-group" role="group" aria-label="Indicators">
-            <button type="button" id="ma-btn" aria-pressed="true" title="Toggle MA1–MA5">MA</button>
-            <button type="button" id="ma-cfg-btn" class="ma-cfg-btn" title="Configure MA periods" aria-label="Configure MA periods" aria-haspopup="true" aria-expanded="false">&#9662;</button>
-            <button type="button" id="macd-btn" aria-pressed="true" title="Toggle MACD (12, 26, 9) · M">MACD</button>
-          </div>
-          <div id="ma-pop" class="pop-menu" style="width:262px;" hidden>
-            <div class="ma-pop-top">
-              <span class="pop-hdr" style="padding:0;">MA Periods</span>
-              <select id="ma-tf-sel" class="ma-tf-sel" aria-label="Timeframe for MA periods"></select>
-            </div>
-            <div class="pop-pad" style="display:flex;flex-direction:column;gap:6px;" id="ma-rows"></div>
-            <div class="pop-pad" style="padding-top:0;">
-              <div class="ma-pop-bar">
-                <button type="button" class="db-btn" id="ma-apply-grp-btn">Apply to 1D&ndash;4D</button>
-                <button type="button" class="db-btn" id="ma-reset-tf-btn">Reset 1D</button>
-              </div>
-              <div class="proj-meta" id="ma-meta" style="margin-top:5px;">SMA &middot; 1&ndash;10000</div>
-            </div>
-            <div class="pop-sep" id="ma-reset-all-sep" hidden></div>
-            <button type="button" class="pop-item" id="ma-reset-all-btn" hidden><span>Reset all timeframes</span><span class="pop-k" id="ma-custom-cnt"></span></button>
-          </div>
-        </div>
-        <div class="pop-wrap hide-split">
-          <button type="button" id="fx-btn" class="icon-btn" title="Indicators &amp; overlays" aria-haspopup="true" aria-expanded="false">
-            <svg viewBox="0 0 16 16"><path d="M2 12l3.5-4.5 3 2.5L14 4"/></svg><span>Fx</span>
-          </button>
-          <div id="fx-pop" class="pop-menu right" hidden>
-            <div class="pop-hdr">Overlays</div>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="bb">Bollinger Bands</span><span class="pop-k">20, 2</span></label>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="ema">EMA Ribbon</span><span class="pop-k">9/21/50/200</span></label>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="vwap">VWAP</span><span class="pop-k">Day / YTD</span></label>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="st">Supertrend</span><span class="pop-k">10, 3</span></label>
-            <div class="pop-sep"></div>
-            <div class="pop-hdr">Oscillators &amp; Panes</div>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="vol" checked>Volume</span><span class="pop-k">MA(3)</span></label>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="rsi">RSI</span><span class="pop-k">14</span></label>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="stoch">Stochastic</span><span class="pop-k">14, 3, 3</span></label>
-            <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="atr">ATR</span><span class="pop-k">14</span></label>
-            <div class="pop-sep"></div>
-            <button type="button" class="pop-item" id="reset-panes-btn"><span>Reset pane heights</span></button>
-          </div>
-        </div>
-        <div class="pop-wrap hide-split">
-          <div class="btn-group proj-group" role="group" aria-label="Projected candles">
-            <button type="button" id="proj-btn" class="icon-btn active" aria-pressed="true" title="Projected candles: On (3 · 0%) · Click to hide">
-              <svg viewBox="0 0 16 16"><path d="M3.8 2.8v2.7m0 5v2.7M2.6 5.5h2.4v5H2.6z"/><path d="M8 2.5v11" stroke-dasharray="1.8 2" opacity="0.65"/><rect x="10.8" y="4.2" width="2.6" height="5.8" stroke-dasharray="1.6 1.2"/></svg>
-            </button>
-            <button type="button" id="proj-cfg-btn" class="ma-cfg-btn" title="Configure projected candles" aria-label="Configure projected candles" aria-haspopup="true" aria-expanded="false">&#9662;</button>
-          </div>
-          <div id="proj-pop" class="pop-menu right" style="width:272px;max-height:calc(100vh - 64px);overflow-y:auto;" hidden>
-            <div class="proj-pop-top">
-              <span class="pop-hdr" id="proj-pop-hdr" style="padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">Projected Candles</span>
-              <button type="button" id="proj-toggle" class="proj-switch" role="switch" aria-checked="true" aria-label="Show projected candles">
-                <span class="proj-switch-track"><span class="proj-switch-thumb"></span></span>
-                <span class="proj-switch-txt" id="proj-toggle-txt">On</span>
+      <div class="controls" id="controls">
+        <div class="ctrl-bar" id="ctrl-bar">
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="proj" id="proj-wrap">
+            <div class="btn-group proj-group" role="group" aria-label="Projected candles">
+              <button type="button" id="proj-btn" class="icon-btn active" aria-pressed="true" title="Projected candles: On (3 · 0%) · Click to hide">
+                <svg viewBox="0 0 16 16"><path d="M3.8 2.8v2.7m0 5v2.7M2.6 5.5h2.4v5H2.6z"/><path d="M8 2.5v11" stroke-dasharray="1.8 2" opacity="0.65"/><rect x="10.8" y="4.2" width="2.6" height="5.8" stroke-dasharray="1.6 1.2"/></svg>
+                <span class="ctrl-lbl">Projected Candles</span>
               </button>
+              <button type="button" id="proj-cfg-btn" class="ma-cfg-btn" title="Configure projected candles" aria-label="Configure projected candles" aria-haspopup="true" aria-expanded="false">&#9662;</button>
             </div>
-            <div class="pop-pad proj-body" id="proj-body" style="display:flex;flex-direction:column;gap:8px;padding-bottom:6px;">
-              <div class="proj-row">
-                <span class="proj-lbl">Bars</span>
-                <div class="proj-ctrl">
-                  <button type="button" class="proj-step" id="proj-dec" aria-label="Decrease projected bars">&minus;</button>
-                  <input type="number" id="proj-count" class="proj-num" min="0" max="400" step="1" value="3" aria-label="Number of projected bars">
-                  <button type="button" class="proj-step" id="proj-inc" aria-label="Increase projected bars">+</button>
+            <div id="proj-pop" class="pop-menu right" style="width:272px;max-height:calc(100vh - 64px);overflow-y:auto;" hidden>
+              <div class="proj-pop-top">
+                <span class="pop-hdr" id="proj-pop-hdr" style="padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">Projected Candles</span>
+                <button type="button" id="proj-toggle" class="proj-switch" role="switch" aria-checked="true" aria-label="Show projected candles">
+                  <span class="proj-switch-track"><span class="proj-switch-thumb"></span></span>
+                  <span class="proj-switch-txt" id="proj-toggle-txt">On</span>
+                </button>
+              </div>
+              <div class="pop-pad proj-body" id="proj-body" style="display:flex;flex-direction:column;gap:8px;padding-bottom:6px;">
+                <div class="proj-row">
+                  <span class="proj-lbl">Bars</span>
+                  <div class="proj-ctrl">
+                    <button type="button" class="proj-step" id="proj-dec" aria-label="Decrease projected bars">&minus;</button>
+                    <input type="number" id="proj-count" class="proj-num" min="0" max="400" step="1" value="3" aria-label="Number of projected bars">
+                    <button type="button" class="proj-step" id="proj-inc" aria-label="Increase projected bars">+</button>
+                  </div>
                 </div>
-              </div>
-              <div class="proj-chips" id="proj-count-chips">
-                <button type="button" class="proj-chip" data-pcount="0">0</button>
-                <button type="button" class="proj-chip" data-pcount="3">3</button>
-                <button type="button" class="proj-chip" data-pcount="5">5</button>
-                <button type="button" class="proj-chip" data-pcount="10">10</button>
-                <button type="button" class="proj-chip" data-pcount="20">20</button>
-              </div>
-              <div class="pop-sep" style="margin:2px -10px;"></div>
-              <div class="proj-row">
-                <span class="proj-lbl">Target price</span>
-                <div class="proj-ctrl">
-                  <input type="number" id="proj-target" class="proj-num wide" style="width:110px;" min="0" step="any" placeholder="Current" aria-label="Target price for projected bars">
-                  <button type="button" class="proj-step" id="proj-target-clr" title="Clear target price (flat 0%)" aria-label="Clear target price">&times;</button>
+                <div class="proj-chips" id="proj-count-chips">
+                  <button type="button" class="proj-chip" data-pcount="0">0</button>
+                  <button type="button" class="proj-chip" data-pcount="3">3</button>
+                  <button type="button" class="proj-chip" data-pcount="5">5</button>
+                  <button type="button" class="proj-chip" data-pcount="10">10</button>
+                  <button type="button" class="proj-chip" data-pcount="20">20</button>
                 </div>
-              </div>
-              <div class="pop-sep" style="margin:2px -10px;"></div>
-              <div class="proj-row">
-                <span class="proj-lbl">Wave form</span>
-                <span class="proj-unit" id="proj-wave-hint" style="font-size:10.5px;"></span>
-              </div>
-              <div class="proj-chips proj-wave-chips" id="proj-wave-chips" role="group" aria-label="Elliott wave form">
-                <button type="button" class="proj-chip" data-pwave="line" title="Straight geometric trend (no corrections)">Straight</button>
-                <button type="button" class="proj-chip" data-pwave="impulse" title="Motive: 5-wave impulse (1-2-3-4-5, Fibonacci ratios)">Impulse 1&ndash;5</button>
-                <button type="button" class="proj-chip" data-pwave="diag" title="Motive: 5-wave contracting diagonal (overlapping)">Diagonal 1&ndash;5</button>
-                <button type="button" class="proj-chip" data-pwave="zigzag" title="Correction: 3-wave zigzag (A-B-C, sharp)">Zigzag A&ndash;C</button>
-                <button type="button" class="proj-chip" data-pwave="flat" title="Correction: 3-wave flat (A-B-C, sideways)">Flat A&ndash;C</button>
-                <button type="button" class="proj-chip" data-pwave="triangle" title="Correction: 5-wave contracting triangle (A-B-C-D-E)">Triangle A&ndash;E</button>
-              </div>
-              <div id="proj-pts-sec" class="proj-pts-sec" hidden>
                 <div class="pop-sep" style="margin:2px -10px;"></div>
-                <div class="proj-pts-hdr">
-                  <span class="proj-lbl">Turning points</span>
-                  <button type="button" class="proj-pts-rst" id="proj-pts-reset" title="Reset turning points to Fibonacci defaults">Reset pts</button>
+                <div class="proj-row">
+                  <span class="proj-lbl">Target price</span>
+                  <div class="proj-ctrl">
+                    <input type="number" id="proj-target" class="proj-num wide" style="width:110px;" min="0" step="any" placeholder="Current" aria-label="Target price for projected bars">
+                    <button type="button" class="proj-step" id="proj-target-clr" title="Clear target price (flat 0%)" aria-label="Clear target price">&times;</button>
+                  </div>
                 </div>
-                <div class="proj-pts-hint" id="proj-pts-hint">Drag handles on chart or edit below</div>
-                <div class="proj-pts-cols" id="proj-pts-cols">
-                  <span></span><span>Bar</span><span>Price</span>
+                <div class="pop-sep" style="margin:2px -10px;"></div>
+                <div class="proj-row">
+                  <span class="proj-lbl">Wave form</span>
+                  <span class="proj-unit" id="proj-wave-hint" style="font-size:10.5px;"></span>
                 </div>
-                <div class="proj-pts-list" id="proj-pts-list"></div>
+                <div class="proj-chips proj-wave-chips" id="proj-wave-chips" role="group" aria-label="Elliott wave form">
+                  <button type="button" class="proj-chip" data-pwave="line" title="Straight geometric trend (no corrections)">Straight</button>
+                  <button type="button" class="proj-chip" data-pwave="impulse" title="Motive: 5-wave impulse (1-2-3-4-5, Fibonacci ratios)">Impulse 1&ndash;5</button>
+                  <button type="button" class="proj-chip" data-pwave="diag" title="Motive: 5-wave contracting diagonal (overlapping)">Diagonal 1&ndash;5</button>
+                  <button type="button" class="proj-chip" data-pwave="zigzag" title="Correction: 3-wave zigzag (A-B-C, sharp)">Zigzag A&ndash;C</button>
+                  <button type="button" class="proj-chip" data-pwave="flat" title="Correction: 3-wave flat (A-B-C, sideways)">Flat A&ndash;C</button>
+                  <button type="button" class="proj-chip" data-pwave="triangle" title="Correction: 5-wave contracting triangle (A-B-C-D-E)">Triangle A&ndash;E</button>
+                </div>
+                <div id="proj-pts-sec" class="proj-pts-sec" hidden>
+                  <div class="pop-sep" style="margin:2px -10px;"></div>
+                  <div class="proj-pts-hdr">
+                    <span class="proj-lbl">Turning points</span>
+                    <button type="button" class="proj-pts-rst" id="proj-pts-reset" title="Reset turning points to Fibonacci defaults">Reset pts</button>
+                  </div>
+                  <div class="proj-pts-hint" id="proj-pts-hint">Drag handles on chart or edit below</div>
+                  <div class="proj-pts-cols" id="proj-pts-cols">
+                    <span></span><span>Bar</span><span>Price</span>
+                  </div>
+                  <div class="proj-pts-list" id="proj-pts-list"></div>
+                </div>
               </div>
+              <div class="proj-meta" id="proj-meta" style="padding:0 10px 6px;">3 bars &middot; flat (0%)</div>
+              <div class="pop-sep"></div>
+              <button type="button" class="pop-item" id="proj-reset-btn"><span>Reset to default</span><span class="pop-k">3 &middot; flat</span></button>
             </div>
-            <div class="proj-meta" id="proj-meta" style="padding:0 10px 6px;">3 bars &middot; flat (0%)</div>
-            <div class="pop-sep"></div>
-            <button type="button" class="pop-item" id="proj-reset-btn"><span>Reset to default</span><span class="pop-k">3 &middot; flat</span></button>
           </div>
-        </div>
-        <select id="sig-select" class="sig-select hide-split" aria-label="Strategy signal markers" title="Strategy signal markers (1D)">
-          <option value="off">Signals: Off</option>
-          <option value="hybrid">Hybrid SAR</option>
-          <option value="r2">R2 Contrarian</option>
-          <option value="s8c">S8c Long-Only</option>
-          <option value="dip">Dip Watch</option>
-        </select>
-        <div class="btn-group pop-group" role="group" aria-label="Chart tools">
-          <div class="pop-wrap hide-split">
+          <button type="button" id="corr-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="corr" title="Correlation chart for any two symbols (Alt+K)">
+            <svg viewBox="0 0 16 16"><path d="M2.5 13.5h11M2.5 13.5v-11"/><path d="M4 11.5L13 3.5" stroke-dasharray="1.8 1.4"/><circle cx="5.2" cy="9.6" r="1.1"/><circle cx="7.8" cy="8.2" r="1.1"/><circle cx="9.6" cy="5.8" r="1.1"/><circle cx="12" cy="4.8" r="1.1"/></svg>
+            <span class="ctrl-lbl">Correlation</span><span class="ctrl-k">Alt+K</span>
+          </button>
+          <button type="button" id="replay-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="replay" title="Bar Replay (click a bar or use Random to practice history)">
+            <svg viewBox="0 0 16 16"><path d="M3 4v8M13 4L7.5 8 13 12V4z"/></svg>
+            <span class="ctrl-lbl">Bar Replay</span>
+          </button>
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="ma" id="ma-wrap">
+            <div class="btn-group ma-group" role="group" aria-label="Indicators">
+              <button type="button" id="ma-btn" aria-pressed="true" title="Toggle MA1–MA5">MA</button>
+              <button type="button" id="ma-cfg-btn" class="ma-cfg-btn" title="Configure MA periods" aria-label="Configure MA periods" aria-haspopup="true" aria-expanded="false">&#9662;</button>
+              <button type="button" id="macd-btn" aria-pressed="true" title="Toggle MACD (12, 26, 9) · M">MACD</button>
+            </div>
+            <div id="ma-pop" class="pop-menu right" style="width:262px;" hidden>
+              <div class="ma-pop-top">
+                <span class="pop-hdr" style="padding:0;">MA Periods</span>
+                <select id="ma-tf-sel" class="ma-tf-sel" aria-label="Timeframe for MA periods"></select>
+              </div>
+              <div class="pop-pad" style="display:flex;flex-direction:column;gap:6px;" id="ma-rows"></div>
+              <div class="pop-pad" style="padding-top:0;">
+                <div class="ma-pop-bar">
+                  <button type="button" class="db-btn" id="ma-apply-grp-btn">Apply to 1D&ndash;4D</button>
+                  <button type="button" class="db-btn" id="ma-reset-tf-btn">Reset 1D</button>
+                </div>
+                <div class="proj-meta" id="ma-meta" style="margin-top:5px;">SMA &middot; 1&ndash;10000</div>
+              </div>
+              <div class="pop-sep" id="ma-reset-all-sep" hidden></div>
+              <button type="button" class="pop-item" id="ma-reset-all-btn" hidden><span>Reset all timeframes</span><span class="pop-k" id="ma-custom-cnt"></span></button>
+            </div>
+          </div>
+          <button type="button" id="trades-panel-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="trades" title="Trading history review (Alt+Y)">
+            <svg viewBox="0 0 16 16"><rect x="2.5" y="2.2" width="11" height="11.6" rx="1.2"/><path d="M5 5.4h6M5 8.2h6M5 11h3.8"/></svg>
+            <span class="ctrl-lbl">Trading History</span><span class="ctrl-k">Alt+Y</span>
+          </button>
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="cmp" id="cmp-wrap">
             <button type="button" id="cmp-btn" class="icon-btn" title="Compare / overlay symbol (separate scales or %)" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+              <span class="ctrl-lbl">Compare / Overlay</span><span class="ctrl-k">&#9656;</span>
             </button>
             <div id="cmp-pop" class="pop-menu right" style="width:260px;" hidden>
               <div class="cmp-mode-bar" id="cmp-mode-bar" role="group" aria-label="Compare scale mode">
@@ -2902,18 +3044,49 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <div id="cmp-list" style="max-height:220px;overflow-y:auto;"></div>
             </div>
           </div>
-          <button type="button" id="corr-btn" class="icon-btn hide-split" title="Correlation chart for any two symbols (Alt+K)">
-            <svg viewBox="0 0 16 16"><path d="M2.5 13.5h11M2.5 13.5v-11"/><path d="M4 11.5L13 3.5" stroke-dasharray="1.8 1.4"/><circle cx="5.2" cy="9.6" r="1.1"/><circle cx="7.8" cy="8.2" r="1.1"/><circle cx="9.6" cy="5.8" r="1.1"/><circle cx="12" cy="4.8" r="1.1"/></svg>
-          </button>
-          <button type="button" id="vol-btn" class="icon-btn hide-split" title="Volatility chart across timeframes (Alt+U)">
+          <button type="button" id="vol-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="vol" title="Volatility chart across timeframes (Alt+U)">
             <svg viewBox="0 0 16 16"><path d="M1.8 9.2h2.2l1.6-4.8 2.1 7.6 2-5.4 1.6 2.6h2.9"/></svg>
+            <span class="ctrl-lbl">Volatility Chart</span><span class="ctrl-k">Alt+U</span>
           </button>
-          <button type="button" id="replay-btn" class="icon-btn hide-split" title="Bar Replay (click a bar or use Random to practice history)">
-            <svg viewBox="0 0 16 16"><path d="M3 4v8M13 4L7.5 8 13 12V4z"/></svg>
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="fx" id="fx-wrap">
+            <button type="button" id="fx-btn" class="icon-btn" title="Indicators &amp; overlays" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 16 16"><path d="M2 12l3.5-4.5 3 2.5L14 4"/></svg><span class="ctrl-short">Fx</span><span class="ctrl-lbl">Indicators (Fx)</span><span class="ctrl-k">&#9656;</span>
+            </button>
+            <div id="fx-pop" class="pop-menu right" hidden>
+              <div class="pop-hdr">Overlays</div>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="bb">Bollinger Bands</span><span class="pop-k">20, 2</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="ema">EMA Ribbon</span><span class="pop-k">9/21/50/200</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="vwap">VWAP</span><span class="pop-k">Day / YTD</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="st">Supertrend</span><span class="pop-k">10, 3</span></label>
+              <div class="pop-sep"></div>
+              <div class="pop-hdr">Oscillators &amp; Panes</div>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="vol" checked>Volume</span><span class="pop-k">MA(3)</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="rsi">RSI</span><span class="pop-k">14</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="stoch">Stochastic</span><span class="pop-k">14, 3, 3</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="atr">ATR</span><span class="pop-k">14</span></label>
+              <div class="pop-sep"></div>
+              <button type="button" class="pop-item" id="reset-panes-btn"><span>Reset pane heights</span></button>
+            </div>
+          </div>
+          <button type="button" id="panel-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="panel" title="Watchlist (Alt+W)">
+            <svg viewBox="0 0 16 16"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1"/><path d="M10 2.5v11"/></svg>
+            <span class="ctrl-lbl">Watchlist</span><span class="ctrl-k">Alt+W</span>
           </button>
-          <div class="pop-wrap hide-embed">
+          <button type="button" id="notes-panel-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="notes" title="Note list (Alt+L)">
+            <svg viewBox="0 0 16 16"><path d="M3 3h10a1 1 0 011 1v6.2a1 1 0 01-1 1H9.8L8 13.6l-1.8-2.4H3a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M5 6.2h6M5 8.5h4.2"/></svg>
+            <span class="ctrl-lbl">Notes</span><span class="ctrl-k">Alt+L</span>
+          </button>
+          <select id="sig-select" class="sig-select ctrl-item hide-split" data-ctrl-id="sig" aria-label="Strategy signal markers" title="Strategy signal markers (1D)">
+            <option value="off">Signals: Off</option>
+            <option value="hybrid">Hybrid SAR</option>
+            <option value="r2">R2 Contrarian</option>
+            <option value="s8c">S8c Long-Only</option>
+            <option value="dip">Dip Watch</option>
+          </select>
+          <div class="pop-wrap ctrl-item hide-embed" data-ctrl-id="layout" id="layout-wrap">
             <button type="button" id="layout-btn" class="icon-btn" title="Multi-chart layout" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 16 16"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1"/><path d="M8 2.5v11"/></svg>
+              <span class="ctrl-lbl">Chart Layout</span><span class="ctrl-k">&#9656;</span>
             </button>
             <div id="layout-pop" class="pop-menu right" hidden>
               <div class="pop-hdr">Chart Layout</div>
@@ -2923,15 +3096,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               <button type="button" class="pop-item" data-layout="2x2"><span>Grid (2 &times; 2)</span></button>
             </div>
           </div>
-          <button type="button" id="snap-btn" class="icon-btn hide-split" title="Save chart snapshot (PNG)">
+          <button type="button" id="snap-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="snap" title="Save chart snapshot (PNG)">
             <svg viewBox="0 0 16 16"><path d="M2.2 5.2h2.2l1.1-1.7h5l1.1 1.7h2.2v7.6H2.2z"/><circle cx="8" cy="9" r="2.2"/></svg>
+            <span class="ctrl-lbl">Save Snapshot</span>
           </button>
-          <button type="button" id="fs-btn" class="icon-btn hide-embed" title="Toggle fullscreen">
-            <svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
-          </button>
-          <div class="pop-wrap hide-embed">
+          <div class="pop-wrap ctrl-item hide-embed" data-ctrl-id="state" id="state-wrap">
             <button type="button" id="state-btn" class="icon-btn" title="Data &amp; backup (user_state.json)" aria-haspopup="true" aria-expanded="false" aria-label="Data and backup" style="position:relative;">
               <svg viewBox="0 0 16 16"><path d="M3 2.5h7.8l2.2 2.2v8.3a.5.5 0 01-.5.5h-9a.5.5 0 01-.5-.5V3a.5.5 0 01.5-.5z"/><path d="M5.5 2.5v3.2h4.2V2.5M5 13.5V9.2h6v4.3"/></svg>
+              <span class="ctrl-lbl">Data &amp; Backup</span><span class="ctrl-k">&#9656;</span>
               <span class="state-btn-dot" id="state-btn-dot" aria-hidden="true"></span>
             </button>
             <div id="state-pop" class="pop-menu right state-pop" hidden>
@@ -2951,15 +3123,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               </div>
             </div>
           </div>
-          <button type="button" id="trades-panel-btn" class="icon-btn hide-embed" title="Trading history review (Alt+Y)">
-            <svg viewBox="0 0 16 16"><rect x="2.5" y="2.2" width="11" height="11.6" rx="1.2"/><path d="M5 5.4h6M5 8.2h6M5 11h3.8"/></svg>
+          <button type="button" id="fs-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="fs" title="Toggle fullscreen">
+            <svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+            <span class="ctrl-lbl">Fullscreen</span>
           </button>
-          <button type="button" id="notes-panel-btn" class="icon-btn hide-embed" title="Note list (Alt+L)">
-            <svg viewBox="0 0 16 16"><path d="M3 3h10a1 1 0 011 1v6.2a1 1 0 01-1 1H9.8L8 13.6l-1.8-2.4H3a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M5 6.2h6M5 8.5h4.2"/></svg>
-          </button>
-          <button type="button" id="panel-btn" class="icon-btn hide-embed" title="Watchlist (Alt+W)">
-            <svg viewBox="0 0 16 16"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1"/><path d="M10 2.5v11"/></svg>
-          </button>
+          <div class="pop-wrap more-wrap" id="more-wrap" hidden>
+            <button type="button" id="more-btn" class="icon-btn more-btn" title="More tools" aria-label="More tools" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 16 16"><circle cx="3.2" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="12.8" cy="8" r="1.25" fill="currentColor" stroke="none"/></svg>
+              <span class="more-dot" id="more-dot" aria-hidden="true"></span>
+            </button>
+            <div id="more-pop" class="pop-menu right more-pop" hidden></div>
+          </div>
         </div>
         <button type="button" class="live-btn syncing hide-split" id="live-btn" aria-pressed="true" title="Connecting to Coinbase...">
           <span class="dot" aria-hidden="true"></span>
@@ -8693,6 +8867,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       : signalMode === "off"
         ? "Show daily-close strategy buy/sell markers"
         : strategyStatus || "Strategy signal markers";
+    if (typeof syncMoreBtnIndicator === "function") syncMoreBtnIndicator();
   }
 
   function clampView(start, end) {
@@ -20277,12 +20452,149 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     setTimeout(() => { el.remove(); }, 4200);
   }
 
-  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop];
+  const headerTopEl = document.querySelector(".header-top");
+  const headerTitleEl = document.querySelector(".header-top .title");
+  const splitTitleEl = document.querySelector(".header-top .split-title");
+  const ctrlBarEl = document.getElementById("ctrl-bar");
+  const moreWrap = document.getElementById("more-wrap");
+  const moreBtn = document.getElementById("more-btn");
+  const morePop = document.getElementById("more-pop");
+  const ctrlItemsOrdered = ctrlBarEl ? Array.from(ctrlBarEl.querySelectorAll(":scope > .ctrl-item")) : [];
+  const ctrlBarWidthCache = new WeakMap();
+  const dockedPops = new Map();
+  let lastHeaderOverflowKey = null;
+  let headerOverflowRaf = 0;
+
+  function undockPopovers(except = null) {
+    for (const [pop, origParent] of Array.from(dockedPops.entries())) {
+      if (pop === except) continue;
+      if (origParent && pop.parentNode !== origParent) origParent.appendChild(pop);
+      dockedPops.delete(pop);
+    }
+  }
+
+  function dockPopoverIfOverflowed(pop) {
+    if (!pop || !morePop || !moreWrap) return;
+    if (morePop.contains(pop)) {
+      if (!dockedPops.has(pop)) dockedPops.set(pop, pop.parentNode);
+      moreWrap.appendChild(pop);
+    }
+  }
+
+  function syncMoreBtnIndicator() {
+    if (!moreBtn || !morePop) return;
+    const anyActive = Boolean(morePop.querySelector(".icon-btn.active, .sig-select.active, .state-btn-dot.warn, .state-btn-dot.err"));
+    moreBtn.classList.toggle("has-active", anyActive);
+  }
+
+  function layoutHeaderOverflow(forceRemeasure = false) {
+    if (!headerTopEl || !ctrlBarEl || !moreWrap || !morePop || !ctrlItemsOrdered.length) return;
+    const isSplit = document.body.classList.contains("split-mode");
+    const isEmbed = document.body.classList.contains("embed");
+    const activeItems = ctrlItemsOrdered.filter((el) => {
+      if (isSplit && el.classList.contains("hide-split")) return false;
+      if (isEmbed && (el.classList.contains("hide-embed") || el.id === "sig-select")) return false;
+      return true;
+    });
+
+    // Ensure every active item has a cached toolbar width (measure uncached or forced items on-bar once)
+    const needMeasure = forceRemeasure || activeItems.some((el) => !ctrlBarWidthCache.has(el));
+    if (needMeasure) {
+      undockPopovers();
+      for (const el of ctrlItemsOrdered) {
+        if (el.parentNode !== ctrlBarEl) ctrlBarEl.insertBefore(el, moreWrap);
+      }
+      for (const el of activeItems) {
+        const w = Math.ceil(el.getBoundingClientRect().width);
+        if (w > 0) ctrlBarWidthCache.set(el, w);
+      }
+      lastHeaderOverflowKey = null;
+    } else {
+      for (const el of activeItems) {
+        if (el.parentNode === ctrlBarEl) {
+          const w = Math.ceil(el.getBoundingClientRect().width);
+          if (w > 0) ctrlBarWidthCache.set(el, w);
+        }
+      }
+    }
+
+    const headerW = headerTopEl.clientWidth;
+    if (!(headerW > 0)) return;
+    const gap = 4;
+    const liveW = (!isSplit && liveBtn && !liveBtn.hidden) ? Math.ceil(liveBtn.getBoundingClientRect().width) + gap : 0;
+    const moreBtnW = (isEmbed ? 26 : 36) + gap;
+    const leftEl = isSplit ? splitTitleEl : headerTitleEl;
+    const leftNaturalW = leftEl ? Math.ceil(leftEl.scrollWidth) : 0;
+    const minControlsW = moreBtnW + liveW + 6;
+    const maxLeftW = Math.max(160, headerW - minControlsW - 8);
+    const leftW = Math.min(leftNaturalW, maxLeftW);
+    const budget = Math.max(0, headerW - leftW - liveW - 8);
+
+    const widths = activeItems.map((el) => ctrlBarWidthCache.get(el) || 36);
+    const totalAll = widths.reduce((s, w) => s + w, 0) + Math.max(0, activeItems.length - 1) * gap;
+    let keepCount = activeItems.length;
+    if (totalAll > budget) {
+      const barBudget = Math.max(0, budget - moreBtnW);
+      let used = 0;
+      keepCount = 0;
+      for (let i = 0; i < activeItems.length; i++) {
+        const nextUsed = used + (i > 0 ? gap : 0) + widths[i];
+        if (nextUsed <= barBudget) {
+          used = nextUsed;
+          keepCount = i + 1;
+        } else {
+          break;
+        }
+      }
+    }
+
+    const overflowKey = `${isSplit ? 1 : 0}:${isEmbed ? 1 : 0}:${keepCount}/${activeItems.length}`;
+    if (overflowKey === lastHeaderOverflowKey) {
+      syncMoreBtnIndicator();
+      return;
+    }
+    lastHeaderOverflowKey = overflowKey;
+
+    const overflowSet = new Set(activeItems.slice(keepCount));
+    undockPopovers();
+    for (const el of ctrlItemsOrdered) {
+      if (overflowSet.has(el)) {
+        morePop.appendChild(el);
+      } else if (el.parentNode !== ctrlBarEl) {
+        ctrlBarEl.insertBefore(el, moreWrap);
+      }
+    }
+    const overflowCnt = overflowSet.size;
+    moreWrap.hidden = overflowCnt === 0;
+    if (overflowCnt === 0) {
+      morePop.hidden = true;
+      if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
+    } else if (moreBtn) {
+      moreBtn.title = `More tools (${overflowCnt})`;
+    }
+    syncMoreBtnIndicator();
+  }
+
+  function scheduleHeaderOverflow(forceRemeasure = false) {
+    if (forceRemeasure) {
+      if (headerOverflowRaf) { cancelAnimationFrame(headerOverflowRaf); headerOverflowRaf = 0; }
+      layoutHeaderOverflow(true);
+      return;
+    }
+    if (headerOverflowRaf) return;
+    headerOverflowRaf = requestAnimationFrame(() => {
+      headerOverflowRaf = 0;
+      layoutHeaderOverflow(false);
+    });
+  }
+
+  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, morePop];
   function closeAllPopovers(except = null) {
     const visWasOpen = dbVisPop && !dbVisPop.hidden && except !== dbVisPop;
     for (const p of allPops) {
       if (p && p !== except) p.hidden = true;
     }
+    undockPopovers(except);
     if (ctxMenu && ctxMenu !== except) ctxMenu.hidden = true;
     ctypeBtn.setAttribute("aria-expanded", String(!ctypePop.hidden));
     fxBtn.setAttribute("aria-expanded", String(!fxPop.hidden));
@@ -20294,9 +20606,42 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (maCfgBtn && maPop) maCfgBtn.setAttribute("aria-expanded", String(!maPop.hidden));
     if (dbVisBtn && dbVisPop) dbVisBtn.setAttribute("aria-expanded", String(!dbVisPop.hidden));
     if (magnetMenuBtn && magnetPop) magnetMenuBtn.setAttribute("aria-expanded", String(!magnetPop.hidden));
+    if (moreBtn && morePop) moreBtn.setAttribute("aria-expanded", String(!morePop.hidden));
     if (visWasOpen) onDrawVisPopClosed();
   }
   _closeAllPopovers = () => closeAllPopovers();
+
+  if (moreBtn && morePop) {
+    moreBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = morePop.hidden;
+      closeAllPopovers();
+      morePop.hidden = !open;
+      moreBtn.setAttribute("aria-expanded", String(open));
+      if (open) syncMoreBtnIndicator();
+    });
+    morePop.addEventListener("click", (e) => {
+      const btn = e.target.closest("button");
+      if (!btn) return;
+      if (btn === cmpBtn || btn === fxBtn || btn === layoutBtn || btn === stateBtn || btn === maCfgBtn || btn === projCfgBtn) return;
+      morePop.hidden = true;
+      moreBtn.setAttribute("aria-expanded", "false");
+    });
+    morePop.addEventListener("change", (e) => {
+      if (e.target === sigSelect) {
+        morePop.hidden = true;
+        moreBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+  if (typeof ResizeObserver !== "undefined" && headerTopEl) {
+    const hdrRo = new ResizeObserver(() => scheduleHeaderOverflow(false));
+    hdrRo.observe(headerTopEl);
+    if (headerTitleEl) hdrRo.observe(headerTitleEl);
+    if (liveBtn) hdrRo.observe(liveBtn);
+  }
+  window.addEventListener("resize", () => scheduleHeaderOverflow(false));
+  layoutHeaderOverflow(true);
 
   document.addEventListener("pointerdown", (e) => {
     if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop")) closeAllPopovers();
@@ -20336,7 +20681,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   fxBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = fxPop.hidden;
-    closeAllPopovers();
+    if (open) dockPopoverIfOverflowed(fxPop);
+    closeAllPopovers(open ? fxPop : null);
     fxPop.hidden = !open;
     fxBtn.setAttribute("aria-expanded", String(open));
   });
@@ -20712,7 +21058,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   projCfgBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = projPop.hidden;
-    closeAllPopovers();
+    if (open) dockPopoverIfOverflowed(projPop);
+    closeAllPopovers(open ? projPop : null);
     projPop.hidden = !open;
     projCfgBtn.setAttribute("aria-expanded", String(open));
     if (open) syncProjUi(true);
@@ -20946,7 +21293,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     maCfgBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       const open = maPop.hidden;
-      closeAllPopovers(maPop);
+      if (open) dockPopoverIfOverflowed(maPop);
+      closeAllPopovers(open ? maPop : null);
       maPop.hidden = !open;
       maCfgBtn.setAttribute("aria-expanded", String(open));
       if (open) {
@@ -21219,7 +21567,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   cmpBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     const open = cmpPop.hidden;
-    closeAllPopovers();
+    if (open) dockPopoverIfOverflowed(cmpPop);
+    closeAllPopovers(open ? cmpPop : null);
     if (open) {
       cmpPop.hidden = false; cmpSearch.value = "";
       if (productsFetchState === "idle") loadCoinbaseProducts();
@@ -21691,11 +22040,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       document.body.classList.remove("split-mode");
       splitGrid.hidden = true;
       splitGrid.innerHTML = "";
+      scheduleHeaderOverflow(true);
       resize();
       if (liveEnabled && hasLiveFeed()) startLive();
       return;
     }
     document.body.classList.add("split-mode");
+    scheduleHeaderOverflow(true);
     stopLiveTimersAndAbort(); closeWs();
     const count = mode === "2x2" ? 4 : 2;
     const saved = lsGet("tv.splitPanes", DEFAULT_SPLIT_SYMS);
@@ -21721,7 +22072,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     layoutBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       const open = layoutPop.hidden;
-      closeAllPopovers();
+      if (open) dockPopoverIfOverflowed(layoutPop);
+      closeAllPopovers(open ? layoutPop : null);
       layoutPop.hidden = !open;
       layoutBtn.setAttribute("aria-expanded", String(open));
     });
@@ -21731,7 +22083,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     stateBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       const open = statePop.hidden;
-      closeAllPopovers();
+      if (open) dockPopoverIfOverflowed(statePop);
+      closeAllPopovers(open ? statePop : null);
       statePop.hidden = !open;
       stateBtn.setAttribute("aria-expanded", String(open));
       if (open) syncServerStatusUi();
@@ -22996,6 +23349,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (notesPanelBtn) notesPanelBtn.classList.remove("active");
     if (tradesPanelBtn) tradesPanelBtn.classList.remove("active");
     if (rpPaperBtn) rpPaperBtn.classList.remove("active");
+    if (typeof syncMoreBtnIndicator === "function") syncMoreBtnIndicator();
     if (wlPop) { wlPop.hidden = true; wlMenuMode = null; }
     if (wlSelBtn) wlSelBtn.setAttribute("aria-expanded", "false");
     hideWlHoverPop();
@@ -23018,6 +23372,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (notesPanelBtn) notesPanelBtn.classList.toggle("active", tab === "nl");
     if (tradesPanelBtn) tradesPanelBtn.classList.toggle("active", tab === "th");
     if (rpPaperBtn) rpPaperBtn.classList.toggle("active", tab === "pt");
+    if (typeof syncMoreBtnIndicator === "function") syncMoreBtnIndicator();
     if (wlPop) { wlPop.hidden = true; wlMenuMode = null; }
     if (wlSelBtn) wlSelBtn.setAttribute("aria-expanded", "false");
     sideTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.stab === tab));
