@@ -877,12 +877,19 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 11px;
     color: var(--text);
   }
+  .cmp-pill.clickable { cursor: pointer; }
+  .cmp-pill.axis-active { background: var(--btn-hover); }
   .cmp-pill .dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .cmp-pill .cmp-val { color: var(--muted); font-size: 10.5px; }
   .cmp-pill button {
     appearance: none; border: 0; background: transparent; color: var(--muted);
     cursor: pointer; font-size: 12px; line-height: 1; padding: 0 1px;
   }
   .cmp-pill button:hover { color: var(--down); }
+  .cmp-mode-bar {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px 10px 2px;
+  }
+  .cmp-mode-bar .proj-chip { font-family: var(--sans); font-size: 10.5px; padding: 3px 6px; }
 
   .workspace {
     display: flex;
@@ -2291,10 +2298,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         </select>
         <div class="btn-group pop-group" role="group" aria-label="Chart tools">
           <div class="pop-wrap hide-split">
-            <button type="button" id="cmp-btn" class="icon-btn" title="Compare / overlay symbol (% change)" aria-haspopup="true" aria-expanded="false" style="border:0;border-right:1px solid var(--border);border-radius:0;height:25px;">
+            <button type="button" id="cmp-btn" class="icon-btn" title="Compare / overlay symbol (separate scales or %)" aria-haspopup="true" aria-expanded="false" style="border:0;border-right:1px solid var(--border);border-radius:0;height:25px;">
               <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
             </button>
             <div id="cmp-pop" class="pop-menu right" style="width:260px;" hidden>
+              <div class="cmp-mode-bar" id="cmp-mode-bar" role="group" aria-label="Compare scale mode">
+                <button type="button" class="proj-chip active" data-cmpmode="separate" title="Each symbol uses its own independent price scale (no squeezing)">Separate scales</button>
+                <button type="button" class="proj-chip" data-cmpmode="pct" title="Compare relative % change from the left edge of the chart">Same % scale</button>
+              </div>
               <div class="pop-pad">
                 <input id="cmp-search" class="pop-input" type="text" placeholder="Add symbol to compare (ETH, SPY, GC1!, DXY…)" autocomplete="off" spellcheck="false">
               </div>
@@ -2985,6 +2996,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   let N = 0;
   let MIN_BARS = 1;
   const RIGHT_AXIS_W = 96;
+  const CMP_AXIS_W = 86;
   const CB_API = "https://api.exchange.coinbase.com";
   const WS_URL = "wss://ws-feed.exchange.coinbase.com";
   const KRAKEN_API = "https://api.kraken.com/0/public";
@@ -3023,6 +3035,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   const QQ_DAILY_API = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get";
   const QQ_HOURLY_API = "https://ifzq.gtimg.cn/appstock/app/kline/mkline";
   const TV_SCAN_API = "https://scanner.tradingview.com/global/scan";
+  const CRYPTO_FNG_API = "https://api.alternative.me/fng/?limit=0";
+  const US_FNG_CSV_URL = "https://raw.githubusercontent.com/whit3rabbit/fear-greed-data/main/fear-greed.csv";
+  const FNG_POLL_MS = 15 * 60 * 1000;
+  const FNG_CACHE_TTL_MS = 5 * 60 * 1000;
   const COINLORE_GLOBAL_API = "https://api.coinlore.net/api/global/";
   const DEFILLAMA_STABLES_API = "https://stablecoins.llama.fi/stablecoincharts/all";
   const CRYPTO_IDX_POLL_MS = 5000;
@@ -3751,7 +3767,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   const COMPARE_COLORS = ["#0284c7", "#d97706", "#db2777", "#0d9488"];
   let compareList = [];
+  let activeCompareAxisId = null;
   let prevScaleBeforeCompare = null;
+  let dragCmpRef = null;
 
   let replayActive = false;
   let replayPicking = false;
@@ -3860,7 +3878,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     return Math.max(MA_MIN_PERIOD, Math.min(MA_MAX_PERIOD, n));
   }
   function isFiveDaySymbol(sym = activeSymbol) {
-    return Boolean(sym && (sym.kind === "stock" || sym.kind === "stock_idx" || sym.kind === "fx" || sym.kind === "fut"));
+    return Boolean(sym && (sym.kind === "stock" || sym.kind === "stock_idx" || sym.kind === "fx" || sym.kind === "fut" || sym.id === "US_FNG"));
   }
   function isDailyMaTf(tf) {
     return DAILY_MA_TF_SET.has(tf);
@@ -4018,6 +4036,36 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     { id: ".SOX",  label: "SOX",  cnbcSym: ".SOX",  provider: "cnbc", kind: "stock_idx", volUnit: "",   source: "CNBC", tag: "INDEX", desc: "PHLX Semiconductor Index",      aliases: ["SOX", "PHLX"] },
     { id: ".VIX",  label: "VIX",  cnbcSym: ".VIX",  provider: "cnbc", kind: "stock_idx", volUnit: "",   source: "CNBC", tag: "INDEX", desc: "CBOE Volatility Index",         aliases: ["VIX"] },
     { id: ".DXY",  label: "DXY",  cnbcSym: ".DXY",  provider: "cnbc", kind: "stock_idx", volUnit: "",   source: "CNBC", tag: "INDEX", desc: "ICE US Dollar Index",           aliases: ["DXY", "USDX"], dec: 3 },
+  ];
+
+  const SENTIMENT_INDEX_DEFS = [
+    {
+      id: "CRYPTO_FNG",
+      label: "CRYPTO F&G",
+      provider: "fng",
+      fngSrc: "crypto",
+      kind: "fng",
+      volUnit: "",
+      dec: 0,
+      source: "Alternative.me",
+      tag: "SENTIMENT",
+      desc: "Crypto Fear & Greed Index (0\u2013100)",
+      aliases: ["CRYPTOFNG", "FNG", "FEARGREED", "CRYPTOFEAR", "CRYPTOFEARGREED", "BTCFNG", "CFG"],
+    },
+    {
+      id: "US_FNG",
+      label: "US F&G",
+      provider: "fng",
+      fngSrc: "us",
+      kind: "fng",
+      market: "us",
+      volUnit: "",
+      dec: 1,
+      source: "CNN",
+      tag: "SENTIMENT",
+      desc: "US Stocks Fear & Greed Index (CNN, 0\u2013100)",
+      aliases: ["USFNG", "CNNFNG", "STOCKFNG", "STOCKSFNG", "CNNFEAR", "CNNFEARGREED", "USFEAR", "USFEARGREED", "SPXFNG"],
+    },
   ];
 
   const CN_INDEX_DEFS = [
@@ -4727,6 +4775,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   for (const s of INDEX_DEFS) SYMBOL_BY_ID.set(s.id, s);
   for (const s of US_INDEX_DEFS) SYMBOL_BY_ID.set(s.id, s);
+  for (const s of SENTIMENT_INDEX_DEFS) {
+    s.descL = (s.desc || s.label).toLowerCase();
+    SYMBOL_BY_ID.set(s.id, s);
+  }
   for (const s of POPULAR_STOCKS) {
     SYMBOL_BY_ID.set(s.id, s);
     POPULAR_STOCK_TICKERS.add(s.ticker);
@@ -4859,6 +4911,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   function isIndexSymbol(sym = activeSymbol) {
     return Boolean(sym && sym.provider === "index");
+  }
+
+  function isFngSymbol(sym = activeSymbol) {
+    return Boolean(sym && sym.provider === "fng");
+  }
+
+  function hasHourlyData(sym = activeSymbol) {
+    return isSpotSymbol(sym) && !isFngSymbol(sym);
   }
 
   function hasLiveFeed(sym = activeSymbol) {
@@ -5127,6 +5187,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     for (const s of US_INDEX_DEFS) {
       if (s.label === q || s.id === upper || (s.aliases && s.aliases.includes(q))) return s;
     }
+    for (const s of SENTIMENT_INDEX_DEFS) {
+      if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || (s.aliases && s.aliases.includes(q))) return s;
+    }
     for (const s of INDEX_DEFS) {
       if (normNoDot(s.id) === q || (s.aliases && s.aliases.includes(q))) return s;
     }
@@ -5157,7 +5220,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     return 10;
   }
 
-  const isNoDollarKind = (kind) => kind === "stock_idx" || kind === "fx" || kind === "fut";
+  const isNoDollarKind = (kind) => kind === "stock_idx" || kind === "fx" || kind === "fut" || kind === "fng";
+  function fngRating(v) {
+    if (!Number.isFinite(v)) return "";
+    if (v <= 24) return "Extreme Fear";
+    if (v <= 44) return "Fear";
+    if (v <= 55) return "Neutral";
+    if (v <= 74) return "Greed";
+    return "Extreme Greed";
+  }
+  function fngRatingClass(v) {
+    if (!Number.isFinite(v)) return "";
+    if (v <= 44) return "down";
+    if (v >= 56) return "up";
+    return "";
+  }
   function currencyPrefix(sym = activeSymbol) {
     if (!sym || sym.kind === "mcap" || sym.kind === "pct" || isNoDollarKind(sym.kind)) return "";
     if (sym.currency === "HKD") return "HK$";
@@ -5299,10 +5376,27 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (span < 0.5) return v.toFixed(3);
       return fmtUsd2.format(v);
     }
-    const kind = activeSymbol.kind;
+    return fmtSymAxis(activeSymbol, v, span);
+  }
+
+  function fmtSymFull(sym, v) {
+    if (!sym || v === null || v === undefined || !Number.isFinite(v)) return "\u2014";
+    const kind = sym.kind;
+    if (kind === "mcap") return fmtCompact(v, false, "$", "full");
+    if (kind === "pct") return `${v.toFixed(2)}%`;
+    const dec = priceDecimalsFor(sym, v);
+    const num = formatNumWithDec(v, dec);
+    if (isNoDollarKind(kind)) return num;
+    return currencyPrefix(sym) + num;
+  }
+
+  function fmtSymAxis(sym, v, span) {
+    if (!sym || v === null || v === undefined || !Number.isFinite(v)) return "\u2014";
+    const kind = sym.kind;
     if (kind === "mcap") return fmtCompact(v, false, "$", "axis", span);
     if (kind === "pct") return `${v.toFixed(span < 0.5 ? 2 : span < 5 ? 1 : 0)}%`;
-    const pfx = currencyPrefix(activeSymbol);
+    if (kind === "fng") return span < 10 ? v.toFixed(1) : String(Math.round(v));
+    const pfx = currencyPrefix(sym);
     if (v >= 1000 && span >= 100) return pfx + fmtUsd0.format(v);
     if (v >= 100 && span >= 20) return pfx + fmtUsd0.format(v);
     if (kind === "fx" && v >= 1 && v < 100) return pfx + v.toFixed(span < 0.5 ? 4 : span < 2 ? 3 : 2);
@@ -5396,6 +5490,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 : "US Eastern";
       tzMetaEl.textContent = `${left} \u00b7 ${LOCAL_TZ.shortName}`;
       tzMetaEl.title = `${activeSymbol.desc} \u00b7 ${srcName} market data \u00b7 Daily dates are ${dayTz}; hourly shown in ${LOCAL_TZ.shortName}`;
+    } else if (isFngSymbol()) {
+      const tzTag = activeSymbol.fngSrc === "us" ? "Daily (US)" : "Daily (UTC)";
+      tzMetaEl.textContent = `${activeSymbol.source} \u00b7 ${tzTag}`;
+      tzMetaEl.title = `${activeSymbol.desc} \u00b7 Updated daily from ${activeSymbol.source} (${tzTag})`;
     } else {
       const liveSrc = cryptoIdxSourceLabel || "TradingView";
       tzMetaEl.textContent = `${liveSrc} \u00b7 UTC`;
@@ -5853,7 +5951,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     } else if (meta.unit === "day" || meta.unit === "week") {
       const spanDays = meta.unit === "week" ? meta.step * 7 : meta.step;
       let curIso = lastBar[0];
-      const skipWeekends = meta.unit === "day" && meta.step === 1 && isPollSymbol();
+      const skipWeekends = meta.unit === "day" && meta.step === 1 && (isPollSymbol() || isFiveDaySymbol());
       for (let k = 1; k <= count; k++) {
         let startIso = addDaysIso(curIso, spanDays);
         if (skipWeekends) {
@@ -6806,7 +6904,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   function setTimeframe(tf) {
     if (!TF_META[tf]) return;
-    if (!isSpotSymbol() && isHourly(tf)) tf = "1D";
+    if (!hasHourlyData() && isHourly(tf)) tf = "1D";
     const prevKind = TF_META[timeframe].kind;
     const nextKind = TF_META[tf].kind;
 
@@ -6895,7 +6993,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   function setScale(mode, persist = true) {
     scaleMode = mode;
     autoScale = true;
+    for (const cmp of compareList) cmp.autoScale = true;
     if (persist) lsSet("tv.scaleMode", scaleMode);
+    if (typeof syncCompareScaleUi === "function") syncCompareScaleUi();
+    if (compareList.length > 0 && typeof renderComparePills === "function") renderComparePills();
     syncButtons();
     scheduleDraw();
   }
@@ -7019,12 +7120,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function syncButtons() {
-    const spot = isSpotSymbol();
+    const canHr = hasHourlyData();
     for (const b of tfBtns) {
       b.classList.toggle("active", b.dataset.tf === timeframe);
-      const dis = !spot && isHourly(b.dataset.tf);
+      const dis = !canHr && isHourly(b.dataset.tf);
       b.disabled = dis;
-      b.title = dis ? "Hourly history is unavailable for crypto market-cap indices" : (b.dataset.baseTitle || b.title);
+      b.title = dis
+        ? (isFngSymbol() ? "Hourly history is unavailable for daily sentiment indices" : "Hourly history is unavailable for crypto market-cap indices")
+        : (b.dataset.baseTitle || b.title);
     }
     for (const b of scaleBtns) b.classList.toggle("active", b.dataset.scale === scaleMode);
     const periods = getMaPeriods(timeframe);
@@ -7108,7 +7211,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   let readoutMinPx = 0;
   let readoutProbeChars = 0;
 
-  function buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText) {
+  function buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText, extraHtml = "") {
     return (
       `<span class="date">${label}</span>` +
       `<span class="kv"><span class="k">O</span><span class="${cls}">${oStr}</span></span>` +
@@ -7116,7 +7219,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       `<span class="kv"><span class="k">L</span><span class="${cls}">${lStr}</span></span>` +
       `<span class="kv"><span class="k">C</span><span class="${cls}">${cStr}</span></span>` +
       `<span class="kv ${chgCls}">${diffStr} (${pctStr})</span>` +
-      `<span class="kv"><span class="k">Vol</span><span>${volText}</span></span>`
+      (extraHtml || `<span class="kv"><span class="k">Vol</span><span>${volText}</span></span>`)
     );
   }
 
@@ -7240,7 +7343,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const cStr = fmtPrice(c, ref);
     const volText = isEst ? "\u2014" : fmtVol(v, true);
     const diffStr = fmtPriceSigned(diff, ref);
-    const html = buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText);
+    let extraHtml = "";
+    if (!replayBlind && activeSymbol.kind === "fng") {
+      const rTxt = fngRating(c);
+      const rCls = fngRatingClass(c);
+      if (rTxt) extraHtml = `<span class="kv"><span class="k">Zone</span><span class="${rCls}">${rTxt}</span></span>`;
+    }
+    const html = buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText, extraHtml);
     if (html !== lastReadoutHtml) {
       lastReadoutHtml = html;
       readoutEl.innerHTML = html;
@@ -7257,7 +7366,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function layout() {
-    const plotW = Math.max(40, width - RIGHT_AXIS_W);
+    const hasDualAxis = !replayBlind && compareList.length > 0 && scaleMode !== "pct";
+    const cmpAxisW = hasDualAxis ? CMP_AXIS_W : 0;
+    const plotW = Math.max(40, width - RIGHT_AXIS_W - cmpAxisW);
     const totalH = Math.max(140, height - TOP_PAD - BOTTOM_AXIS_H);
     const defs = [];
     const showVolPane = canShowVolumePane();
@@ -7332,6 +7443,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       dividers,
       subPanes,
       axisX: plotW,
+      cmpAxisX: hasDualAxis ? plotW + RIGHT_AXIS_W : width,
+      cmpAxisW,
       axisY: curY,
     };
   }
@@ -7390,9 +7503,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function computePriceBounds(i0, i1) {
+    if (!replayBlind && activeSymbol && activeSymbol.kind === "fng" && scaleMode === "linear") {
+      return { lo: 0, hi: 100, hasClippedOutlier: false };
+    }
     let lo = Infinity;
     let hi = -Infinity;
     let hasClippedOutlier = false;
+    const skipOutlier = Boolean(activeSymbol && activeSymbol.kind === "fng");
 
     for (let i = i0; i <= i1; i++) {
       const [, o, h, l, c] = DATA[i];
@@ -7400,8 +7517,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const bodyHi = Math.max(o, c);
       // Ignore extreme single-day glitch wicks (e.g. Coinbase's 2017-04-15 $0.06 low)
       // when auto-scaling the Y axis so the rest of the chart stays readable.
-      const lowOutlier = l < bodyLo * 0.2;
-      const highOutlier = h > bodyHi * 5.0;
+      const lowOutlier = !skipOutlier && l < bodyLo * 0.2;
+      const highOutlier = !skipOutlier && h > bodyHi * 5.0;
       const effLo = lowOutlier ? bodyLo : l;
       const effHi = highOutlier ? bodyHi : h;
       if (lowOutlier || highOutlier) hasClippedOutlier = true;
@@ -7412,7 +7529,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (!isFinite(lo) || !isFinite(hi)) return { lo: 0, hi: 1, hasClippedOutlier: false };
 
     if (scaleMode === "log") {
-      const safeLo = Math.max(lo, 1e-12);
+      const safeLo = Math.max(lo, skipOutlier ? 1 : 1e-12);
       const safeHi = Math.max(hi, safeLo * 1.01);
       const logLo = Math.log10(safeLo);
       const logHi = Math.log10(safeHi);
@@ -7566,9 +7683,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       ? dragProjPivot.bounds
       : computePriceBounds(vis0, vis1);
 
-    // Resolve aligned compare series values (as normalized ratios relative to vis0)
+    // Resolve aligned compare series values:
+    // - In Lin/Log (default): each overlaid symbol gets its own independent Y-scale so symbols
+    //   with vastly different price magnitudes (e.g. 0-10 vs 1,000-100,000) are never squeezed.
+    // - In % mode: all series share one % change baseline relative to vis0.
     const alignedCompares = [];
-    if (!replayBlind && compareList.length > 0 && scaleMode === "pct") {
+    const dualCompareMode = !replayBlind && compareList.length > 0 && scaleMode !== "pct";
+    if (!replayBlind && compareList.length > 0) {
       const hourlyTf = isHourly(timeframe);
       for (const cmp of compareList) {
         const src = hourlyTf ? cmp.hourly : cmp.daily;
@@ -7594,36 +7715,86 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           }
           return ans;
         };
-        let cBase = null;
-        for (let i = vis0; i <= vis1 && i < REAL_N; i++) {
-          const v = findVal(hourlyTf ? DATA[i][8] : DATA[i][0], DATA[i][8]);
-          if (v !== null && v > 0) { cBase = v; break; }
-        }
-        if (!cBase) continue;
-        const pts = new Array(i1 - i0 + 1).fill(null);
-        let cLo = Infinity, cHi = -Infinity, lastRatio = null;
-        for (let i = i0; i <= i1 && i < REAL_N; i++) {
-          const v = findVal(hourlyTf ? DATA[i][8] : DATA[i][0], DATA[i][8]);
-          if (v !== null && v > 0) {
-            const r = v / cBase;
-            pts[i - i0] = r;
-            if (i >= vis0 && i <= vis1) {
-              if (r < cLo) cLo = r;
-              if (r > cHi) cHi = r;
+        const allowZero = cmp.sym.kind === "fng";
+        const validVal = (v) => v !== null && Number.isFinite(v) && (allowZero ? v >= 0 : v > 0);
+        if (dualCompareMode) {
+          const rawPts = new Array(i1 - i0 + 1).fill(null);
+          let cLo = Infinity, cHi = -Infinity, lastVal = null;
+          for (let i = i0; i <= i1 && i < REAL_N; i++) {
+            const v = findVal(hourlyTf ? DATA[i][8] : DATA[i][0], DATA[i][8]);
+            if (validVal(v)) {
+              rawPts[i - i0] = v;
+              if (i >= vis0 && i <= vis1) {
+                if (v < cLo) cLo = v;
+                if (v > cHi) cHi = v;
+              }
+              lastVal = v;
             }
-            lastRatio = r;
           }
-        }
-        if (isFinite(cLo) && isFinite(cHi)) {
-          const pLo = pctBase * cLo;
-          const pHi = pctBase * cHi;
-          const pad = (pHi - pLo || pctBase * 0.02) * 0.07;
-          if (pLo - pad < bounds.lo) bounds.lo = pLo - pad;
-          if (pHi + pad > bounds.hi) bounds.hi = pHi + pad;
-          alignedCompares.push({ cmp, pts, i0, lastRatio });
+          if (isFinite(cLo) && isFinite(cHi)) {
+            const useLog = scaleMode === "log" && cmp.sym.kind !== "fng";
+            let cBounds;
+            if (cmp.autoScale === false && Number.isFinite(cmp.manualLo) && Number.isFinite(cmp.manualHi) && cmp.manualHi > cmp.manualLo) {
+              cBounds = { lo: useLog ? Math.max(cmp.manualLo, 1e-12) : cmp.manualLo, hi: cmp.manualHi };
+            } else if (cmp.sym.kind === "fng") {
+              cBounds = { lo: 0, hi: 100 };
+            } else if (useLog) {
+              const sLo = Math.max(cLo, 1e-12);
+              const sHi = Math.max(cHi, sLo * 1.01);
+              const l0 = Math.log10(sLo), l1 = Math.log10(sHi);
+              const pad = Math.max(0.02, (l1 - l0) * 0.08);
+              cBounds = { lo: Math.pow(10, l0 - pad), hi: Math.pow(10, l1 + pad) };
+            } else {
+              const sp = cHi - cLo || Math.abs(cHi) * 0.05 || 1;
+              const pad = sp * 0.07;
+              cBounds = { lo: Math.max(0, cLo - pad), hi: cHi + pad };
+            }
+            const cLogLo = useLog ? Math.log10(Math.max(cBounds.lo, 1e-12)) : 0;
+            const cLogSpan = useLog ? Math.max(1e-6, Math.log10(Math.max(cBounds.hi, 1e-11)) - cLogLo) : 1;
+            const toY = (v) => useLog
+              ? L.priceBottom - ((Math.log10(Math.max(v, 1e-12)) - cLogLo) / cLogSpan) * L.priceH
+              : L.priceBottom - ((v - cBounds.lo) / (cBounds.hi - cBounds.lo)) * L.priceH;
+            const fromY = (y) => {
+              const frac = (L.priceBottom - y) / L.priceH;
+              return useLog ? Math.pow(10, cLogLo + frac * cLogSpan) : cBounds.lo + frac * (cBounds.hi - cBounds.lo);
+            };
+            alignedCompares.push({ cmp, dual: true, rawPts, i0, lastVal, bounds: cBounds, useLog, toY, fromY });
+          }
+        } else {
+          let cBase = null;
+          for (let i = vis0; i <= vis1 && i < REAL_N; i++) {
+            const v = findVal(hourlyTf ? DATA[i][8] : DATA[i][0], DATA[i][8]);
+            if (v !== null && v > 0) { cBase = v; break; }
+          }
+          if (!cBase) continue;
+          const pts = new Array(i1 - i0 + 1).fill(null);
+          let cLo = Infinity, cHi = -Infinity, lastRatio = null;
+          for (let i = i0; i <= i1 && i < REAL_N; i++) {
+            const v = findVal(hourlyTf ? DATA[i][8] : DATA[i][0], DATA[i][8]);
+            if (validVal(v)) {
+              const r = v / cBase;
+              pts[i - i0] = r;
+              if (i >= vis0 && i <= vis1) {
+                if (r < cLo) cLo = r;
+                if (r > cHi) cHi = r;
+              }
+              lastRatio = r;
+            }
+          }
+          if (isFinite(cLo) && isFinite(cHi)) {
+            const pLo = pctBase * cLo;
+            const pHi = pctBase * cHi;
+            const pad = (pHi - pLo || pctBase * 0.02) * 0.07;
+            if (pLo - pad < bounds.lo) bounds.lo = pLo - pad;
+            if (pHi + pad > bounds.hi) bounds.hi = pHi + pad;
+            alignedCompares.push({ cmp, dual: false, pts, i0, lastRatio });
+          }
         }
       }
     }
+    const axisCompare = dualCompareMode && alignedCompares.length > 0
+      ? (alignedCompares.find((ac) => ac.cmp.sym.id === activeCompareAxisId) || alignedCompares[0])
+      : null;
 
     if (!autoScale && isFinite(manualLo) && isFinite(manualHi) && manualHi > manualLo) {
       bounds = { lo: scaleMode === "log" ? Math.max(manualLo, 1e-12) : manualLo, hi: manualHi, hasClippedOutlier: false };
@@ -7666,7 +7837,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (L.volH > 0) {
       panes.vol = { id: "vol", top: L.volTop, bottom: L.volBottom, h: L.volH, plotTop: volPlotTop, toY: volToY, fromY: yToVol };
     }
-    lastDrawCtx = { L, bounds, pctBase, logLo, logSpan, priceToY, yToPrice, idxToX, xToFracIdx, barW, span, panes };
+    lastDrawCtx = { L, bounds, pctBase, logLo, logSpan, priceToY, yToPrice, idxToX, xToFracIdx, barW, span, panes, axisCompare };
 
     // Clear canvas
     ctx.fillStyle = COLORS.bg;
@@ -7711,10 +7882,14 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     ctx.stroke();
 
-    // Right axis border & bottom axis border
+    // Right axis border, secondary compare axis border & bottom axis border
     ctx.beginPath();
     ctx.moveTo(Math.floor(L.axisX) + 0.5, 0);
     ctx.lineTo(Math.floor(L.axisX) + 0.5, L.axisY);
+    if (L.cmpAxisW > 0) {
+      ctx.moveTo(Math.floor(L.cmpAxisX) + 0.5, 0);
+      ctx.lineTo(Math.floor(L.cmpAxisX) + 0.5, L.axisY);
+    }
     ctx.moveTo(0, Math.floor(L.axisY) + 0.5);
     ctx.lineTo(width, Math.floor(L.axisY) + 0.5);
     ctx.stroke();
@@ -7732,7 +7907,54 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       ? niceLinearTicks((bounds.lo / pctBase - 1) * 100, (bounds.hi / pctBase - 1) * 100, Math.floor(L.priceH / 56))
       : scaleMode === "log"
         ? niceLogTicks(bounds.lo, bounds.hi, L.priceH)
-        : niceLinearTicks(bounds.lo, bounds.hi, Math.floor(L.priceH / 56));
+        : (!replayBlind && activeSymbol.kind === "fng" && bounds.lo <= 0.1 && bounds.hi >= 99.9)
+          ? [0, 25, 50, 75, 100]
+          : niceLinearTicks(bounds.lo, bounds.hi, Math.floor(L.priceH / 56));
+
+    // Sentiment zone bands & reference levels (Extreme Greed >=75, Neutral 50, Extreme Fear <=25)
+    if (!replayBlind && !isPct && activeSymbol.kind === "fng") {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, L.priceTop, L.plotW, L.priceH);
+      ctx.clip();
+      const y100 = Math.max(L.priceTop, Math.min(L.priceBottom, priceToY(100)));
+      const y75 = Math.max(L.priceTop, Math.min(L.priceBottom, priceToY(75)));
+      const y25 = Math.max(L.priceTop, Math.min(L.priceBottom, priceToY(25)));
+      const y0 = Math.max(L.priceTop, Math.min(L.priceBottom, priceToY(0)));
+      if (y75 > y100) {
+        ctx.fillStyle = "rgba(8, 153, 129, 0.05)";
+        ctx.fillRect(0, y100, L.plotW, y75 - y100);
+      }
+      if (y0 > y25) {
+        ctx.fillStyle = "rgba(217, 45, 32, 0.05)";
+        ctx.fillRect(0, y25, L.plotW, y0 - y25);
+      }
+      const drawFngRef = (lvl, color, text, above) => {
+        const y = priceToY(lvl);
+        if (y < L.priceTop + 2 || y > L.priceBottom - 2) return;
+        const py = Math.floor(y) + 0.5;
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, py);
+        ctx.lineTo(L.plotW, py);
+        ctx.stroke();
+        ctx.restore();
+        if (text) {
+          ctx.font = `10px ${COLORS.mono}`;
+          ctx.textAlign = "left";
+          ctx.textBaseline = above ? "bottom" : "top";
+          ctx.fillStyle = color;
+          ctx.fillText(text, 8, py + (above ? -3 : 3));
+        }
+      };
+      drawFngRef(75, "rgba(8, 153, 129, 0.55)", "Extreme Greed 75", true);
+      drawFngRef(50, "rgba(100, 116, 139, 0.42)", "Neutral 50", true);
+      drawFngRef(25, "rgba(217, 45, 32, 0.55)", "Extreme Fear 25", false);
+      ctx.restore();
+    }
 
     ctx.font = `11px ${COLORS.mono}`;
     ctx.textAlign = "right";
@@ -7744,6 +7966,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const lastY = priceToY(last[4]);
     const showLastBadge = lastY >= L.priceTop && lastY <= L.priceBottom;
 
+    const primaryAxisRight = L.axisX + RIGHT_AXIS_W - 8;
     for (const t of priceTicks) {
       const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
       if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
@@ -7756,7 +7979,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
       if (showLastBadge && Math.abs(py - lastY) < 15) continue;
       ctx.fillStyle = COLORS.muted;
-      ctx.fillText(isPct ? fmtPctTick(t) : fmtPriceAxis(t, priceSpan), width - 8, py);
+      ctx.fillText(isPct ? fmtPctTick(t) : fmtPriceAxis(t, priceSpan), primaryAxisRight, py);
     }
 
     // Volume axis label & midpoint line
@@ -7773,8 +7996,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
       ctx.fillStyle = COLORS.muted;
       ctx.textAlign = "right";
-      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", width - 8, volMidY);
-      ctx.fillText("Vol", width - 8, L.volBottom - 8);
+      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY);
+      ctx.fillText("Vol", primaryAxisRight, L.volBottom - 8);
     }
 
     // Time ticks (vertical grid + bottom labels)
@@ -8577,16 +8800,43 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     for (const ac of alignedCompares) {
       ctx.save();
       ctx.strokeStyle = ac.cmp.color;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = ac === axisCompare ? 1.85 : 1.5;
       ctx.beginPath();
       let started = false;
-      for (let k = 0; k < ac.pts.length; k++) {
-        const r = ac.pts[k];
-        if (r === null) continue;
-        const x = idxToX(ac.i0 + k), y = priceToY(pctBase * r);
-        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      if (ac.dual) {
+        for (let k = 0; k < ac.rawPts.length; k++) {
+          const v = ac.rawPts[k];
+          if (v === null) continue;
+          const x = idxToX(ac.i0 + k), y = ac.toY(v);
+          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        }
+      } else {
+        for (let k = 0; k < ac.pts.length; k++) {
+          const r = ac.pts[k];
+          if (r === null) continue;
+          const x = idxToX(ac.i0 + k), y = priceToY(pctBase * r);
+          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        }
       }
       ctx.stroke();
+      // Subtle highlight marker on curve at hovered bar
+      if (hoverIdx !== null && !isDragging && hoverIdx >= ac.i0 && hoverIdx < REAL_N) {
+        const ki = hoverIdx - ac.i0;
+        const hv = ac.dual ? ac.rawPts[ki] : ac.pts[ki];
+        if (hv !== null && hv !== undefined) {
+          const hx = idxToX(hoverIdx);
+          const hy = ac.dual ? ac.toY(hv) : priceToY(pctBase * hv);
+          if (hx >= 0 && hx <= L.plotW && hy >= L.priceTop && hy <= L.priceBottom) {
+            ctx.beginPath();
+            ctx.arc(hx, hy, 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = ac.cmp.color;
+            ctx.fill();
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = COLORS.bg;
+            ctx.stroke();
+          }
+        }
+      }
       ctx.restore();
     }
 
@@ -8704,15 +8954,76 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       );
     }
 
-    // Compare right-axis % pills
-    for (const ac of alignedCompares) {
-      if (ac.lastRatio === null) continue;
-      const cy = priceToY(pctBase * ac.lastRatio);
-      if (cy < L.priceTop || cy > L.priceBottom) continue;
-      ctx.font = `10.5px ${COLORS.mono}`;
+    // Compare axis ticks & latest pills
+    if (dualCompareMode && L.cmpAxisW > 0 && axisCompare) {
+      const ac = axisCompare;
+      const cSpan = ac.bounds.hi - ac.bounds.lo;
+      const cTicks = ac.useLog
+        ? niceLogTicks(ac.bounds.lo, ac.bounds.hi, L.priceH)
+        : (ac.cmp.sym.kind === "fng" && ac.bounds.lo <= 0.1 && ac.bounds.hi >= 99.9)
+          ? [0, 25, 50, 75, 100]
+          : niceLinearTicks(ac.bounds.lo, ac.bounds.hi, Math.floor(L.priceH / 56));
+      const cLastY = ac.lastVal !== null ? ac.toY(ac.lastVal) : NaN;
+      const showCmpLast = Number.isFinite(cLastY) && cLastY >= L.priceTop && cLastY <= L.priceBottom;
+
+      // Subtle axis header showing which overlay owns this scale
+      ctx.save();
+      ctx.font = `600 9.5px ${COLORS.mono}`;
       ctx.textAlign = "center";
-      const py = Math.max(L.priceTop, Math.min(L.priceBottom - 16, cy - 8));
-      drawPill(L.axisX + 2, py, RIGHT_AXIS_W - 4, 16, fmtPctTick((ac.lastRatio - 1) * 100), ac.cmp.color, "#ffffff");
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = ac.cmp.color;
+      let hdrLbl = ac.cmp.sym.label;
+      while (hdrLbl.length > 3 && ctx.measureText(hdrLbl).width > L.cmpAxisW - 8) hdrLbl = hdrLbl.slice(0, -1);
+      ctx.fillText(hdrLbl, L.cmpAxisX + L.cmpAxisW / 2, L.priceTop + 6);
+
+      ctx.font = `10.5px ${COLORS.mono}`;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.globalAlpha = 0.88;
+      for (const t of cTicks) {
+        const y = ac.toY(t);
+        if (y < L.priceTop + 17 || y > L.priceBottom - 4) continue;
+        if (showCmpLast && Math.abs(y - cLastY) < 15) continue;
+        ctx.fillText(fmtSymAxis(ac.cmp.sym, t, cSpan), width - 7, Math.floor(y) + 0.5);
+      }
+      ctx.restore();
+
+      if (showCmpLast) {
+        ctx.font = `10.5px ${COLORS.mono}`;
+        ctx.textAlign = "center";
+        const py = Math.max(L.priceTop + 14, Math.min(L.priceBottom - 18, cLastY - 9));
+        drawPill(L.cmpAxisX + 2, py, L.cmpAxisW - 4, 18, fmtSymFull(ac.cmp.sym, ac.lastVal), ac.cmp.color, "#ffffff");
+      }
+    } else if (!dualCompareMode) {
+      // Shared % mode right-axis pills
+      for (const ac of alignedCompares) {
+        if (ac.lastRatio === null) continue;
+        const cy = priceToY(pctBase * ac.lastRatio);
+        if (cy < L.priceTop || cy > L.priceBottom) continue;
+        ctx.font = `10.5px ${COLORS.mono}`;
+        ctx.textAlign = "center";
+        const py = Math.max(L.priceTop, Math.min(L.priceBottom - 16, cy - 8));
+        drawPill(L.axisX + 2, py, RIGHT_AXIS_W - 4, 16, fmtPctTick((ac.lastRatio - 1) * 100), ac.cmp.color, "#ffffff");
+      }
+    }
+
+    // Update live values inside header compare pills (hovered bar or latest bar)
+    if (alignedCompares.length > 0 && cmpValSpans.size > 0) {
+      const cIdx = hoverIdx !== null && hoverIdx < REAL_N ? hoverIdx : REAL_N - 1;
+      for (const ac of alignedCompares) {
+        const sp = cmpValSpans.get(ac.cmp.sym.id);
+        if (!sp) continue;
+        const ki = cIdx - ac.i0;
+        let txt = "";
+        if (ac.dual) {
+          const v = ki >= 0 && ki < ac.rawPts.length && ac.rawPts[ki] !== null ? ac.rawPts[ki] : ac.lastVal;
+          if (v !== null && Number.isFinite(v)) txt = fmtSymFull(ac.cmp.sym, v);
+        } else {
+          const r = ki >= 0 && ki < ac.pts.length && ac.pts[ki] !== null ? ac.pts[ki] : ac.lastRatio;
+          if (r !== null && Number.isFinite(r)) txt = fmtPctTick((r - 1) * 100);
+        }
+        if (sp.textContent !== txt) sp.textContent = txt;
+      }
     }
 
     // MACD (12, 26, 9) pane
@@ -8776,7 +9087,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           ctx.stroke();
           if (lastTY - py >= 16) {
             ctx.fillStyle = COLORS.muted;
-            ctx.fillText(fmtMacd(t, mSpan), width - 8, py);
+            ctx.fillText(fmtMacd(t, mSpan), primaryAxisRight, py);
             lastTY = py;
           }
         }
@@ -8988,7 +9299,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(L.plotW, py); ctx.stroke();
         ctx.restore();
         ctx.fillStyle = COLORS.muted;
-        ctx.fillText(fmtFn(t), width - 8, py);
+        ctx.fillText(fmtFn(t), primaryAxisRight, py);
       }
       ctx.save();
       ctx.beginPath(); ctx.rect(0, pTop, L.plotW, pH); ctx.clip();
@@ -9147,6 +9458,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
                 ? currencyPrefix(activeSymbol) + fmtUsd2.format(p)
                 : fmtPriceAxis(p, priceSpan);
         drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, label, COLORS.pillBg, COLORS.pillText);
+        if (dualCompareMode && L.cmpAxisW > 0 && axisCompare) {
+          const cp = axisCompare.fromY(mouseY);
+          const cLbl = fmtSymAxis(axisCompare.cmp.sym, cp, axisCompare.bounds.hi - axisCompare.bounds.lo);
+          drawPill(L.cmpAxisX + 2, mouseY - 9, L.cmpAxisW - 4, 18, cLbl, axisCompare.cmp.color, "#ffffff");
+        }
       } else if (inVol) {
         const v = Math.max(0, ((L.volBottom - mouseY) / volPlotH) * maxVol);
         drawPill(L.axisX + 2, mouseY - 9, RIGHT_AXIS_W - 4, 18, fmtVolAxis(v), COLORS.pillBg, COLORS.pillText);
@@ -11271,8 +11587,23 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return;
     }
 
-    // Right price axis vertical zoom
-    if (x >= L.axisX && y >= L.priceTop && y <= L.priceBottom) {
+    // Right price axis vertical zoom (primary axis or secondary compare axis)
+    if (L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && dc.axisCompare) {
+      const ac = dc.axisCompare;
+      const cmp = ac.cmp;
+      dragMode = "cmp_yaxis";
+      isDragging = true;
+      dragStartY = e.clientY;
+      if (cmp.autoScale !== false) {
+        cmp.manualLo = ac.bounds.lo;
+        cmp.manualHi = ac.bounds.hi;
+        cmp.autoScale = false;
+      }
+      dragCmpRef = { cmp, useLog: ac.useLog, origLo: cmp.manualLo, origHi: cmp.manualHi };
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
+    if (x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
       dragMode = "yaxis";
       isDragging = true;
       dragStartY = e.clientY;
@@ -11511,6 +11842,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       return;
     }
 
+    if (dragMode === "cmp_yaxis" && dragCmpRef) {
+      const { cmp, useLog, origLo, origHi } = dragCmpRef;
+      const factor = Math.exp((e.clientY - dragStartY) * 0.005);
+      if (useLog) {
+        const l0 = Math.log10(Math.max(origLo, 1e-12)), l1 = Math.log10(Math.max(origHi, 1e-11));
+        const mid = (l0 + l1) / 2, half = Math.max(0.005, ((l1 - l0) / 2) * factor);
+        cmp.manualLo = Math.pow(10, mid - half); cmp.manualHi = Math.pow(10, mid + half);
+      } else {
+        const mid = (origLo + origHi) / 2, half = Math.max(1e-10, ((origHi - origLo) / 2) * factor);
+        cmp.manualLo = mid - half; cmp.manualHi = mid + half;
+      }
+      scheduleDraw();
+      return;
+    }
+
     if (dragMode === "yaxis") {
       const factor = Math.exp((e.clientY - dragStartY) * 0.005);
       if (scaleMode === "log") {
@@ -11734,6 +12080,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     canvas.classList.remove("dragging");
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
     if (mode === "divider") { saveDraggedPaneFracs(); dragDivInfo = null; }
+    if (mode === "cmp_yaxis") { dragCmpRef = null; }
     if (mode === "proj_pivot" && dragProjPivot) {
       const dp = dragProjPivot;
       dragProjPivot = null;
@@ -11894,6 +12241,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (hitDivider(y, L)) {
       paneFracs = { ...DEFAULT_PANE_FRACS }; lsSet("tv.paneFracs", paneFracs); scheduleDraw(); return;
     }
+    if (L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && lastDrawCtx && lastDrawCtx.axisCompare) {
+      lastDrawCtx.axisCompare.cmp.autoScale = true; scheduleDraw(); return;
+    }
     if (x >= L.axisX && y >= L.priceTop && y <= L.priceBottom) {
       autoScale = true; syncButtons(); scheduleDraw(); return;
     }
@@ -11905,7 +12255,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
     pendingZoomSpan = null;
-    autoScale = true; syncButtons();
+    autoScale = true;
+    for (const cmp of compareList) cmp.autoScale = true;
+    syncButtons();
     if (isHourly(timeframe)) {
       cancelHourlyFetch();
       userZoomBars = null;
@@ -12058,6 +12410,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   let reconnectTimer = null;
   let reconcileTimer = null;
   let cnbcPollTimer = null;
+  let fngPollTimer = null;
   let rolloverTimer = null;
   let hourlyRolloverTimer = null;
   let staleTimer = null;
@@ -12460,7 +12813,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   function scheduleIdleHourlyPrefetch() {
     if (idlePrefetchTimer) { clearTimeout(idlePrefetchTimer); idlePrefetchTimer = null; }
-    if (IS_EMBED || document.hidden || !liveEnabled || !isSpotSymbol() || isHourly(timeframe)) return;
+    if (IS_EMBED || document.hidden || !liveEnabled || !hasHourlyData() || isHourly(timeframe)) return;
     if (hourlyEarliestTs !== null || hourlyExhausted || hourlyAbort) return;
     const symId = activeSymbol.id;
     idlePrefetchTimer = setTimeout(async () => {
@@ -12947,12 +13300,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function buildActiveQuote(price, prevClose, opts = {}) {
-    if (!activeSymbol || !Number.isFinite(price) || price <= 0) return null;
-    const pc = Number.isFinite(prevClose) && prevClose > 0 ? prevClose : NaN;
+    if (!activeSymbol || !Number.isFinite(price) || (activeSymbol.kind === "fng" ? price < 0 : price <= 0)) return null;
+    const pc = Number.isFinite(prevClose) && (activeSymbol.kind === "fng" ? prevClose >= 0 : prevClose > 0) ? prevClose : NaN;
     const diff = Number.isFinite(pc) ? price - pc : NaN;
     const pct = Number.isFinite(opts.pctOverride)
       ? opts.pctOverride
-      : (Number.isFinite(pc) ? (diff / pc) * 100 : NaN);
+      : (Number.isFinite(pc) && pc > 0 ? (diff / pc) * 100 : NaN);
     return {
       symId: activeSymbol.id,
       price,
@@ -15570,14 +15923,195 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
   }
 
+  const fngFetchCache = new Map(); // symId -> { ts, rows }
+  const fngInFlight = new Map();   // symId -> Promise<Array>
+
+  function parseCryptoFngRows(json) {
+    const arr = json && Array.isArray(json.data) ? json.data : [];
+    const byDate = new Map();
+    for (const item of arr) {
+      if (!item) continue;
+      const ts = Number(item.timestamp);
+      const val = Number(item.value);
+      if (!Number.isFinite(ts) || ts <= 0 || !Number.isFinite(val) || val < 0 || val > 100) continue;
+      const iso = new Date(ts * 1000).toISOString().slice(0, 10);
+      if (!byDate.has(iso)) byDate.set(iso, val);
+    }
+    const dates = Array.from(byDate.keys()).sort();
+    const rows = [];
+    let prev = null;
+    for (const iso of dates) {
+      const c = byDate.get(iso);
+      const o = prev !== null ? prev : c;
+      rows.push([iso, o, Math.max(o, c), Math.min(o, c), c, 0]);
+      prev = c;
+    }
+    return rows;
+  }
+
+  function parseUsFngCsv(text) {
+    const lines = String(text || "").split(/\r?\n/);
+    const byDate = new Map();
+    for (let i = 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (!line) continue;
+      const parts = line.split(",");
+      if (parts.length < 2) continue;
+      const iso = parts[0].trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue;
+      const raw = Number(parts[1].trim());
+      if (!Number.isFinite(raw) || raw < 0 || raw > 100) continue;
+      byDate.set(iso, Math.round(raw * 100) / 100);
+    }
+    const dates = Array.from(byDate.keys()).sort();
+    const rows = [];
+    let prev = null;
+    for (const iso of dates) {
+      const c = byDate.get(iso);
+      const o = prev !== null ? prev : c;
+      rows.push([iso, o, Math.max(o, c), Math.min(o, c), c, 0]);
+      prev = c;
+    }
+    return rows;
+  }
+
+  async function fetchFngRows(sym, signal = undefined, force = false) {
+    if (!sym || sym.provider !== "fng") return [];
+    const cached = fngFetchCache.get(sym.id);
+    if (!force && cached && cached.rows.length > 0 && Date.now() - cached.ts < FNG_CACHE_TTL_MS) {
+      return cached.rows;
+    }
+    if (!force && fngInFlight.has(sym.id)) {
+      return fngInFlight.get(sym.id);
+    }
+    const run = (async () => {
+      const url = sym.fngSrc === "us" ? US_FNG_CSV_URL : CRYPTO_FNG_API;
+      const resp = await fetch(url, { signal });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const rows = sym.fngSrc === "us"
+        ? parseUsFngCsv(await resp.text())
+        : parseCryptoFngRows(await resp.json());
+      if (rows.length > 0) {
+        fngFetchCache.set(sym.id, { ts: Date.now(), rows });
+      }
+      return rows;
+    })();
+    if (!force) {
+      fngInFlight.set(sym.id, run);
+      run.finally(() => { if (fngInFlight.get(sym.id) === run) fngInFlight.delete(sym.id); });
+    }
+    return run;
+  }
+
+  function scheduleFngPoll(delayMs = FNG_POLL_MS) {
+    bgClearTimeout(fngPollTimer);
+    fngPollTimer = bgSetTimeout(() => {
+      fngPollTimer = null;
+      if (liveEnabled && isFngSymbol() && !isReplayBusy()) syncFngQuote(false);
+    }, delayMs);
+  }
+
+  async function syncFngQuote(showSyncing = false) {
+    if (!liveEnabled || !isFngSymbol() || isReplayBusy()) return false;
+    const sym = activeSymbol;
+    const symId = sym.id;
+    if (showSyncing) {
+      setLiveStatus("syncing", "Syncing", `Refreshing ${sym.label} from ${sym.source}...`);
+    }
+    try {
+      const rows = await fetchFngRows(sym, undefined, showSyncing);
+      if (!liveEnabled || !activeSymbol || activeSymbol.id !== symId || isReplayBusy()) return false;
+      if (rows.length > 0) {
+        upsertDailyCandles(rows, true, true);
+        dailyFullyLoaded = true;
+        dailyError = "";
+        lastDailyRestSyncMs = Date.now();
+        lastSyncTime = formatLocalClock(new Date());
+        const c = rows[rows.length - 1][4];
+        const pc = rows.length >= 2 ? rows[rows.length - 2][4] : rows[rows.length - 1][1];
+        publishActiveQuote(c, pc, { force: true, src: "api" });
+        const rating = fngRating(c);
+        setLiveStatus("live", "Live", `Daily sentiment via ${sym.source}${rating ? ` \u00b7 ${rating}` : ""} \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
+        scheduleFngPoll(FNG_POLL_MS);
+        return true;
+      }
+    } catch (_) {
+      if (!liveEnabled || !activeSymbol || activeSymbol.id !== symId) return false;
+      if (DAILY.length > 0) {
+        const last = lastSyncTime || "cache";
+        setLiveStatus("offline", "Offline", `Unable to refresh ${sym.label} (${sym.source}) \u00b7 Last synced ${last} \u00b7 Retrying`);
+        scheduleFngPoll(60000);
+        return false;
+      }
+    }
+    return false;
+  }
+
+  async function ensureFngDaily(symId) {
+    if (!isFngSymbol() || activeSymbol.id !== symId || dailyAbort) return;
+    const sym = activeSymbol;
+    const controller = new AbortController();
+    dailyAbort = controller;
+    dailyError = "";
+    try {
+      await hydrateDailyFromIdb(symId);
+      if (controller.signal.aborted || activeSymbol.id !== symId) return;
+      if (DAILY.length === 0) {
+        dailyProgress = `Loading ${sym.label} from ${sym.source}\u2026`;
+        scheduleDraw();
+      }
+      const rows = await fetchFngRows(sym, controller.signal, false);
+      if (controller.signal.aborted || activeSymbol.id !== symId) return;
+      if (!rows.length && DAILY.length === 0) {
+        dailyError = `No daily data available for ${sym.label} from ${sym.source}.`;
+        dailyProgress = "";
+        scheduleDraw();
+        return;
+      }
+      if (rows.length > 0) {
+        upsertDailyCandles(rows, true, true);
+        lastDailyRestSyncMs = Date.now();
+        lastSyncTime = formatLocalClock(new Date());
+      }
+      dailyFullyLoaded = true;
+      dailyProgress = "";
+      pendingZoomSpan = null;
+      if (DAILY.length > 0) {
+        const c = DAILY[DAILY.length - 1][4];
+        const pc = DAILY.length >= 2 ? DAILY[DAILY.length - 2][4] : DAILY[DAILY.length - 1][1];
+        publishActiveQuote(c, pc, { force: true, src: "api" });
+        if (liveEnabled && !isReplayBusy()) {
+          const rating = fngRating(c);
+          setLiveStatus("live", "Live", `Daily sentiment via ${sym.source}${rating ? ` \u00b7 ${rating}` : ""} \u00b7 Last synced ${lastSyncTime} \u00b7 Click to pause`);
+          scheduleFngPoll(FNG_POLL_MS);
+        }
+      }
+      scheduleDraw();
+    } catch (_) {
+      if (controller.signal.aborted || activeSymbol.id !== symId) return;
+      dailyProgress = "";
+      if (DAILY.length === 0) {
+        dailyError = `Unable to load ${sym.label} from ${sym.source} \u2014 check network.`;
+      } else if (liveEnabled && !isReplayBusy()) {
+        setLiveStatus("offline", "Offline", `Showing cached ${sym.label} \u00b7 Unable to reach ${sym.source}`);
+        scheduleFngPoll(60000);
+      }
+      scheduleDraw();
+    } finally {
+      if (dailyAbort === controller) dailyAbort = null;
+    }
+  }
+
   function ensureDailyHistory(symId) {
     if (!isSpotSymbol() || activeSymbol.id !== symId || dailyFullyLoaded) return Promise.resolve();
     if (dailyAbort) return dailyLoadPromise || Promise.resolve();
-    const p = isCnbcSymbol()
-      ? ensureCnbcDaily(symId)
-      : isQqSymbol()
-        ? ensureQqDaily(symId)
-        : ensureCoinbaseDaily(symId);
+    const p = isFngSymbol()
+      ? ensureFngDaily(symId)
+      : isCnbcSymbol()
+        ? ensureCnbcDaily(symId)
+        : isQqSymbol()
+          ? ensureQqDaily(symId)
+          : ensureCoinbaseDaily(symId);
     dailyLoadPromise = p;
     p.finally(() => { if (dailyLoadPromise === p) dailyLoadPromise = null; });
     return p;
@@ -15755,7 +16289,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   async function ensureHourlyRange(targetStartTs) {
-    if (!isSpotSymbol()) return false;
+    if (!hasHourlyData()) return false;
     if (isCnbcSymbol()) return ensureCnbcHourly(targetStartTs);
     if (isQqSymbol()) return ensureQqHourly(targetStartTs);
     const symId = activeSymbol.id;
@@ -15900,7 +16434,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function maybeBackfillHourlyLeft() {
-    if (!isSpotSymbol() || !isHourly(timeframe) || N === 0 || hourlyAbort || hourlyError || hourlyExhausted) return;
+    if (!hasHourlyData() || !isHourly(timeframe) || N === 0 || hourlyAbort || hourlyError || hourlyExhausted) return;
     if (hourlyEarliestTs !== null && hourlyEarliestTs <= hourlyEarliestBound()) return;
     const span = viewEnd - viewStart;
     if (viewStart > Math.max(12, span * 0.2)) return;
@@ -15936,6 +16470,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   async function syncFromRest(showSyncing = false) {
     if (!liveEnabled || !isSpotSymbol() || syncAbort) return false;
+    if (isFngSymbol()) return syncFngQuote(showSyncing);
     if (isCnbcSymbol()) return syncCnbcQuote(showSyncing);
     if (isQqSymbol()) return syncQqQuote(showSyncing);
     const symId = activeSymbol.id;
@@ -16558,9 +17093,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     bgClearTimeout(reconcileTimer);
     bgClearTimeout(cnbcPollTimer);
     bgClearTimeout(cryptoIdxTimer);
+    bgClearTimeout(fngPollTimer);
     clearTimeout(rolloverTimer);
     clearTimeout(hourlyRolloverTimer);
-    reconnectTimer = reconcileTimer = cnbcPollTimer = cryptoIdxTimer = rolloverTimer = hourlyRolloverTimer = null;
+    reconnectTimer = reconcileTimer = cnbcPollTimer = cryptoIdxTimer = fngPollTimer = rolloverTimer = hourlyRolloverTimer = null;
   }
 
   async function startLive() {
@@ -16574,7 +17110,21 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     bgClearTimeout(reconnectTimer);
     bgClearTimeout(cnbcPollTimer);
     bgClearTimeout(cryptoIdxTimer);
-    reconnectTimer = cnbcPollTimer = cryptoIdxTimer = null;
+    bgClearTimeout(fngPollTimer);
+    reconnectTimer = cnbcPollTimer = cryptoIdxTimer = fngPollTimer = null;
+
+    if (isFngSymbol()) {
+      bgClearTimeout(reconcileTimer);
+      reconcileTimer = null;
+      closeWs();
+      if (DAILY.length === 0 && !dailyFullyLoaded) {
+        setLiveStatus("syncing", "Syncing", `Loading ${activeSymbol.label} from ${activeSymbol.source}...`);
+        if (!dailyAbort) ensureDailyHistory(activeSymbol.id);
+        return;
+      }
+      await syncFngQuote(true);
+      return;
+    }
 
     if (isIndexSymbol()) {
       bgClearTimeout(reconcileTimer);
@@ -16643,6 +17193,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   window.addEventListener("online", async () => {
     if (!liveEnabled || !hasLiveFeed()) return;
+    if (isFngSymbol()) {
+      bgClearTimeout(fngPollTimer);
+      fngPollTimer = null;
+      await syncFngQuote(true);
+      return;
+    }
     if (isIndexSymbol()) {
       cryptoIdxBackoff = 0;
       cryptoIdxLastFetchMs = 0;
@@ -16673,8 +17229,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (!liveEnabled || !hasLiveFeed()) return;
     bgClearTimeout(cnbcPollTimer);
     bgClearTimeout(cryptoIdxTimer);
+    bgClearTimeout(fngPollTimer);
     bgClearTimeout(cbRecoveryTimer);
-    cnbcPollTimer = cryptoIdxTimer = cbRecoveryTimer = null;
+    cnbcPollTimer = cryptoIdxTimer = fngPollTimer = cbRecoveryTimer = null;
     closeWs();
     const last = lastSyncTime || (isIndexSymbol() ? "embedded CSV" : "cache");
     setLiveStatus("offline", "Offline", `Waiting for network \u00b7 Last synced ${last} \u00b7 Click to pause`);
@@ -16692,6 +17249,16 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       probeCoinbaseHealth(true);
     }
     if (!liveEnabled || !hasLiveFeed()) return;
+    if (isFngSymbol()) {
+      if (Date.now() - lastDailyRestSyncMs >= FNG_POLL_MS) {
+        bgClearTimeout(fngPollTimer);
+        fngPollTimer = null;
+        await syncFngQuote(false);
+      } else if (!fngPollTimer) {
+        scheduleFngPoll(Math.max(1000, FNG_POLL_MS - (Date.now() - lastDailyRestSyncMs)));
+      }
+      return;
+    }
     if (isIndexSymbol()) {
       if (Date.now() - cryptoIdxLastFetchMs >= CRYPTO_IDX_POLL_MS) {
         bgClearTimeout(cryptoIdxTimer);
@@ -16984,6 +17551,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         for (const s of list) appendOpt(s);
       }
       if (pickerCat === "all" || pickerCat === "index") {
+        appendSection("Sentiment Indices (Fear & Greed)");
+        for (const s of SENTIMENT_INDEX_DEFS) appendOpt(s);
         appendSection("US Market & Dollar Indices");
         const uList = pickerCat === "all" ? US_INDEX_DEFS.slice(0, 4).concat([US_INDEX_DEFS[US_INDEX_DEFS.length - 1]]) : US_INDEX_DEFS;
         for (const s of uList) appendOpt(s);
@@ -17088,10 +17657,17 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       const allowAll = !onlyFut && !onlyFx && !onlyHk && !onlyCn;
       if ((allowAll || onlyHk || onlyCn) && (pickerCat === "all" || pickerCat === "index")) {
         if (allowAll) {
+          addPool(SENTIMENT_INDEX_DEFS, 0);
           addPool(INDEX_DEFS, 0);
           addPool(US_INDEX_DEFS, 0);
         }
         addPool(GLOBAL_INDEX_DEFS, 0);
+      }
+      if (allowAll && pickerCat === "crypto") {
+        addPool([SENTIMENT_INDEX_DEFS[0]], 1);
+      }
+      if (allowAll && pickerCat === "stock") {
+        addPool([SENTIMENT_INDEX_DEFS[1]], 1);
       }
       if (allowAll && (pickerCat === "all" || pickerCat === "crypto")) {
         addPool(POPULAR_COINS, 1);
@@ -17301,7 +17877,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   function isIndexLike(raw) {
     const d = normQuery(raw);
-    return d.endsWith(".D") || d === "STABLES" || d === "STABLECOINS";
+    return d.endsWith(".D") || d === "STABLES" || d === "STABLECOINS" || d.includes("FNG") || d.includes("FEARGREED");
   }
 
   function resolveInitialSymbol(raw) {
@@ -17333,6 +17909,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
     for (const s of US_INDEX_DEFS) {
       if (s.label === q || (s.aliases && s.aliases.includes(q))) return s;
+    }
+    for (const s of SENTIMENT_INDEX_DEFS) {
+      if (normNoDot(s.id) === q || normNoDot(s.label) === q || s.id === upper || (s.aliases && s.aliases.includes(q))) return s;
     }
     for (const s of INDEX_DEFS) {
       if (normNoDot(s.id) === q || (s.aliases && s.aliases.includes(q))) return s;
@@ -17442,8 +18021,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     bgClearTimeout(reconnectTimer);
     bgClearTimeout(cnbcPollTimer);
     bgClearTimeout(cryptoIdxTimer);
+    bgClearTimeout(fngPollTimer);
     bgClearTimeout(quoteFlushTimer);
-    rolloverTimer = hourlyRolloverTimer = idlePrefetchTimer = batchRebuildTimer = reconnectTimer = cnbcPollTimer = cryptoIdxTimer = quoteFlushTimer = null;
+    rolloverTimer = hourlyRolloverTimer = idlePrefetchTimer = batchRebuildTimer = reconnectTimer = cnbcPollTimer = cryptoIdxTimer = fngPollTimer = quoteFlushTimer = null;
     pendingActiveQuote = null;
     displayedActiveQuote = null;
     lastQuoteFlushMs = 0;
@@ -17455,6 +18035,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (symbolInitialized) flushProjTargetInput();
     saveActiveState();
 
+    const prevSym = activeSymbol;
     const nextState = getOrCreateSymbolState(sym);
     activeSymbol = sym;
     activeState = nextState;
@@ -17483,14 +18064,23 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       symLabelEl.textContent = sym.label;
       symBtn.title = `${sym.label} \u2014 ${sym.desc || sym.source} (click or press / to switch)`;
     }
+    if (compareList.some((c) => c.sym.id === sym.id)) {
+      compareList = compareList.filter((c) => c.sym.id !== sym.id);
+      if (activeCompareAxisId === sym.id) activeCompareAxisId = compareList.length ? compareList[0].sym.id : null;
+      if (typeof renderComparePills === "function") renderComparePills();
+    }
     writeSymbolToUrl(sym);
     updateTzMeta();
     autoScale = true;
+    if (compareList.length === 0) {
+      if (sym.kind === "fng" && scaleMode === "log") scaleMode = "linear";
+      else if (prevSym && prevSym.kind === "fng" && sym.kind !== "fng") scaleMode = loadSavedScaleMode();
+    }
     if (_onSymbolChangedTv) _onSymbolChangedTv(sym, "before");
 
     if (!jumpingToNote) pendingFocusNote = null;
     loadProjForActiveSymbol(sym.id);
-    const nextTf = replaySwitchingSym || (!isSpotSymbol(sym) && isHourly(timeframe)) ? "1D" : timeframe;
+    const nextTf = replaySwitchingSym || (!hasHourlyData(sym) && isHourly(timeframe)) ? "1D" : timeframe;
     setTimeframe(nextTf);
     if (needsDivAdjust(sym)) {
       if (adjDiv) {
@@ -17510,7 +18100,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
     if (hasLiveFeed(sym)) {
       liveBtn.disabled = false;
-      if (isPollSymbol(sym) || isIndexSymbol(sym)) {
+      if (isPollSymbol(sym) || isIndexSymbol(sym) || isFngSymbol(sym)) {
         bgClearTimeout(reconcileTimer);
         reconcileTimer = null;
         closeWs();
@@ -18260,6 +18850,8 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     try {
       if (sym.provider === "index") {
         cmp.daily = buildIndexRows(sym.id);
+      } else if (sym.provider === "fng") {
+        cmp.daily = await fetchFngRows(sym);
       } else if (sym.provider === "cnbc") {
         const startStr = CNBC_DAILY_EARLIEST;
         const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
@@ -18294,7 +18886,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         rows.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
         cmp.daily = rows;
       }
-      if (isHourly(timeframe) && sym.provider !== "index") {
+      if (isHourly(timeframe) && sym.provider !== "index" && sym.provider !== "fng") {
         await loadCompareHourly(cmp);
       }
     } catch (_) {
@@ -18305,7 +18897,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   async function loadCompareHourly(cmp) {
-    if (cmp.hourly.length > 0 || cmp.sym.provider === "index") return;
+    if (cmp.hourly.length > 0 || cmp.sym.provider === "index" || cmp.sym.provider === "fng") return;
     try {
       const cur = nowHourTs();
       if (cmp.sym.provider === "cnbc") {
@@ -18337,15 +18929,54 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     } catch (_) {}
   }
 
+  const cmpValSpans = new Map();
+  function syncCompareScaleUi() {
+    const bar = document.getElementById("cmp-mode-bar");
+    if (!bar) return;
+    const isPctMode = scaleMode === "pct";
+    bar.querySelectorAll("[data-cmpmode]").forEach((b) => {
+      const act = (b.dataset.cmpmode === "pct") === isPctMode;
+      b.classList.toggle("active", act);
+    });
+  }
+
   function renderComparePills() {
-    cmpPillsEl.innerHTML = "";
+    cmpPillsEl.textContent = "";
+    cmpValSpans.clear();
+    if (compareList.length > 0 && !compareList.some((c) => c.sym.id === activeCompareAxisId)) {
+      activeCompareAxisId = compareList[0].sym.id;
+    } else if (compareList.length === 0) {
+      activeCompareAxisId = null;
+    }
+    const showAxisHighlight = compareList.length > 1 && scaleMode !== "pct";
     for (const cmp of compareList) {
       const pill = document.createElement("span");
-      pill.className = "cmp-pill";
-      pill.innerHTML = `<span class="dot" style="background:${cmp.color}"></span><span>${cmp.sym.label}${cmp.loading ? "\u2026" : ""}</span>`;
+      const isAxisOwner = cmp.sym.id === activeCompareAxisId;
+      pill.className = "cmp-pill" + (showAxisHighlight ? " clickable" : "") + (showAxisHighlight && isAxisOwner ? " axis-active" : "");
+      if (showAxisHighlight && isAxisOwner) pill.style.borderColor = cmp.color;
+      if (showAxisHighlight) {
+        pill.title = isAxisOwner
+          ? `${cmp.sym.label} scale is shown on the right secondary axis`
+          : `Click to display ${cmp.sym.label} ticks on the secondary axis`;
+        pill.addEventListener("click", (e) => {
+          if (e.target && e.target.tagName === "BUTTON") return;
+          activeCompareAxisId = cmp.sym.id;
+          renderComparePills();
+          scheduleDraw();
+        });
+      }
+      const dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = cmp.color;
+      const nameEl = document.createElement("span");
+      nameEl.textContent = `${cmp.sym.label}${cmp.loading ? "\u2026" : ""}`;
+      const valEl = document.createElement("span");
+      valEl.className = "cmp-val";
+      cmpValSpans.set(cmp.sym.id, valEl);
       const x = document.createElement("button");
       x.type = "button"; x.textContent = "\u00d7"; x.title = `Remove ${cmp.sym.label}`;
-      x.addEventListener("click", () => {
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
         requestConfirm({
           title: "Remove comparison?",
           message: `Remove ${cmp.sym.label} from the chart comparison?`,
@@ -18354,10 +18985,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           onConfirm: () => removeCompareSymbol(cmp.sym.id),
         });
       });
-      pill.appendChild(x);
+      pill.append(dot, nameEl, valEl, x);
       cmpPillsEl.appendChild(pill);
     }
     cmpBtn.classList.toggle("active", compareList.length > 0);
+    syncCompareScaleUi();
   }
 
   function addCompareSymbol(sym) {
@@ -18365,19 +18997,20 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (compareList.length >= 4) { showToast("Maximum 4 comparison symbols"); return; }
     const used = new Set(compareList.map((c) => c.color));
     const color = COMPARE_COLORS.find((c) => !used.has(c)) || COMPARE_COLORS[0];
-    const cmp = { sym, color, daily: [], hourly: [], loading: true, _map: null, _res: null, _mapTf: "", _mapLen: 0 };
-    if (compareList.length === 0 && scaleMode !== "pct") {
-      prevScaleBeforeCompare = scaleMode;
-      setScale("pct", false);
-    }
+    const cmp = { sym, color, daily: [], hourly: [], loading: true, autoScale: true, manualLo: 0, manualHi: 1, _map: null, _res: null, _mapTf: "", _mapLen: 0 };
     compareList.push(cmp);
+    activeCompareAxisId = cmp.sym.id;
     renderComparePills();
     closeAllPopovers();
+    scheduleDraw();
     loadCompareData(cmp);
   }
 
   function removeCompareSymbol(symId) {
     compareList = compareList.filter((c) => c.sym.id !== symId);
+    if (activeCompareAxisId === symId) {
+      activeCompareAxisId = compareList.length ? compareList[0].sym.id : null;
+    }
     if (compareList.length === 0 && prevScaleBeforeCompare) {
       setScale(prevScaleBeforeCompare, false);
       prevScaleBeforeCompare = null;
@@ -18386,19 +19019,42 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     scheduleDraw();
   }
 
+  const cmpModeBar = document.getElementById("cmp-mode-bar");
+  if (cmpModeBar) {
+    cmpModeBar.querySelectorAll("[data-cmpmode]").forEach((b) => {
+      b.addEventListener("click", () => {
+        if (b.dataset.cmpmode === "pct") {
+          if (scaleMode !== "pct") {
+            prevScaleBeforeCompare = scaleMode;
+            setScale("pct", false);
+          }
+        } else {
+          if (scaleMode === "pct") {
+            const targetScale = prevScaleBeforeCompare && prevScaleBeforeCompare !== "pct"
+              ? prevScaleBeforeCompare
+              : (activeSymbol && activeSymbol.kind === "fng" ? "linear" : loadSavedScaleMode());
+            prevScaleBeforeCompare = null;
+            setScale(targetScale === "pct" ? "log" : targetScale, false);
+          }
+        }
+        renderComparePills();
+      });
+    });
+  }
+
   function renderCompareSearch() {
     ensureStocksParsed();
     const raw = cmpSearch.value.trim();
     cmpListEl.innerHTML = "";
     let pool = [];
     if (!raw) {
-      pool = [...POPULAR_COINS.slice(0, 4), ...POPULAR_STOCKS.slice(0, 4), ...FX_POPULAR.slice(0, 3), ...FUT_POPULAR.slice(0, 4), ...US_INDEX_DEFS.slice(0, 3), US_INDEX_DEFS[US_INDEX_DEFS.length - 1], ...INDEX_DEFS.slice(0, 2)];
+      pool = [...POPULAR_COINS.slice(0, 4), ...POPULAR_STOCKS.slice(0, 4), ...FX_POPULAR.slice(0, 3), ...FUT_POPULAR.slice(0, 4), ...US_INDEX_DEFS.slice(0, 3), US_INDEX_DEFS[US_INDEX_DEFS.length - 1], ...SENTIMENT_INDEX_DEFS, ...INDEX_DEFS.slice(0, 2)];
     } else {
       const u = raw.toUpperCase();
       const q = normNoDot(u), qDot = normQuery(u.replace(/[-$]/g, ".")), qBase = q.endsWith("USD") && q.length > 3 ? q.slice(0, -3) : q, qL = raw.toLowerCase();
       const seen = new Set();
       const scored = [];
-      for (const arr of [INDEX_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
+      for (const arr of [SENTIMENT_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
         for (const s of arr) {
           if (seen.has(s.id)) continue;
           const sc = matchScore(s, q, qDot, qBase, qL, false);
@@ -18634,7 +19290,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const out = [];
     const seen = new Set();
     const add = (sym) => {
-      if (!sym || !sym.id || seen.has(sym.id)) return;
+      if (!sym || !sym.id || sym.provider === "fng" || seen.has(sym.id)) return;
       seen.add(sym.id);
       out.push(sym);
     };
@@ -20569,6 +21225,29 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     if (isWatchlistVisible()) applyCryptoIdxToWatchlist(qMap, true);
   };
 
+  async function refreshWatchlistFng(fullRender = false, gen = wlRefreshGen) {
+    const fngList = [];
+    for (const id of watchlist) {
+      const s = resolveInitialSymbol(id);
+      if (s && s.provider === "fng") fngList.push(s);
+    }
+    if (!fngList.length) return;
+    let any = false;
+    await Promise.all(fngList.map(async (s) => {
+      try {
+        const rows = await fetchFngRows(s);
+        if (gen !== wlRefreshGen || !rows.length) return;
+        if (activeSymbol && s.id === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === s.id) return;
+        const c = rows[rows.length - 1][4];
+        const pc = rows.length >= 2 ? rows[rows.length - 2][4] : rows[rows.length - 1][1];
+        wlQuotes.set(s.id, { px: c, prevClose: pc, chgPct: pc > 0 ? ((c - pc) / pc) * 100 : 0, ext: null, src: "api", ts: Date.now() });
+        any = true;
+        if (!fullRender) scheduleWlPatch(s.id);
+      } catch (_) {}
+    }));
+    if (any && fullRender && gen === wlRefreshGen) renderWatchlist();
+  }
+
   async function refreshWatchlistCryptoIdx(fullRender = false, gen = wlRefreshGen) {
     const hasIdx = watchlist.some((id) => isIndexSymbol(resolveInitialSymbol(id)));
     if (!hasIdx) return;
@@ -20600,7 +21279,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
     renderWatchlist();
-    const tasks = [refreshWatchlistCnbc(true, gen), refreshWatchlistQq(true, gen), refreshWatchlistCryptoIdx(true, gen)];
+    const tasks = [refreshWatchlistCnbc(true, gen), refreshWatchlistQq(true, gen), refreshWatchlistCryptoIdx(true, gen), refreshWatchlistFng(true, gen)];
     if (cbList.length) {
       tasks.push(ensureWatchlistCbPrevCloses(forceCbPrev));
     }
