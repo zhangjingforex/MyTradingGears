@@ -1240,6 +1240,96 @@
   }
   .toast.alert { border-left-color: #d97706; }
 
+  .anom-pill {
+    position: absolute;
+    top: 6px;
+    right: 98px;
+    z-index: 16;
+    display: inline-flex;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.10);
+    font-size: 11px;
+    font-family: var(--mono);
+    overflow: hidden;
+    user-select: none;
+  }
+  .anom-pill[hidden] { display: none; }
+  .anom-pill.is-fixed { border-color: #7dd3fc; background: rgba(240, 249, 255, 0.96); }
+  .anom-pill.is-raw { border-color: #fcd34d; background: rgba(255, 251, 235, 0.96); }
+  .anom-pill button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #0f172a;
+    font: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .anom-pill button:hover { background: rgba(15, 23, 42, 0.05); }
+  .anom-pill.is-fixed .anom-toggle-btn { color: #0369a1; font-weight: 600; }
+  .anom-pill.is-raw .anom-toggle-btn { color: #b45309; font-weight: 600; }
+  .anom-pill .anom-dot {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 700;
+    color: #ffffff;
+    flex-shrink: 0;
+  }
+  .anom-pill.is-fixed .anom-dot { background: #0284c7; }
+  .anom-pill.is-raw .anom-dot { background: #d97706; }
+  .anom-pill .anom-jump-btn {
+    border-left: 1px solid rgba(148, 163, 184, 0.45);
+    color: #475569;
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  .anom-pill .anom-jump-btn:hover { color: #0f172a; }
+
+  .anom-tip {
+    position: absolute;
+    z-index: 26;
+    pointer-events: none;
+    background: rgba(255, 255, 255, 0.97);
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+    padding: 7px 10px;
+    max-width: 310px;
+    font-size: 11.5px;
+    line-height: 1.4;
+    user-select: none;
+  }
+  .anom-tip[hidden] { display: none; }
+  .anom-tip.is-fixed { border-color: #38bdf8; }
+  .anom-tip.is-raw { border-color: #f59e0b; }
+  .anom-tip-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-weight: 700;
+    margin-bottom: 3px;
+  }
+  .anom-tip-st.fixed { color: #0369a1; }
+  .anom-tip-st.raw { color: #b45309; }
+  .anom-tip-dt { font-family: var(--mono); font-size: 10.5px; color: #64748b; font-weight: 500; }
+  .anom-tip-row { font-family: var(--mono); font-size: 11px; color: #334155; }
+  .anom-tip-hint { font-size: 10px; color: #64748b; margin-top: 4px; border-top: 1px solid #e2e8f0; padding-top: 3px; }
+
   .side-panel {
     width: 256px;
     flex-shrink: 0;
@@ -2691,6 +2781,14 @@
         <div class="ma-legend" id="ma-legend" aria-label="Moving averages" hidden></div>
         <input type="text" id="text-editor" class="text-editor" placeholder="Enter label…" hidden>
         <div class="draw-lbl-pop" id="draw-lbl-pop" aria-hidden="true" hidden></div>
+        <div class="anom-pill" id="anom-pill" hidden>
+          <button type="button" class="anom-toggle-btn" id="anom-toggle-btn" title="Click to toggle data anomaly repair on or off">
+            <span class="anom-dot" id="anom-pill-dot" aria-hidden="true">F</span>
+            <span id="anom-pill-lbl">1 anomaly fixed</span>
+          </button>
+          <button type="button" class="anom-jump-btn" id="anom-jump-btn" title="Jump to next anomaly on chart" aria-label="Jump to next anomaly">&#8627;</button>
+        </div>
+        <div class="anom-tip" id="anom-tip" role="tooltip" hidden></div>
         <div class="note-pop" id="note-pop" role="dialog" aria-label="Chart note" hidden>
           <div class="note-pop-hdr">
             <span class="note-pop-meta" id="note-pop-meta"></span>
@@ -3818,7 +3916,7 @@
     "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
     "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts",
-    "tv.sidePanel", "tv.splitPanes", "tv.adjDiv", "tv.noteList",
+    "tv.sidePanel", "tv.splitPanes", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies",
   ]);
   const _srvInit = window.__SERVER_STATE__ && typeof window.__SERVER_STATE__ === "object" ? window.__SERVER_STATE__ : null;
   try { delete window.__SERVER_STATE__; } catch (_) {}
@@ -6341,7 +6439,324 @@
     return tbl;
   }
 
-  function resampleDaily(dailyRows, tf, divTbl = null, maxLen = dailyRows.length, partialDay = null) {
+  // --- Non-destructive Price & Volume Anomaly Detection & Repair ---
+  let anomalyFixEnabled = lsGet("tv.fixAnomalies", true) !== false;
+  const anomalyBarOverrides = new Map(); // `${symId}|${isHr ? "H" : "D"}|${baseKey}` -> boolean
+  let anomalyStateSeq = 0;
+  let activeAnomMap = new Map();     // barIdx in DATA -> { barIdx, entries, hasPrice, hasVol, allFixed, anyFixed }
+  let activeAnomIndices = [];        // sorted barIdx list with anomalies
+  let anomJumpCursor = -1;
+  let anomMarkerHits = [];
+  let hoverAnomHit = null;
+
+  function anomOverrideKey(symId, isHr, baseKey) {
+    return `${symId}|${isHr ? "H" : "D"}|${baseKey}`;
+  }
+
+  function isBaseAnomalyFixed(symId, isHr, baseKey) {
+    const k = anomOverrideKey(symId, isHr, baseKey);
+    if (anomalyBarOverrides.has(k)) return anomalyBarOverrides.get(k);
+    return anomalyFixEnabled;
+  }
+
+  function medianOfNums(arr) {
+    if (!arr.length) return NaN;
+    arr.sort((a, b) => a - b);
+    const mid = arr.length >> 1;
+    return arr.length % 2 ? arr[mid] : (arr[mid - 1] + arr[mid]) * 0.5;
+  }
+
+  function detectBaseAnomalies(rows, sym, isHr) {
+    const byIdx = new Map();
+    const n = rows ? rows.length : 0;
+    const tailMeta = { medVol: 0, prevVol: 0, prevClose: 0, tailMedClose: 0, hasVol: false, hadTailAnom: false };
+    if (n < 5) return { byIdx, tailMeta };
+
+    const skipPrice = Boolean(sym && sym.kind === "fng");
+    let posVolTotal = 0;
+    for (let i = 0; i < n; i++) {
+      if (Number.isFinite(rows[i][5]) && rows[i][5] > 0) posVolTotal++;
+    }
+    const checkVol = posVolTotal >= 10;
+    tailMeta.hasVol = checkVol;
+
+    // Precompute O(1) sliding log-volume window for fast volume spike candidate filtering
+    const W = 15;
+    let logSum = 0;
+    let logCnt = 0;
+    if (checkVol) {
+      for (let j = 0; j < Math.min(n, W + 1); j++) {
+        const vj = rows[j][5];
+        if (Number.isFinite(vj) && vj > 0) { logSum += Math.log(vj); logCnt++; }
+      }
+    }
+
+    const volWinTmp = [];
+    for (let i = 0; i < n; i++) {
+      const r = rows[i];
+      const o = r[1], h = r[2], l = r[3], c = r[4], v = r[5];
+      let fixO = o, fixH = h, fixL = l, fixC = c, fixV = v;
+      let hasPrice = false;
+      let hasVol = false;
+      let volRatio = NaN;
+      const reasons = [];
+
+      // Slide log-volume window right/left
+      if (checkVol && i > 0) {
+        const addIdx = i + W;
+        if (addIdx < n) {
+          const va = rows[addIdx][5];
+          if (Number.isFinite(va) && va > 0) { logSum += Math.log(va); logCnt++; }
+        }
+        const remIdx = i - W - 1;
+        if (remIdx >= 0) {
+          const vr = rows[remIdx][5];
+          if (Number.isFinite(vr) && vr > 0) { logSum -= Math.log(vr); logCnt--; }
+        }
+      }
+
+      // 1. Volume anomaly detection
+      if (checkVol) {
+        const invalidV = !Number.isFinite(v) || v < 0;
+        let isCand = invalidV;
+        let roughGeo = 0;
+        if (!invalidV && v > 0 && logCnt >= 7) {
+          roughGeo = Math.exp((logSum - Math.log(v)) / (logCnt - 1));
+          if (v >= roughGeo * 6) isCand = true;
+        }
+        if (isCand) {
+          volWinTmp.length = 0;
+          const lo = Math.max(0, i - W), hi = Math.min(n - 1, i + W);
+          for (let j = lo; j <= hi; j++) {
+            if (j === i) continue;
+            const vj = rows[j][5];
+            if (Number.isFinite(vj) && vj > 0 && (!roughGeo || vj < roughGeo * 20)) volWinTmp.push(vj);
+          }
+          const medVol = volWinTmp.length >= 6 ? medianOfNums(volWinTmp) : 0;
+          if (medVol > 0) {
+            const cleanAdj = (idx) => {
+              if (idx < 0 || idx >= n) return 0;
+              const va = rows[idx][5];
+              return Number.isFinite(va) && va > 0 && va < medVol * 15 ? va : 0;
+            };
+            const prevV = cleanAdj(i - 1) || cleanAdj(i - 2);
+            const nextV = cleanAdj(i + 1) || cleanAdj(i + 2);
+            const adjMax = Math.max(prevV, nextV);
+            const ratio = invalidV ? Infinity : v / medVol;
+            const isSpike = invalidV
+              || ratio >= 40
+              || (ratio >= 15 && adjMax > 0 && v >= adjMax * 8);
+            if (isSpike) {
+              hasVol = true;
+              volRatio = ratio;
+              if (prevV > 0 && nextV > 0) fixV = Math.min((prevV + nextV) * 0.5, medVol * 4);
+              else if (i < n - 1 && (prevV > 0 || nextV > 0)) fixV = Math.min(prevV || nextV, medVol * 4);
+              else fixV = medVol;
+              reasons.push(invalidV ? "Invalid volume" : `Volume ${ratio >= 100 ? Math.round(ratio) : ratio.toFixed(1)}\u00d7 usual`);
+            }
+          }
+        }
+      }
+
+      // 2. Price & Wick anomaly detection
+      if (!skipPrice) {
+        const prevC = i > 0 && Number.isFinite(rows[i - 1][4]) && rows[i - 1][4] > 0 ? rows[i - 1][4] : NaN;
+        const nextC = i < n - 1 && Number.isFinite(rows[i + 1][4]) && rows[i + 1][4] > 0 ? rows[i + 1][4] : NaN;
+        let closeAnom = false;
+
+        if (!Number.isFinite(c) || c <= 0) {
+          closeAnom = true;
+          const ref = Number.isFinite(prevC) && Number.isFinite(nextC) ? Math.sqrt(prevC * nextC) : (prevC || nextC || 0);
+          if (ref > 0) {
+            fixO = Number.isFinite(prevC) ? prevC : ref;
+            fixC = ref;
+            fixH = Math.max(fixO, fixC);
+            fixL = Math.min(fixO, fixC);
+            hasPrice = true;
+            reasons.push("Invalid close price");
+          }
+        } else if (Number.isFinite(prevC) && Number.isFinite(nextC)) {
+          const adjSpread = Math.max(prevC, nextC) / Math.min(prevC, nextC);
+          if (adjSpread <= 2.2) {
+            const refC = Math.sqrt(prevC * nextC);
+            if (c > refC * 2.5 || c < refC * 0.40) {
+              closeAnom = true;
+              const ratio = c / refC;
+              fixO = Number.isFinite(o) && o > refC * 0.5 && o < refC * 2.0 ? o : prevC;
+              fixC = refC;
+              fixH = Math.max(fixO, fixC);
+              fixL = Math.min(fixO, fixC);
+              hasPrice = true;
+              reasons.push(`Close spike (${ratio >= 1 ? ratio.toFixed(1) + "\u00d7" : (1 / ratio).toFixed(1) + "\u00d7 drop"})`);
+            }
+          }
+        } else if (i === n - 1 && Number.isFinite(prevC)) {
+          const tCloses = [];
+          for (let j = Math.max(0, n - 11); j < n - 1; j++) {
+            const cj = rows[j][4];
+            if (Number.isFinite(cj) && cj > 0) tCloses.push(cj);
+          }
+          const tMed = tCloses.length >= 4 ? medianOfNums(tCloses) : prevC;
+          if (tMed > 0 && Math.max(prevC, tMed) / Math.min(prevC, tMed) <= 2.2) {
+            if (c > prevC * 3.5 || c < prevC * 0.25) {
+              closeAnom = true;
+              const ratio = c / prevC;
+              fixO = prevC;
+              fixC = prevC;
+              fixH = prevC;
+              fixL = prevC;
+              hasPrice = true;
+              reasons.push(`Close spike (${ratio >= 1 ? ratio.toFixed(1) + "\u00d7" : (1 / ratio).toFixed(1) + "\u00d7 drop"})`);
+            }
+          }
+        }
+
+        // Open glitch when close itself is valid
+        if (!closeAnom) {
+          const badOpen = !Number.isFinite(o) || o <= 0
+            || (Number.isFinite(prevC) && Math.max(c, prevC) / Math.min(c, prevC) <= 1.8
+              && (o > Math.max(c, prevC) * 2.2 || o < Math.min(c, prevC) * 0.45));
+          if (badOpen) {
+            fixO = Number.isFinite(prevC) ? prevC : c;
+            if (Number.isFinite(fixH) && fixH > Math.max(fixO, fixC) * 2.0) fixH = Math.max(fixO, fixC);
+            if (Number.isFinite(fixL) && fixL < Math.min(fixO, fixC) * 0.5) fixL = Math.min(fixO, fixC);
+            hasPrice = true;
+            reasons.push("Open price glitch");
+          }
+        }
+
+        // Extreme low / high wick glitch
+        const bodyLo = Math.min(fixO, fixC);
+        const bodyHi = Math.max(fixO, fixC);
+        if (bodyLo > 0 && (!Number.isFinite(fixL) || fixL <= 0 || fixL < bodyLo * 0.35)) {
+          fixL = bodyLo;
+          hasPrice = true;
+          reasons.push("Low wick glitch");
+        }
+        if (bodyHi > 0 && (!Number.isFinite(fixH) || (fixH > bodyHi * 2.8 && (!Number.isFinite(prevC) || fixH > prevC * 2.8)))) {
+          fixH = bodyHi;
+          hasPrice = true;
+          reasons.push("High wick glitch");
+        }
+
+        // Enforce OHLC invariants if any field was repaired
+        if (hasPrice) {
+          fixH = Math.max(fixH, fixO, fixC);
+          fixL = Math.min(fixL, fixO, fixC);
+        }
+      }
+
+      if (hasPrice || hasVol) {
+        byIdx.set(i, {
+          baseIdx: i,
+          isHr,
+          key: r[0],
+          hasPrice,
+          hasVol,
+          reasons,
+          volRatio,
+          raw: [o, h, l, c, v],
+          fixed: [fixO, fixH, fixL, fixC, fixV],
+        });
+      }
+    }
+
+    // Store trailing baseline stats for O(1) live incoming tail anomaly detection
+    if (checkVol && n >= 8) {
+      volWinTmp.length = 0;
+      for (let j = Math.max(0, n - 1 - W); j < n - 1; j++) {
+        const vj = rows[j][5];
+        if (Number.isFinite(vj) && vj > 0 && !byIdx.has(j)) volWinTmp.push(vj);
+      }
+      tailMeta.medVol = volWinTmp.length >= 6 ? medianOfNums(volWinTmp) : 0;
+      for (let j = n - 2; j >= Math.max(0, n - 4); j--) {
+        const vj = rows[j][5];
+        if (Number.isFinite(vj) && vj > 0 && !byIdx.has(j)) { tailMeta.prevVol = vj; break; }
+      }
+    }
+    if (!skipPrice && n >= 5) {
+      const pc = rows[n - 2][4];
+      if (Number.isFinite(pc) && pc > 0) tailMeta.prevClose = pc;
+      const tCloses = [];
+      for (let j = Math.max(0, n - 11); j < n - 1; j++) {
+        const cj = rows[j][4];
+        if (Number.isFinite(cj) && cj > 0) tCloses.push(cj);
+      }
+      tailMeta.tailMedClose = tCloses.length >= 4 ? medianOfNums(tCloses) : tailMeta.prevClose;
+    }
+    tailMeta.hadTailAnom = byIdx.has(n - 1);
+    return { byIdx, tailMeta };
+  }
+
+  function getBaseAnomalyInfo(isHr) {
+    const rows = isHr ? HOURLY : DAILY;
+    if (!rows || !rows.length || !activeSymbol) return { byIdx: new Map(), tailMeta: null };
+    if (activeState) {
+      const ver = isHr ? activeState.hourlyVer : activeState.dailyVer;
+      const cacheKey = isHr ? "hourlyAnomCache" : "dailyAnomCache";
+      const hit = activeState[cacheKey];
+      if (hit && hit.ver === ver && hit.symId === activeSymbol.id) return hit.data;
+      const data = detectBaseAnomalies(rows, activeSymbol, isHr);
+      activeState[cacheKey] = { ver, symId: activeSymbol.id, data };
+      return data;
+    }
+    return detectBaseAnomalies(rows, activeSymbol, isHr);
+  }
+
+  function tailRowLooksAnomalous(row, tailMeta, sym) {
+    if (!row || !tailMeta) return false;
+    const [, o, h, l, c, v] = row;
+    if (tailMeta.hasVol && tailMeta.medVol > 0) {
+      if (!Number.isFinite(v) || v < 0) return true;
+      const ratio = v / tailMeta.medVol;
+      if (ratio >= 40 || (ratio >= 15 && tailMeta.prevVol > 0 && v >= tailMeta.prevVol * 8)) return true;
+    }
+    if (!(sym && sym.kind === "fng")) {
+      const pc = tailMeta.prevClose;
+      if (!Number.isFinite(c) || c <= 0 || !Number.isFinite(o) || o <= 0) return true;
+      if (pc > 0 && tailMeta.tailMedClose > 0 && Math.max(pc, tailMeta.tailMedClose) / Math.min(pc, tailMeta.tailMedClose) <= 2.2) {
+        if (c > pc * 3.5 || c < pc * 0.25) return true;
+      }
+      if (pc > 0 && Math.max(c, pc) / Math.min(c, pc) <= 1.8 && (o > Math.max(c, pc) * 2.2 || o < Math.min(c, pc) * 0.45)) return true;
+      const bodyLo = Math.min(o, c), bodyHi = Math.max(o, c);
+      if (bodyLo > 0 && (!Number.isFinite(l) || l <= 0 || l < bodyLo * 0.35)) return true;
+      if (bodyHi > 0 && (!Number.isFinite(h) || (h > bodyHi * 2.8 && (!(pc > 0) || h > pc * 2.8)))) return true;
+    }
+    return false;
+  }
+
+  function reconcileLiveTailAnomaly(isHr) {
+    if (!activeState || !activeSymbol) return false;
+    const rows = isHr ? HOURLY : DAILY;
+    if (!rows.length) return false;
+    const cacheKey = isHr ? "hourlyAnomCache" : "dailyAnomCache";
+    const hit = activeState[cacheKey];
+    const tm = hit && hit.data ? hit.data.tailMeta : null;
+    if (!tm) return false;
+    const nowAnom = tailRowLooksAnomalous(rows[rows.length - 1], tm, activeSymbol);
+    if (nowAnom || tm.hadTailAnom) {
+      bumpGranularityVer(isHr, false);
+      if (isHr === isHourly(timeframe)) rebuildTimeframe();
+      return true;
+    }
+    return false;
+  }
+
+  function recordBucketAnom(anomOut, outIdx, rec, isFixed, divFac) {
+    if (!anomOut) return;
+    let bucket = anomOut.get(outIdx);
+    if (!bucket) {
+      bucket = { barIdx: outIdx, entries: [], hasPrice: false, hasVol: false, allFixed: true, anyFixed: false };
+      anomOut.set(outIdx, bucket);
+    }
+    bucket.entries.push({ ...rec, isFixed, divFac });
+    if (rec.hasPrice) bucket.hasPrice = true;
+    if (rec.hasVol) bucket.hasVol = true;
+    if (!isFixed) bucket.allFixed = false;
+    if (isFixed) bucket.anyFixed = true;
+  }
+
+  function resampleDaily(dailyRows, tf, divTbl = null, maxLen = dailyRows.length, partialDay = null, anomByIdx = null, isFixedFn = null, anomOut = null) {
     const lim = Math.min(dailyRows.length, Math.max(0, maxLen));
     if (!lim && !partialDay) return [];
     const facs = divTbl && divTbl.factors.length === dailyRows.length ? divTbl.factors : null;
@@ -6359,13 +6774,22 @@
       } else {
         out.push([key, o, h, l, c, v, d, d, tsFromDateIso(key)]);
       }
+      return out.length - 1;
     };
     for (let i = 0; i < lim; i++) {
       const row = dailyRows[i];
       const d = row[0];
       if (skipIso && d >= skipIso) break;
       const f = facs ? facs[i] : 1;
-      pushDay(d, row[1] * f, row[2] * f, row[3] * f, row[4] * f, row[5]);
+      const rec = anomByIdx ? anomByIdx.get(i) : null;
+      let o = row[1], h = row[2], l = row[3], c = row[4], v = row[5];
+      let fixed = false;
+      if (rec) {
+        fixed = isFixedFn ? isFixedFn(rec.key) : anomalyFixEnabled;
+        if (fixed) { [o, h, l, c, v] = rec.fixed; }
+      }
+      const outIdx = pushDay(d, o * f, h * f, l * f, c * f, v);
+      if (rec) recordBucketAnom(anomOut, outIdx, rec, fixed, f);
     }
     if (partialDay) {
       pushDay(partialDay[0], partialDay[1], partialDay[2], partialDay[3], partialDay[4], partialDay[5]);
@@ -6373,7 +6797,7 @@
     return out;
   }
 
-  function resampleHourly(hourlyRows, tf, divTbl = null, maxLen = hourlyRows.length) {
+  function resampleHourly(hourlyRows, tf, divTbl = null, maxLen = hourlyRows.length, anomByIdx = null, isFixedFn = null, anomOut = null) {
     const lim = Math.min(hourlyRows.length, Math.max(0, maxLen));
     if (!lim) return [];
     const tfSec = TF_META[tf].hours * HOUR_SEC;
@@ -6387,7 +6811,14 @@
       const ts = row[0];
       while (si < stepLen && ts >= stepTs[si]) si++;
       const f = si < stepLen ? stepFac[si] : 1;
-      const o = row[1] * f, h = row[2] * f, l = row[3] * f, c = row[4] * f, v = row[5];
+      const rec = anomByIdx ? anomByIdx.get(i) : null;
+      let ro = row[1], rh = row[2], rl = row[3], rc = row[4], v = row[5];
+      let fixed = false;
+      if (rec) {
+        fixed = isFixedFn ? isFixedFn(rec.key) : anomalyFixEnabled;
+        if (fixed) { [ro, rh, rl, rc, v] = rec.fixed; }
+      }
+      const o = ro * f, h = rh * f, l = rl * f, c = rc * f;
       const bTs = ts - (ts % tfSec);
       const prev = out.length ? out[out.length - 1] : null;
       if (prev && prev[8] === bTs) {
@@ -6399,6 +6830,7 @@
       } else {
         out.push(["", o, h, l, c, v, ts, ts, bTs]);
       }
+      if (rec) recordBucketAnom(anomOut, out.length - 1, rec, fixed, f);
     }
     return out;
   }
@@ -6460,28 +6892,49 @@
     return [cutoffIso, o, h, l, c, v];
   }
 
-  function resampleActive(tf) {
+  function resampleActiveWithAnom(tf) {
     const hourly = isHourly(tf);
     const divTbl = isDivAdjustActive() ? getDivFactorTable() : null;
     const adjTag = divTbl ? divTbl.ver : 0;
+    const anomTag = anomalyStateSeq;
+    const symId = activeSymbol ? activeSymbol.id : "";
+    const anomInfo = getBaseAnomalyInfo(hourly);
+    const anomByIdx = anomInfo && anomInfo.byIdx && anomInfo.byIdx.size > 0 ? anomInfo.byIdx : null;
+    const isFixedFn = anomByIdx ? (k) => isBaseAnomalyFixed(symId, hourly, k) : null;
     if (replayActive && replayCutoffTs !== null) {
+      const anomOut = new Map();
       if (hourly) {
         const lim = hourlyReplayLimit(replayCutoffTs, replayCutoffHourly);
-        return resampleHourly(HOURLY, tf, divTbl, lim);
+        const rows = resampleHourly(HOURLY, tf, divTbl, lim, anomByIdx, isFixedFn, anomOut);
+        return { rows, anomMap: anomOut };
       }
       const lim = dailyReplayLimit(replayCutoffTs);
       const partialDay = replayCutoffHourly ? partialDayFromHourly(replayCutoffTs, divTbl) : null;
-      return resampleDaily(DAILY, tf, divTbl, lim, partialDay);
+      const rows = resampleDaily(DAILY, tf, divTbl, lim, partialDay, anomByIdx, isFixedFn, anomOut);
+      return { rows, anomMap: anomOut };
     }
     if (activeState) {
       const ver = hourly ? activeState.hourlyVer : activeState.dailyVer;
       const hit = activeState.tfCache.get(tf);
-      if (hit && hit.ver === ver && hit.adj === adjTag) return hit.rows.slice();
-      const rows = hourly ? resampleHourly(HOURLY, tf, divTbl) : resampleDaily(DAILY, tf, divTbl);
-      activeState.tfCache.set(tf, { ver, adj: adjTag, rows });
-      return rows.slice();
+      if (hit && hit.ver === ver && hit.adj === adjTag && hit.anom === anomTag) {
+        return { rows: hit.rows.slice(), anomMap: hit.anomMap || new Map() };
+      }
+      const anomOut = new Map();
+      const rows = hourly
+        ? resampleHourly(HOURLY, tf, divTbl, HOURLY.length, anomByIdx, isFixedFn, anomOut)
+        : resampleDaily(DAILY, tf, divTbl, DAILY.length, null, anomByIdx, isFixedFn, anomOut);
+      activeState.tfCache.set(tf, { ver, adj: adjTag, anom: anomTag, rows, anomMap: anomOut });
+      return { rows: rows.slice(), anomMap: anomOut };
     }
-    return hourly ? resampleHourly(HOURLY, tf, divTbl) : resampleDaily(DAILY, tf, divTbl);
+    const anomOut = new Map();
+    const rows = hourly
+      ? resampleHourly(HOURLY, tf, divTbl, HOURLY.length, anomByIdx, isFixedFn, anomOut)
+      : resampleDaily(DAILY, tf, divTbl, DAILY.length, null, anomByIdx, isFixedFn, anomOut);
+    return { rows, anomMap: anomOut };
+  }
+
+  function resampleActive(tf) {
+    return resampleActiveWithAnom(tf).rows;
   }
 
   function bumpGranularityVer(isHr, keepActiveTf = false) {
@@ -6630,11 +7083,35 @@
   }
 
   function setActiveData(tf) {
-    let rows = replayLoading ? [] : resampleActive(tf);
+    const res = replayLoading ? { rows: [], anomMap: new Map() } : resampleActiveWithAnom(tf);
+    let rows = res.rows;
+    let aMap = res.anomMap || new Map();
     if (replayBlind && rows.length > 0) {
       const ps = replayPriceScale;
       const vs = replayVolScale;
       rows = rows.map((r) => [r[0], r[1] * ps, r[2] * ps, r[3] * ps, r[4] * ps, r[5] * vs, r[6], r[7], r[8]]);
+      if (aMap.size > 0) {
+        const scaled = new Map();
+        for (const [bi, b] of aMap) {
+          scaled.set(bi, {
+            ...b,
+            entries: b.entries.map((en) => ({
+              ...en,
+              raw: [en.raw[0] * ps, en.raw[1] * ps, en.raw[2] * ps, en.raw[3] * ps, en.raw[4] * vs],
+              fixed: [en.fixed[0] * ps, en.fixed[1] * ps, en.fixed[2] * ps, en.fixed[3] * ps, en.fixed[4] * vs],
+            })),
+          });
+        }
+        aMap = scaled;
+      }
+    }
+    activeAnomMap = aMap;
+    activeAnomIndices = Array.from(aMap.keys()).sort((a, b) => a - b);
+    if (anomJumpCursor >= activeAnomIndices.length) anomJumpCursor = -1;
+    const nextCtxKey = `${activeSymbol ? activeSymbol.id : ""}|${tf}`;
+    if (hoverAnomHit && hoverAnomHit.ctxKey !== nextCtxKey) {
+      hoverAnomHit = null;
+      if (typeof hideAnomTip === "function") hideAnomTip();
     }
     REAL_N = rows.length;
     const eff = projForTf(tf, REAL_N > 0 ? rows[REAL_N - 1][4] : NaN);
@@ -6645,6 +7122,7 @@
     DATA = rows;
     N = DATA.length;
     updateReadoutMinWidth(tf);
+    if (typeof syncAnomPillUi === "function") syncAnomPillUi();
   }
 
   function syncFutureBarsPrice(price) {
@@ -8160,10 +8638,12 @@
       const [, o, h, l, c] = DATA[i];
       const bodyLo = Math.min(o, c);
       const bodyHi = Math.max(o, c);
+      const aInfo = activeAnomMap.get(i);
+      const showRawOutlier = Boolean(aInfo && aInfo.hasPrice && !aInfo.allFixed);
       // Ignore extreme single-day glitch wicks (e.g. Coinbase's 2017-04-15 $0.06 low)
-      // when auto-scaling the Y axis so the rest of the chart stays readable.
-      const lowOutlier = !skipOutlier && l < bodyLo * 0.2;
-      const highOutlier = !skipOutlier && h > bodyHi * 5.0;
+      // when auto-scaling the Y axis unless the user explicitly toggled anomaly fix OFF.
+      const lowOutlier = !skipOutlier && !showRawOutlier && l < bodyLo * 0.2;
+      const highOutlier = !skipOutlier && !showRawOutlier && h > bodyHi * 5.0;
       const effLo = lowOutlier ? bodyLo : l;
       const effHi = highOutlier ? bodyHi : h;
       if (lowOutlier || highOutlier) hasClippedOutlier = true;
@@ -8917,6 +9397,10 @@
       };
       drawSeg("Vol ", COLORS.muted);
       drawSeg(isEst || !showVol ? "\u2014" : fmtVol(vVal, true), isEst || !showVol ? COLORS.muted : vUp ? COLORS.up : COLORS.down);
+      const vAnom = !isEst && showVol ? activeAnomMap.get(lIdx) : null;
+      if (vAnom && vAnom.hasVol) {
+        drawSeg(vAnom.allFixed ? " [fixed]" : " [raw anomaly]", vAnom.allFixed ? "#0284c7" : "#d97706");
+      }
       drawSeg(`   MA(${VOL_MA_PERIOD}) `, COLORS.muted);
       drawSeg(
         isEst || !showVol || vm === null || vm === undefined ? "\u2014" : fmtVol(vm, false),
@@ -10032,6 +10516,10 @@
       panes.atr = { id: "atr", top: L.atrTop, bottom: L.atrBottom, h: L.atrH, plotTop: atrState.top, toY: atrState.toY, fromY: atrState.fromY };
     }
 
+    drawAnomMarkers(lastDrawCtx, i0, i1, showVol, volPlotTop, volToY);
+    if (anomPillEl && !anomPillEl.hidden) {
+      anomPillEl.style.right = `${Math.max(88, Math.round(width - L.plotW + 8))}px`;
+    }
     if (_drawNotes) _drawNotes(lastDrawCtx);
     if (_drawMeasure) _drawMeasure(L, priceToY, idxToX);
     if (_drawReplayGuide) _drawReplayGuide(L, idxToX);
@@ -12195,8 +12683,265 @@
   let _onReplayPick = null;
   let _closeAllPopovers = null;
 
+  const anomPillEl = document.getElementById("anom-pill");
+  const anomToggleBtn = document.getElementById("anom-toggle-btn");
+  const anomPillDot = document.getElementById("anom-pill-dot");
+  const anomPillLbl = document.getElementById("anom-pill-lbl");
+  const anomJumpBtn = document.getElementById("anom-jump-btn");
+  const anomTipEl = document.getElementById("anom-tip");
+
+  function hideAnomTip() {
+    if (anomTipEl) anomTipEl.hidden = true;
+  }
+
+  function syncAnomPillUi() {
+    if (!anomPillEl) return;
+    if (!activeAnomIndices.length || replayLoading || N === 0) {
+      anomPillEl.hidden = true;
+      hideAnomTip();
+      return;
+    }
+    let fixedCnt = 0;
+    for (const bi of activeAnomIndices) {
+      const info = activeAnomMap.get(bi);
+      if (info && info.allFixed) fixedCnt++;
+    }
+    const total = activeAnomIndices.length;
+    anomPillEl.hidden = false;
+    if (fixedCnt === total) {
+      anomPillEl.className = "anom-pill is-fixed";
+      if (anomPillDot) anomPillDot.textContent = "F";
+      if (anomPillLbl) anomPillLbl.textContent = `${total} ${total === 1 ? "anomaly" : "anomalies"} fixed`;
+      if (anomToggleBtn) anomToggleBtn.title = "Anomaly repair is ON \u2014 click to show raw source data";
+    } else if (fixedCnt === 0) {
+      anomPillEl.className = "anom-pill is-raw";
+      if (anomPillDot) anomPillDot.textContent = "!";
+      if (anomPillLbl) anomPillLbl.textContent = `${total} ${total === 1 ? "anomaly" : "anomalies"} (raw)`;
+      if (anomToggleBtn) anomToggleBtn.title = "Anomaly repair is OFF \u2014 click to fix detected data anomalies";
+    } else {
+      anomPillEl.className = "anom-pill is-fixed";
+      if (anomPillDot) anomPillDot.textContent = "F";
+      if (anomPillLbl) anomPillLbl.textContent = `${fixedCnt}/${total} fixed`;
+      if (anomToggleBtn) anomToggleBtn.title = "Some anomalies fixed \u2014 click to fix all";
+    }
+    if (anomJumpBtn) {
+      anomJumpBtn.title = total === 1 ? "Jump to anomaly on chart" : `Jump to next anomaly (${total} detected)`;
+    }
+  }
+
+  function toggleAllAnomalyFixes() {
+    let fixedCnt = 0;
+    for (const bi of activeAnomIndices) {
+      const info = activeAnomMap.get(bi);
+      if (info && info.allFixed) fixedCnt++;
+    }
+    const allFixed = activeAnomIndices.length > 0 && fixedCnt === activeAnomIndices.length;
+    anomalyFixEnabled = !allFixed;
+    anomalyBarOverrides.clear();
+    anomalyStateSeq++;
+    lsSet("tv.fixAnomalies", anomalyFixEnabled);
+    rebuildTimeframe();
+    if (hoverAnomHit) {
+      const fresh = activeAnomMap.get(hoverAnomHit.barIdx);
+      if (fresh) { hoverAnomHit = { ...hoverAnomHit, info: fresh }; showAnomTip(hoverAnomHit); }
+      else { hoverAnomHit = null; hideAnomTip(); }
+    }
+  }
+
+  function toggleBarAnomalyFix(info) {
+    if (!info || !activeSymbol) return;
+    const symId = activeSymbol.id;
+    const nextFixed = !info.allFixed;
+    for (const en of info.entries) {
+      anomalyBarOverrides.set(anomOverrideKey(symId, en.isHr, en.key), nextFixed);
+    }
+    let allMatch = true;
+    for (const bi of activeAnomIndices) {
+      const b = activeAnomMap.get(bi);
+      if (!b) continue;
+      for (const en of b.entries) {
+        if (isBaseAnomalyFixed(symId, en.isHr, en.key) !== nextFixed) { allMatch = false; break; }
+      }
+      if (!allMatch) break;
+    }
+    if (allMatch) {
+      anomalyFixEnabled = nextFixed;
+      anomalyBarOverrides.clear();
+      lsSet("tv.fixAnomalies", anomalyFixEnabled);
+    }
+    anomalyStateSeq++;
+    rebuildTimeframe();
+    const fresh = activeAnomMap.get(info.barIdx);
+    if (fresh && hoverAnomHit && hoverAnomHit.barIdx === info.barIdx) {
+      hoverAnomHit = { ...hoverAnomHit, info: fresh };
+      showAnomTip(hoverAnomHit);
+    }
+  }
+
+  function jumpToNextAnomaly() {
+    if (!activeAnomIndices.length || N === 0) return;
+    anomJumpCursor = (anomJumpCursor + 1) % activeAnomIndices.length;
+    const idx = activeAnomIndices[anomJumpCursor];
+    const span = Math.max(MIN_BARS, Math.min(maxViewSpan(), viewEnd - viewStart || preferredBarsFor(timeframe)));
+    pendingZoomSpan = null;
+    [viewStart, viewEnd] = clampView(idx - span * 0.5, idx + span * 0.5);
+    scheduleDraw();
+  }
+
+  function drawAnomMarkers(dc, i0, i1, showVol, volPlotTop, volToY) {
+    anomMarkerHits = [];
+    if (!dc || !activeAnomIndices.length || REAL_N <= 0) return;
+    const { L, priceToY, idxToX } = dc;
+    const drawBadge = (cx, cy, fixed, isHov, barIdx, kind, info) => {
+      const r = 7;
+      ctx.save();
+      if (isHov) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, r + 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = fixed ? "rgba(2, 132, 199, 0.22)" : "rgba(217, 119, 6, 0.25)";
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fillStyle = fixed ? "#0284c7" : "#d97706";
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.font = `700 9.5px ${COLORS.mono}`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(fixed ? "F" : "!", cx, cy + 0.5);
+      ctx.restore();
+      anomMarkerHits.push({ x: cx, y: cy, r: r + 4, barIdx, kind, info });
+    };
+
+    let lastPriceX = -1e9;
+    let lastVolX = -1e9;
+    for (let k = 0; k < activeAnomIndices.length; k++) {
+      const bi = activeAnomIndices[k];
+      if (bi < i0 || bi > i1 || bi >= REAL_N) continue;
+      const info = activeAnomMap.get(bi);
+      if (!info) continue;
+      const x = idxToX(bi);
+      if (x < 8 || x > L.plotW - 8) continue;
+      const isHovPrice = Boolean(hoverAnomHit && hoverAnomHit.barIdx === bi && hoverAnomHit.kind === "price");
+      const isHovVol = Boolean(hoverAnomHit && hoverAnomHit.barIdx === bi && hoverAnomHit.kind === "vol");
+      if (info.hasPrice && (isHovPrice || x - lastPriceX >= 13)) {
+        const yHigh = priceToY(DATA[bi][2]);
+        const cy = Math.max(L.priceTop + 12, Math.min(L.priceBottom - 12, yHigh - 14));
+        drawBadge(x, cy, info.allFixed, isHovPrice, bi, "price", info);
+        lastPriceX = x;
+      }
+      if (info.hasVol && L.volH > 0 && showVol && (isHovVol || x - lastVolX >= 13)) {
+        const yV = volToY(DATA[bi][5]);
+        const cy = Math.max(volPlotTop + 10, Math.min(L.volBottom - 10, yV - 11));
+        drawBadge(x, cy, info.allFixed, isHovVol, bi, "vol", info);
+        lastVolX = x;
+      }
+    }
+  }
+
+  function hitTestAnomMarker(x, y) {
+    let best = null, bestD2 = Infinity;
+    for (let i = anomMarkerHits.length - 1; i >= 0; i--) {
+      const m = anomMarkerHits[i];
+      const dx = x - m.x, dy = y - m.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= m.r * m.r && d2 < bestD2) { best = m; bestD2 = d2; }
+    }
+    return best;
+  }
+
+  function showAnomTip(hit) {
+    if (!anomTipEl || !hit || !hit.info || !DATA[hit.barIdx]) { hideAnomTip(); return; }
+    const info = hit.info;
+    const isFixed = info.allFixed;
+    anomTipEl.textContent = "";
+    anomTipEl.className = `anom-tip ${isFixed ? "is-fixed" : "is-raw"}`;
+
+    const hdr = document.createElement("div");
+    hdr.className = "anom-tip-hdr";
+    const stEl = document.createElement("span");
+    stEl.className = `anom-tip-st ${isFixed ? "fixed" : "raw"}`;
+    stEl.textContent = isFixed ? "Anomaly fixed" : "Raw anomaly (fix off)";
+    const dtEl = document.createElement("span");
+    dtEl.className = "anom-tip-dt";
+    dtEl.textContent = formatBarLabel(DATA[hit.barIdx], timeframe, true);
+    hdr.append(stEl, dtEl);
+    anomTipEl.appendChild(hdr);
+
+    const shown = info.entries.slice(0, 4);
+    for (const en of shown) {
+      const f = en.divFac || 1;
+      const [ro, rh, rl, rc, rv] = en.raw;
+      const [fo, fh, fl, fc, fv] = en.fixed;
+      if (en.hasVol) {
+        const rowEl = document.createElement("div");
+        rowEl.className = "anom-tip-row";
+        const rTxt = Number.isFinite(en.volRatio) && en.volRatio < 1e6
+          ? ` (${en.volRatio >= 100 ? Math.round(en.volRatio) : en.volRatio.toFixed(1)}\u00d7 usual)`
+          : "";
+        rowEl.textContent = `Vol: ${fmtVol(rv, false)} \u2192 ${fmtVol(fv, false)}${rTxt}`;
+        anomTipEl.appendChild(rowEl);
+      }
+      if (en.hasPrice) {
+        if (Math.abs(rc - fc) > 1e-12) {
+          const rowEl = document.createElement("div");
+          rowEl.className = "anom-tip-row";
+          rowEl.textContent = `Close: ${fmtPrice(rc * f)} \u2192 ${fmtPrice(fc * f)}`;
+          anomTipEl.appendChild(rowEl);
+        }
+        if (Math.abs(ro - fo) > 1e-12) {
+          const rowEl = document.createElement("div");
+          rowEl.className = "anom-tip-row";
+          rowEl.textContent = `Open: ${fmtPrice(ro * f)} \u2192 ${fmtPrice(fo * f)}`;
+          anomTipEl.appendChild(rowEl);
+        }
+        if (Math.abs(rl - fl) > 1e-12) {
+          const rowEl = document.createElement("div");
+          rowEl.className = "anom-tip-row";
+          rowEl.textContent = `Low: ${fmtPrice(rl * f)} \u2192 ${fmtPrice(fl * f)}`;
+          anomTipEl.appendChild(rowEl);
+        }
+        if (Math.abs(rh - fh) > 1e-12) {
+          const rowEl = document.createElement("div");
+          rowEl.className = "anom-tip-row";
+          rowEl.textContent = `High: ${fmtPrice(rh * f)} \u2192 ${fmtPrice(fh * f)}`;
+          anomTipEl.appendChild(rowEl);
+        }
+      }
+    }
+    if (info.entries.length > shown.length) {
+      const more = document.createElement("div");
+      more.className = "anom-tip-row";
+      more.textContent = `+${info.entries.length - shown.length} more bar${info.entries.length - shown.length === 1 ? "" : "s"} in bucket`;
+      anomTipEl.appendChild(more);
+    }
+    const hint = document.createElement("div");
+    hint.className = "anom-tip-hint";
+    hint.textContent = isFixed ? "Click marker to show raw anomaly" : "Click marker to fix anomaly";
+    anomTipEl.appendChild(hint);
+
+    anomTipEl.hidden = false;
+    const tw = anomTipEl.offsetWidth || 220;
+    const th = anomTipEl.offsetHeight || 68;
+    const plotW = lastDrawCtx ? lastDrawCtx.L.plotW : width - 80;
+    let left = hit.x + 14;
+    if (left + tw > plotW - 6) left = Math.max(6, hit.x - tw - 14);
+    let top = hit.y - th * 0.5;
+    top = Math.max(6, Math.min(height - th - 28, top));
+    anomTipEl.style.left = `${Math.round(left)}px`;
+    anomTipEl.style.top = `${Math.round(top)}px`;
+  }
+
+  if (anomToggleBtn) anomToggleBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleAllAnomalyFixes(); });
+  if (anomJumpBtn) anomJumpBtn.addEventListener("click", (e) => { e.stopPropagation(); jumpToNextAnomaly(); });
+
   canvas.addEventListener("pointerdown", (e) => {
     hideDrawLabelPop();
+    hideAnomTip();
     if (_closeAllPopovers) _closeAllPopovers();
     pendingFocusNote = null;
     if (editingNoteDraw) {
@@ -12406,6 +13151,16 @@
           scheduleDraw();
           return;
         }
+      }
+    }
+
+    // Anomaly marker click -> toggle fix on/off for this bar
+    if (activeTool === "select" && x <= L.plotW) {
+      const aHit = hitTestAnomMarker(x, y);
+      if (aHit) {
+        e.preventDefault();
+        toggleBarAnomalyFix(aHit.info);
+        return;
       }
     }
 
@@ -12681,10 +13436,19 @@
       }
       // Update cursor hint
       hoverProjPivotIdx = -1;
+      const aHit = (activeTool === "select" && dc && mouseX <= L.plotW) ? hitTestAnomMarker(mouseX, mouseY) : null;
+      if (aHit) {
+        hoverAnomHit = { ...aHit, ctxKey: `${activeSymbol ? activeSymbol.id : ""}|${timeframe}` };
+        showAnomTip(hoverAnomHit);
+      } else if (hoverAnomHit) {
+        hoverAnomHit = null;
+        hideAnomTip();
+      }
       if (hitDivider(mouseY, L)) canvas.style.cursor = "ns-resize";
       else if (mouseX >= L.axisX && mouseY >= L.priceTop && mouseY <= L.priceBottom) canvas.style.cursor = "ns-resize";
       else if (replayPicking) canvas.style.cursor = "col-resize";
       else if (paperPickTarget) canvas.style.cursor = "crosshair";
+      else if (aHit) canvas.style.cursor = "pointer";
       else if (activeTool === "select" && dc && mouseX <= L.plotW) {
         const hitPi = hitTestProjWavePivot(mouseX, mouseY, dc);
         if (hitPi >= 0) {
@@ -12777,6 +13541,8 @@
 
   canvas.addEventListener("pointerleave", () => {
     hideDrawLabelPop();
+    hoverAnomHit = null;
+    hideAnomTip();
     if (!isDragging) {
       hoverIdx = null;
       hoverProjPivotIdx = -1;
@@ -13741,6 +14507,8 @@
       dailyVer: 0,
       hourlyVer: 0,
       tfCache: new Map(),
+      dailyAnomCache: null,
+      hourlyAnomCache: null,
       dailyFullyLoaded: loaded,
       hourlyEarliestTs: null,
       hourlyLatestTs: null,
@@ -15825,7 +16593,9 @@
         if (Number.isFinite(qVol) && qVol > 0 && qVol >= lastDaily[5]) lastDaily[5] = qVol;
         const dChanged = lastDaily[1] !== prevO || lastDaily[2] !== prevH || lastDaily[3] !== prevL || lastDaily[4] !== prevC || lastDaily[5] !== prevV;
         if (dChanged) {
-          if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(rawDate, timeframe)) {
+          if (reconcileLiveTailAnomaly(false)) {
+            // Rebuilt cleanly with anomaly detection & repair
+          } else if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(rawDate, timeframe)) {
             const bar = DATA[REAL_N - 1];
             if (timeframe === "1D") {
               bar[1] = lastDaily[1]; bar[2] = lastDaily[2]; bar[3] = lastDaily[3]; bar[4] = lastDaily[4]; bar[5] = lastDaily[5];
@@ -15862,7 +16632,9 @@
         lh[4] = last;
         const tfSec = TF_META[timeframe].hours * HOUR_SEC;
         const bTs = lh[0] - (lh[0] % tfSec);
-        if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
+        if (reconcileLiveTailAnomaly(true)) {
+          // Rebuilt cleanly with anomaly detection & repair
+        } else if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
           const bar = DATA[REAL_N - 1];
           bar[2] = Math.max(bar[2], last);
           bar[3] = Math.min(bar[3], last);
@@ -16246,7 +17018,9 @@
         lastDaily[4] = last;
         if (Number.isFinite(qVol) && qVol >= lastDaily[5]) lastDaily[5] = qVol;
         if (lastDaily[1] !== prevO || lastDaily[2] !== prevH || lastDaily[3] !== prevL || lastDaily[4] !== prevC || lastDaily[5] !== prevV) {
-          if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(rawDate, timeframe)) {
+          if (reconcileLiveTailAnomaly(false)) {
+            // Rebuilt cleanly with anomaly detection & repair
+          } else if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(rawDate, timeframe)) {
             const bar = DATA[REAL_N - 1];
             if (timeframe === "1D") {
               bar[1] = lastDaily[1]; bar[2] = lastDaily[2]; bar[3] = lastDaily[3]; bar[4] = lastDaily[4]; bar[5] = lastDaily[5];
@@ -16282,7 +17056,9 @@
         lh[4] = last;
         const tfSec = TF_META[timeframe].hours * HOUR_SEC;
         const bTs = lh[0] - (lh[0] % tfSec);
-        if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
+        if (reconcileLiveTailAnomaly(true)) {
+          // Rebuilt cleanly with anomaly detection & repair
+        } else if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
           const bar = DATA[REAL_N - 1];
           bar[2] = Math.max(bar[2], last);
           bar[3] = Math.min(bar[3], last);
@@ -16609,7 +17385,9 @@
         lastDaily[4] = q.c;
         if (Number.isFinite(q.v) && q.v >= 0) lastDaily[5] = q.v;
         if (lastDaily[1] !== prevO || lastDaily[2] !== prevH || lastDaily[3] !== prevL || lastDaily[4] !== prevC || lastDaily[5] !== prevV) {
-          if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(q.date, timeframe)) {
+          if (reconcileLiveTailAnomaly(false)) {
+            // Rebuilt cleanly with anomaly detection & repair
+          } else if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(q.date, timeframe)) {
             const bar = DATA[REAL_N - 1];
             if (timeframe === "1D") {
               bar[1] = lastDaily[1]; bar[2] = lastDaily[2]; bar[3] = lastDaily[3]; bar[4] = lastDaily[4]; bar[5] = lastDaily[5];
@@ -17485,7 +18263,9 @@
         if (price < lastDaily[3]) lastDaily[3] = price;
         lastDaily[4] = price;
         lastDaily[5] += vDelta;
-        if (!isHourly(timeframe)) {
+        if (reconcileLiveTailAnomaly(false)) {
+          if (!isHourly(timeframe)) updatedActive = true;
+        } else if (!isHourly(timeframe)) {
           const key = bucketKey(tickDate, timeframe);
           if (REAL_N > 0 && DATA[REAL_N - 1][0] === key) {
             const bar = DATA[REAL_N - 1];
@@ -17522,7 +18302,9 @@
         if (price < lastH[3]) lastH[3] = price;
         lastH[4] = price;
         lastH[5] += vDelta;
-        if (isHourly(timeframe)) {
+        if (reconcileLiveTailAnomaly(true)) {
+          if (isHourly(timeframe)) updatedActive = true;
+        } else if (isHourly(timeframe)) {
           const tfSec = TF_META[timeframe].hours * HOUR_SEC;
           const bTs = tickHourTs - (tickHourTs % tfSec);
           if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
@@ -24402,7 +25184,7 @@
     "tv.maPeriods", "tv.showMa", "tv.maEnabled", "tv.showMacd",
     "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
-    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList",
+    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies",
   ];
   function snapshotLsKeys() {
     for (const k of SYNCED_LS_KEYS) lastSeenLsRaw.set(k, readLsRaw(k));
@@ -24535,6 +25317,18 @@
         nlTfFilter = saved && typeof saved.tf === "string" ? saved.tf : "";
         nlSortDir = saved && saved.sort === "asc" ? "asc" : "desc";
         renderNoteList();
+        break;
+      }
+      case "tv.fixAnomalies": {
+        const next = lsGet("tv.fixAnomalies", true) !== false;
+        if (next !== anomalyFixEnabled) {
+          anomalyFixEnabled = next;
+          anomalyBarOverrides.clear();
+          anomalyStateSeq++;
+          rebuildTimeframe();
+        } else if (typeof syncAnomPillUi === "function") {
+          syncAnomPillUi();
+        }
         break;
       }
     }
