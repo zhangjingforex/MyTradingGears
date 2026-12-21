@@ -453,6 +453,62 @@ def run_all(shots_dir=None):
                 save_shot(cdp, Path(shots_dir) / "06_spx_altvol.png")
         results["volume_primary_and_alt"] = "PASS"
 
+        # 8c. Verify price & volume anomaly fixes do NOT apply on timeframes < 1D (1H/4H),
+        #     while still applying on >= 1D (1D/1W/1M)
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for anom TF check")
+        # Wait for BTC-USD daily history to finish (which has known anomalies on 1D)
+        wait_for(cdp, "!document.getElementById('anom-pill').hidden", 20, "BTC-USD 1D anomaly pill")
+        pill_1d = cdp.eval("({ hidden: document.getElementById('anom-pill').hidden, text: document.getElementById('anom-pill-lbl').textContent })")
+        assert not pill_1d["hidden"] and "fixed" in pill_1d["text"], f"Expected 1D anomalies fixed: {pill_1d}"
+
+        # Load 1H, then inject a huge synthetic 500x volume + 5x wick spike into IDB hourly cache and reload
+        cdp.eval("document.querySelector('[data-tf=\"1H\"]')?.click()")
+        wait_for(cdp, "document.querySelector('[data-tf=\"1H\"]').classList.contains('active') && !document.getElementById('stage-overlay').classList.contains('visible')", 20, "BTC-USD 1H load")
+        time.sleep(1.5)
+        injected = cdp.eval("""(async () => {
+          const db = await new Promise((res, rej) => { const r = indexedDB.open('tv_candles_v1', 1); r.onsuccess = () => res(r.result); r.onerror = rej; });
+          const tx = db.transaction('hourly', 'readwrite');
+          const st = tx.objectStore('hourly');
+          const rec = await new Promise((res, rej) => { const r = st.get('BTC-USD'); r.onsuccess = () => res(r.result); r.onerror = rej; });
+          if (!rec || !rec.rows || rec.rows.length < 30) return null;
+          const idx = rec.rows.length - 10;
+          const b = rec.rows[idx];
+          const spikeH = +(b[2] * 5).toFixed(2);
+          const spikeV = Math.round(Math.max(1000, b[5]) * 500);
+          rec.rows[idx] = [b[0], b[1], spikeH, b[3], b[4], spikeV];
+          rec.savedMs = Date.now();
+          await new Promise((res, rej) => { const r = st.put(rec); r.onsuccess = () => res(); r.onerror = rej; });
+          db.close();
+          return { spikeH, spikeV };
+        })()""", await_promise=True)
+        assert injected and injected["spikeH"] > 0, f"Failed to inject hourly spike into IDB: {injected}"
+
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD reload")
+        cdp.eval("document.querySelector('[data-tf=\"1H\"]')?.click()")
+        wait_for(cdp, "document.querySelector('[data-tf=\"1H\"]').classList.contains('active') && !document.getElementById('stage-overlay').classList.contains('visible')", 20, "BTC-USD 1H after reload")
+        time.sleep(0.6)
+        hr_check = cdp.eval("""(() => ({
+          pillHidden1H: document.getElementById('anom-pill').hidden,
+          ro1H: document.getElementById('readout')?.innerText.replace(/\\s+/g, ' ') || ''
+        }))()""")
+        assert hr_check["pillHidden1H"], f"Anomaly pill should be hidden on 1H: {hr_check}"
+        cdp.eval("document.querySelector('[data-tf=\"4H\"]')?.click()")
+        time.sleep(0.4)
+        pill_4h = cdp.eval("document.getElementById('anom-pill').hidden")
+        assert pill_4h, "Anomaly pill should be hidden on 4H"
+        # Switch back to 1D -> daily anomaly fix still active!
+        cdp.eval("document.querySelector('[data-tf=\"1D\"]')?.click()")
+        time.sleep(0.4)
+        pill_1d_after = cdp.eval("document.getElementById('anom-pill').hidden")
+        assert not pill_1d_after, "Daily 1D anomaly pill should remain active"
+        results["no_hourly_anomaly_fixes"] = "PASS"
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

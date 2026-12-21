@@ -433,7 +433,7 @@
   const staleRepairInFlight = new Set();
   const staleRepairRecheck = new Set();
   function scheduleStaleRunAltRepair(symId, isHr, missingRuns) {
-    if (!symId || !missingRuns || !missingRuns.length) return;
+    if (isHr || !symId || !missingRuns || !missingRuns.length) return;
     const sym = SYMBOL_BY_ID.get(symId);
     if (!sym || !isCoinbaseSymbol(sym)) return;
     const st = getOrCreateSymbolState(sym);
@@ -525,7 +525,7 @@
     if (!skipCbPrimary) {
       try {
         let payload = await fetchCoinbaseCandlesRaw(productId, granularity, startTs, endTs, signal);
-        if (healStale && payload.length >= 3) {
+        if (healStale && granularity >= DAY_SEC && payload.length >= 3) {
           payload = await healCoinbasePayloadStaleRuns(productId, granularity, payload, signal);
         }
         if (forActiveTip) setActiveSpotSource("coinbase");

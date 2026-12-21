@@ -124,21 +124,8 @@
   }
 
   function volApplyCleanHourlyRows(sym, rawRows) {
-    if (!sym || !Array.isArray(rawRows) || !rawRows.length) return [];
-    const wantAnom = Boolean(anomalyFixEnabled);
-    const cachedSt = symbolCache.get(sym.id);
-    const altFixes = cachedSt && cachedSt.hourlyAltFixes && cachedSt.hourlyAltFixes.size ? cachedSt.hourlyAltFixes : null;
-    const anomInfo = wantAnom ? detectBaseAnomalies(rawRows, sym, true, altFixes) : null;
-    const anomByIdx = anomInfo && anomInfo.byIdx && anomInfo.byIdx.size > 0 ? anomInfo.byIdx : null;
-    if (!anomByIdx) return rawRows;
-    const out = new Array(rawRows.length);
-    for (let i = 0; i < rawRows.length; i++) {
-      const r = rawRows[i];
-      const rec = anomByIdx.get(i);
-      const useFix = rec && isBaseAnomalyFixed(sym.id, true, rec.key);
-      out[i] = useFix ? [r[0], rec.fixed[0], rec.fixed[1], rec.fixed[2], rec.fixed[3], rec.fixed[4]] : r;
-    }
-    return out;
+    // Anomaly fixes are disabled on timeframes < 1D (hourly)
+    return Array.isArray(rawRows) ? rawRows : [];
   }
 
   async function fetchVolHourlyRows(sym) {
@@ -217,11 +204,9 @@
       try {
         const rec = await idbGetRecord("hourly", sym.id);
         if (rec && Array.isArray(rec.rows)) {
-          const altMap = Array.isArray(rec.altFixes) && rec.altFixes.length ? new Map(rec.altFixes) : null;
           for (const r of rec.rows) {
             if (r && Number.isFinite(r[0]) && Number.isFinite(r[4]) && r[4] > 0) {
-              const af = altMap ? altMap.get(r[0]) : null;
-              byTs.set(r[0], af ? [r[0], af[0], af[1], af[2], af[3], af[4]] : r);
+              byTs.set(r[0], r);
             }
           }
         }

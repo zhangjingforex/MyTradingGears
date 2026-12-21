@@ -14,6 +14,7 @@
   }
 
   function isBaseAnomalyFixed(symId, isHr, baseKey) {
+    if (isHr) return false;
     const k = anomOverrideKey(symId, isHr, baseKey);
     if (anomalyBarOverrides.has(k)) return anomalyBarOverrides.get(k);
     return anomalyFixEnabled;
@@ -58,7 +59,8 @@
     const byIdx = new Map();
     const n = rows ? rows.length : 0;
     const tailMeta = { medVol: 0, prevVol: 0, prevClose: 0, tailMedClose: 0, hasVol: false, hadTailAnom: false };
-    if (n < 5) return { byIdx, tailMeta };
+    // Never detect or apply price/volume anomaly fixes on timeframes < 1D (hourly)
+    if (isHr || n < 5) return { byIdx, tailMeta };
 
     const skipPrice = Boolean(sym && (sym.kind === "fng" || sym.id === "DEX.VOL"));
     let posVolTotal = 0;
@@ -392,20 +394,20 @@
   }
 
   function getBaseAnomalyInfo(isHr) {
-    const rows = isHr ? HOURLY : DAILY;
+    if (isHr) return { byIdx: new Map(), tailMeta: null };
+    const rows = DAILY;
     if (!rows || !rows.length || !activeSymbol) return { byIdx: new Map(), tailMeta: null };
-    const altFixes = activeState ? (isHr ? activeState.hourlyAltFixes : activeState.dailyAltFixes) : null;
+    const altFixes = activeState ? activeState.dailyAltFixes : null;
     if (activeState) {
-      const ver = isHr ? activeState.hourlyVer : activeState.dailyVer;
-      const cacheKey = isHr ? "hourlyAnomCache" : "dailyAnomCache";
-      const hit = activeState[cacheKey];
+      const ver = activeState.dailyVer;
+      const hit = activeState.dailyAnomCache;
       const altSz = altFixes ? altFixes.size : 0;
       if (hit && hit.ver === ver && hit.symId === activeSymbol.id && hit.altSz === altSz) return hit.data;
-      const data = detectBaseAnomalies(rows, activeSymbol, isHr, altFixes);
-      activeState[cacheKey] = { ver, symId: activeSymbol.id, altSz, data };
+      const data = detectBaseAnomalies(rows, activeSymbol, false, altFixes);
+      activeState.dailyAnomCache = { ver, symId: activeSymbol.id, altSz, data };
       return data;
     }
-    return detectBaseAnomalies(rows, activeSymbol, isHr, altFixes);
+    return detectBaseAnomalies(rows, activeSymbol, false, altFixes);
   }
 
   function tailRowLooksAnomalous(row, tailMeta, sym) {
@@ -431,17 +433,16 @@
   }
 
   function reconcileLiveTailAnomaly(isHr) {
-    if (!activeState || !activeSymbol) return false;
-    const rows = isHr ? HOURLY : DAILY;
+    if (isHr || !activeState || !activeSymbol) return false;
+    const rows = DAILY;
     if (!rows.length) return false;
-    const cacheKey = isHr ? "hourlyAnomCache" : "dailyAnomCache";
-    const hit = activeState[cacheKey];
+    const hit = activeState.dailyAnomCache;
     const tm = hit && hit.data ? hit.data.tailMeta : null;
     if (!tm) return false;
     const nowAnom = tailRowLooksAnomalous(rows[rows.length - 1], tm, activeSymbol);
     if (nowAnom || tm.hadTailAnom) {
-      bumpGranularityVer(isHr, false);
-      if (isHr === isHourly(timeframe)) rebuildTimeframe();
+      bumpGranularityVer(false, false);
+      if (!isHourly(timeframe)) rebuildTimeframe();
       return true;
     }
     return false;
