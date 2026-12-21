@@ -22,6 +22,7 @@ from pathlib import Path
 import re
 import webbrowser
 
+from py.guide_builder import build_user_guide_html
 from py.io_utils import write_text_atomic
 from py.state_schema import (
     INDEX_BASE_COLUMNS,
@@ -327,6 +328,7 @@ def main(argv: list[str] | None = None) -> int:
       default_signal=args.default_signal,
   )
   write_text_atomic(args.output, html, mode=0o644)
+  guide_out = build_user_guide_html()
   parts = []
   if meta["indices_count"]:
     parts.append(f"{meta['indices_count']} crypto index days ({meta['indices_first']}..{meta['indices_last']})")

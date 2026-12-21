@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from py import crypto_feeds, indicators, io_utils, server, state_schema
+from py import crypto_feeds, guide_builder, indicators, io_utils, server, state_schema
 
 
 class TestIoUtils(unittest.TestCase):
@@ -245,6 +245,43 @@ class TestCryptoFeedsStaleRuns(unittest.TestCase):
         # Pure active series produces 0 false positives
         normal = {k: v for k, v in rows_by_date.items() if float(v["volume"]) > 0}
         self.assertEqual(crypto_feeds.find_stale_flat_runs(normal, min_len=3), [])
+
+
+class TestUserGuideAndDocsServing(unittest.TestCase):
+    def test_guide_renderer_escapes_html_and_serves_docs_safely(self):
+        md = "# Test <script>alert(1)</script>\n\n## Section One\n\nSee [bad](javascript:alert(1)) and ![pic](guide/x.png).\n"
+        rendered = guide_builder.render_guide_html(md)
+        self.assertNotIn("<script>alert(1)", rendered)
+        self.assertNotIn("javascript:alert(1)", rendered)
+        self.assertIn('id="section-one"', rendered)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            html_path = root / "market_charts.html"
+            html_path.write_text("<html><script></script></html>", encoding="utf-8")
+            state_path = root / "user_state.json"
+            state_path.write_text('{"secret":true}', encoding="utf-8")
+            docs_dir = root / "docs"
+            docs_dir.mkdir()
+            (docs_dir / "user_guide.html").write_text("<!doctype html><title>Guide</title>", encoding="utf-8")
+
+            store = server.StateStore(state_path)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_path, store, verbose=False)
+            port = httpd.bound_port
+            th = threading.Thread(target=httpd.serve_forever, daemon=True)
+            th.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(f"http://127.0.0.1:{port}/docs/user_guide.html", timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertIn("text/html", r.headers.get("Content-Type", ""))
+                    self.assertIn(b"<title>Guide</title>", r.read())
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    opener.open(f"http://127.0.0.1:{port}/docs/%2e%2e/user_state.json", timeout=5)
+                self.assertEqual(ctx.exception.code, 404)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":

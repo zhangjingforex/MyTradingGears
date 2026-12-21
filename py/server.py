@@ -21,7 +21,7 @@ import sys
 import threading
 import time
 import urllib.error
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 import webbrowser
 
@@ -48,6 +48,17 @@ STATE_MARKER = b"<!--__SERVER_STATE__-->"
 # Backwards-compatible aliases
 ALLOWED_KEYS = ALLOWED_STATE_KEYS
 MERGEABLE_KEYS = MERGEABLE_STATE_KEYS
+ALLOWED_DOCS_MIME = {
+    ".html": "text/html; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".svg": "image/svg+xml",
+    ".webp": "image/webp",
+}
+
 KEY_RE = re.compile(r"^tv\.[A-Za-z0-9_]{1,40}$")
 DIV_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,20}$")
 DIV_CACHE_TTL_SEC = 6 * 3600
@@ -621,6 +632,27 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       else:
         html = html.replace(b"<script>", snippet + b"\n<script>", 1)
       self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html, "no-cache")
+      return
+
+    if path.startswith("/docs/"):
+      if not self._check_same_origin(require_origin=False):
+        self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden")
+        return
+      docs_root = (self.server.html_path.parent / "docs").resolve()
+      rel = unquote(path[len("/docs/"):]).lstrip("/")
+      if not rel or "\x00" in rel:
+        self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
+        return
+      target = (docs_root / rel).resolve()
+      if not target.is_relative_to(docs_root) or not target.is_file():
+        self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not Found")
+        return
+      mime = ALLOWED_DOCS_MIME.get(target.suffix.lower())
+      if not mime:
+        self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden")
+        return
+      cache = "no-cache" if target.suffix.lower() in (".html", ".md") else "public, max-age=3600"
+      self._send_bytes(HTTPStatus.OK, mime, target.read_bytes(), cache)
       return
 
     if path == "/api/state":

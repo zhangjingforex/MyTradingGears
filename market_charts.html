@@ -3215,6 +3215,10 @@
             <svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
             <span class="ctrl-lbl">Fullscreen</span>
           </button>
+          <button type="button" id="guide-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="guide" title="User Guide &amp; Manual (F1)" aria-label="User Guide">
+            <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M6.3 6.3a1.85 1.85 0 0 1 3.55.75c0 1.15-1.85 1.45-1.85 2.55"/><circle cx="8" cy="11.75" r="0.65" fill="currentColor" stroke="none"/></svg>
+            <span class="ctrl-lbl">User Guide</span><span class="ctrl-k">F1</span>
+          </button>
           <div class="pop-wrap more-wrap" id="more-wrap" hidden>
             <button type="button" id="more-btn" class="icon-btn more-btn" title="More tools" aria-label="More tools" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 16 16"><circle cx="3.2" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="12.8" cy="8" r="1.25" fill="currentColor" stroke="none"/></svg>
@@ -28547,6 +28551,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   const splitGrid = document.getElementById("split-grid");
   const snapBtn = document.getElementById("snap-btn");
   const fsBtn = document.getElementById("fs-btn");
+  const guideBtn = document.getElementById("guide-btn");
   const tradesPanelBtn = document.getElementById("trades-panel-btn");
   const notesPanelBtn = document.getElementById("notes-panel-btn");
   const panelBtn = document.getElementById("panel-btn");
@@ -39744,6 +39749,13 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (replayActive || replayPicking) { exitReplay(); return; }
       return;
     }
+    if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!IS_EMBED && typeof openUserGuide === "function") {
+        e.preventDefault();
+        openUserGuide();
+      }
+      return;
+    }
     if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       openSymbolPicker();
@@ -48462,7 +48474,18 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
   });
 
-  // Fullscreen & Auto-scale
+  // Fullscreen, User Guide & Auto-scale
+  function openUserGuide() {
+    closeAllPopovers();
+    let url = "docs/user_guide.html";
+    try {
+      url = new URL("docs/user_guide.html", window.location.href).href;
+    } catch (_) {}
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+  if (guideBtn) {
+    guideBtn.addEventListener("click", () => openUserGuide());
+  }
   if (fsBtn) {
     fsBtn.addEventListener("click", () => {
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -52414,6 +52437,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     addItem("Reset price scale (Auto)", () => { autoScale = true; syncButtons(); scheduleDraw(); });
     addItem("Reset chart view", () => { userZoomBars = null; autoScale = true; syncButtons(); showLastBars(TF_META[timeframe].defaultBars); });
+    if (!IS_EMBED) {
+      addSep();
+      addItem("User Guide", () => { if (typeof openUserGuide === "function") openUserGuide(); }, { hint: "F1" });
+    }
     ctxMenu.hidden = false;
     const mw = ctxMenu.offsetWidth || 200, mh = ctxMenu.offsetHeight || 200;
     ctxMenu.style.left = `${Math.max(6, Math.min(window.innerWidth - mw - 6, e.clientX))}px`;

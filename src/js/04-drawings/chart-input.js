@@ -902,6 +902,13 @@
       if (replayActive || replayPicking) { exitReplay(); return; }
       return;
     }
+    if (e.key === "F1" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (!IS_EMBED && typeof openUserGuide === "function") {
+        e.preventDefault();
+        openUserGuide();
+      }
+      return;
+    }
     if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       openSymbolPicker();

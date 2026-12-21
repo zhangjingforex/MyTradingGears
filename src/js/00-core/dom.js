@@ -97,6 +97,7 @@
   const splitGrid = document.getElementById("split-grid");
   const snapBtn = document.getElementById("snap-btn");
   const fsBtn = document.getElementById("fs-btn");
+  const guideBtn = document.getElementById("guide-btn");
   const tradesPanelBtn = document.getElementById("trades-panel-btn");
   const notesPanelBtn = document.getElementById("notes-panel-btn");
   const panelBtn = document.getElementById("panel-btn");

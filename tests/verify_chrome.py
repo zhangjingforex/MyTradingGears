@@ -819,6 +819,49 @@ def run_all(shots_dir=None):
         time.sleep(0.15)
         results["drawing_layer_front_behind"] = "PASS"
 
+        # 8f. User Guide icon, right-click menu item, and docs/user_guide.html verification
+        guide_ui = cdp.eval("""(() => {
+          const btn = document.getElementById('guide-btn');
+          return {
+            exists: Boolean(btn),
+            label: btn ? btn.textContent.trim() : '',
+          };
+        })()""")
+        assert guide_ui["exists"] and "User Guide" in guide_ui["label"], f"Missing #guide-btn: {guide_ui}"
+        # Right-click chart -> verify User Guide menu item exists
+        rect_g = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {l: r.left, t: r.top, w: r.width, h: r.height}; })()")
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {rect_g['l'] + rect_g['w'] * 0.3}, clientY: {rect_g['t'] + rect_g['h'] * 0.3} }}))")
+        time.sleep(0.2)
+        ctx_guide = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert any("User Guide" in x for x in ctx_guide), f"Missing 'User Guide' in right-click ctx menu: {ctx_guide}"
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        # Click #guide-btn and confirm the current chart tab does NOT navigate away
+        href_before = cdp.eval("window.location.href")
+        cdp.eval("document.getElementById('guide-btn')?.click()")
+        time.sleep(0.35)
+        href_after = cdp.eval("window.location.href")
+        assert href_after == href_before and "market_charts.html" in href_after, f"Chart tab navigated away after opening User Guide: {href_before} -> {href_after}"
+        # Navigate directly to docs/user_guide.html and verify all 20 images/GIFs render cleanly with 0 JS errors
+        guide_url = (ROOT / "docs" / "user_guide.html").resolve().as_uri()
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": guide_url})
+        wait_for(cdp, "document.querySelectorAll('.guide-fig img').length >= 18", 10, "user_guide.html render")
+        # Force eager load of lazy images and check all guide figure images load cleanly
+        cdp.eval("document.querySelectorAll('.guide-fig img').forEach(im => { im.loading = 'eager'; });")
+        wait_for(cdp, "Array.from(document.querySelectorAll('.guide-fig img')).every(im => im.complete && im.naturalWidth > 0)", 15, "all guide images loaded")
+        guide_chk = cdp.eval("""(() => ({
+          title: document.title,
+          tocCount: document.querySelectorAll('#toc-nav .toc-link').length,
+          imgCount: document.querySelectorAll('.guide-fig img').length,
+          brokenImgs: Array.from(document.querySelectorAll('.guide-fig img')).filter(im => !im.complete || im.naturalWidth === 0).map(im => im.getAttribute('src')),
+          errs: window.__ERRS || [],
+        }))()""")
+        assert guide_chk["tocCount"] >= 15 and guide_chk["imgCount"] >= 18 and not guide_chk["brokenImgs"] and not guide_chk["errs"], f"user_guide.html check failed: {guide_chk}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13_user_guide_html.png")
+        results["user_guide_ui_and_html"] = "PASS"
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

@@ -153,6 +153,10 @@
     }
     addItem("Reset price scale (Auto)", () => { autoScale = true; syncButtons(); scheduleDraw(); });
     addItem("Reset chart view", () => { userZoomBars = null; autoScale = true; syncButtons(); showLastBars(TF_META[timeframe].defaultBars); });
+    if (!IS_EMBED) {
+      addSep();
+      addItem("User Guide", () => { if (typeof openUserGuide === "function") openUserGuide(); }, { hint: "F1" });
+    }
     ctxMenu.hidden = false;
     const mw = ctxMenu.offsetWidth || 200, mh = ctxMenu.offsetHeight || 200;
     ctxMenu.style.left = `${Math.max(6, Math.min(window.innerWidth - mw - 6, e.clientX))}px`;

@@ -1,0 +1,589 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyTradingGears — Complete User Guide &amp; Manual</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #64748b;
+    --accent: #0284c7;
+    --accent-dark: #0369a1;
+    --accent-soft: #e0f2fe;
+    --code-bg: #f1f5f9;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c;
+      --surface: #1b1f26;
+      --border: #2e343e;
+      --text: #e6eaf0;
+      --muted: #9aa3b0;
+      --accent: #38bdf8;
+      --accent-dark: #7dd3fc;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --code-bg: #222731;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text);
+    text-decoration: none;
+  }
+  .brand-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+  }
+  .topbar-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .top-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 11px;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .top-btn:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-dark); }
+  .layout {
+    display: grid;
+    grid-template-columns: 276px minmax(0, 1fr);
+    max-width: 1420px;
+    margin: 0 auto;
+    min-height: calc(100vh - 49px);
+  }
+  .toc-rail {
+    position: sticky;
+    top: 49px;
+    height: calc(100vh - 49px);
+    overflow-y: auto;
+    padding: 16px 14px 28px;
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .toc-search {
+    width: 100%;
+    padding: 6px 9px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .toc-search:focus { border-color: var(--accent); }
+  .toc-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .toc-link {
+    display: block;
+    padding: 4px 8px;
+    border-radius: 5px;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+  .toc-link.sub {
+    padding-left: 18px;
+    font-size: 11.8px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .toc-link:hover { background: var(--accent-soft); color: var(--accent-dark); }
+  .toc-link.active { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+  .toc-link[hidden] { display: none; }
+  .content {
+    padding: 28px 42px 80px;
+    max-width: 980px;
+    min-width: 0;
+  }
+  h1 {
+    margin: 0 0 12px;
+    font-size: 28px;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+  }
+  h2 {
+    margin: 40px 0 12px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--border);
+    font-size: 21px;
+    line-height: 1.3;
+    scroll-margin-top: 66px;
+  }
+  h3 {
+    margin: 24px 0 8px;
+    font-size: 16.5px;
+    line-height: 1.35;
+    scroll-margin-top: 66px;
+  }
+  h4 {
+    margin: 18px 0 6px;
+    font-size: 14.5px;
+    scroll-margin-top: 66px;
+  }
+  .h-anch {
+    margin-left: 7px;
+    color: var(--muted);
+    text-decoration: none;
+    opacity: 0;
+    font-weight: 400;
+  }
+  h1:hover .h-anch, h2:hover .h-anch, h3:hover .h-anch { opacity: 0.7; }
+  .h-anch:hover { color: var(--accent); opacity: 1; }
+  p { margin: 0 0 12px; }
+  a { color: var(--accent); }
+  hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+  ul, ol { margin: 0 0 14px; padding-left: 24px; }
+  li { margin: 4px 0; }
+  li > ul { margin: 4px 0 4px; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--code-bg);
+  }
+  pre {
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border-radius: 7px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  pre code { padding: 0; background: transparent; font-size: 13px; }
+  blockquote {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    border-radius: 0 6px 6px 0;
+  }
+  blockquote p:last-child { margin-bottom: 0; }
+  .tbl-wrap {
+    overflow-x: auto;
+    margin: 0 0 18px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  .guide-fig {
+    margin: 14px 0 22px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .guide-fig img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    cursor: zoom-in;
+    background: #ffffff;
+  }
+  .guide-fig figcaption {
+    margin-top: 7px;
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .fig-badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+    border: 1px solid var(--accent);
+  }
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 20px;
+    background: rgba(15, 23, 42, 0.86);
+    cursor: zoom-out;
+  }
+  .lightbox[hidden] { display: none; }
+  .lightbox img {
+    max-width: 96vw;
+    max-height: 88vh;
+    border-radius: 6px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    background: #ffffff;
+  }
+  .lightbox-cap {
+    color: #e2e8f0;
+    font-size: 13px;
+    text-align: center;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+    .toc-rail { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+    .content { padding: 20px 18px 60px; }
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top">
+      <span>MyTradingGears</span>
+      <span class="brand-pill">User Guide</span>
+    </a>
+    <div class="topbar-acts">
+      <a class="top-btn" href="../market_charts.html">Open Charts</a>
+    </div>
+  </header>
+  <div class="layout" id="top">
+    <aside class="toc-rail" aria-label="Table of contents">
+      <input type="search" id="toc-search" class="toc-search" placeholder="Filter sections…" aria-label="Filter guide sections">
+      <nav class="toc-nav" id="toc-nav">
+<a class="toc-link" href="#1-getting-started-running-modes" data-tid="1-getting-started-running-modes">1. Getting Started &amp; Running Modes</a>
+<a class="toc-link sub" href="#option-a-open-directly-no-server-needed" data-tid="option-a-open-directly-no-server-needed">Option A: Open Directly (No Server Needed)</a>
+<a class="toc-link sub" href="#option-b-run-with-local-auto-save-server-optional" data-tid="option-b-run-with-local-auto-save-server-optional">Option B: Run with Local Auto-Save Server (Optional)</a>
+<a class="toc-link sub" href="#opening-specific-symbols-in-separate-tabs-url-hash" data-tid="opening-specific-symbols-in-separate-tabs-url-hash">Opening Specific Symbols in Separate Tabs (URL Hash)</a>
+<a class="toc-link sub" href="#keeping-datasets-build-fresh-optional" data-tid="keeping-datasets-build-fresh-optional">Keeping Datasets &amp; Build Fresh (Optional)</a>
+<a class="toc-link" href="#2-workspace-overview-basic-navigation" data-tid="2-workspace-overview-basic-navigation">2. Workspace Overview &amp; Basic Navigation</a>
+<a class="toc-link sub" href="#layout-regions" data-tid="layout-regions">Layout Regions</a>
+<a class="toc-link sub" href="#core-navigation-controls" data-tid="core-navigation-controls">Core Navigation Controls</a>
+<a class="toc-link sub" href="#inspecting-any-candle-candle-click-inspector" data-tid="inspecting-any-candle-candle-click-inspector">Inspecting Any Candle (Candle Click Inspector)</a>
+<a class="toc-link sub" href="#scales-dividend-adjustment" data-tid="scales-dividend-adjustment">Scales &amp; Dividend Adjustment</a>
+<a class="toc-link" href="#3-finding-switching-markets-symbol-picker" data-tid="3-finding-switching-markets-symbol-picker">3. Finding &amp; Switching Markets (Symbol Picker)</a>
+<a class="toc-link sub" href="#concrete-example-finding-gold-across-markets" data-tid="concrete-example-finding-gold-across-markets">Concrete Example: Finding Gold Across Markets</a>
+<a class="toc-link sub" href="#supported-asset-categories-9-tabs" data-tid="supported-asset-categories-9-tabs">Supported Asset Categories (9 Tabs)</a>
+<a class="toc-link" href="#4-timeframes-chart-styles" data-tid="4-timeframes-chart-styles">4. Timeframes &amp; Chart Styles</a>
+<a class="toc-link sub" href="#20-timeframes" data-tid="20-timeframes">20 Timeframes</a>
+<a class="toc-link sub" href="#7-chart-styles" data-tid="7-chart-styles">7 Chart Styles</a>
+<a class="toc-link" href="#5-moving-averages-macd-indicators-signals" data-tid="5-moving-averages-macd-indicators-signals">5. Moving Averages, MACD, Indicators &amp; Signals</a>
+<a class="toc-link sub" href="#moving-averages-ma1ma5-cross-markers" data-tid="moving-averages-ma1ma5-cross-markers">Moving Averages (MA1–MA5) &amp; Cross Markers</a>
+<a class="toc-link sub" href="#macd-12-26-9" data-tid="macd-12-26-9">MACD (12, 26, 9)</a>
+<a class="toc-link sub" href="#extra-overlays-oscillators-fx" data-tid="extra-overlays-oscillators-fx">Extra Overlays &amp; Oscillators (Fx)</a>
+<a class="toc-link sub" href="#strategy-signal-markers-1d-cli" data-tid="strategy-signal-markers-1d-cli">Strategy Signal Markers (1D) &amp; CLI</a>
+<a class="toc-link" href="#6-compare-overlay-symbols-dual-scales-mode" data-tid="6-compare-overlay-symbols-dual-scales-mode">6. Compare / Overlay Symbols (Dual Scales &amp; % Mode)</a>
+<a class="toc-link sub" href="#concrete-example-comparing-btcusd-45000-with-spx-7300" data-tid="concrete-example-comparing-btcusd-45000-with-spx-7300">Concrete Example: Comparing BTC/USD (~$45,000) with SPX (~7,300)</a>
+<a class="toc-link" href="#7-projected-candles-draggable-elliott-waves" data-tid="7-projected-candles-draggable-elliott-waves">7. Projected Candles &amp; Draggable Elliott Waves</a>
+<a class="toc-link sub" href="#concrete-walkthrough-sketching-a-20-bar-bullish-impulse-wave-on-btcusd" data-tid="concrete-walkthrough-sketching-a-20-bar-bullish-impulse-wave-on-btcusd">Concrete Walkthrough: Sketching a 20-Bar Bullish Impulse Wave on BTC/USD</a>
+<a class="toc-link" href="#8-drawing-tools-layers-locking-chart-notes" data-tid="8-drawing-tools-layers-locking-chart-notes">8. Drawing Tools, Layers, Locking &amp; Chart Notes</a>
+<a class="toc-link sub" href="#all-11-tools-on-the-left-drawing-rail" data-tid="all-11-tools-on-the-left-drawing-rail">All 11 Tools on the Left Drawing Rail</a>
+<a class="toc-link sub" href="#magnet-mode-snapping-to-ohlc" data-tid="magnet-mode-snapping-to-ohlc">Magnet Mode (Snapping to OHLC)</a>
+<a class="toc-link sub" href="#formatting-bar-selected-drawing-options" data-tid="formatting-bar-selected-drawing-options">Formatting Bar (Selected Drawing Options)</a>
+<a class="toc-link sub" href="#changing-drawing-layer-front-vs-behind-candle-bars" data-tid="changing-drawing-layer-front-vs-behind-candle-bars">Changing Drawing Layer (Front vs Behind Candle Bars)</a>
+<a class="toc-link sub" href="#locking-drawings-lock-locked-global-lock" data-tid="locking-drawings-lock-locked-global-lock">Locking Drawings (Lock / Locked) &amp; Global Lock</a>
+<a class="toc-link sub" href="#note-markers-the-note-list-panel-altl" data-tid="note-markers-the-note-list-panel-altl">Note Markers &amp; the Note List Panel (Alt+L)</a>
+<a class="toc-link" href="#9-bar-replay-paper-trading-simulator" data-tid="9-bar-replay-paper-trading-simulator">9. Bar Replay &amp; Paper Trading Simulator</a>
+<a class="toc-link sub" href="#part-a-manual-bar-replay" data-tid="part-a-manual-bar-replay">Part A: Manual Bar Replay</a>
+<a class="toc-link sub" href="#part-b-blind-random-bar-replay" data-tid="part-b-blind-random-bar-replay">Part B: Blind Random Bar Replay</a>
+<a class="toc-link sub" href="#part-c-paper-trading-simulator" data-tid="part-c-paper-trading-simulator">Part C: Paper Trading Simulator</a>
+<a class="toc-link" href="#10-correlation-chart" data-tid="10-correlation-chart">10. Correlation Chart</a>
+<a class="toc-link sub" href="#concrete-walkthrough-measuring-btcusd-vs-spx-correlation" data-tid="concrete-walkthrough-measuring-btcusd-vs-spx-correlation">Concrete Walkthrough: Measuring BTC/USD vs SPX Correlation</a>
+<a class="toc-link" href="#11-volatility-chart" data-tid="11-volatility-chart">11. Volatility Chart</a>
+<a class="toc-link sub" href="#concrete-walkthrough-checking-btcusd-volatility-regime" data-tid="concrete-walkthrough-checking-btcusd-volatility-regime">Concrete Walkthrough: Checking BTC/USD Volatility Regime</a>
+<a class="toc-link" href="#12-trading-history-review" data-tid="12-trading-history-review">12. Trading History Review</a>
+<a class="toc-link sub" href="#concrete-walkthrough-importing-reviewing-fidelity-trades-including-leveraged-etfs" data-tid="concrete-walkthrough-importing-reviewing-fidelity-trades-including-leveraged-etfs">Concrete Walkthrough: Importing &amp; Reviewing Fidelity Trades (Including Leveraged ETFs)</a>
+<a class="toc-link" href="#13-automatic-data-anomaly-detection-repair" data-tid="13-automatic-data-anomaly-detection-repair">13. Automatic Data Anomaly Detection &amp; Repair</a>
+<a class="toc-link sub" href="#how-it-works" data-tid="how-it-works">How It Works</a>
+<a class="toc-link" href="#14-watchlists-symbol-details-price-alerts" data-tid="14-watchlists-symbol-details-price-alerts">14. Watchlists, Symbol Details &amp; Price Alerts</a>
+<a class="toc-link sub" href="#curated-default-watchlists" data-tid="curated-default-watchlists">Curated Default Watchlists</a>
+<a class="toc-link sub" href="#managing-watchlists-rows" data-tid="managing-watchlists-rows">Managing Watchlists &amp; Rows</a>
+<a class="toc-link sub" href="#price-alerts-alta" data-tid="price-alerts-alta">Price Alerts (Alt+A)</a>
+<a class="toc-link" href="#15-multi-chart-layouts-snapshots-state-backup" data-tid="15-multi-chart-layouts-snapshots-state-backup">15. Multi-Chart Layouts, Snapshots &amp; State Backup</a>
+<a class="toc-link sub" href="#multi-chart-split-view" data-tid="multi-chart-split-view">Multi-Chart Split View</a>
+<a class="toc-link sub" href="#snapshots-fullscreen" data-tid="snapshots-fullscreen">Snapshots &amp; Fullscreen</a>
+<a class="toc-link sub" href="#persistent-data-backup-userstatejson" data-tid="persistent-data-backup-userstatejson">Persistent Data &amp; Backup (user_state.json)</a>
+<a class="toc-link" href="#16-complete-keyboard-shortcuts-reference" data-tid="16-complete-keyboard-shortcuts-reference">16. Complete Keyboard Shortcuts Reference</a>
+<a class="toc-link" href="#17-troubleshooting-faq" data-tid="17-troubleshooting-faq">17. Troubleshooting &amp; FAQ</a>
+      </nav>
+    </aside>
+    <main class="content">
+<h1 id="mytradinggears-complete-user-guide-manual">MyTradingGears — Complete User Guide &amp; Manual<a class="h-anch" href="#mytradinggears-complete-user-guide-manual" aria-label="Link to section">#</a></h1>
+<p>Welcome to the complete user manual for <strong>MyTradingGears</strong> (<code>market_charts.html</code>), a fast, zero-dependency, multi-asset HTML5 Canvas charting and market-analysis workspace that runs directly from <code>file://</code> in your browser with no backend server, no API keys, and no external JavaScript libraries.</p>
+<hr>
+<h2 id="1-getting-started-running-modes">1. Getting Started &amp; Running Modes<a class="h-anch" href="#1-getting-started-running-modes" aria-label="Link to section">#</a></h2>
+<h3 id="option-a-open-directly-no-server-needed">Option A: Open Directly (No Server Needed)<a class="h-anch" href="#option-a-open-directly-no-server-needed" aria-label="Link to section">#</a></h3>
+<p>Double-click <code>market_charts.html</code> or open it in Chrome/Edge via <code>file://</code>:</p>
+<ul><li>All UI code, crypto index histories, and symbol directories are bundled inside the single HTML file.</li><li>Live quotes and candle history fetch directly from public market feeds and cache locally in your browser's IndexedDB (<code>tv_candles_v1</code>, <code>tv_dividends_v1</code>).</li><li>Watchlists, drawings, notes, and settings save automatically in <code>localStorage</code> and can optionally auto-save to a local <code>user_state.json</code> file via the browser's <strong>File System Access API</strong> (see <a href="#15-multi-chart-layouts-snapshots--state-backup">Section 15</a>).</li></ul>
+<h3 id="option-b-run-with-local-auto-save-server-optional">Option B: Run with Local Auto-Save Server (Optional)<a class="h-anch" href="#option-b-run-with-local-auto-save-server-optional" aria-label="Link to section">#</a></h3>
+<pre><code class="lang-bash">python3 serve_market_charts.py</code></pre>
+<ul><li>Opens <code>http://127.0.0.1:8765/market_charts.html</code> (use <code>--port &lt;N&gt;</code> or <code>--no-open</code> to customize).</li><li>Automatically syncs watchlists, drawings, notes, alerts, and preferences directly to <code>user_state.json</code> on disk with atomic writes.</li></ul>
+<h3 id="opening-specific-symbols-in-separate-tabs-url-hash">Opening Specific Symbols in Separate Tabs (URL Hash)<a class="h-anch" href="#opening-specific-symbols-in-separate-tabs-url-hash" aria-label="Link to section">#</a></h3>
+<p>Every browser tab tracks its own independent symbol via the URL hash:</p>
+<ul><li><code>market_charts.html#BTC-USD</code> — Bitcoin / USD</li><li><code>market_charts.html#US:AAPL</code> — Apple Inc.</li><li><code>market_charts.html#SPX</code> — S&amp;P 500 Index</li><li><code>market_charts.html#HK:0700</code> — Tencent Holdings (HKEX)</li><li><code>market_charts.html#CNBC:GC1!</code> — Gold Futures</li></ul>
+<h3 id="keeping-datasets-build-fresh-optional">Keeping Datasets &amp; Build Fresh (Optional)<a class="h-anch" href="#keeping-datasets-build-fresh-optional" aria-label="Link to section">#</a></h3>
+<p>All helper scripts use Python 3.9+ standard library only (no <code>pip install</code>):</p>
+<pre><code class="lang-bash">python3 update_crypto_data.py        # Refresh crypto indices &amp; benchmarks CSVs
+python3 update_us_stocks.py          # Refresh 13,280 US stocks &amp; ETFs directory
+python3 update_hk_cn_stocks.py       # Refresh 10,705 HK &amp; China stocks/ETFs directory
+python3 build_market_charts.py       # Rebuild standalone market_charts.html</code></pre>
+<hr>
+<h2 id="2-workspace-overview-basic-navigation">2. Workspace Overview &amp; Basic Navigation<a class="h-anch" href="#2-workspace-overview-basic-navigation" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/01_workspace_overview.png" alt="Workspace Overview" loading="lazy" data-zoom="1"><figcaption>Workspace Overview</figcaption></figure>
+<h3 id="layout-regions">Layout Regions<a class="h-anch" href="#layout-regions" aria-label="Link to section">#</a></h3>
+<div class="tbl-wrap"><table><thead><tr><th>Region</th><th>What It Contains</th></tr></thead><tbody><tr><td><strong>Top Header</strong></td><td>Symbol Picker (<code>BTC/USD ▾</code>), Chart Style button, 20 Timeframe buttons (<code>1H</code>–<code>1Y</code>), Single-Line Feature Toolbar, and Live Feed status pill (<code>Live</code> / <code>Syncing</code> / <code>After-Hrs</code> / <code>Snapshot</code> — click to pause/resume live updates).</td></tr><tr><td><strong>Single-Line Feature Toolbar</strong></td><td>Enlarged controls prioritized left-to-right: <strong>Projected Candles → Correlation → Bar Replay → MA / MACD → Trading History → Compare → Volatility → Indicators (Fx) → Watchlist → Notes → Signals → Layout → Snapshot → Data &amp; Backup → Fullscreen → User Guide (<code>?</code>)</strong>. If the window is narrow, lower-priority tools spill cleanly into the <strong><code>•••</code></strong> overflow menu.</td></tr><tr><td><strong>Sub-Header Strip</strong></td><td>Left: real-time <strong>OHLCV &amp; change readout</strong> for the hovered (or latest) candle. Right: <strong>Selected Drawing Bar</strong> (appears whenever a drawing or note is selected), <strong>Replay badge</strong>, and active <strong>Compare pills</strong>.</td></tr><tr><td><strong>Left Drawing Rail</strong></td><td>All 11 drawing &amp; measure tools, Magnet mode (<code>Weak</code> / <code>Strong</code> / <code>Off</code>), <strong>Lock All Drawings</strong>, <strong>Hide/Show Drawings</strong>, <strong>Undo</strong>, <strong>Redo</strong>, and <strong>Remove All Drawings</strong>.</td></tr><tr><td><strong>Main Chart Stage</strong></td><td>White high-contrast canvas stacked <strong>Price → MACD → Volume → RSI → Stoch → ATR</strong> (Volume auto-hides for instruments without volume data). Hovering shows a <strong>1.5× enlarged price pill</strong> on the right Y-axis and date/time pill on the bottom X-axis.</td></tr><tr><td><strong>Right Side Panel</strong></td><td>Switch between <strong>Watchlist</strong> (with collapsible <strong>Details</strong> card), <strong>Notes</strong> (<code>Alt+L</code>), <strong>Trades</strong> (<code>Alt+Y</code>), <strong>Paper</strong> (during replay), and optional <strong>Alerts</strong> (<code>Alt+A</code>).</td></tr><tr><td><strong>Bottom Status Bar</strong></td><td><strong><code>Go to…</code></strong> date jump (<code>Alt+G</code>), shortcut hints, data provider &amp; local clock, <strong><code>ADJ</code></strong> dividend-adjustment toggle, price scale buttons (<strong><code>Lin</code></strong>, <strong><code>Log</code></strong>, <strong><code>%</code></strong>), and <strong><code>A</code></strong> (Auto-fit price axis).</td></tr></tbody></table></div>
+<h3 id="core-navigation-controls">Core Navigation Controls<a class="h-anch" href="#core-navigation-controls" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Pan horizontally:</strong> Click and drag anywhere on the chart background.</li><li><strong>Zoom time axis:</strong> Scroll mouse wheel / two-finger trackpad scroll, or press <code>+</code> / <code>-</code>. Your visible bar count is remembered when switching symbols or timeframes.</li><li><strong>Pan left/right with keyboard:</strong> <code>←</code> and <code>→</code> arrow keys.</li><li><strong>Manual price zoom (Y-axis):</strong> Click and drag vertically on the right price axis. This unlocks Auto-scale (<code>A</code> dims) so you can pan vertically too. Double-click the price axis (or click <strong><code>A</code></strong>) to re-enable Auto-scale.</li><li><strong>Resize panes:</strong> Drag the thin horizontal divider between Price, MACD, Volume, and oscillator panes. Double-click any divider (or open <strong>Fx → Reset pane heights</strong>) to restore defaults.</li><li><strong>Reset chart view:</strong> Double-click an empty area of the chart (toggles between full history and default zoom).</li><li><strong>Jump to any date:</strong> Click <strong><code>Go to…</code></strong> in the bottom-left status bar (or press <code>Alt+G</code>), enter a date, and press <code>Enter</code>.</li><li><strong>Right-click Chart Menu:</strong> Right-click anywhere on the chart to access quick actions:<ul><li><strong>Smaller Timeframe</strong> / <strong>Larger Timeframe</strong> — step smoothly up or down through all 20 timeframes.</li><li><strong>Add horizontal line at <code>$...</code></strong> / <strong>Add alert at <code>$...</code></strong> / <strong>Copy price (<code>$...</code>)</strong>.</li><li>Drawing-specific actions when right-clicking a drawing (<strong>Lock/Unlock</strong>, <strong>Send behind / Bring on top of bars</strong>, <strong>Visibility on timeframes…</strong>, <strong>Edit note…</strong>, <strong>Delete</strong>).</li><li><strong>Add/Remove from Watchlist</strong>, <strong>Open in new tab</strong>, <strong>Reset price scale (Auto)</strong>, <strong>Reset chart view</strong>.</li></ul></li></ul>
+<h3 id="inspecting-any-candle-candle-click-inspector">Inspecting Any Candle (Candle Click Inspector)<a class="h-anch" href="#inspecting-any-candle-candle-click-inspector" aria-label="Link to section">#</a></h3>
+<p>Click directly on any candle's body or wick to open the floating <strong>Candle OHLC Inspector</strong> without cluttering the chart:</p>
+<figure class="guide-fig"><img src="guide/01b_candle_inspector.png" alt="Candle Click Inspector" loading="lazy" data-zoom="1"><figcaption>Candle Click Inspector</figcaption></figure>
+<ul><li>Highlights the selected bar across all panes with a light sky-blue vertical band.</li><li>Displays <strong>Date</strong>, <strong>Timeframe</strong>, <strong>Change ($ and %)</strong>, <strong>Open / High / Low / Close</strong>, <strong>Open→Close move</strong>, <strong>High–Low Range ($ and %)</strong>, and <strong>Volume</strong>.</li><li>Use <strong><code>‹</code></strong> and <strong><code>›</code></strong> in the popup header to step backward or forward candle-by-candle; press <code>Esc</code> or click <strong><code>×</code></strong> to close.</li></ul>
+<h3 id="scales-dividend-adjustment">Scales &amp; Dividend Adjustment<a class="h-anch" href="#scales-dividend-adjustment" aria-label="Link to section">#</a></h3>
+<ul><li><strong><code>Log</code> (default):</strong> Equal vertical distance = equal percentage change — ideal for multi-year crypto and growth charts. Press <code>L</code> to toggle <code>Log</code> ↔ <code>Lin</code>.</li><li><strong><code>Lin</code>:</strong> Equal vertical distance = equal dollar amount.</li><li><strong><code>%</code>:</strong> Measures percentage change relative to the leftmost visible bar.</li><li><strong><code>ADJ</code> (stocks &amp; ETFs):</strong> Automatically adjusts historical OHLC bars for cash dividends in the background (cached in IndexedDB). Click <strong><code>ADJ</code></strong> in the status bar to toggle dividend adjustment on/off.</li></ul>
+<hr>
+<h2 id="3-finding-switching-markets-symbol-picker">3. Finding &amp; Switching Markets (Symbol Picker)<a class="h-anch" href="#3-finding-switching-markets-symbol-picker" aria-label="Link to section">#</a></h2>
+<p>Press <strong><code>/</code></strong> anywhere on the chart (or click the symbol button in the top-left corner) to open the <strong>Symbol Picker</strong>:</p>
+<figure class="guide-fig"><img src="guide/02_symbol_picker.png" alt="Symbol Picker searching Gold across multi-asset categories" loading="lazy" data-zoom="1"><figcaption>Symbol Picker searching Gold across multi-asset categories</figcaption></figure>
+<h3 id="concrete-example-finding-gold-across-markets">Concrete Example: Finding Gold Across Markets<a class="h-anch" href="#concrete-example-finding-gold-across-markets" aria-label="Link to section">#</a></h3>
+<ol><li>Press <strong><code>/</code></strong>.</li><li>Type <code>Gold</code>.</li><li>Instant ranked results appear across every market simultaneously:<ul><li><strong><code>GC1!</code></strong> — Gold Futures (<code>COMEX</code>)</li><li><strong><code>XAU/USD</code></strong> — Spot Gold / USD (<code>METAL</code>)</li><li><strong><code>SPGSGC</code></strong>, <strong><code>XAU.IDX</code></strong>, <strong><code>GDM</code></strong>, <strong><code>HUI</code></strong> — Gold &amp; Gold-Miners Commodity Indices</li><li><strong><code>GLD</code></strong>, <strong><code>GOLD</code></strong> — Gold ETFs and mining equities</li></ul></li><li>Use <code>↑</code> / <code>↓</code> and <code>Enter</code> (or click) to open any instrument.</li></ol>
+<h3 id="supported-asset-categories-9-tabs">Supported Asset Categories (9 Tabs)<a class="h-anch" href="#supported-asset-categories-9-tabs" aria-label="Link to section">#</a></h3>
+<div class="tbl-wrap"><table><thead><tr><th>Tab</th><th>Coverage</th><th>Data Source &amp; Notes</th></tr></thead><tbody><tr><td><strong>All</strong></td><td>Unified instant search across 24,000+ symbols</td><td>Large US and HK/CN directories lazy-load on first search for instant startup.</td></tr><tr><td><strong>Crypto</strong></td><td>All Coinbase USD spot pairs (<code>BTC/USD</code>, <code>ETH/USD</code>, <code>SOL/USD</code>, <code>XRP/USD</code>, <code>DOGE/USD</code>, …) + <strong>Crypto Indices</strong> (<code>TOTAL</code>, <code>TOTAL2</code>, <code>TOTAL3</code>, <code>STABLES</code>, <code>BTC.D</code>, <code>ETH.D</code>, <code>CMC100</code>, <code>CMC20</code>, <code>ALTSEASON</code>, DeFi TVL, Crypto Fear &amp; Greed)</td><td>Primary live WebSocket + REST via Coinbase Exchange with Bitstamp pre-Coinbase daily backfill. Automatic multi-source failover (<strong>Binance Vision / OKX / Kraken / Bitstamp / Binance.US</strong>) if Coinbase stalls, with automatic 30-second probe to recover to primary.</td></tr><tr><td><strong>US</strong></td><td><code>13,280</code> US stocks &amp; ETFs (<code>AAPL</code>, <code>NVDA</code>, <code>SPY</code>, <code>QQQ</code>, <code>BITU</code>, …)</td><td>Live &amp; historical data via CNBC, with pre/after-hours readout (suppressed during regular US hours).</td></tr><tr><td><strong>HK</strong></td><td>Hong Kong equities &amp; ETFs (<code>0700.HK</code>, <code>9988.HK</code>, <code>2800.HK</code>, …)</td><td>Tencent Finance (<code>qfq</code> forward-adjusted).</td></tr><tr><td><strong>CN</strong></td><td>Shanghai, Shenzhen, STAR, ChiNext &amp; Beijing A-shares (<code>600519.SS</code>, <code>000001.SZ</code>, …)</td><td>Tencent Finance (<code>qfq</code> forward-adjusted).</td></tr><tr><td><strong>FX</strong></td><td>Major &amp; cross currency pairs (<code>EUR/USD</code>, <code>USD/JPY</code>, <code>GBP/USD</code>, <code>USD/CNH</code>, <code>DXY</code>, …)</td><td>CNBC FX feeds.</td></tr><tr><td><strong>Commodities</strong></td><td>Energy, metals, agriculture spot/futures &amp; 40+ commodity indices (<code>CL1!</code>, <code>NG1!</code>, <code>GC1!</code>, <code>SI1!</code>, <code>HG1!</code>, <code>XPT/USD</code>, <code>ZW1!</code>, <code>ZC1!</code>, <code>BCOM</code>, <code>SPGSCI</code>, …)</td><td>CNBC futures &amp; indices.</td></tr><tr><td><strong>Futures</strong></td><td>Equity index, treasury, energy, metal &amp; grain futures (<code>ES1!</code>, <code>NQ1!</code>, <code>YM1!</code>, <code>ZB1!</code>, …)</td><td>CNBC futures feeds.</td></tr><tr><td><strong>Indices</strong></td><td>Global stock indices (US <code>SPX</code>/<code>DJI</code> back to 1896/<code>NDX</code>/<code>RUT</code>/<code>VIX</code>, China <code>SSEC</code>/<code>CSI300</code>, Hong Kong <code>HSI</code>/<code>HSTECH</code>, Japan <code>N225</code>, Korea <code>KOSPI</code>, Germany <code>DAX</code>) &amp; US Fear &amp; Greed</td><td>Primary feed plus automatic alternative-source volume enrichment (e.g., <code>SSEC</code>, <code>CSI300</code>, <code>SPX</code> display real volume; indices with no volume anywhere such as <code>VIX</code> cleanly hide the Volume pane).</td></tr></tbody></table></div>
+<hr>
+<h2 id="4-timeframes-chart-styles">4. Timeframes &amp; Chart Styles<a class="h-anch" href="#4-timeframes-chart-styles" aria-label="Link to section">#</a></h2>
+<h3 id="20-timeframes">20 Timeframes<a class="h-anch" href="#20-timeframes" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Hourly (local time, lazy-fetched on demand):</strong> <code>1H</code>, <code>2H</code>, <code>3H</code>, <code>4H</code>, <code>6H</code>, <code>8H</code>, <code>12H</code>. Panning left automatically backfills older hourly history into IndexedDB.</li><li><strong>Daily (UTC):</strong> <code>1D</code>, <code>2D</code>, <code>3D</code>, <code>4D</code>.</li><li><strong>Weekly (UTC, Monday-aligned):</strong> <code>1W</code>, <code>2W</code>, <code>3W</code>.</li><li><strong>Monthly (UTC, calendar-aligned):</strong> <code>1M</code>, <code>2M</code>, <code>3M</code>, <code>4M</code>, <code>6M</code>.</li><li><strong>Yearly (UTC):</strong> <code>1Y</code>.</li></ul>
+<blockquote><p><strong>Tip:</strong> Right-click anywhere on the chart and pick <strong>Smaller Timeframe</strong> or <strong>Larger Timeframe</strong> to step rapidly through timeframes without hunting the top strip.</p></blockquote>
+<h3 id="7-chart-styles">7 Chart Styles<a class="h-anch" href="#7-chart-styles" aria-label="Link to section">#</a></h3>
+<p>Click the candlestick style button next to the Symbol Picker to choose:</p>
+<ol><li><strong>Hollow Candles</strong> <em>(default)</em> — Hollow green bodies when Close ≥ Open; solid red bodies when Close &lt; Open.</li><li><strong>Candles</strong> — Solid filled green and red candlestick bodies.</li><li><strong>Heikin-Ashi</strong> — Smoothed trend candles computed from averaged OHLC.</li><li><strong>Bars (OHLC)</strong> — Classic open-left / close-right bar chart.</li><li><strong>Line</strong> — Clean continuous closing-price curve.</li><li><strong>Area</strong> — Closing-price curve with translucent sky-blue gradient fill.</li><li><strong>Baseline</strong> — Green above / red below the left-edge baseline price.</li></ol>
+<hr>
+<h2 id="5-moving-averages-macd-indicators-signals">5. Moving Averages, MACD, Indicators &amp; Signals<a class="h-anch" href="#5-moving-averages-macd-indicators-signals" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/04_indicators_and_ma_config.png" alt="Indicators and MA Configuration" loading="lazy" data-zoom="1"><figcaption>Indicators and MA Configuration</figcaption></figure>
+<h3 id="moving-averages-ma1ma5-cross-markers">Moving Averages (<code>MA1</code>–<code>MA5</code>) &amp; Cross Markers<a class="h-anch" href="#moving-averages-ma1ma5-cross-markers" aria-label="Link to section">#</a></h3>
+<ul><li>Click <strong><code>MA</code></strong> in the top toolbar to toggle all moving averages on/off.</li><li>Click the <strong><code>▾</code></strong> arrow beside <strong><code>MA</code></strong> to open <strong>MA Periods</strong>:<ul><li>Customize all 5 SMA periods (<code>MA1</code>–<code>MA5</code>) independently for any timeframe (<code>1H</code> through <code>1Y</code>).</li><li>Click <strong><code>Apply to 1D–4D</code></strong> (or the active timeframe group) to copy your periods across the whole group, <strong><code>Reset 1D</code></strong> to restore one timeframe, or <strong><code>Reset all timeframes</code></strong>.</li></ul></li><li><strong>Individual visibility:</strong> Click the small eye icon or any individual <code>MA1</code>–<code>MA5</code> label in the top-left MA legend on the chart to toggle individual lines without opening settings.</li><li><strong>Intersection Cross Markers (<code>×</code>):</strong><ul><li>Green <code>×</code> = bullish cross (faster MA crossing above slower MA); Red <code>×</code> = bearish cross.</li><li>Hover any <code>×</code> marker to see the exact pair, date, and crossover price.</li><li><strong>Current-bar highlight:</strong> Whenever an MA cross occurs on the <strong>current (latest) candle bar</strong>, its <code>×</code> marker renders <strong>thicker and bright blue</strong> so active crossovers immediately stand out.</li></ul></li></ul>
+<h3 id="macd-12-26-9">MACD (<code>12, 26, 9</code>)<a class="h-anch" href="#macd-12-26-9" aria-label="Link to section">#</a></h3>
+<ul><li>Click <strong><code>MACD</code></strong> (or press <code>M</code>) to toggle the MACD pane.</li><li>Displays the MACD line (blue), Signal line (amber), 4-tone momentum histogram (expanding/contracting green &amp; red), and crossover <code>×</code> markers (also highlighted <strong>thicker and blue</strong> when crossing on the current candle bar).</li></ul>
+<h3 id="extra-overlays-oscillators-fx">Extra Overlays &amp; Oscillators (<code>Fx</code>)<a class="h-anch" href="#extra-overlays-oscillators-fx" aria-label="Link to section">#</a></h3>
+<p>Click <strong><code>Fx</code></strong> to enable additional technical tools:</p>
+<ul><li><strong>Price Overlays:</strong> Bollinger Bands (<code>20, 2</code>), EMA Ribbon (<code>9/21/50/200</code>), VWAP (<code>Day / YTD</code>), Supertrend (<code>10, 3</code>).</li><li><strong>Sub-Panes:</strong> Volume + <code>MA(3)</code> (on by default), RSI (<code>14</code>), Stochastic (<code>14, 3, 3</code>), ATR (<code>14</code>).</li><li>Click <strong>Reset pane heights</strong> at the bottom of the <code>Fx</code> menu anytime after manually resizing dividers.</li></ul>
+<h3 id="strategy-signal-markers-1d-cli">Strategy Signal Markers (<code>1D</code>) &amp; CLI<a class="h-anch" href="#strategy-signal-markers-1d-cli" aria-label="Link to section">#</a></h3>
+<p>Use the <strong>Signals</strong> dropdown (in the toolbar or <code>•••</code> overflow menu) to overlay <code>1D</code> research signal triangles:</p>
+<ul><li><strong><code>Hybrid SAR</code></strong>, <strong><code>R2 Contrarian</code></strong>, <strong><code>S8c Long-Only</code></strong>, and <strong><code>Dip Watch</code></strong>.</li><li>You can run the exact same zero-look-ahead strategies from the terminal on any crypto pair (e.g., in a daily cron job): ``<code>bash python3 crypto_signal.py -p BTC-USD ETH-USD SOL-USD -s all </code>``</li></ul>
+<hr>
+<h2 id="6-compare-overlay-symbols-dual-scales-mode">6. Compare / Overlay Symbols (Dual Scales &amp; % Mode)<a class="h-anch" href="#6-compare-overlay-symbols-dual-scales-mode" aria-label="Link to section">#</a></h2>
+<p>Overlay one or more symbols directly onto your active chart to spot divergences and relative strength — even when their prices differ by orders of magnitude.</p>
+<figure class="guide-fig"><img src="guide/03_compare_dual_scale.png" alt="Dual-Scale Compare Overlay: BTC/USD with SPX" loading="lazy" data-zoom="1"><figcaption>Dual-Scale Compare Overlay: BTC/USD with SPX</figcaption></figure>
+<h3 id="concrete-example-comparing-btcusd-45000-with-spx-7300">Concrete Example: Comparing <code>BTC/USD</code> (~$45,000) with <code>SPX</code> (~7,300)<a class="h-anch" href="#concrete-example-comparing-btcusd-45000-with-spx-7300" aria-label="Link to section">#</a></h3>
+<ol><li>Click the <strong><code>⊕</code> (Compare / Overlay)</strong> icon in the top toolbar.</li><li>Choose scale mode at the top of the popover:<ul><li>*<em><code>Separate scales</code> </em>(default)*** — Assigns each overlaid symbol its own independent Y-axis scale (shown as a color-coded secondary axis on the far right, e.g., blue <code>SPX 7,301.33</code>) so neither series gets squeezed flat!</li><li><strong><code>Same % scale</code></strong> — Switches the chart to <code>%</code> mode so all series start at <code>0%</code> on the left edge for pure relative-return comparison.</li></ul></li><li>Type <code>SPX</code> and click <strong>S&amp;P 500 Index</strong>.</li><li>A colored pill <strong><code>● SPX 7,301.33 ×</code></strong> appears in the sub-header:<ul><li>Click a pill (when comparing multiple symbols) to bring that symbol's scale to the secondary right Y-axis.</li><li>Drag vertically on the secondary Y-axis to zoom the overlaid series independently; double-click it to auto-fit.</li><li>Click <strong><code>×</code></strong> on a pill to remove the overlay.</li></ul></li></ol>
+<hr>
+<h2 id="7-projected-candles-draggable-elliott-waves">7. Projected Candles &amp; Draggable Elliott Waves<a class="h-anch" href="#7-projected-candles-draggable-elliott-waves" aria-label="Link to section">#</a></h2>
+<p>Preview how future price paths and Elliott Wave structures would affect your Moving Averages and MACD <strong>before</strong> they happen.</p>
+<figure class="guide-fig"><img src="guide/05_projected_elliott_wave.png" alt="Projected Candles with Elliott Wave Impulse 1-5" loading="lazy" data-zoom="1"><figcaption>Projected Candles with Elliott Wave Impulse 1-5</figcaption></figure>
+<figure class="guide-fig is-gif"><img src="guide/demo_elliott_wave_projection.gif" alt="Projected Candles &amp; Elliott Wave Walkthrough" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">Animated Demo</span>Projected Candles &amp; Elliott Wave Walkthrough</figcaption></figure>
+<h3 id="concrete-walkthrough-sketching-a-20-bar-bullish-impulse-wave-on-btcusd">Concrete Walkthrough: Sketching a 20-Bar Bullish Impulse Wave on <code>BTC/USD</code><a class="h-anch" href="#concrete-walkthrough-sketching-a-20-bar-bullish-impulse-wave-on-btcusd" aria-label="Link to section">#</a></h3>
+<ol><li>Click <strong><code>▾</code></strong> next to the <strong>Projected Candles</strong> button (the first tool on the top feature bar).</li><li>Ensure the switch at the top is <strong><code>On</code></strong> (you can click the main icon anytime to quickly hide/show projections).</li><li>Choose <strong>Bars</strong> (<code>20</code>, or type any number from <code>0</code> to <code>400</code>).</li><li>Enter a <strong>Target price</strong> (for example, <code>59259</code> for a +32% rally). Projected candles render in a softly shaded future region, and dashed extensions of <code>MA1</code>–<code>MA5</code> and <code>MACD</code> update live!</li><li>Pick a <strong>Wave form</strong>:<ul><li><strong><code>Straight</code></strong> — Smooth geometric trend line (no corrections).</li><li><strong><code>Impulse 1–5</code></strong> — 5-wave motive move with adjustable turning points <code>1</code>, <code>2</code>, <code>3</code>, <code>4</code> (end point <code>5</code> fixed at Target price).</li><li><strong><code>Diagonal 1–5</code></strong> — Overlapping contracting 5-wave diagonal.</li><li><strong><code>Zigzag A–C</code></strong> — Sharp 3-wave correction with adjustable <code>A</code> and <code>B</code> turning points.</li><li><strong><code>Flat A–C</code></strong> — Sideways 3-wave correction (<code>A</code>, <code>B</code> adjustable).</li><li><strong><code>Triangle A–E</code></strong> — 5-wave contracting consolidation (<code>A</code>–<code>D</code> adjustable).</li></ul></li><li><strong>Customize Wave Turning Points:</strong><ul><li><strong>Directly on the chart:</strong> Hover any numbered/lettered circular pivot handle (<code>1</code>, <code>2</code>, <code>3</code>, <code>4</code> or <code>A</code>, <code>B</code>, …) until the cursor turns into a grab hand, then drag it to any bar and price! (Press <code>Esc</code> while dragging to cancel.)</li><li><strong>Exact coordinates:</strong> Edit the <strong>Bar</strong> or <strong>Price</strong> inputs under <strong>Turning points</strong> in the popover.</li><li>Click <strong><code>Reset pts</code></strong> to snap back to Fibonacci default ratios, or <strong><code>Reset to default</code></strong> to return to <code>3 · flat</code>.</li></ul></li><li>Projections save <strong>per symbol</strong> and automatically scale when you switch timeframes!</li></ol>
+<hr>
+<h2 id="8-drawing-tools-layers-locking-chart-notes">8. Drawing Tools, Layers, Locking &amp; Chart Notes<a class="h-anch" href="#8-drawing-tools-layers-locking-chart-notes" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/06_drawings_lock_layer.png" alt="Drawings, Behind-Bars Layer, Locking, and Note List" loading="lazy" data-zoom="1"><figcaption>Drawings, Behind-Bars Layer, Locking, and Note List</figcaption></figure>
+<figure class="guide-fig is-gif"><img src="guide/demo_drawings_lock_layer.gif" alt="Drawing Tools, Layering, and Locking Walkthrough" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">Animated Demo</span>Drawing Tools, Layering, and Locking Walkthrough</figcaption></figure>
+<h3 id="all-11-tools-on-the-left-drawing-rail">All 11 Tools on the Left Drawing Rail<a class="h-anch" href="#all-11-tools-on-the-left-drawing-rail" aria-label="Link to section">#</a></h3>
+<div class="tbl-wrap"><table><thead><tr><th>Tool</th><th>Shortcut</th><th>How to Place &amp; Use</th></tr></thead><tbody><tr><td><strong>Cursor / Crosshair</strong></td><td><code>1</code> or <code>Esc</code></td><td>Default selection, pan, and crosshair inspection mode.</td></tr><tr><td><strong>Trendline</strong></td><td><code>Alt+T</code></td><td>Click start point → click end point. Toggle right extension via <strong><code>Ext</code></strong> in the drawing bar.</td></tr><tr><td><strong>Ray</strong></td><td><code>Alt+E</code></td><td>Click origin → click direction; extends infinitely rightward.</td></tr><tr><td><strong>Parallel Channel</strong></td><td><code>Alt+C</code></td><td><strong>3 clicks:</strong> start of Line A → end of Line A → channel width (Line B). Left &amp; right extensions start enabled (<code>Ext L</code> / <code>Ext R</code>). Features <strong>6 handles</strong> (endpoints rotate/resize keeping width constant; midpoints adjust channel width independently).</td></tr><tr><td><strong>Horizontal Line</strong></td><td><code>Alt+H</code></td><td>1 click at target price; shows a colored price pill on the right Y-axis.</td></tr><tr><td><strong>Horizontal Ray</strong></td><td><code>Alt+J</code></td><td>1 click; extends rightward from that bar with a right-axis price pill.</td></tr><tr><td><strong>Vertical Line</strong></td><td><code>Alt+V</code></td><td>1 click; spans vertically across Price, MACD, Volume, and all oscillator panes.</td></tr><tr><td><strong>Text Label</strong></td><td><code>Alt+N</code></td><td>1 click → type inline text → <code>Enter</code> to save. Double-click later to edit; hover-dwell zooms text 2×.</td></tr><tr><td><strong>Note Marker</strong></td><td><code>Alt+M</code></td><td>1 click on <strong>any pane</strong> (Price, Volume, MACD, RSI, Stoch, ATR) → write multi-line note (<code>Ctrl/Cmd+Enter</code> to save). Scoped to the timeframe where it was created.</td></tr><tr><td><strong>Price Range</strong></td><td><code>Alt+P</code></td><td>Click point 1 → click point 2 to display persistent <code>$</code> and <code>%</code> span. Hover-dwell zooms label 2×.</td></tr><tr><td><strong>Price Target</strong></td><td><code>Alt+R</code></td><td><strong>4 clicks:</strong> <code>top</code> → <code>left</code> → <code>right</code> (defines neckline + height) → <code>break</code> (constrained along the neckline or its dotted extension, projecting equal height to the target price).</td></tr><tr><td><strong>Measure / Ruler</strong></td><td><code>Shift+Drag</code></td><td>Click-drag between any two bars to measure <code>$</code> change, <code>%</code> change, bar count, calendar duration, and cumulative volume.</td></tr></tbody></table></div>
+<h3 id="magnet-mode-snapping-to-ohlc">Magnet Mode (Snapping to OHLC)<a class="h-anch" href="#magnet-mode-snapping-to-ohlc" aria-label="Link to section">#</a></h3>
+<ul><li>Click the <strong>Magnet</strong> icon on the left rail to toggle OHLC snapping on/off.</li><li>Click the tiny corner triangle (or right-click the Magnet icon) to select:<ul><li>*<em><code>Strong Magnet</code> </em>(default when on)*** — Always snaps to the nearest candle Open/High/Low/Close.</li><li><strong><code>Weak Magnet</code></strong> — Snaps when cursor is within 18 px of OHLC.</li><li><strong><code>Off</code></strong> — Completely free cursor placement.</li></ul></li></ul>
+<h3 id="formatting-bar-selected-drawing-options">Formatting Bar (Selected Drawing Options)<a class="h-anch" href="#formatting-bar-selected-drawing-options" aria-label="Link to section">#</a></h3>
+<p>Click any drawing to select it and reveal its formatting toolbar in the sub-header:</p>
+<ul><li><strong>Colors:</strong> 6 curated swatches (Blue, Slate, Green, Red, Amber, Pink).</li><li><strong>Line Width &amp; Style:</strong> <code>1px</code>, <code>1.5</code>, <code>2.5</code> and Solid (<code>—</code>), Dashed (<code>---</code>), Dotted (<code>···</code>).</li><li><strong>Extensions:</strong> <code>Ext</code> (Trendline/Ray/Price Target) or <code>Ext L</code> / <code>Ext R</code> (Parallel Channel).</li><li><strong>Timeframe Visibility (<code>All TF</code>):</strong> Click to restrict a drawing to specific timeframes (<code>All</code>, <code>Only 1D</code>, <code>≤ 1D</code>, <code>≥ 1D</code>, or individual timeframe chips/groups).</li><li><strong>Layer (<code>Front</code> / <code>Behind</code>):</strong> Toggle whether the drawing renders <strong>on top of</strong> or <strong>behind</strong> candle bars.</li><li><strong>Lock (<code>Lock</code> / <code>Locked</code>):</strong> Protect the drawing from any further changes until unlocked.</li><li><strong><code>Clone</code>:</strong> Duplicates the drawing slightly offset (cloning a locked drawing always creates an <strong>unlocked</strong> copy).</li><li><strong><code>Del</code>:</strong> Deletes the drawing (with confirmation prompt; shortcut <code>Delete</code> or <code>Backspace</code>).</li></ul>
+<h3 id="changing-drawing-layer-front-vs-behind-candle-bars">Changing Drawing Layer (<code>Front</code> vs <code>Behind</code> Candle Bars)<a class="h-anch" href="#changing-drawing-layer-front-vs-behind-candle-bars" aria-label="Link to section">#</a></h3>
+<p>When support/resistance lines, channels, or notes pass right through candles, you can push them <strong>behind</strong> the bars so every candle body and wick stays 100% visible:</p>
+<ol><li>Select the drawing and click <strong><code>Front</code></strong> in the drawing bar (it highlights sky-blue and reads <strong><code>Behind</code></strong>), <strong>or</strong> right-click the drawing and choose <strong><code>Send behind bars</code></strong>.</li><li>The drawing immediately moves underneath candlesticks, Moving Averages, Volume bars, and sub-pane indicator curves.</li><li>While actively selected, its circular drag handles remain on top so you can still adjust it easily; once deselected, the candle bars sit completely unobstructed on top.</li><li>Click <strong><code>Behind</code></strong> (or right-click → <strong><code>Bring on top of bars</code></strong>) anytime to move it back in front.</li></ol>
+<h3 id="locking-drawings-lock-locked-global-lock">Locking Drawings (<code>Lock</code> / <code>Locked</code>) &amp; Global Lock<a class="h-anch" href="#locking-drawings-lock-locked-global-lock" aria-label="Link to section">#</a></h3>
+<p>Prevent accidental moves, resizes, style edits, or deletions on important levels:</p>
+<ul><li><strong>Per-Drawing Lock:</strong> Select any drawing and click <strong><code>Lock</code></strong> in the drawing bar (or right-click → <strong><code>Lock drawing</code></strong>, or click <strong><code>Lock</code></strong> inside a Note Marker popover).<ul><li>A crisp <strong>padlock badge</strong> appears on the chart (subtle when unselected, sky-blue when selected) and a <strong><code>Locked</code></strong> badge appears in the Note List.</li><li>All mutating controls (color, width, style, extensions, visibility, layer, edit, delete, dragging, <code>Delete</code> key) are disabled and blocked until you click <strong><code>Locked</code></strong> (or right-click → <strong><code>Unlock drawing</code></strong>).</li><li>Clicking <strong>Remove all drawings</strong> (trash icon on the left rail) <strong>preserves all locked drawings</strong> and only removes unlocked ones!</li></ul></li><li><strong>Global Lock:</strong> Click the padlock icon on the left drawing rail (<strong>Lock all drawings</strong>) to temporarily freeze every drawing on the chart at once.</li></ul>
+<h3 id="note-markers-the-note-list-panel-altl">Note Markers &amp; the Note List Panel (<code>Alt+L</code>)<a class="h-anch" href="#note-markers-the-note-list-panel-altl" aria-label="Link to section">#</a></h3>
+<ul><li>Click any Note Marker on the chart to read it in a floating popover. Use <strong><code>− 13px +</code></strong> to resize note text (<code>10px</code>–<code>28px</code>), <strong><code>Lock</code></strong> to freeze it, or <strong><code>Edit</code></strong> to modify.</li><li>Open the <strong><code>Notes</code></strong> side-panel tab (<code>Alt+L</code>) to browse every note across <strong>all symbols and timeframes</strong>:<ul><li>Filter by symbol or timeframe, sort <strong>Newest ↓</strong> / <strong>Oldest ↑</strong>, or click <strong><code>+ Add</code></strong>.</li><li>Click any note card to jump straight to its symbol, timeframe, pane (auto-opening MACD/RSI/Volume if hidden), and exact bar!</li></ul></li></ul>
+<hr>
+<h2 id="9-bar-replay-paper-trading-simulator">9. Bar Replay &amp; Paper Trading Simulator<a class="h-anch" href="#9-bar-replay-paper-trading-simulator" aria-label="Link to section">#</a></h2>
+<p>Practice price-action reading and trade execution on historical candles — either on a chosen chart/date (<strong>Manual Replay</strong>) or completely blind on a hidden randomized symbol (<strong>Blind Random Replay</strong>) with an integrated <strong>Paper Trading</strong> account.</p>
+<figure class="guide-fig is-gif"><img src="replay_paper_demo.gif" alt="Bar Replay &amp; Paper Trading Demo" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">Animated Demo</span>Bar Replay &amp; Paper Trading Demo</figcaption></figure>
+<h3 id="part-a-manual-bar-replay">Part A: Manual Bar Replay<a class="h-anch" href="#part-a-manual-bar-replay" aria-label="Link to section">#</a></h3>
+<ol><li>Click <strong><code>Bar Replay</code></strong> in the top toolbar to open the docked replay control bar beneath the chart (automatically resizing the canvas so Price, MACD, and Volume are never covered).</li><li>Click any historical candle on the chart to slice history at that bar. Live feeds pause automatically.</li><li>Control playback:<ul><li><strong><code>‹</code> / <code>›</code></strong>: Step backward or forward one bar in the active timeframe.</li><li><strong><code>Play</code> / <code>Pause</code></strong>: Auto-advance at <strong><code>1×</code></strong> <em>(default, 800 ms)</em>, <strong><code>2×</code></strong> <em>(350 ms)</em>, or <strong><code>5×</code></strong> <em>(120 ms)</em>.</li><li><strong><code>Jump</code></strong>: Pick a different starting candle on the chart.</li><li><strong><code>Paper</code></strong>: Open/close the Paper Trading panel during manual replay.</li><li><strong><code>Exit</code></strong> (or <code>Esc</code>): Exit replay and resume live data.</li></ul></li><li><strong>Strict Cross-Timeframe Consistency:</strong> History is cut at the underlying daily/hourly series <em>before</em> resampling into higher timeframes. Switching between <code>1D</code>, <code>1W</code>, and <code>1M</code> mid-replay always shows the exact same closing price with zero future-candle leakage.</li></ol>
+<h3 id="part-b-blind-random-bar-replay">Part B: Blind Random Bar Replay<a class="h-anch" href="#part-b-blind-random-bar-replay" aria-label="Link to section">#</a></h3>
+<p>Eliminate hindsight bias by practicing on an unknown asset:</p>
+<ol><li>Open <strong>Bar Replay</strong> and select a symbol pool:<ul><li><strong><code>Mix</code></strong> <em>(default — watchlists + liquid markets)</em>, <strong><code>Watchlist</code></strong>, <strong><code>All (24k)</code></strong>, <strong><code>US</code></strong>, <strong><code>HK/CN</code></strong>, <strong><code>Crypto</code></strong>, <strong><code>FX/Fut</code></strong>, or <strong><code>Indices</code></strong>.</li></ul></li><li>Click <strong><code>Random</code></strong>. The app picks a random symbol and starts uniformly between <strong>35% and 50%</strong> of its daily history:<ul><li>Symbol name (<code>HIDDEN</code>), URL hash (<code>#BLIND</code>), browser title, and real prices are hidden; prices are normalized so the starting candle closes at <strong><code>100.00</code></strong>.</li><li>Dates display without the year as <strong><code>&lt;Weekday&gt; &lt;d&gt;/&lt;Mon&gt;</code></strong> (e.g., <code>Mon 5/Dec</code>, <code>Fri 28/Feb</code>) so you can spot weekly/monthly closes without guessing the year. The latest bar's date stays pinned in a sky-blue X-axis pill.</li><li>Drawings made during blind replay stay isolated in memory so they never leak onto your real charts.</li></ul></li><li>Click <strong><code>Reveal</code></strong> anytime (or right-click → <strong><code>Reveal hidden symbol</code></strong>) to reveal the real ticker, real <code>YYYY-MM-DD</code> dates, and real prices at the exact current bar — keeping your replay and paper trades running with identical P&amp;L!</li></ol>
+<h3 id="part-c-paper-trading-simulator">Part C: Paper Trading Simulator<a class="h-anch" href="#part-c-paper-trading-simulator" aria-label="Link to section">#</a></h3>
+<p>Clicking <strong><code>Random</code></strong> automatically opens the <strong><code>Paper</code></strong> side-panel tab with a fresh <strong><code>$100,000</code></strong> virtual account (customizable via <strong><code>Start $</code></strong>).</p>
+<p><strong>1. Active Position, Stop Loss, Execution Markers &amp; Trade History on <code>1D</code>:</strong></p>
+<figure class="guide-fig"><img src="blind_replay_paper_trading.png" alt="Blind Random Replay and Paper Trading on 1D" loading="lazy" data-zoom="1"><figcaption>Blind Random Replay and Paper Trading on 1D</figcaption></figure>
+<p><strong>2. Switching to <code>1W</code> Mid-Trade (Consistent Close &amp; P&amp;L; <code>1D</code>-Only Markers Cleanly Hidden):</strong></p>
+<figure class="guide-fig"><img src="replay_multi_timeframe.png" alt="Multi-Timeframe Replay on 1W" loading="lazy" data-zoom="1"><figcaption>Multi-Timeframe Replay on 1W</figcaption></figure>
+<p><strong>3. After Clicking <code>Reveal</code> (Real Symbol, Dates &amp; Prices Rescaled Seamlessly):</strong></p>
+<figure class="guide-fig"><img src="replay_revealed.png" alt="Revealed Replay Session" loading="lazy" data-zoom="1"><figcaption>Revealed Replay Session</figcaption></figure>
+<h4 id="concrete-paper-trading-workflow">Concrete Paper Trading Workflow<a class="h-anch" href="#concrete-paper-trading-workflow" aria-label="Link to section">#</a></h4>
+<ol><li>Choose order type: <strong><code>Market</code></strong>, <strong><code>Limit</code></strong>, or <strong><code>Stop</code></strong>.</li><li>Select position size: <strong><code>10%</code></strong>, <strong><code>25%</code></strong> <em>(default)</em>, <strong><code>50%</code></strong>, <strong><code>100%</code></strong>, or type any custom <code>%</code> of current equity.</li><li><em>(Optional)</em> Set <strong><code>Stop Loss</code></strong> and <strong><code>Take Profit</code></strong> — type prices manually OR click the <strong><code>⌖</code></strong> crosshair button next to any Entry / SL / TP input and click directly on the chart!</li><li><strong>Right-Click Shortcuts:</strong> Right-click any price level on the chart during replay to pre-fill <strong>Paper: Buy/Sell Limit or Stop</strong> or immediately set <strong>Position SL / TP</strong> at that exact level.</li><li>Click <strong><code>Buy / Long</code></strong> or <strong><code>Sell / Short</code></strong>. Entry (solid), SL/TP (dashed), and pending order (dotted) lines show right-axis price tags only (never blocking candles). Trade markers (<code>▲</code> / <code>▼</code>) appear on <code>1D</code> and hide automatically on other timeframes.</li><li>Step forward (<code>›</code> or <code>Play</code>): every newly revealed underlying bar is evaluated chronologically (handling gap opens, Limit/Stop triggers, and SL/TP fills even if you're viewing <code>1W</code> or <code>1M</code>). Stepping back (<code>‹</code>) cleanly rewinds fills and account equity!</li><li>Manage open positions with <strong><code>Close 50%</code></strong>, <strong><code>Close All</code></strong>, <strong><code>Reverse</code></strong>, or live <strong><code>Position SL</code> / <code>Position TP</code></strong> edits. Review <strong>Equity</strong>, <strong>Unrealized/Realized P&amp;L</strong>, <strong>Win Rate</strong>, <strong>Profit Factor</strong>, <strong>Max Drawdown</strong>, and <strong>Trade History</strong> in real time.</li></ol>
+<hr>
+<h2 id="10-correlation-chart">10. Correlation Chart<a class="h-anch" href="#10-correlation-chart" aria-label="Link to section">#</a></h2>
+<p>Measure how closely any two assets move together over time — ideal for portfolio hedging, macro analysis, and cross-asset confirmation.</p>
+<figure class="guide-fig"><img src="guide/07_correlation_chart.png" alt="Correlation Chart: BTC/USD vs SPX" loading="lazy" data-zoom="1"><figcaption>Correlation Chart: BTC/USD vs SPX</figcaption></figure>
+<h3 id="concrete-walkthrough-measuring-btcusd-vs-spx-correlation">Concrete Walkthrough: Measuring <code>BTC/USD</code> vs <code>SPX</code> Correlation<a class="h-anch" href="#concrete-walkthrough-measuring-btcusd-vs-spx-correlation" aria-label="Link to section">#</a></h3>
+<ol><li>Click the <strong>Correlation</strong> icon in the top toolbar (or press <strong><code>Alt+K</code></strong>).</li><li>Pick <strong>Symbol A</strong> (blue pill, defaults to your active chart) and <strong>Symbol B</strong> (amber pill, defaults to <code>SPX</code> or <code>BTC/USD</code>). Click <strong><code>⇄</code></strong> to swap them.</li><li>Configure analysis controls:<ul><li><strong>TF:</strong> <code>1D</code>, <code>1W</code>, or <code>1M</code>.</li><li><strong>Window:</strong> Rolling correlation window (<code>20</code>, <code>30</code>, <code>60</code>, <code>90</code>, <code>180</code>, or custom <code>5–500</code> bars).</li><li><strong>Mode:</strong> <strong><code>Returns</code></strong> <em>(standard Pearson <code>r</code> of period percentage returns)</em> or <strong><code>Price</code></strong> <em>(Pearson <code>r</code> of raw price levels)</em>.</li><li><strong>Range:</strong> Visible lookback (<code>3M</code>, <code>6M</code>, <code>1Y</code>, <code>2Y</code>, <code>5Y</code>, <code>ALL</code>).</li></ul></li><li>Read the <strong>6-Tier Correlation Strength Badge</strong> &amp; stats strip:<ul><li><strong>Strong Positive</strong> (<code>r ≥ +0.70</code>), <strong>Medium Positive</strong> (<code>+0.30 ≤ r &lt; +0.70</code>), <strong>Weak Positive</strong> (<code>0 ≤ r &lt; +0.30</code>), <strong>Weak Negative</strong> (<code>-0.30 &lt; r &lt; 0</code>), <strong>Medium Negative</strong> (<code>-0.70 &lt; r ≤ -0.30</code>), <strong>Strong Negative</strong> (<code>r ≤ -0.70</code>).</li><li>Stats cards show <strong>Latest Rolling <code>r</code></strong>, <strong>Overall <code>r</code></strong>, <strong><code>R²</code> (explained variance)</strong>, <strong>Beta (OLS slope)</strong>, <strong>Rolling Min / Avg / Max</strong>, and <strong>Same-Direction Bars %</strong>.</li></ul></li><li>Hover any of the 3 synchronized charts — <strong>Rolling <code>r</code></strong>, <strong>Rebased <code>%</code> Performance</strong>, and <strong>Scatter + OLS Regression</strong> — to inspect exact date values, or click <strong><code>Export PNG</code></strong> to save the full dashboard.</li></ol>
+<hr>
+<h2 id="11-volatility-chart">11. Volatility Chart<a class="h-anch" href="#11-volatility-chart" aria-label="Link to section">#</a></h2>
+<p>Analyze how volatile any instrument is right now compared to its historical distribution and across timeframes.</p>
+<figure class="guide-fig"><img src="guide/08_volatility_chart.png" alt="Volatility Chart: BTC/USD Multi-Timeframe HV" loading="lazy" data-zoom="1"><figcaption>Volatility Chart: BTC/USD Multi-Timeframe HV</figcaption></figure>
+<h3 id="concrete-walkthrough-checking-btcusd-volatility-regime">Concrete Walkthrough: Checking <code>BTC/USD</code> Volatility Regime<a class="h-anch" href="#concrete-walkthrough-checking-btcusd-volatility-regime" aria-label="Link to section">#</a></h3>
+<ol><li>Click the <strong>Volatility Chart</strong> icon (or press <strong><code>Alt+U</code></strong>).</li><li>Choose any symbol via the top pill (defaults to your active chart).</li><li>Select:<ul><li><strong>TF:</strong> <code>1H</code>, <code>4H</code>, <code>1D</code>, <code>1W</code>, or <code>1M</code>.</li><li><strong>Metric:</strong></li><li><strong><code>HV (Ann%)</code></strong> — Annualized close-to-close log-return volatility.</li><li><strong><code>Parkinson</code></strong> — Annualized High–Low range volatility (captures intraday swings missed by close-to-close).</li><li><strong><code>ATR%</code></strong> — Wilder Average True Range expressed as <code>%</code> of close per bar.</li><li><strong>Window:</strong> <code>10</code>, <code>14</code>, <code>20</code>, <code>30</code>, <code>60</code>, <code>90</code>, or custom (<code>3–365</code>).</li><li><strong>Range:</strong> <code>3M</code>, <code>6M</code>, <code>1Y</code>, <code>2Y</code>, <code>5Y</code>, <code>ALL</code>.</li></ul></li><li>Read the regime badge (e.g., <code>Low</code>, <code>Normal</code>, <code>Elevated</code>, <code>High</code>, <code>Extreme High (100th)</code>), <strong>1σ expected bar move (<code>%</code> and <code>$</code>)</strong>, <strong>Percentile Rank</strong>, and <strong>Max Bar Swing</strong>.</li><li>In the bottom-right panel, toggle between <strong><code>Multi-TF</code></strong> (comparing <code>1H</code>, <code>4H</code>, <code>1D</code>, <code>1W</code>, <code>1M</code> side-by-side against their averages), <strong><code>Term</code></strong> (volatility term structure across windows), and <strong><code>Dist</code></strong> (bar return distribution histogram). Click <strong><code>Export PNG</code></strong> to download.</li></ol>
+<hr>
+<h2 id="12-trading-history-review">12. Trading History Review<a class="h-anch" href="#12-trading-history-review" aria-label="Link to section">#</a></h2>
+<p>Import your real brokerage execution history (Fidelity CSV or generic CSV), automatically sanitize and match trades, and visually review every entry and exit right on the candlestick chart!</p>
+<figure class="guide-fig"><img src="guide/09_trading_history_review.png" alt="Trading History Review: BITU 2x ETF auto-routed to BTC/USD chart" loading="lazy" data-zoom="1"><figcaption>Trading History Review: BITU 2x ETF auto-routed to BTC/USD chart</figcaption></figure>
+<figure class="guide-fig is-gif"><img src="guide/demo_analytics_and_trades.gif" alt="Correlation, Volatility, and Trading History Review Walkthrough" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">Animated Demo</span>Correlation, Volatility, and Trading History Review Walkthrough</figcaption></figure>
+<h3 id="concrete-walkthrough-importing-reviewing-fidelity-trades-including-leveraged-etfs">Concrete Walkthrough: Importing &amp; Reviewing Fidelity Trades (Including Leveraged ETFs)<a class="h-anch" href="#concrete-walkthrough-importing-reviewing-fidelity-trades-including-leveraged-etfs" aria-label="Link to section">#</a></h3>
+<ol><li>Click the <strong>Trading History</strong> icon in the top toolbar (or press <strong><code>Alt+Y</code></strong>) to open the <strong><code>Trades</code></strong> side-panel tab.</li><li>Click <strong><code>Import CSV…</code></strong> and select your brokerage CSV file (for example, Fidelity's <code>Trading History.csv</code>).</li><li><strong>Automatic Sanitization &amp; FIFO Accounting:</strong><ul><li>Filters out non-trade rows (dividends, transfers, money-market sweeps such as <code>SPAXX</code>, and option contracts).</li><li>Preserves fractional shares and accurately matches both <strong>LONG</strong> (<code>Buy → Sell</code>) and <strong>SHORT</strong> (<code>Sell Short → Buy to Cover</code>) trades using FIFO, including partial closes and still-open positions.</li><li>Displays summary stats (<strong>Net P&amp;L</strong>, <strong>Win Rate</strong>, <strong>Trades</strong>, <strong>Profit Factor</strong>) plus symbol, outcome (<code>Wins</code>/<code>Losses</code>/<code>Open</code>), and sort filters.</li></ul></li><li><strong>Click any trade in the list</strong> (e.g., <code>BITU  23d  →BTC  +$870.00 (+20.47%)</code>):<ul><li><strong>Automatic Leveraged ETF Routing:</strong> For 2×/3× bull/bear ETFs (such as <code>BITU</code> → <code>BTC/USD</code>, <code>ETHU</code>/<code>ETHD</code>/<code>ETHT</code> → <code>ETH/USD</code>, <code>TQQQ</code>/<code>SQQQ</code> → <code>QQQ</code>, <code>SOXL</code>/<code>SOXS</code>/<code>USD</code> → <code>SOXX</code>), the chart automatically jumps to the <strong>underlying asset chart</strong> so you see true price structure! Click <strong><code>View BITU</code></strong> inside the popup anytime if you want to toggle to the ETF's own chart.</li><li>Jumps to the trade's exact dates on <strong><code>1D</code></strong>, shades the holding window, plots entry/exit markers, and opens a compact, legible <strong>Trade Review Popup</strong> showing Open/Close prices &amp; dates, Profit ($ and %), holding days, quantity, cost/proceeds, and multi-leg fills.</li><li>Use <strong><code>‹</code></strong> / <strong><code>›</code></strong> in the popup to step through your entire trade log rapidly.</li><li><strong>Timeframe Anchoring:</strong> While reviewing a trade, switching to <code>4H</code>, <code>1W</code>, or any other timeframe keeps the chart <strong>anchored on the trade's open/close window</strong> instead of snapping back to today's candle!</li></ul></li></ol>
+<hr>
+<h2 id="13-automatic-data-anomaly-detection-repair">13. Automatic Data Anomaly Detection &amp; Repair<a class="h-anch" href="#13-automatic-data-anomaly-detection-repair" aria-label="Link to section">#</a></h2>
+<p>Public market feeds occasionally contain corrupted prints (e.g., 100× single-bar volume glitches, impossible outlier wicks, or multi-month frozen zero-volume flatlines during exchange suspensions).</p>
+<figure class="guide-fig"><img src="guide/10_anomaly_repair.png" alt="Data Anomaly Detection and Repair Marker on BTC/USD 1D" loading="lazy" data-zoom="1"><figcaption>Data Anomaly Detection and Repair Marker on BTC/USD 1D</figcaption></figure>
+<h3 id="how-it-works">How It Works<a class="h-anch" href="#how-it-works" aria-label="Link to section">#</a></h3>
+<ul><li>On <strong><code>1D</code> and higher timeframes</strong> (<code>1D</code>–<code>1Y</code>), MyTradingGears automatically scans loaded bars for extreme price spikes, volume spikes, and frozen stale-flatline ranges — repairing them non-destructively (including pulling clean replacement bars from Binance/OKX when Coinbase has stale flatlines).</li><li><strong>Intraday timeframes (<code>&lt; 1D</code>, i.e. <code>1H</code>–<code>12H</code>) are intentionally left untouched</strong> without anomaly fixes.</li><li>Whenever anomalies are detected on a chart, a sky-blue pill appears at the top-right (e.g., <strong><code>F  2 anomalies fixed  ↳</code></strong>):<ul><li>Click <strong><code>↳</code></strong> to jump directly to each anomaly on the chart.</li><li>Hover any blue <strong><code>F</code></strong> (fixed) or amber <strong><code>!</code></strong> (raw) marker on the Price or Volume pane to compare the <strong>repaired vs original raw OHLCV values</strong> and repair reason.</li><li>Click an individual marker to toggle the fix on/off for that specific bar/range, or click the top-right pill to toggle all repairs globally.</li></ul></li></ul>
+<hr>
+<h2 id="14-watchlists-symbol-details-price-alerts">14. Watchlists, Symbol Details &amp; Price Alerts<a class="h-anch" href="#14-watchlists-symbol-details-price-alerts" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/11_watchlist_hover.png" alt="Watchlist Manager and Symbol Details" loading="lazy" data-zoom="1"><figcaption>Watchlist Manager and Symbol Details</figcaption></figure>
+<h3 id="curated-default-watchlists">Curated Default Watchlists<a class="h-anch" href="#curated-default-watchlists" aria-label="Link to section">#</a></h3>
+<p>Open the <strong><code>Watchlist</code></strong> side panel (press <strong><code>Alt+W</code></strong>) and click the watchlist name dropdown at the top to switch between built-in lists or create your own:</p>
+<ul><li><strong><code>Watchlist</code></strong> — Your personal default mix of major Crypto, US tech/ETFs, and crypto market-cap indices.</li><li><strong><code>Crypto</code></strong> — All crypto indices &amp; major cryptocurrencies ordered by market cap (descending).</li><li><strong><code>Stock Indices</code></strong> — Major equity indices across the US, China, Hong Kong, Japan, and Korea.</li><li><strong><code>Commodities</code></strong> — Oil, Natural Gas, Gold, Silver, Copper, Platinum, Wheat, Corn, and major commodity indices.</li></ul>
+<h3 id="managing-watchlists-rows">Managing Watchlists &amp; Rows<a class="h-anch" href="#managing-watchlists-rows" aria-label="Link to section">#</a></h3>
+<ul><li>Click <strong><code>+ Add current</code></strong> to add the active chart symbol, or <strong><code>+ New watchlist…</code></strong> / <strong><code>Rename</code></strong> in the watchlist dropdown.</li><li>Adjust row font size (<code>− 12px +</code>) inside the watchlist dropdown.</li><li><strong>1.5× Hover Preview:</strong> Hover over any inactive row in the watchlist to pop up a <strong>1.5× enlarged</strong> quote summary (automatically hidden for the symbol already displayed on the chart).</li><li><strong>Reordering &amp; Row Actions:</strong><ul><li>Drag and drop rows directly to reorder.</li><li><strong>Right-click any row</strong> for quick actions: <strong>Move to top</strong> / <strong>Move to bottom</strong> <em>(keeps your scroll position right where you are without jumping)</em>, <strong>Open in new tab</strong>, <strong>Compare on chart</strong>, or <strong>Remove from watchlist</strong>.</li></ul></li><li><strong>Collapsible Details Box:</strong> Click <strong><code>Details</code></strong> to show or hide key stats (<code>52W High/Low</code>, <code>Prev Close</code>, <code>Rel Vol (20)</code>, <code>RSI (14)</code>, <code>ATR (14)</code>) for the active symbol.</li></ul>
+<h3 id="price-alerts-alta">Price Alerts (<code>Alt+A</code>)<a class="h-anch" href="#price-alerts-alta" aria-label="Link to section">#</a></h3>
+<ul><li>Enable <strong><code>Show Alerts tab</code></strong> inside the Watchlist dropdown (or press <strong><code>Alt+A</code></strong>), or right-click any price level on the chart and pick <strong><code>Add alert at $...</code></strong>.</li><li>Choose <strong><code>Crossing</code></strong>, <strong><code>Crossing Up</code></strong>, or <strong><code>Crossing Down</code></strong>, add an optional note, toggle <strong><code>Sound</code></strong>, and receive live toast + beep + browser notifications while the tab is open. Active alerts draw as amber dashed lines on the price pane.</li></ul>
+<hr>
+<h2 id="15-multi-chart-layouts-snapshots-state-backup">15. Multi-Chart Layouts, Snapshots &amp; State Backup<a class="h-anch" href="#15-multi-chart-layouts-snapshots-state-backup" aria-label="Link to section">#</a></h2>
+<h3 id="multi-chart-split-view">Multi-Chart Split View<a class="h-anch" href="#multi-chart-split-view" aria-label="Link to section">#</a></h3>
+<figure class="guide-fig"><img src="guide/12_multi_chart_split.png" alt="2x2 Multi-Chart Grid Layout" loading="lazy" data-zoom="1"><figcaption>2x2 Multi-Chart Grid Layout</figcaption></figure>
+<ol><li>Click the <strong>Chart Layout</strong> icon in the top toolbar (or <code>•••</code> overflow menu).</li><li>Choose <strong><code>Single (1 × 1)</code></strong>, <strong><code>Side-by-side (1 × 2)</code></strong>, <strong><code>Stacked (2 × 1)</code></strong>, or <strong><code>Grid (2 × 2)</code></strong>.</li><li>Each pane runs independently with its own symbol, timeframe, scale, indicators, and live feed!</li></ol>
+<h3 id="snapshots-fullscreen">Snapshots &amp; Fullscreen<a class="h-anch" href="#snapshots-fullscreen" aria-label="Link to section">#</a></h3>
+<ul><li><strong>Save Snapshot (Camera icon):</strong> Downloads a crisp PNG image of the entire chart canvas (including indicators, drawings, and active overlays).</li><li><strong>Fullscreen:</strong> Expands the workspace to full screen.</li></ul>
+<h3 id="persistent-data-backup-userstatejson">Persistent Data &amp; Backup (<code>user_state.json</code>)<a class="h-anch" href="#persistent-data-backup-userstatejson" aria-label="Link to section">#</a></h3>
+<p>Click the <strong>Data &amp; Backup</strong> (floppy disk) icon in the top toolbar (or <code>•••</code> menu) to manage everything you've created (watchlists, drawings, notes, alerts, MA periods, projected candles, trading history, and settings):</p>
+<ol><li><strong>Browser Storage (Always On):</strong> Automatically saves to <code>localStorage</code> and synchronizes live across multiple open browser tabs.</li><li><strong>Auto-Save to Local File on <code>file://</code> (Chrome / Edge):</strong> Under <em>Auto-save to local file</em>, click <strong><code>Link file…</code></strong> (to connect an existing <code>user_state.json</code>) or <strong><code>New file…</code></strong> (to create one). Every subsequent change auto-saves directly to disk via the File System Access API. After restarting Chrome, simply click <strong><code>Reconnect</code></strong> once to resume auto-saving.</li><li><strong>Manual Backup:</strong> Use <strong><code>Export…</code></strong> to download <code>user_state.json</code> and <strong><code>Import…</code></strong> to restore or move your workspace to another computer.</li><li><strong>Optional Local Server:</strong> Running <code>python3 serve_market_charts.py</code> reads and writes <code>user_state.json</code> automatically with no browser permission prompt.</li></ol>
+<hr>
+<h2 id="16-complete-keyboard-shortcuts-reference">16. Complete Keyboard Shortcuts Reference<a class="h-anch" href="#16-complete-keyboard-shortcuts-reference" aria-label="Link to section">#</a></h2>
+<div class="tbl-wrap"><table><thead><tr><th>Category</th><th>Shortcut</th><th>Action</th></tr></thead><tbody><tr><td><strong>Navigation</strong></td><td><code>/</code></td><td>Open Symbol Picker</td></tr><tr><td></td><td><code>Alt+G</code></td><td>Open <code>Go to…</code> date jump</td></tr><tr><td></td><td><code>←</code> / <code>→</code></td><td>Pan chart left / right</td></tr><tr><td></td><td><code>+</code> / <code>-</code></td><td>Zoom in / zoom out</td></tr><tr><td></td><td><code>Double-click chart</code></td><td>Reset chart view (toggle full history / default zoom)</td></tr><tr><td></td><td><code>Double-click price axis</code></td><td>Reset price scale to Auto-fit</td></tr><tr><td><strong>Chart &amp; Panels</strong></td><td><code>L</code></td><td>Toggle Logarithmic / Linear price scale</td></tr><tr><td></td><td><code>M</code></td><td>Toggle MACD pane</td></tr><tr><td></td><td><code>Alt+W</code></td><td>Toggle Watchlist side panel</td></tr><tr><td></td><td><code>Alt+L</code></td><td>Toggle Note List side panel</td></tr><tr><td></td><td><code>Alt+Y</code></td><td>Toggle Trading History side panel</td></tr><tr><td></td><td><code>Alt+A</code></td><td>Toggle Alerts side panel</td></tr><tr><td></td><td><code>Alt+K</code></td><td>Open Correlation Chart modal</td></tr><tr><td></td><td><code>Alt+U</code></td><td>Open Volatility Chart modal</td></tr><tr><td><strong>Drawing Tools</strong></td><td><code>1</code></td><td>Switch to Cursor / Crosshair tool</td></tr><tr><td></td><td><code>Alt+T</code> / <code>Alt+E</code></td><td>Trendline / Ray</td></tr><tr><td></td><td><code>Alt+C</code></td><td>Parallel Channel</td></tr><tr><td></td><td><code>Alt+H</code> / <code>Alt+J</code> / <code>Alt+V</code></td><td>Horizontal Line / Horizontal Ray / Vertical Line</td></tr><tr><td></td><td><code>Alt+N</code> / <code>Alt+M</code></td><td>Text Label / Note Marker</td></tr><tr><td></td><td><code>Alt+P</code> / <code>Alt+R</code></td><td>Price Range / Price Target</td></tr><tr><td></td><td><code>Shift+Drag</code></td><td>Measure / Ruler tool</td></tr><tr><td></td><td><code>Ctrl/Cmd+Z</code> / <code>Ctrl/Cmd+Y</code></td><td>Undo / Redo drawing</td></tr><tr><td></td><td><code>Delete</code> / <code>Backspace</code></td><td>Delete selected unlocked drawing</td></tr><tr><td><strong>General</strong></td><td><code>F1</code></td><td>Open User Guide (<code>docs/user_guide.html</code>)</td></tr><tr><td></td><td><code>Esc</code></td><td>Close popover/menu → cancel active tool/picker → deselect drawing → exit Bar Replay</td></tr></tbody></table></div>
+<hr>
+<h2 id="17-troubleshooting-faq">17. Troubleshooting &amp; FAQ<a class="h-anch" href="#17-troubleshooting-faq" aria-label="Link to section">#</a></h2>
+<ul><li><strong>Why is a crypto chart still streaming when Coinbase has an outage?</strong> MyTradingGears automatically fails over to public backup exchanges (Binance Vision, OKX, Kraken, Bitstamp, Binance.US) whenever Coinbase disconnects or stalls, and checks Coinbase every 30 seconds to switch back automatically once it recovers.</li><li><strong>Why does the Volume pane disappear for some symbols (like <code>VIX</code> or Fear &amp; Greed)?</strong> Some indices do not publish volume on any data source. For symbols with alternative volume sources (such as <code>SSEC</code>, <code>CSI300</code>, and <code>SPX</code>), the app automatically enriches volume; if no source provides volume, the Volume pane auto-hides to give more room to Price and MACD.</li><li><strong>Why can't I drag, recolor, re-layer, or delete a drawing?</strong> Check whether the drawing has a padlock badge (<strong>per-drawing Lock</strong> — click <strong><code>Locked</code></strong> in the drawing bar or right-click → <strong><code>Unlock drawing</code></strong>) or whether the padlock icon on the left rail (<strong>Lock all drawings</strong>) is highlighted.</li><li><strong>Why didn't my anomaly fix pill appear on <code>1H</code> or <code>4H</code>?</strong> Price and volume anomaly repairs are applied only on <code>1D</code> and higher timeframes; intraday (<code>&lt; 1D</code>) bars are always displayed raw.</li><li><strong>How do I keep <code>user_state.json</code> synced across machines?</strong> Export <code>user_state.json</code> (or link it in a synced folder via <strong>Data &amp; Backup → Link file…</strong>). Note that <code>user_state.json</code> is <code>.gitignore</code>d so your personal watchlists, notes, and trade history stay private and are never committed to Git.</li></ul>
+    </main>
+  </div>
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-label="Enlarged screenshot">
+    <img id="lb-img" alt="">
+    <div class="lightbox-cap" id="lb-cap"></div>
+  </div>
+<script>
+(() => {
+  "use strict";
+  const search = document.getElementById("toc-search");
+  const links = Array.from(document.querySelectorAll("#toc-nav .toc-link"));
+  if (search) {
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      for (const a of links) {
+        a.hidden = Boolean(q && !a.textContent.toLowerCase().includes(q));
+      }
+    });
+  }
+  const headings = links.map((a) => document.getElementById(a.dataset.tid)).filter(Boolean);
+  const setActive = (id) => {
+    for (const a of links) a.classList.toggle("active", a.dataset.tid === id);
+  };
+  if ("IntersectionObserver" in window && headings.length) {
+    const io = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (en.isIntersecting) { setActive(en.target.id); break; }
+      }
+    }, { rootMargin: "-60px 0px -75% 0px", threshold: 0 });
+    for (const h of headings) io.observe(h);
+  }
+  const lb = document.getElementById("lightbox");
+  const lbImg = document.getElementById("lb-img");
+  const lbCap = document.getElementById("lb-cap");
+  document.addEventListener("click", (e) => {
+    const img = e.target.closest('img[data-zoom="1"]');
+    if (img && lb && lbImg) {
+      lbImg.src = img.src;
+      lbImg.alt = img.alt;
+      if (lbCap) lbCap.textContent = img.alt || "";
+      lb.hidden = false;
+    }
+  });
+  if (lb) {
+    lb.addEventListener("click", () => { lb.hidden = true; });
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !lb.hidden) lb.hidden = true; });
+  }
+})();
+</script>
+</body>
+</html>

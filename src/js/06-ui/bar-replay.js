@@ -543,7 +543,18 @@
     }
   });
 
-  // Fullscreen & Auto-scale
+  // Fullscreen, User Guide & Auto-scale
+  function openUserGuide() {
+    closeAllPopovers();
+    let url = "docs/user_guide.html";
+    try {
+      url = new URL("docs/user_guide.html", window.location.href).href;
+    } catch (_) {}
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
+  if (guideBtn) {
+    guideBtn.addEventListener("click", () => openUserGuide());
+  }
   if (fsBtn) {
     fsBtn.addEventListener("click", () => {
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});

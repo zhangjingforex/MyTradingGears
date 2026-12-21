@@ -4,6 +4,8 @@ A lightweight, self-contained multi-asset charting and market-analysis toolkit b
 
 The main artifact, `market_charts.html`, runs directly from `file://` in any desktop browser (including Chromebooks) with **no backend server, no API keys, and no external JavaScript libraries**.
 
+> **Full Manual:** See the **[Complete User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** for step-by-step walkthroughs, concrete examples, screenshots, and animated demos of every feature.
+
 ---
 
 ## Key Features
