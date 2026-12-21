@@ -216,8 +216,11 @@
   function syncWlSelectorLabel() {
     const cur = activeWatchlist();
     if (!cur) return;
-    if (wlSelNameEl) wlSelNameEl.textContent = cur.name;
-    if (wlSelBtn) wlSelBtn.title = `${cur.name} \u2014 click to switch or manage watchlists`;
+    const dispName = t(cur.name);
+    if (wlSelNameEl) wlSelNameEl.textContent = dispName;
+    if (wlSelBtn) wlSelBtn.title = isZh()
+      ? `${dispName} — 点击切换或管理自选列表`
+      : `${cur.name} \u2014 click to switch or manage watchlists`;
   }
   let showAlertsTab = lsGet("tv.showAlerts", false) === true;
   let wlQuotes = new Map(); // symId -> { px, chgPct }
@@ -1158,6 +1161,7 @@
     alLeft.appendChild(alTxt);
     alLbl.appendChild(alLeft);
     wlPop.appendChild(alLbl);
+    if (isZh()) applyI18nToDom(wlPop);
 
     if (focusEl) {
       focusEl.focus();
@@ -1345,7 +1349,7 @@
       b.className = "pop-item";
       if (danger) b.style.color = "var(--down)";
       if (disabled) b.disabled = true;
-      b.textContent = label;
+      b.textContent = t(label);
       if (!disabled) b.addEventListener("click", () => { ctxMenu.hidden = true; fn(); });
       ctxMenu.appendChild(b);
     };
@@ -1599,14 +1603,14 @@
     if (wlAddBtn && activeSymbol) {
       if (replayBlind) {
         wlAddBtn.disabled = true;
-        wlAddBtn.textContent = "Blind Replay";
-        wlAddBtn.title = "Symbol hidden during Blind Replay";
+        wlAddBtn.textContent = t("BLIND REPLAY");
+        wlAddBtn.title = isZh() ? "盲测回放期间已隐藏标的" : "Symbol hidden during Blind Replay";
       } else {
         wlAddBtn.disabled = false;
         const inList = watchlist.some((x) => wlItemMatches(x, activeSymbol.id));
         const curName = activeWatchlist().name;
-        wlAddBtn.textContent = inList ? "\u2713 In list" : "+ Add current";
-        wlAddBtn.title = inList ? `Remove ${activeSymbol.label} from "${curName}"` : `Add ${activeSymbol.label} to "${curName}"`;
+        wlAddBtn.textContent = t(inList ? "\u2713 In list" : "+ Add current");
+        wlAddBtn.title = t(inList ? `Remove ${activeSymbol.label} from "${curName}"` : `Add ${activeSymbol.label} to "${curName}"`);
       }
     }
     fitSidePanelWidth();
@@ -2101,11 +2105,15 @@
   function updateStatsBox() {
     if (!statsGridEl || sidePanel.hidden || !showWlDetails) return;
     if (replayBlind) {
-      statsTitleEl.textContent = "Blind Replay \u00b7 Details";
-      statsGridEl.innerHTML = '<div style="grid-column:1/-1;color:var(--muted);font-size:11px;">Symbol & real prices hidden — click Reveal to show.</div>';
+      statsTitleEl.textContent = t("Blind Replay \u00b7 Details");
+      statsGridEl.textContent = "";
+      const msg = document.createElement("div");
+      msg.style.cssText = "grid-column:1/-1;color:var(--muted);font-size:11px;";
+      msg.textContent = isZh() ? "标的与真实价格已隐藏 — 点击“揭晓标的”显示。" : "Symbol & real prices hidden — click Reveal to show.";
+      statsGridEl.appendChild(msg);
       return;
     }
-    statsTitleEl.textContent = `${activeSymbol.label} \u00b7 Details`;
+    statsTitleEl.textContent = t(`${activeSymbol.label} \u00b7 Details`);
     if (REAL_N === 0) { statsGridEl.innerHTML = ""; return; }
     const look = isFiveDaySymbol() ? 252 : 365;
     let hi52 = -Infinity, lo52 = Infinity;
@@ -2141,6 +2149,6 @@
       ["RSI (14)", rsiV != null ? rsiV.toFixed(1) : "\u2014"],
       ["ATR (14)", atrV != null ? fmtMacd(atrV, 0, atrV) : "\u2014"],
     ];
-    statsGridEl.innerHTML = cells.map(([k, v]) => `<div><span class="sk">${k}</span><span class="sv">${v}</span></div>`).join("");
+    statsGridEl.innerHTML = cells.map(([k, v]) => `<div><span class="sk">${t(k)}</span><span class="sv">${v}</span></div>`).join("");
   }
   _updateStats = updateStatsBox;

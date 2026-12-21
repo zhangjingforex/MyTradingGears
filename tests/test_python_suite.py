@@ -255,6 +255,13 @@ class TestUserGuideAndDocsServing(unittest.TestCase):
         self.assertNotIn("javascript:alert(1)", rendered)
         self.assertIn('id="section-one"', rendered)
 
+        zh_md = "# 中文指南\n\n[English](USER_GUIDE.md) | **简体中文**\n\n## 目录\n\n1. [快速开始](#1-快速开始)\n\n---\n\n## 1. 快速开始\n\n![演示](guide/demo.gif)\n"
+        zh_html = guide_builder.render_guide_html(zh_md, lang="zh-CN")
+        self.assertIn('<html lang="zh-CN">', zh_html)
+        self.assertIn("使用指南", zh_html)
+        self.assertIn("动态演示", zh_html)
+        self.assertIn('href="user_guide.html"', zh_html)
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             html_path = root / "market_charts.html"

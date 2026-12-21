@@ -22,6 +22,36 @@
       openSidePanel(normalizeSideTab(savedPanel.tab), false);
     }
   }
+  _onLangChanged = () => {
+    if (liveLabelEl && liveLabelEl.dataset.rawLabel) {
+      liveLabelEl.textContent = t(liveLabelEl.dataset.rawLabel);
+    }
+    syncDrawPrefsUi();
+    syncDrawBar();
+    syncButtons();
+    syncFxUi();
+    syncChartTypeUi();
+    if (typeof syncProjUi === "function") syncProjUi(true);
+    if (typeof syncAnomPillUi === "function") syncAnomPillUi();
+    syncServerStatusUi();
+    syncWlSelectorLabel();
+    renderWatchlist();
+    updateStatsBox();
+    renderNoteList();
+    renderAlerts();
+    if (typeof renderTradeHistoryList === "function") renderTradeHistoryList();
+    if (typeof renderPaperPanel === "function") renderPaperPanel();
+    const openD = activeNoteDraw();
+    if (openD && !editingNoteDraw) syncNotePopoverStyle(openD);
+    if (corrModal && !corrModal.hidden && typeof renderCorrCharts === "function") renderCorrCharts();
+    if (volModal && !volModal.hidden && typeof renderVolCharts === "function") renderVolCharts();
+    lastHintText = "";
+    scheduleHeaderOverflow(true);
+    scheduleDraw(true);
+  };
+
+  syncLangBtnUi();
+  applyI18nToDom(document);
   updateNoteTabCount();
   syncServerStatusUi();
   initLinkedFileOnBoot();

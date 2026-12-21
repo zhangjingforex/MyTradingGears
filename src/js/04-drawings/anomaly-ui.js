@@ -79,25 +79,25 @@
     if (fixedCnt === total) {
       anomPillEl.className = "anom-pill is-fixed";
       if (anomPillDot) anomPillDot.textContent = "F";
-      if (anomPillLbl) anomPillLbl.textContent = onlyRange
+      if (anomPillLbl) anomPillLbl.textContent = t(onlyRange
         ? `1 stale range fixed (${rangeTag})`
-        : `${total} ${total === 1 ? "anomaly" : "anomalies"} fixed`;
-      if (anomToggleBtn) anomToggleBtn.title = "Anomaly repair is ON \u2014 click to show raw source data";
+        : `${total} ${total === 1 ? "anomaly" : "anomalies"} fixed`);
+      if (anomToggleBtn) anomToggleBtn.title = t("Anomaly repair is ON \u2014 click to show raw source data");
     } else if (fixedCnt === 0) {
       anomPillEl.className = "anom-pill is-raw";
       if (anomPillDot) anomPillDot.textContent = "!";
-      if (anomPillLbl) anomPillLbl.textContent = onlyRange
+      if (anomPillLbl) anomPillLbl.textContent = t(onlyRange
         ? `1 stale range (${rangeTag}, raw)`
-        : `${total} ${total === 1 ? "anomaly" : "anomalies"} (raw)`;
-      if (anomToggleBtn) anomToggleBtn.title = "Anomaly repair is OFF \u2014 click to fix detected data anomalies";
+        : `${total} ${total === 1 ? "anomaly" : "anomalies"} (raw)`);
+      if (anomToggleBtn) anomToggleBtn.title = t("Anomaly repair is OFF \u2014 click to fix detected data anomalies");
     } else {
       anomPillEl.className = "anom-pill is-fixed";
       if (anomPillDot) anomPillDot.textContent = "F";
-      if (anomPillLbl) anomPillLbl.textContent = `${fixedCnt}/${total} fixed`;
-      if (anomToggleBtn) anomToggleBtn.title = "Some anomalies fixed \u2014 click to fix all";
+      if (anomPillLbl) anomPillLbl.textContent = t(`${fixedCnt}/${total} fixed`);
+      if (anomToggleBtn) anomToggleBtn.title = t("Some anomalies fixed \u2014 click to fix all");
     }
     if (anomJumpBtn) {
-      anomJumpBtn.title = total === 1 ? "Jump to anomaly on chart" : `Jump to next anomaly (${total} detected)`;
+      anomJumpBtn.title = t(total === 1 ? "Jump to anomaly on chart" : `Jump to next anomaly (${total} detected)`);
     }
   }
 

@@ -1,5 +1,7 @@
 # MyTradingGears — Complete User Guide & Manual
 
+**English** | [简体中文](USER_GUIDE_zh.md)
+
 Welcome to the complete user manual for **MyTradingGears** (`market_charts.html`), a fast, zero-dependency, multi-asset HTML5 Canvas charting and market-analysis workspace that runs directly from `file://` in your browser with no backend server, no API keys, and no external JavaScript libraries.
 
 ---

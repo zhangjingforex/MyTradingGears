@@ -20,15 +20,16 @@
       b.type = "button"; b.className = "pop-item";
       if (cfg.danger) b.style.color = "var(--down)";
       if (cfg.disabled) b.disabled = true;
+      const lblText = t(label);
       if (cfg.hint) {
         const lblEl = document.createElement("span");
-        lblEl.textContent = label;
+        lblEl.textContent = lblText;
         const hintEl = document.createElement("span");
         hintEl.className = "pop-k";
         hintEl.textContent = cfg.hint;
         b.append(lblEl, hintEl);
       } else {
-        b.textContent = label;
+        b.textContent = lblText;
       }
       if (!cfg.disabled) b.addEventListener("click", () => { ctxMenu.hidden = true; fn(); });
       ctxMenu.appendChild(b);
@@ -156,6 +157,7 @@
     if (!IS_EMBED) {
       addSep();
       addItem("User Guide", () => { if (typeof openUserGuide === "function") openUserGuide(); }, { hint: "F1" });
+      addItem(isZh() ? "Switch to English" : "\u5207\u6362\u5230\u7b80\u4f53\u4e2d\u6587", () => setUiLang(isZh() ? "en" : "zh", true));
     }
     ctxMenu.hidden = false;
     const mw = ctxMenu.offsetWidth || 200, mh = ctxMenu.offsetHeight || 200;
@@ -188,7 +190,7 @@
     "tv.maPeriods", "tv.showMa", "tv.maEnabled", "tv.showMacd",
     "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
-    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory",
+    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang",
   ];
   function snapshotLsKeys() {
     for (const k of SYNCED_LS_KEYS) lastSeenLsRaw.set(k, readLsRaw(k));
@@ -279,6 +281,9 @@
         syncDrawBar();
         renderNoteList();
         scheduleDraw();
+        break;
+      case "tv.lang":
+        setUiLang(lsGet("tv.lang", "en"), false);
         break;
       case "tv.scaleMode":
         if (compareList.length === 0) setScale(loadSavedScaleMode(), false);

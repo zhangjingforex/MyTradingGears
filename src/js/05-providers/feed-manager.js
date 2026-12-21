@@ -36,7 +36,7 @@
     const addHourlyVol = lastHourlyRestSyncMs > 0 && ms >= lastHourlyRestSyncMs;
     if (tradeId > 0) lastTradeId = tradeId;
 
-    if (liveLabelEl.textContent !== "Live" || activeSpotSource !== source) {
+    if ((liveLabelEl.dataset.rawLabel || liveLabelEl.textContent) !== "Live" || activeSpotSource !== source) {
       reconnectAttempt = 0;
       setSpotLiveStatus(source);
     }
@@ -332,7 +332,7 @@
           cbHealth.state = "up";
           cbHealth.checkedAt = Date.now();
         }
-        if (liveLabelEl.textContent !== "Live" || activeSpotSource !== "coinbase") {
+        if ((liveLabelEl.dataset.rawLabel || liveLabelEl.textContent) !== "Live" || activeSpotSource !== "coinbase") {
           reconnectAttempt = 0;
           setSpotLiveStatus("coinbase");
         }

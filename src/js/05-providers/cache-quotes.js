@@ -885,9 +885,10 @@
 
   function setLiveStatus(state, label, detail) {
     liveBtn.className = `live-btn ${state}`;
-    liveLabelEl.textContent = label;
+    liveLabelEl.dataset.rawLabel = label;
+    liveLabelEl.textContent = t(label);
     liveBtn.setAttribute("aria-pressed", String(hasLiveFeed() && liveEnabled));
-    liveBtn.title = detail;
+    liveBtn.title = t(detail);
   }
 
   function shortTitleLabel(sym) {

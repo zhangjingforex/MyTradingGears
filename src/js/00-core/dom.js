@@ -98,6 +98,9 @@
   const snapBtn = document.getElementById("snap-btn");
   const fsBtn = document.getElementById("fs-btn");
   const guideBtn = document.getElementById("guide-btn");
+  const langBtn = document.getElementById("lang-btn");
+  const langBtnShort = document.getElementById("lang-btn-short");
+  const langBtnLbl = document.getElementById("lang-btn-lbl");
   const tradesPanelBtn = document.getElementById("trades-panel-btn");
   const notesPanelBtn = document.getElementById("notes-panel-btn");
   const panelBtn = document.getElementById("panel-btn");

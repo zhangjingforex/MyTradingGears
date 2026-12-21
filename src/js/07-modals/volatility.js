@@ -96,11 +96,11 @@
 
   function volRegimeInfo(pct) {
     if (!Number.isFinite(pct)) return null;
-    if (pct >= 90) return { label: "Extreme High", cls: "strong-neg" };
-    if (pct >= 70) return { label: "High Volatility", cls: "med-neg" };
-    if (pct >= 30) return { label: "Normal Volatility", cls: "med-pos" };
-    if (pct >= 10) return { label: "Low Volatility", cls: "weak-pos" };
-    return { label: "Compressed (Low)", cls: "strong-pos" };
+    if (pct >= 90) return { label: t("Extreme High"), cls: "strong-neg" };
+    if (pct >= 70) return { label: t("High Volatility"), cls: "med-neg" };
+    if (pct >= 30) return { label: t("Normal Volatility"), cls: "med-pos" };
+    if (pct >= 10) return { label: t("Low Volatility"), cls: "weak-pos" };
+    return { label: t("Compressed (Low)"), cls: "strong-pos" };
   }
 
   function volBarsPerYear(sym, tf, bars) {

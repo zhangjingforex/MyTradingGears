@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MyTradingGears — 完整用户指南与操作手册</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --border: #e2e8f0;
+    --text: #0f172a;
+    --muted: #64748b;
+    --accent: #0284c7;
+    --accent-dark: #0369a1;
+    --accent-soft: #e0f2fe;
+    --code-bg: #f1f5f9;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171c;
+      --surface: #1b1f26;
+      --border: #2e343e;
+      --text: #e6eaf0;
+      --muted: #9aa3b0;
+      --accent: #38bdf8;
+      --accent-dark: #7dd3fc;
+      --accent-soft: rgba(56, 189, 248, 0.14);
+      --code-bg: #222731;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.65;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 15px;
+    color: var(--text);
+    text-decoration: none;
+  }
+  .brand-pill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+  }
+  .topbar-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .top-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5px 11px;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .top-btn:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-dark); }
+  .layout {
+    display: grid;
+    grid-template-columns: 276px minmax(0, 1fr);
+    max-width: 1420px;
+    margin: 0 auto;
+    min-height: calc(100vh - 49px);
+  }
+  .toc-rail {
+    position: sticky;
+    top: 49px;
+    height: calc(100vh - 49px);
+    overflow-y: auto;
+    padding: 16px 14px 28px;
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .toc-search {
+    width: 100%;
+    padding: 6px 9px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .toc-search:focus { border-color: var(--accent); }
+  .toc-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .toc-link {
+    display: block;
+    padding: 4px 8px;
+    border-radius: 5px;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+  .toc-link.sub {
+    padding-left: 18px;
+    font-size: 11.8px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+  .toc-link:hover { background: var(--accent-soft); color: var(--accent-dark); }
+  .toc-link.active { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }
+  .toc-link[hidden] { display: none; }
+  .content {
+    padding: 28px 42px 80px;
+    max-width: 980px;
+    min-width: 0;
+  }
+  h1 {
+    margin: 0 0 12px;
+    font-size: 28px;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+  }
+  h2 {
+    margin: 40px 0 12px;
+    padding-bottom: 7px;
+    border-bottom: 1px solid var(--border);
+    font-size: 21px;
+    line-height: 1.3;
+    scroll-margin-top: 66px;
+  }
+  h3 {
+    margin: 24px 0 8px;
+    font-size: 16.5px;
+    line-height: 1.35;
+    scroll-margin-top: 66px;
+  }
+  h4 {
+    margin: 18px 0 6px;
+    font-size: 14.5px;
+    scroll-margin-top: 66px;
+  }
+  .h-anch {
+    margin-left: 7px;
+    color: var(--muted);
+    text-decoration: none;
+    opacity: 0;
+    font-weight: 400;
+  }
+  h1:hover .h-anch, h2:hover .h-anch, h3:hover .h-anch { opacity: 0.7; }
+  .h-anch:hover { color: var(--accent); opacity: 1; }
+  p { margin: 0 0 12px; }
+  a { color: var(--accent); }
+  hr { border: 0; border-top: 1px solid var(--border); margin: 24px 0; }
+  ul, ol { margin: 0 0 14px; padding-left: 24px; }
+  li { margin: 4px 0; }
+  li > ul { margin: 4px 0 4px; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--code-bg);
+  }
+  pre {
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border-radius: 7px;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  pre code { padding: 0; background: transparent; font-size: 13px; }
+  blockquote {
+    margin: 0 0 16px;
+    padding: 10px 14px;
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    border-radius: 0 6px 6px 0;
+  }
+  blockquote p:last-child { margin-bottom: 0; }
+  .tbl-wrap {
+    overflow-x: auto;
+    margin: 0 0 18px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13.5px;
+  }
+  th, td {
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  .guide-fig {
+    margin: 14px 0 22px;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  .guide-fig img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    cursor: zoom-in;
+    background: #ffffff;
+  }
+  .guide-fig figcaption {
+    margin-top: 7px;
+    font-size: 12.5px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .fig-badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent-dark);
+    border: 1px solid var(--accent);
+  }
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 20px;
+    background: rgba(15, 23, 42, 0.86);
+    cursor: zoom-out;
+  }
+  .lightbox[hidden] { display: none; }
+  .lightbox img {
+    max-width: 96vw;
+    max-height: 88vh;
+    border-radius: 6px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    background: #ffffff;
+  }
+  .lightbox-cap {
+    color: #e2e8f0;
+    font-size: 13px;
+    text-align: center;
+  }
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+    .toc-rail { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+    .content { padding: 20px 18px 60px; }
+  }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top">
+      <span>MyTradingGears</span>
+      <span class="brand-pill">使用指南</span>
+    </a>
+    <div class="topbar-acts">
+      <a class="top-btn" href="user_guide.html">English</a>
+      <a class="top-btn" href="../market_charts.html">打开图表</a>
+    </div>
+  </header>
+  <div class="layout" id="top">
+    <aside class="toc-rail" aria-label="Table of contents">
+      <input type="search" id="toc-search" class="toc-search" placeholder="筛选目录…" aria-label="筛选目录…">
+      <nav class="toc-nav" id="toc-nav">
+<a class="toc-link" href="#1-快速开始与运行模式" data-tid="1-快速开始与运行模式">1. 快速开始与运行模式</a>
+<a class="toc-link sub" href="#方式一直接打开无需服务器" data-tid="方式一直接打开无需服务器">方式一：直接打开（无需服务器）</a>
+<a class="toc-link sub" href="#方式二运行可选本地自动保存服务" data-tid="方式二运行可选本地自动保存服务">方式二：运行可选本地自动保存服务</a>
+<a class="toc-link sub" href="#切换界面语言english-简体中文" data-tid="切换界面语言english-简体中文">切换界面语言（English / 简体中文）</a>
+<a class="toc-link sub" href="#在不同标签页打开独立标的url-hash" data-tid="在不同标签页打开独立标的url-hash">在不同标签页打开独立标的（URL Hash）</a>
+<a class="toc-link sub" href="#刷新本地数据集与重新构建可选" data-tid="刷新本地数据集与重新构建可选">刷新本地数据集与重新构建（可选）</a>
+<a class="toc-link" href="#2-工作区界面布局与基础操作" data-tid="2-工作区界面布局与基础操作">2. 工作区界面布局与基础操作</a>
+<a class="toc-link sub" href="#界面区域说明" data-tid="界面区域说明">界面区域说明</a>
+<a class="toc-link sub" href="#基础鼠标与键盘交互" data-tid="基础鼠标与键盘交互">基础鼠标与键盘交互</a>
+<a class="toc-link sub" href="#点击查看单根-k-线详情k-线详情弹窗" data-tid="点击查看单根-k-线详情k-线详情弹窗">点击查看单根 K 线详情（K 线详情弹窗）</a>
+<a class="toc-link sub" href="#坐标模式与分红复权" data-tid="坐标模式与分红复权">坐标模式与分红复权</a>
+<a class="toc-link" href="#3-标的搜索与多市场切换" data-tid="3-标的搜索与多市场切换">3. 标的搜索与多市场切换</a>
+<a class="toc-link sub" href="#实战示例跨市场查找黄金相关标的" data-tid="实战示例跨市场查找黄金相关标的">实战示例：跨市场查找黄金相关标的</a>
+<a class="toc-link sub" href="#支持的-9-大市场分类" data-tid="支持的-9-大市场分类">支持的 9 大市场分类</a>
+<a class="toc-link" href="#4-20-种-k-线周期与-7-种图表样式" data-tid="4-20-种-k-线周期与-7-种图表样式">4. 20 种 K 线周期与 7 种图表样式</a>
+<a class="toc-link sub" href="#20-种-k-线周期" data-tid="20-种-k-线周期">20 种 K 线周期</a>
+<a class="toc-link sub" href="#7-种图表样式" data-tid="7-种图表样式">7 种图表样式</a>
+<a class="toc-link" href="#5-均线-mamacd技术指标与策略信号" data-tid="5-均线-mamacd技术指标与策略信号">5. 均线 (MA)、MACD、技术指标与策略信号</a>
+<a class="toc-link sub" href="#移动平均线-ma1ma5-与交叉标记" data-tid="移动平均线-ma1ma5-与交叉标记">移动平均线 (MA1–MA5) 与交叉标记</a>
+<a class="toc-link sub" href="#macd-12-26-9" data-tid="macd-12-26-9">MACD (12, 26, 9)</a>
+<a class="toc-link sub" href="#更多叠加与副图指标-fx" data-tid="更多叠加与副图指标-fx">更多叠加与副图指标 (Fx)</a>
+<a class="toc-link sub" href="#1d-策略信号标记与命令行工具" data-tid="1d-策略信号标记与命令行工具">1D 策略信号标记与命令行工具</a>
+<a class="toc-link" href="#6-叠加对比标的独立双轴与百分比模式" data-tid="6-叠加对比标的独立双轴与百分比模式">6. 叠加对比标的（独立双轴与百分比模式）</a>
+<a class="toc-link sub" href="#实战示例在-btcusd45000上叠加-spx7300" data-tid="实战示例在-btcusd45000上叠加-spx7300">实战示例：在 BTC/USD（~$45,000）上叠加 SPX（~7,300）</a>
+<a class="toc-link" href="#7-预测-k-线与可拖拽艾略特波浪" data-tid="7-预测-k-线与可拖拽艾略特波浪">7. 预测 K 线与可拖拽艾略特波浪</a>
+<a class="toc-link sub" href="#实战示例在-btcusd-上规划-20-根-k-线的驱动-5-浪上涨路径" data-tid="实战示例在-btcusd-上规划-20-根-k-线的驱动-5-浪上涨路径">实战示例：在 BTC/USD 上规划 20 根 K 线的驱动 5 浪上涨路径</a>
+<a class="toc-link" href="#8-画线工具层级控制画线锁定与图表笔记" data-tid="8-画线工具层级控制画线锁定与图表笔记">8. 画线工具、层级控制、画线锁定与图表笔记</a>
+<a class="toc-link sub" href="#左侧-11-种画线与测距工具" data-tid="左侧-11-种画线与测距工具">左侧 11 种画线与测距工具</a>
+<a class="toc-link sub" href="#磁铁模式ohlc-吸附" data-tid="磁铁模式ohlc-吸附">磁铁模式（OHLC 吸附）</a>
+<a class="toc-link sub" href="#选中画线格式条" data-tid="选中画线格式条">选中画线格式条</a>
+<a class="toc-link sub" href="#画线层级控制置于-k-线上方-下方" data-tid="画线层级控制置于-k-线上方-下方">画线层级控制（置于 K 线上方 / 下方）</a>
+<a class="toc-link sub" href="#单条画线锁定与全局锁定" data-tid="单条画线锁定与全局锁定">单条画线锁定与全局锁定</a>
+<a class="toc-link sub" href="#笔记标记与笔记列表面板-altl" data-tid="笔记标记与笔记列表面板-altl">笔记标记与笔记列表面板 (Alt+L)</a>
+<a class="toc-link" href="#9-k-线回放与内置模拟交易" data-tid="9-k-线回放与内置模拟交易">9. K 线回放与内置模拟交易</a>
+<a class="toc-link sub" href="#一手动-k-线回放" data-tid="一手动-k-线回放">一、手动 K 线回放</a>
+<a class="toc-link sub" href="#二盲测随机回放" data-tid="二盲测随机回放">二、盲测随机回放</a>
+<a class="toc-link sub" href="#三模拟交易系统" data-tid="三模拟交易系统">三、模拟交易系统</a>
+<a class="toc-link" href="#10-相关性分析图表" data-tid="10-相关性分析图表">10. 相关性分析图表</a>
+<a class="toc-link sub" href="#实战示例分析-btcusd-与-spx-的动态相关性" data-tid="实战示例分析-btcusd-与-spx-的动态相关性">实战示例：分析 BTC/USD 与 SPX 的动态相关性</a>
+<a class="toc-link" href="#11-多周期波动率图表" data-tid="11-多周期波动率图表">11. 多周期波动率图表</a>
+<a class="toc-link sub" href="#实战示例诊断-btcusd-多周期波动状态" data-tid="实战示例诊断-btcusd-多周期波动状态">实战示例：诊断 BTC/USD 多周期波动状态</a>
+<a class="toc-link" href="#12-交易历史复盘" data-tid="12-交易历史复盘">12. 交易历史复盘</a>
+<a class="toc-link sub" href="#实战示例导入-fidelity-csv-并复盘杠杆-etf-交易" data-tid="实战示例导入-fidelity-csv-并复盘杠杆-etf-交易">实战示例：导入 Fidelity CSV 并复盘杠杆 ETF 交易</a>
+<a class="toc-link" href="#13-自动数据异常检测与无损修复" data-tid="13-自动数据异常检测与无损修复">13. 自动数据异常检测与无损修复</a>
+<a class="toc-link sub" href="#使用说明" data-tid="使用说明">使用说明</a>
+<a class="toc-link" href="#14-自选列表标的详情与价格预警" data-tid="14-自选列表标的详情与价格预警">14. 自选列表、标的详情与价格预警</a>
+<a class="toc-link sub" href="#内置默认自选分组" data-tid="内置默认自选分组">内置默认自选分组</a>
+<a class="toc-link sub" href="#高效管理与交互细节" data-tid="高效管理与交互细节">高效管理与交互细节</a>
+<a class="toc-link sub" href="#价格预警-alta" data-tid="价格预警-alta">价格预警 (Alt+A)</a>
+<a class="toc-link" href="#15-多图同屏布局截图导出与数据备份" data-tid="15-多图同屏布局截图导出与数据备份">15. 多图同屏布局、截图导出与数据备份</a>
+<a class="toc-link sub" href="#多图同屏网格" data-tid="多图同屏网格">多图同屏网格</a>
+<a class="toc-link sub" href="#保存截图与全屏" data-tid="保存截图与全屏">保存截图与全屏</a>
+<a class="toc-link sub" href="#持久化状态与备份-userstatejson" data-tid="持久化状态与备份-userstatejson">持久化状态与备份 (user_state.json)</a>
+<a class="toc-link" href="#16-完整快捷键速查表" data-tid="16-完整快捷键速查表">16. 完整快捷键速查表</a>
+<a class="toc-link" href="#17-常见问题解答-faq" data-tid="17-常见问题解答-faq">17. 常见问题解答 (FAQ)</a>
+      </nav>
+    </aside>
+    <main class="content">
+<h1 id="mytradinggears-完整用户指南与操作手册">MyTradingGears — 完整用户指南与操作手册<a class="h-anch" href="#mytradinggears-完整用户指南与操作手册" aria-label="Link to section">#</a></h1>
+<p><a href="user_guide.html">English</a> | <strong>简体中文</strong></p>
+<p>欢迎阅读 <strong>MyTradingGears</strong>（<code>market_charts.html</code>）的完整使用手册。这是一款极速、零外部依赖、支持多资产的 HTML5 Canvas 金融图表与行情分析工作台，可直接在浏览器中通过 <code>file://</code> 打开运行，无需后端服务器、无需 API Key、无需任何外部 JavaScript 库，并支持 <strong>English / 简体中文</strong> 一键实时切换。</p>
+<hr>
+<h2 id="1-快速开始与运行模式">1. 快速开始与运行模式<a class="h-anch" href="#1-快速开始与运行模式" aria-label="Link to section">#</a></h2>
+<h3 id="方式一直接打开无需服务器">方式一：直接打开（无需服务器）<a class="h-anch" href="#方式一直接打开无需服务器" aria-label="Link to section">#</a></h3>
+<p>直接双击 <code>market_charts.html</code> 或在 Chrome / Edge 中通过 <code>file://</code> 打开：</p>
+<ul><li>全部前端代码、加密指数日线种子与 2.4 万+ 标的目录均打包在单一 HTML 文件内。</li><li>实时报价与历史 K 线直接从公开市场接口拉取，并缓存在浏览器本地 IndexedDB（<code>tv_candles_v1</code>、<code>tv_dividends_v1</code>）。</li><li>自选列表、画线、笔记、语言和图表设置自动保存在 <code>localStorage</code>，也可通过 <strong>File System Access API</strong> 自动保存到本地 <code>user_state.json</code> 文件（详见<a href="#15-多图同屏布局截图导出与数据备份">第 15 节</a>）。</li></ul>
+<h3 id="方式二运行可选本地自动保存服务">方式二：运行可选本地自动保存服务<a class="h-anch" href="#方式二运行可选本地自动保存服务" aria-label="Link to section">#</a></h3>
+<pre><code class="lang-bash">python3 serve_market_charts.py</code></pre>
+<ul><li>自动打开 <code>http://127.0.0.1:8765/market_charts.html</code>（支持 <code>--port &lt;端口&gt;</code> 与 <code>--no-open</code>）。</li><li>自动将所有自选、画线、笔记、预警、语言与偏好设置以原子方式写入磁盘 <code>user_state.json</code>。</li></ul>
+<h3 id="切换界面语言english-简体中文">切换界面语言（English / 简体中文）<a class="h-anch" href="#切换界面语言english-简体中文" aria-label="Link to section">#</a></h3>
+<ul><li>点击顶部工具栏（或 <code>•••</code> 溢出菜单）中的 <strong><code>EN</code> / <code>中</code></strong> 按钮，或在图表上 <strong>右键 → 切换到简体中文 / Switch to English</strong>。</li><li>语言设置保存在 <code>tv.lang</code>，跨标签页自动同步；处于简体中文界面时，点击 <strong><code>?</code>（使用指南）</strong> 或按 <strong><code>F1</code></strong> 会自动在新标签页打开本中文手册（<code>docs/user_guide_zh.html</code>）。</li></ul>
+<h3 id="在不同标签页打开独立标的url-hash">在不同标签页打开独立标的（URL Hash）<a class="h-anch" href="#在不同标签页打开独立标的url-hash" aria-label="Link to section">#</a></h3>
+<p>每个浏览器标签页均可通过 URL Hash 独立记录标的：</p>
+<ul><li><code>market_charts.html#BTC-USD</code> — 比特币 / 美元</li><li><code>market_charts.html#US:AAPL</code> — 苹果公司</li><li><code>market_charts.html#SPX</code> — 标普 500 指数</li><li><code>market_charts.html#HK:0700</code> — 腾讯控股（港交所）</li><li><code>market_charts.html#CNBC:GC1!</code> — COMEX 黄金期货</li></ul>
+<h3 id="刷新本地数据集与重新构建可选">刷新本地数据集与重新构建（可选）<a class="h-anch" href="#刷新本地数据集与重新构建可选" aria-label="Link to section">#</a></h3>
+<p>所有辅助脚本仅依赖 Python 3.9+ 标准库（无需 <code>pip install</code>）：</p>
+<pre><code class="lang-bash">python3 update_crypto_data.py        # 更新加密指数与基准日线 CSV
+python3 update_us_stocks.py          # 更新 13,280 只美股与 ETF 目录
+python3 update_hk_cn_stocks.py       # 更新 10,705 只港股与 A 股目录
+python3 build_market_charts.py       # 重新生成 market_charts.html 及中英文 HTML 用户手册</code></pre>
+<hr>
+<h2 id="2-工作区界面布局与基础操作">2. 工作区界面布局与基础操作<a class="h-anch" href="#2-工作区界面布局与基础操作" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/01_workspace_overview.png" alt="工作区主界面总览" loading="lazy" data-zoom="1"><figcaption>工作区主界面总览</figcaption></figure>
+<h3 id="界面区域说明">界面区域说明<a class="h-anch" href="#界面区域说明" aria-label="Link to section">#</a></h3>
+<div class="tbl-wrap"><table><thead><tr><th>区域</th><th>包含内容</th></tr></thead><tbody><tr><td><strong>顶部导航栏</strong></td><td>标的搜索按钮（<code>BTC/USD ▾</code>）、图表样式切换、20 种周期按钮（<code>1H</code>–<code>1Y</code>）、单行功能工具栏以及实时行情状态徽标（<code>实时</code> / <code>同步中</code> / <code>盘后</code> / <code>快照</code> — 点击可暂停/恢复实时推送）。</td></tr><tr><td><strong>单行功能工具栏</strong></td><td>放大后的大号图标按使用优先级单行排列：<strong>预测 K 线 → 相关性 → K 线回放 → MA / MACD → 交易历史 → 叠加对比 → 波动率 → 技术指标 (Fx) → 自选列表 → 笔记 → 策略信号 → 多图布局 → 保存截图 → 数据与备份 → 全屏 → 使用指南 (<code>?</code>) → 语言切换 (<code>EN</code>/<code>中</code>)</strong>。窗口变窄时低优先级按钮自动收入 <strong><code>•••</code></strong> 溢出菜单。</td></tr><tr><td><strong>次级状态条</strong></td><td>左侧：当前悬停（或最新）K 线的 <strong>OHLCV 涨跌读数</strong>。右侧：<strong>选中画线格式条</strong>（选中任意画线或笔记时自动显示）、<strong>回放徽标</strong> 以及当前 <strong>叠加对比标签</strong>。</td></tr><tr><td><strong>左侧画线工具栏</strong></td><td>11 种专业画线/测距工具、磁铁模式（<code>弱</code> / <code>强</code> / <code>关闭</code>）、<strong>锁定全部画线</strong>、<strong>隐藏/显示画线</strong>、<strong>撤销</strong>、<strong>重做</strong> 与 <strong>清空全部画线</strong>。</td></tr><tr><td><strong>主图表画布</strong></td><td>高对比纯白画布，面板顺序固定为 <strong>主图 → MACD → 成交量 → RSI → Stoch → ATR</strong>（无成交量标的自动隐藏成交量面板）。鼠标移动时右侧 Y 轴显示 <strong>1.5 倍大号实时价格标签</strong>，底部 X 轴显示对应日期时间标签。</td></tr><tr><td><strong>右侧边栏</strong></td><td>支持在 <strong>自选列表</strong>（含可折叠 <strong>详情</strong> 卡片）、<strong>笔记 (<code>Alt+L</code>)</strong>、<strong>交易 (<code>Alt+Y</code>)</strong>、<strong>模拟交易</strong>（回放时自动出现）和可选 <strong>价格预警 (<code>Alt+A</code>)</strong> 之间切换。</td></tr><tr><td><strong>底部状态栏</strong></td><td><strong><code>跳转日期…</code></strong>（<code>Alt+G</code>）、快捷提示、数据源与本地时钟、<strong><code>复权</code> (<code>ADJ</code>)</strong> 按钮、坐标切换（<strong><code>线性</code></strong>、<strong><code>对数</code></strong>、<strong><code>%</code></strong>）以及 <strong><code>A</code></strong>（自动适配纵轴）。</td></tr></tbody></table></div>
+<h3 id="基础鼠标与键盘交互">基础鼠标与键盘交互<a class="h-anch" href="#基础鼠标与键盘交互" aria-label="Link to section">#</a></h3>
+<ul><li><strong>左右平移图表：</strong> 在图表空白区域按住鼠标左键拖动，或使用键盘 <code>←</code> / <code>→</code> 方向键。</li><li><strong>缩放时间轴：</strong> 滚动鼠标滚轮 / 触控板双指缩放，或按 <code>+</code> / <code>-</code>。切换标的或周期时自动保留当前可见 K 线数量。</li><li><strong>手动缩放纵轴（价格轴）：</strong> 在右侧价格轴上按住上下拖动即可解锁自动缩放（<code>A</code> 熄灭），此时图表也支持上下平移。双击价格轴或点击 <strong><code>A</code></strong> 恢复自动缩放。</li><li><strong>调整子面板高度：</strong> 拖动主图、MACD、成交量及副图之间的细分隔线；双击分隔线（或点击 <strong>技术指标 (Fx) → 重置面板高度</strong>）即可还原默认比例。</li><li><strong>重置视图：</strong> 双击图表空白区域（在完整历史与默认缩放间切换）。</li><li><strong>跳转日期：</strong> 点击左下角 <strong><code>跳转日期…</code></strong>（或按 <code>Alt+G</code>），输入日期后回车。</li><li><strong>图表右键菜单：</strong> 在图表任意位置单击鼠标右键可快速执行：<ul><li><strong>更小周期 / 更大周期</strong> — 在 20 个周期之间一键快速上下切换。</li><li><strong>在 <code>$...</code> 添加水平线</strong> / <strong>在 <code>$...</code> 添加价格预警</strong> / <strong>复制价格</strong>。</li><li>右键点中画线时显示专属操作（<strong>锁定/解锁</strong>、<strong>置于K线下方 / 置于K线上方</strong>、<strong>周期可见性</strong>、<strong>编辑笔记</strong>、<strong>删除</strong>）。</li><li><strong>添加/移除自选</strong>、<strong>在新标签页打开</strong>、<strong>重置价格轴</strong>、<strong>重置图表视图</strong>、<strong>使用指南 (<code>F1</code>)</strong> 以及 <strong>切换到简体中文 / Switch to English</strong>。</li></ul></li></ul>
+<h3 id="点击查看单根-k-线详情k-线详情弹窗">点击查看单根 K 线详情（K 线详情弹窗）<a class="h-anch" href="#点击查看单根-k-线详情k-线详情弹窗" aria-label="Link to section">#</a></h3>
+<p>直接点击任意一根 K 线的实体或影线，即可弹出简洁的 <strong>K 线 OHLC 详情卡片</strong>：</p>
+<figure class="guide-fig"><img src="guide/01b_candle_inspector.png" alt="K 线点击详情弹窗" loading="lazy" data-zoom="1"><figcaption>K 线点击详情弹窗</figcaption></figure>
+<ul><li>在所有子面板上以浅蓝色竖条高亮选中 K 线。</li><li>完整展示 <strong>日期</strong>、<strong>周期</strong>、<strong>涨跌额与涨跌幅</strong>、<strong>开盘 / 最高 / 最低 / 收盘价</strong>、<strong>开盘至收盘变动</strong>、<strong>振幅 ($ 与 %)</strong> 及 <strong>成交量</strong>。</li><li>点击弹窗右上角 <strong><code>‹</code></strong> / <strong><code>›</code></strong> 可逐根向前/向后切换查看；按 <code>Esc</code> 或点击 <strong><code>×</code></strong> 关闭。</li></ul>
+<h3 id="坐标模式与分红复权">坐标模式与分红复权<a class="h-anch" href="#坐标模式与分红复权" aria-label="Link to section">#</a></h3>
+<ul><li><strong>对数坐标（默认）：</strong> 相同的纵轴距离代表相同的涨跌百分比，最适合多年度加密与成长股图表。按 <code>L</code> 一键切换对数 ↔ 线性。</li><li><strong>线性坐标：</strong> 相同的纵轴距离代表相同的绝对价差。</li><li><strong>百分比 (<code>%</code>)：</strong> 以左侧第一根可见 K 线为 <code>0%</code> 基准显示累计涨跌幅。</li><li><strong>分红复权 (<code>ADJ</code>)：</strong> 针对股票与 ETF 在后台自动拉取分红数据进行前复权（缓存于 IndexedDB），可点击状态栏 <strong><code>复权</code></strong> 随时开关。</li></ul>
+<hr>
+<h2 id="3-标的搜索与多市场切换">3. 标的搜索与多市场切换<a class="h-anch" href="#3-标的搜索与多市场切换" aria-label="Link to section">#</a></h2>
+<p>在图表任意位置按 <strong><code>/</code></strong>（或点击左上角标的按钮）即可打开 <strong>标的搜索弹窗</strong>：</p>
+<figure class="guide-fig"><img src="guide/02_symbol_picker.png" alt="标的搜索弹窗：搜索 Gold 跨市场呈现期货、现货、商品指数与 ETF" loading="lazy" data-zoom="1"><figcaption>标的搜索弹窗：搜索 Gold 跨市场呈现期货、现货、商品指数与 ETF</figcaption></figure>
+<h3 id="实战示例跨市场查找黄金相关标的">实战示例：跨市场查找黄金相关标的<a class="h-anch" href="#实战示例跨市场查找黄金相关标的" aria-label="Link to section">#</a></h3>
+<ol><li>按 <strong><code>/</code></strong> 打开搜索框。</li><li>输入 <code>Gold</code>。</li><li>毫秒级列出所有市场中的相关标的：<ul><li><strong><code>GC1!</code></strong> — COMEX 黄金期货</li><li><strong><code>XAU/USD</code></strong> — 现货黄金 / 美元</li><li><strong><code>SPGSGC</code></strong>、<strong><code>XAU.IDX</code></strong>、<strong><code>GDM</code></strong>、<strong><code>HUI</code></strong> — 标普高盛黄金现货指数及黄金矿业指数</li><li><strong><code>GLD</code></strong>、<strong><code>GOLD</code></strong> — 黄金 ETF 与金矿股</li></ul></li><li>使用 <code>↑</code> / <code>↓</code> 与 <code>Enter</code>（或直接点击）切换图表。</li></ol>
+<h3 id="支持的-9-大市场分类">支持的 9 大市场分类<a class="h-anch" href="#支持的-9-大市场分类" aria-label="Link to section">#</a></h3>
+<div class="tbl-wrap"><table><thead><tr><th>分类标签</th><th>覆盖范围</th><th>数据源与特性</th></tr></thead><tbody><tr><td><strong>全部</strong></td><td>一键检索 24,000+ 全球标的</td><td>美股与港/A股全量目录首次搜索时懒加载，启动零延迟。</td></tr><tr><td><strong>加密货币</strong></td><td>全部 Coinbase USD 现货（<code>BTC/USD</code>、<code>ETH/USD</code>、<code>SOL/USD</code>、<code>XRP/USD</code> 等）+ <strong>加密指数</strong>（<code>TOTAL</code>、<code>TOTAL2</code>、<code>TOTAL3</code>、<code>STABLES</code>、<code>BTC.D</code>、<code>ETH.D</code>、<code>CMC100</code>、<code>CMC20</code>、<code>ALTSEASON</code>、DeFi TVL、加密恐惧贪婪指数）</td><td>主源 Coinbase Exchange 实时 WebSocket + REST，自动由 Bitstamp 补全早期历史。主源中断或停滞时自动切换至 <strong>Binance Vision / OKX / Kraken / Bitstamp / Binance.US</strong>，并每 30 秒探测主源自动切回。</td></tr><tr><td><strong>美股</strong></td><td><code>13,280</code> 只美股与 ETF（<code>AAPL</code>、<code>NVDA</code>、<code>SPY</code>、<code>QQQ</code>、<code>BITU</code> 等）</td><td>CNBC 实时与历史行情，盘前/盘后自动展示扩展时段涨跌（常规美股交易时段自动隐藏盘前/盘后标签）。</td></tr><tr><td><strong>港股</strong></td><td>港交所主板/ETF（<code>0700.HK</code>、<code>9988.HK</code>、<code>2800.HK</code> 等）</td><td>腾讯财经前复权 (<code>qfq</code>) 行情。</td></tr><tr><td><strong>A股</strong></td><td>沪市、深市、科创板、创业板、北交所（<code>600519.SS</code>、<code>000001.SZ</code> 等）</td><td>腾讯财经前复权 (<code>qfq</code>) 行情。</td></tr><tr><td><strong>外汇</strong></td><td>主要货币对与美元指数（<code>EUR/USD</code>、<code>USD/JPY</code>、<code>GBP/USD</code>、<code>USD/CNH</code>、<code>DXY</code> 等）</td><td>CNBC 外汇数据源。</td></tr><tr><td><strong>大宗商品</strong></td><td>原油、天然气、黄金、白银、铜、铂金、小麦、玉米及 40+ 商品指数（<code>CL1!</code>、<code>NG1!</code>、<code>GC1!</code>、<code>SI1!</code>、<code>HG1!</code>、<code>XPT/USD</code>、<code>BCOM</code>、<code>SPGSCI</code> 等）</td><td>CNBC 期货与商品指数源。</td></tr><tr><td><strong>期货</strong></td><td>股指、国债、能源、金属与农产品期货（<code>ES1!</code>、<code>NQ1!</code>、<code>YM1!</code>、<code>ZB1!</code> 等）</td><td>CNBC 期货源。</td></tr><tr><td><strong>指数</strong></td><td>全球股指（美股 <code>SPX</code>/<code>DJI</code> 回溯至 1896 年/<code>NDX</code>/<code>VIX</code>、A股 <code>SSEC</code>/<code>CSI300</code>、港股 <code>HSI</code>/<code>HSTECH</code>、日经 <code>N225</code>、韩国 <code>KOSPI</code>、德国 <code>DAX</code>）及美股恐惧贪婪指数</td><td>自动启用备用成交量源补全（如 <code>SSEC</code>、<code>CSI300</code>、<code>SPX</code> 均具备完整成交量；无成交量的 <code>VIX</code> 自动隐藏成交量面板）。</td></tr></tbody></table></div>
+<hr>
+<h2 id="4-20-种-k-线周期与-7-种图表样式">4. 20 种 K 线周期与 7 种图表样式<a class="h-anch" href="#4-20-种-k-线周期与-7-种图表样式" aria-label="Link to section">#</a></h2>
+<h3 id="20-种-k-线周期">20 种 K 线周期<a class="h-anch" href="#20-种-k-线周期" aria-label="Link to section">#</a></h3>
+<ul><li><strong>小时级（本地时间，按需懒加载）：</strong> <code>1H</code>、<code>2H</code>、<code>3H</code>、<code>4H</code>、<code>6H</code>、<code>8H</code>、<code>12H</code>。向左拖拽时自动向历史回填更早小时数据并写入 IndexedDB。</li><li><strong>日线级（UTC）：</strong> <code>1D</code>、<code>2D</code>、<code>3D</code>、<code>4D</code>。</li><li><strong>周线级（UTC，周一对齐）：</strong> <code>1W</code>、<code>2W</code>、<code>3W</code>。</li><li><strong>月线级（UTC，自然月对齐）：</strong> <code>1M</code>、<code>2M</code>、<code>3M</code>、<code>4M</code>、<code>6M</code>。</li><li><strong>年线级（UTC）：</strong> <code>1Y</code>。</li></ul>
+<blockquote><p><strong>小技巧：</strong> 在图表上右键选择 <strong>更小周期</strong> 或 <strong>更大周期</strong>，可像翻页一样顺滑浏览全部 20 个周期。</p></blockquote>
+<h3 id="7-种图表样式">7 种图表样式<a class="h-anch" href="#7-种图表样式" aria-label="Link to section">#</a></h3>
+<p>点击标的按钮旁的蜡烛图标可切换：</p>
+<ol><li><strong>空心K线</strong> <em>(默认)</em> — 收盘 ≥ 开盘为空心绿柱；收盘 &lt; 开盘为实心红柱。</li><li><strong>实心K线</strong> — 传统红绿实心蜡烛图。</li><li><strong>平均K线 (HA)</strong> — Heikin-Ashi 平滑趋势蜡烛图。</li><li><strong>美国线 (OHLC)</strong> — 经典左开右收竹节线。</li><li><strong>折线图</strong> — 收盘价连续曲线。</li><li><strong>面积图</strong> — 收盘价曲线搭配天蓝色渐变填充。</li><li><strong>基准线</strong> — 以左边缘基准价分界的红绿双向面积图。</li></ol>
+<hr>
+<h2 id="5-均线-mamacd技术指标与策略信号">5. 均线 (MA)、MACD、技术指标与策略信号<a class="h-anch" href="#5-均线-mamacd技术指标与策略信号" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/04_indicators_and_ma_config.png" alt="技术指标与 MA 均线周期配置弹窗" loading="lazy" data-zoom="1"><figcaption>技术指标与 MA 均线周期配置弹窗</figcaption></figure>
+<h3 id="移动平均线-ma1ma5-与交叉标记">移动平均线 (<code>MA1</code>–<code>MA5</code>) 与交叉标记<a class="h-anch" href="#移动平均线-ma1ma5-与交叉标记" aria-label="Link to section">#</a></h3>
+<ul><li>点击顶部 <strong><code>MA</code></strong> 开关全部均线；点击 <strong><code>MA</code></strong> 旁边的 <strong><code>▾</code></strong> 打开 <strong>均线周期 (MA)</strong> 设置：<ul><li>可针对任意周期（<code>1H</code> 至 <code>1Y</code>）分别编辑 5 条均线周期（<code>MA1</code>–<code>MA5</code>）。</li><li>点击 <strong><code>应用到 1D–4D</code></strong> 一键同步到同组周期，或点击 <strong><code>重置 1D</code></strong> / <strong><code>重置全部周期</code></strong>。</li></ul></li><li><strong>单条均线开关：</strong> 点击主图左上角均线图例中的小眼睛图标或单条均线名称，即可单独显示/隐藏某一条均线。</li><li><strong>均线交叉标记 (<code>×</code>)：</strong><ul><li>绿色 <code>×</code> = 金叉（短均线上穿长均线）；红色 <code>×</code> = 死叉。</li><li>鼠标悬停任意 <code>×</code> 标记可查看交叉均线组合、日期与交叉价位。</li><li><strong>当根 K 线高亮：</strong> 如果交叉发生在<strong>当前最新一根 K 线</strong>上，该 <code>×</code> 标记会以 <strong>更粗的亮蓝色线条</strong> 突出显示，让你一眼发现正在发生的信号！</li></ul></li></ul>
+<h3 id="macd-12-26-9">MACD (<code>12, 26, 9</code>)<a class="h-anch" href="#macd-12-26-9" aria-label="Link to section">#</a></h3>
+<ul><li>点击 <strong><code>MACD</code></strong> 或按 <strong><code>M</code></strong> 开关 MACD 面板。</li><li>包含快线（蓝）、信号线（橙）、四色动能柱（放量/缩量红绿柱）及交叉 <code>×</code> 标记（当根 K 线交叉同样以<strong>加粗蓝色</strong>高亮）。</li></ul>
+<h3 id="更多叠加与副图指标-fx">更多叠加与副图指标 (<code>Fx</code>)<a class="h-anch" href="#更多叠加与副图指标-fx" aria-label="Link to section">#</a></h3>
+<p>点击 <strong><code>Fx</code></strong> 开关更多技术指标：</p>
+<ul><li><strong>主图叠加：</strong> 布林带 (<code>20, 2</code>)、EMA 均线带 (<code>9/21/50/200</code>)、VWAP (<code>日/年初至今</code>)、Supertrend (<code>10, 3</code>)。</li><li><strong>副图面板：</strong> 成交量 + <code>MA(3)</code>（默认开启）、RSI (<code>14</code>)、Stochastic (<code>14, 3, 3</code>)、ATR (<code>14</code>)。</li><li>点击菜单底部的 <strong><code>重置面板高度</code></strong> 可恢复所有面板默认高度比例。</li></ul>
+<h3 id="1d-策略信号标记与命令行工具">1D 策略信号标记与命令行工具<a class="h-anch" href="#1d-策略信号标记与命令行工具" aria-label="Link to section">#</a></h3>
+<p>在 <strong>信号</strong> 下拉框（工具栏或 <code>•••</code> 溢出菜单中）可开启日线策略参考三角标记（<code>Hybrid SAR</code>、<code>R2 逆势</code>、<code>S8c 仅做多</code>、<code>抄底观察</code>），并支持通过命令行对任意加密现货定时扫描：</p>
+<pre><code class="lang-bash">python3 crypto_signal.py -p BTC-USD ETH-USD SOL-USD -s all</code></pre>
+<hr>
+<h2 id="6-叠加对比标的独立双轴与百分比模式">6. 叠加对比标的（独立双轴与百分比模式）<a class="h-anch" href="#6-叠加对比标的独立双轴与百分比模式" aria-label="Link to section">#</a></h2>
+<p>在同一张图表中叠加任意其他标的，直观观察联动与背离——即使两个标的的价格相差十倍或上千倍也不会被压扁。</p>
+<figure class="guide-fig"><img src="guide/03_compare_dual_scale.png" alt="双独立坐标轴叠加对比：BTC/USD 叠加标普 500 (SPX)" loading="lazy" data-zoom="1"><figcaption>双独立坐标轴叠加对比：BTC/USD 叠加标普 500 (SPX)</figcaption></figure>
+<h3 id="实战示例在-btcusd45000上叠加-spx7300">实战示例：在 <code>BTC/USD</code>（~$45,000）上叠加 <code>SPX</code>（~7,300）<a class="h-anch" href="#实战示例在-btcusd45000上叠加-spx7300" aria-label="Link to section">#</a></h3>
+<ol><li>点击顶部 <strong><code>⊕</code>（叠加对比）</strong> 按钮。</li><li>在弹窗顶部选择坐标模式：<ul><li>*<em><code>独立坐标轴</code> </em>(默认)*** — 自动为叠加标的分配右侧独立的彩色价格纵轴（例如最右侧蓝色 <code>SPX 7,301.33</code> 纵轴），两条曲线均充分利用垂直空间，完全不被挤压！</li><li><strong><code>统一百分比</code></strong> — 自动切换至 <code>%</code> 坐标，使主标的与叠加标的从左边缘同一起点 <code>0%</code> 比较相对收益。</li></ul></li><li>搜索并点击 <code>SPX</code>（标普 500 指数）。</li><li>次级状态条右侧出现 <strong><code>● SPX 7,301.33 ×</code></strong> 对比标签：<ul><li>叠加多个标的时，点击不同标签可切换最右侧独立纵轴显示的标的。</li><li>在最右侧独立纵轴上上下拖动可单独缩放对比标的；双击自动适配；点击 <strong><code>×</code></strong> 移除对比。</li></ul></li></ol>
+<hr>
+<h2 id="7-预测-k-线与可拖拽艾略特波浪">7. 预测 K 线与可拖拽艾略特波浪<a class="h-anch" href="#7-预测-k-线与可拖拽艾略特波浪" aria-label="Link to section">#</a></h2>
+<p>提前推演未来价格走势及艾略特波浪结构对 <code>MA1–MA5</code> 与 <code>MACD</code> 交叉的影响。</p>
+<figure class="guide-fig"><img src="guide/05_projected_elliott_wave.png" alt="预测 K 线与艾略特驱动 5 浪 (Impulse 1-5) 配置与图表拖拽点" loading="lazy" data-zoom="1"><figcaption>预测 K 线与艾略特驱动 5 浪 (Impulse 1-5) 配置与图表拖拽点</figcaption></figure>
+<figure class="guide-fig is-gif"><img src="guide/demo_elliott_wave_projection.gif" alt="预测 K 线与艾略特波浪动态演示" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">动态演示</span>预测 K 线与艾略特波浪动态演示</figcaption></figure>
+<h3 id="实战示例在-btcusd-上规划-20-根-k-线的驱动-5-浪上涨路径">实战示例：在 <code>BTC/USD</code> 上规划 20 根 K 线的驱动 5 浪上涨路径<a class="h-anch" href="#实战示例在-btcusd-上规划-20-根-k-线的驱动-5-浪上涨路径" aria-label="Link to section">#</a></h3>
+<ol><li>点击顶部工具栏第一个图标 <strong>预测 K 线</strong> 旁的 <strong><code>▾</code></strong> 箭头（直接点击主图标可一键隐藏/显示预测）。</li><li>确保顶部开关为 <strong><code>开启</code></strong>。</li><li>设置 <strong>K线数</strong>（如点击 <code>20</code>，或输入 <code>0</code>–<code>400</code>）。</li><li>输入 <strong>目标价格</strong>（例如 <code>59259</code>，对应 +32% 走势）。图表右侧浅灰阴影区会立即生成预测 K 线，并实时绘制虚线延伸的 <code>MA1–MA5</code> 与 <code>MACD</code>！</li><li>选择 <strong>波浪形态</strong>：<ul><li><strong><code>直线趋势</code></strong> — 平滑等比直线走势。</li><li><strong><code>驱动5浪 (1-5)</code></strong> — 经典 5 浪推动结构，可自由调整 <code>1</code>、<code>2</code>、<code>3</code>、<code>4</code> 转折点（起点与终点 <code>5</code> 固定）。</li><li><strong><code>引导/终结楔形</code></strong> — 重叠收敛的 5 浪斜纹浪。</li><li><strong><code>锯齿3浪 (A-C)</code></strong> — 急跌/急涨 3 浪调整（可调 <code>A</code>、<code>B</code> 点）。</li><li><strong><code>平台3浪 (A-C)</code></strong> — 横向 3 浪调整（可调 <code>A</code>、<code>B</code> 点）。</li><li><strong><code>三角形 (A-E)</code></strong> — 5 浪收敛整理（可调 <code>A</code>–<code>D</code> 点）。</li></ul></li><li><strong>调整波浪转折点：</strong><ul><li><strong>图表直接拖拽：</strong> 将鼠标移到图表上带编号的蓝色圆点（<code>1</code>、<code>2</code>、<code>3</code>、<code>4</code> 或 <code>A</code>、<code>B</code>），光标变为抓手后即可直接拖拽到任意 K 线与价格（拖动中按 <code>Esc</code> 取消）。</li><li><strong>精确输入：</strong> 在弹窗下方的 <strong>转折点</strong> 列表中直接修改 K 线序号或价格；点击 <strong><code>重置点位</code></strong> 恢复斐波那契默认比例。</li></ul></li><li>预测配置按 <strong>标的独立保存</strong>，且在切换周期时自动按比例换算！</li></ol>
+<hr>
+<h2 id="8-画线工具层级控制画线锁定与图表笔记">8. 画线工具、层级控制、画线锁定与图表笔记<a class="h-anch" href="#8-画线工具层级控制画线锁定与图表笔记" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/06_drawings_lock_layer.png" alt="画线工具、置底不遮挡 K 线、单条画线锁定与笔记列表" loading="lazy" data-zoom="1"><figcaption>画线工具、置底不遮挡 K 线、单条画线锁定与笔记列表</figcaption></figure>
+<figure class="guide-fig is-gif"><img src="guide/demo_drawings_lock_layer.gif" alt="画线、置底与锁定动态操作演示" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">动态演示</span>画线、置底与锁定动态操作演示</figcaption></figure>
+<h3 id="左侧-11-种画线与测距工具">左侧 11 种画线与测距工具<a class="h-anch" href="#左侧-11-种画线与测距工具" aria-label="Link to section">#</a></h3>
+<div class="tbl-wrap"><table><thead><tr><th>工具</th><th>快捷键</th><th>绘制与使用方式</th></tr></thead><tbody><tr><td><strong>光标 / 十字线</strong></td><td><code>1</code> 或 <code>Esc</code></td><td>默认选中、拖拽平移与十字线查看模式。</td></tr><tr><td><strong>趋势线</strong></td><td><code>Alt+T</code></td><td>点击起点 → 点击终点；可在顶部格式条勾选 <strong><code>延伸</code></strong> 向右无限延伸。</td></tr><tr><td><strong>射线</strong></td><td><code>Alt+E</code></td><td>点击起点 → 点击方向，自动向右无限延伸。</td></tr><tr><td><strong>平行通道</strong></td><td><code>Alt+C</code></td><td><strong>点击 3 次：</strong> 基准线起点 → 基准线终点 → 确定平行线宽度。默认同时开启左右延伸（可通过 <strong><code>左延</code></strong> / <strong><code>右延</code></strong> 独立开关），具备 <strong>6 个控制点</strong>（端点保持等宽旋转/拉伸，中点独立调节通道宽度）。</td></tr><tr><td><strong>水平线</strong></td><td><code>Alt+H</code></td><td>点击目标价位放置，右侧 Y 轴自动显示同色价格标签。</td></tr><tr><td><strong>水平射线</strong></td><td><code>Alt+J</code></td><td>点击起点向右水平延伸，右侧显示价格标签。</td></tr><tr><td><strong>垂直线</strong></td><td><code>Alt+V</code></td><td>点击目标日期，垂直贯穿主图、MACD、成交量与所有副图。</td></tr><tr><td><strong>文本标签</strong></td><td><code>Alt+N</code></td><td>点击放置 → 输入文字 → <code>Enter</code> 保存；双击重新编辑，悬停停顿 2 倍放大预览。</td></tr><tr><td><strong>笔记标记</strong></td><td><code>Alt+M</code></td><td>点击 <strong>任意面板</strong>（主图、成交量、MACD、RSI、Stoch、ATR）→ 撰写多行笔记（<code>Ctrl/Cmd+Enter</code> 保存）。仅在创建它的周期中显示。</td></tr><tr><td><strong>价格区间</strong></td><td><code>Alt+P</code></td><td>点击两点测量并持久标注 <code>$</code> 与 <code>%</code> 幅度，悬停标签自动 2 倍放大。</td></tr><tr><td><strong>目标价位</strong></td><td><code>Alt+R</code></td><td><strong>点击 4 次：</strong> <code>top</code> → <code>left</code> → <code>right</code>（定义颈线与形态高度）→ <code>break</code>（自动约束在颈线或其虚线延长线上，等高投射目标价位）。</td></tr><tr><td><strong>测距标尺</strong></td><td><code>Shift+拖动</code></td><td>按住 Shift 在任意两根 K 线间拖拽，即时显示涨跌额、涨跌幅、K 线数、日历跨度与累计成交量。</td></tr></tbody></table></div>
+<h3 id="磁铁模式ohlc-吸附">磁铁模式（OHLC 吸附）<a class="h-anch" href="#磁铁模式ohlc-吸附" aria-label="Link to section">#</a></h3>
+<ul><li>点击左侧工具栏的 <strong>磁铁图标</strong> 开关吸附；点击右下角小三角或右键磁铁图标选择：<ul><li>*<em><code>强磁铁模式</code> </em>(开启时默认)*** — 始终吸附到最近的 K 线开/高/低/收盘价。</li><li><strong><code>弱磁铁模式</code></strong> — 光标距离 OHLC 在 18 像素内时自动吸附。</li><li><strong><code>关闭</code></strong> — 完全自由落点。</li></ul></li></ul>
+<h3 id="选中画线格式条">选中画线格式条<a class="h-anch" href="#选中画线格式条" aria-label="Link to section">#</a></h3>
+<p>点击图表上任意画线或笔记，次级状态条右侧立即展开格式条：</p>
+<ul><li><strong>颜色：</strong> 6 种高辨识度色块（蓝、深灰、绿、红、琥珀、粉）。</li><li><strong>线宽与线型：</strong> <code>1px</code> / <code>1.5</code> / <code>2.5</code> 以及实线（<code>—</code>）、虚线（<code>---</code>）、点线（<code>···</code>）。</li><li><strong>延伸：</strong> <code>延伸</code>（趋势线/射线/目标价位）或 <code>左延</code> / <code>右延</code>（平行通道）。</li><li><strong>周期可见性 (<code>全部周期</code>)：</strong> 点击设置仅在指定周期显示（<code>全部</code>、<code>仅 1D</code>、<code>≤ 1D</code>、<code>≥ 1D</code> 或自由勾选周期分组与单个周期）。</li><li><strong>层级 (<code>置顶</code> / <code>置底</code>)：</strong> 控制画线位于 K 线上方还是下方。</li><li><strong>锁定 (<code>锁定</code> / <code>已锁定</code>)：</strong> 防止误操作修改或删除。</li><li><strong><code>复制</code>：</strong> 稍微偏移复制一条新画线（复制已锁定的画线会自动生成<strong>未锁定</strong>的副本）。</li><li><strong><code>删除</code>：</strong> 二次确认后删除（快捷键 <code>Delete</code> / <code>Backspace</code>）。</li></ul>
+<h3 id="画线层级控制置于-k-线上方-下方">画线层级控制（置于 K 线上方 / 下方）<a class="h-anch" href="#画线层级控制置于-k-线上方-下方" aria-label="Link to section">#</a></h3>
+<p>当支撑线、趋势线、通道或笔记穿过 K 线密集区时，可将其移至 <strong>K 线下方</strong>，让每一根 K 线的实体与上下影线都清晰可见、绝不遮挡：</p>
+<ol><li>选中画线后点击格式条上的 <strong><code>置顶</code></strong>（按钮高亮变为 <strong><code>置底</code></strong>），<strong>或者</strong> 右键该画线选择 <strong><code>置于K线下方</code></strong>。</li><li>画线立即退至 K 线、均线、成交量柱及副图指标曲线的底层。</li><li>当你点击选中这条置底画线时，它的拖拽圆点手柄会自动浮于最顶层方便编辑；取消选中后 K 线再次完整呈现在最上方。</li><li>随时点击 <strong><code>置底</code></strong> 或右键 <strong><code>置于K线上方</code></strong> 即可移回顶层。</li></ol>
+<h3 id="单条画线锁定与全局锁定">单条画线锁定与全局锁定<a class="h-anch" href="#单条画线锁定与全局锁定" aria-label="Link to section">#</a></h3>
+<ul><li><strong>单条锁定：</strong> 选中任意画线或笔记，点击格式条 <strong><code>锁定</code></strong>（或右键 <strong><code>锁定画线</code></strong>，或在笔记弹窗内点击 <strong><code>锁定</code></strong>）。<ul><li>图表上会显示小巧的 <strong>挂锁角标</strong>（未选中时淡雅不抢眼，选中时为天蓝色），笔记列表中同步显示 <strong><code>已锁定</code></strong> 标签。</li><li>锁定后禁止拖动、调整端点、修改颜色/线宽/线型/延伸/周期可见性/层级、编辑文本或删除（包括 <code>Delete</code> 键与笔记列表删除按钮），直到手动解锁。</li><li>点击左侧垃圾桶 <strong>清空全部画线</strong> 时，所有 <strong>已锁定画线均会被自动保留</strong>，仅移除未锁定的画线！</li></ul></li><li><strong>全局锁定：</strong> 点击左侧工具栏的挂锁图标（<strong>锁定全部画线</strong>）可一键冻结图表上的所有画线。</li></ul>
+<h3 id="笔记标记与笔记列表面板-altl">笔记标记与笔记列表面板 (<code>Alt+L</code>)<a class="h-anch" href="#笔记标记与笔记列表面板-altl" aria-label="Link to section">#</a></h3>
+<ul><li>点击图表上的笔记气泡可打开浮窗阅读，支持 <strong><code>− 13px +</code></strong> 调节正文字号（<code>10px</code>–<code>28px</code>）、<strong><code>锁定</code></strong> 或 <strong><code>编辑</code></strong>。</li><li>按 <strong><code>Alt+L</code></strong> 打开右侧 <strong><code>笔记</code></strong> 标签页，集中管理<strong>跨所有标的与周期</strong>的笔记：支持按标的/周期筛选、按最新/最早排序，点击任意卡片即可自动切换标的、周期、展开对应副图并精准居中到该 K 线！</li></ul>
+<hr>
+<h2 id="9-k-线回放与内置模拟交易">9. K 线回放与内置模拟交易<a class="h-anch" href="#9-k-线回放与内置模拟交易" aria-label="Link to section">#</a></h2>
+<p>利用真实历史行情演练图表分析与交易纪律——既可指定标的与日期（<strong>手动回放</strong>），也可在隐藏标的的随机历史片段中进行无后视偏差的 <strong>盲测随机回放</strong> 与 <strong>模拟交易</strong>。</p>
+<figure class="guide-fig is-gif"><img src="replay_paper_demo.gif" alt="K 线回放与模拟交易动态演示" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">动态演示</span>K 线回放与模拟交易动态演示</figcaption></figure>
+<h3 id="一手动-k-线回放">一、手动 K 线回放<a class="h-anch" href="#一手动-k-线回放" aria-label="Link to section">#</a></h3>
+<ol><li>点击顶部 <strong><code>K 线回放</code></strong>，在图表正下方展开停靠式控制栏（自动重新布局画布，绝不遮挡 MACD 或成交量面板）。</li><li>在图表上点击任意历史 K 线作为起点，实时推送自动暂停。</li><li>使用底部控制栏推进回放：<ul><li><strong><code>‹</code> / <code>›</code>：</strong> 逐根后退或前进。</li><li><strong><code>播放</code> / <code>暂停</code>：</strong> 自动步进，默认速度 <strong><code>1×</code></strong>（800 ms），可选 <strong><code>2×</code></strong>（350 ms）或 <strong><code>5×</code></strong>（120 ms）。</li><li><strong><code>跳转</code>：</strong> 重新在图表上选择新的起始 K 线。</li><li><strong><code>模拟交易</code>：</strong> 在手动回放中按需开启模拟交易面板。</li><li><strong><code>退出</code></strong>（或 <code>Esc</code>）：结束回放并恢复实时图表。</li></ul></li><li><strong>跨周期绝对一致：</strong> 回放先截断底层日/小时 K 线再聚合生成高周期（<code>1W</code>、<code>1M</code> 等），因此中途切换 <code>1D</code> ↔ <code>1W</code> ↔ <code>1M</code> 时最后一根 K 线的收盘价完全一致，杜绝未来数据泄露。</li></ol>
+<h3 id="二盲测随机回放">二、盲测随机回放<a class="h-anch" href="#二盲测随机回放" aria-label="Link to section">#</a></h3>
+<p>彻底消除“我知道后面怎么走”的后视偏差：</p>
+<ol><li>打开 <strong>K 线回放</strong>，在下拉池中选择随机范围：<strong><code>综合池</code></strong> <em>(默认)</em>、<strong><code>自选列表</code></strong>、<strong><code>全部 (2.4万)</code></strong>、<strong><code>美股</code></strong>、<strong><code>港/A股</code></strong>、<strong><code>加密货币</code></strong>、<strong><code>外汇/期货</code></strong> 或 <strong><code>指数</code></strong>。</li><li>点击 <strong><code>随机盲测</code></strong>，系统自动随机抽取一只标的，并在其历史前 <strong>35%–50%</strong> 处截断起步：<ul><li>标的名称（<code>HIDDEN</code>）、浏览器标题、URL Hash（<code>#BLIND</code>）与真实价格全部隐藏，起始 K 线收盘价归一化为 <strong><code>100.00</code></strong>。</li><li>日期隐藏年份，仅显示星期与月日（如 <strong><code>Mon 5/Dec</code></strong>、<strong><code>Fri 28/Feb</code></strong>），方便判断周末/月末收盘而不暴露年份；最新一根 K 线的日期固定显示在 X 轴蓝色胶囊中。</li><li>盲测期间的画线保存在独立内存区，不会污染你的真实图表画线。</li></ul></li><li>随时点击 <strong><code>揭晓标的</code></strong>（或右键 <strong><code>揭晓隐藏标的</code></strong>）即可在当前 K 线位置无缝还原真实标的、真实日期与真实价格，且所有模拟持仓与盈亏比例分毫不差！</li></ol>
+<h3 id="三模拟交易系统">三、模拟交易系统<a class="h-anch" href="#三模拟交易系统" aria-label="Link to section">#</a></h3>
+<p>点击 <strong><code>随机盲测</code></strong> 时右侧自动打开 <strong><code>模拟交易</code></strong> 面板，默认初始资金 <strong><code>$100,000</code></strong>（可在 <code>初始资金 $</code> 自定义）。</p>
+<p><strong>1. 1D 盲测回放中的模拟持仓、止损线、成交标记与交易记录：</strong></p>
+<figure class="guide-fig"><img src="blind_replay_paper_trading.png" alt="1D 盲测随机回放与模拟交易" loading="lazy" data-zoom="1"><figcaption>1D 盲测随机回放与模拟交易</figcaption></figure>
+<p><strong>2. 切换至 1W 周期（收盘价与盈亏完全一致，1D 专属成交标记自动隐藏）：</strong></p>
+<figure class="guide-fig"><img src="replay_multi_timeframe.png" alt="1W 多周期回放一致视图" loading="lazy" data-zoom="1"><figcaption>1W 多周期回放一致视图</figcaption></figure>
+<p><strong>3. 点击“揭晓标的”后无缝映射为真实标的与价格：</strong></p>
+<figure class="guide-fig"><img src="replay_revealed.png" alt="揭晓标的后的完整视图" loading="lazy" data-zoom="1"><figcaption>揭晓标的后的完整视图</figcaption></figure>
+<h4 id="模拟下单实战流程">模拟下单实战流程<a class="h-anch" href="#模拟下单实战流程" aria-label="Link to section">#</a></h4>
+<ol><li>选择订单类型：<strong><code>市价单</code></strong>、<strong><code>限价单</code></strong> 或 <strong><code>止损/突破单</code></strong>。</li><li>选择下单仓位：<strong><code>10%</code></strong>、<strong><code>25%</code></strong> <em>(默认)</em>、<strong><code>50%</code></strong>、<strong><code>100%</code></strong> 或输入任意权益百分比。</li><li><em>（可选）</em> 填写 <strong><code>止损价</code></strong> / <strong><code>止盈价</code></strong> — 可手动输入，也可点击输入框右侧的 <strong><code>⌖</code></strong> 十字准星按钮后直接在图表上点击价位自动填入！</li><li><strong>图表右键快捷下单：</strong> 回放中在图表任意价位单击右键，可直接选择 <strong>模拟交易：挂买入/卖出限价或止损单</strong> 或一键 <strong>设置持仓止损 / 止盈</strong>。</li><li>点击 <strong><code>买入 / 做多</code></strong> 或 <strong><code>卖出 / 做空</code></strong>。开仓线（实线）、止盈止损线（虚线）和挂单线（点线）仅在右侧价格轴显示标签，绝不遮挡 K 线；成交三角标记（<code>▲</code> / <code>▼</code>）仅在 <strong><code>1D</code></strong> 显示，切换其他周期自动隐藏。</li><li>推进回放（<code>›</code> 或 <code>播放</code>）：系统按时间先后逐根撮合每根新揭示的底层日/小时 K 线（精准处理跳空开盘、限价/止损触发及止盈止损成交）；点击 <strong><code>‹</code></strong> 后退可干净回滚账户与成交状态。</li><li>使用 <strong><code>平仓 50%</code></strong>、<strong><code>全部平仓</code></strong>、<strong><code>一键反手</code></strong> 或实时修改 <strong><code>持仓止损</code> / <code>持仓止盈</code></strong> 管理仓位，并在底部查看 <strong>胜率</strong>、<strong>盈亏比</strong>、<strong>最大回撤</strong> 与完整成交历史。</li></ol>
+<hr>
+<h2 id="10-相关性分析图表">10. 相关性分析图表<a class="h-anch" href="#10-相关性分析图表" aria-label="Link to section">#</a></h2>
+<p>量化任意两只资产之间的协同程度，适用于宏观联动分析、对冲配对与组合分散度评估。</p>
+<figure class="guide-fig"><img src="guide/07_correlation_chart.png" alt="相关性分析图表：BTC/USD 与 SPX" loading="lazy" data-zoom="1"><figcaption>相关性分析图表：BTC/USD 与 SPX</figcaption></figure>
+<h3 id="实战示例分析-btcusd-与-spx-的动态相关性">实战示例：分析 <code>BTC/USD</code> 与 <code>SPX</code> 的动态相关性<a class="h-anch" href="#实战示例分析-btcusd-与-spx-的动态相关性" aria-label="Link to section">#</a></h3>
+<ol><li>点击顶部 <strong>相关性图表</strong> 图标或按 <strong><code>Alt+K</code></strong>。</li><li>选择 <strong>标的 A</strong>（蓝色胶囊）与 <strong>标的 B</strong>（琥珀胶囊），点击 <strong><code>⇄</code></strong> 一键互换。</li><li>按需调整参数：<ul><li><strong>周期：</strong> <code>1D</code>、<code>1W</code>、<code>1M</code>。</li><li><strong>滚动窗口：</strong> <code>20</code>、<code>30</code>、<code>60</code>、<code>90</code>、<code>180</code> 或自定义 <code>5–500</code> 根 K 线。</li><li><strong>模式：</strong> <strong><code>收益率</code></strong> <em>(周期涨跌幅 Pearson 相关系数，金融分析标准)</em> 或 <strong><code>价格</code></strong> <em>(价格水平相关性)</em>。</li><li><strong>时间范围：</strong> <code>3M</code>、<code>6M</code>、<code>1Y</code>、<code>2Y</code>、<code>5Y</code>、<code>ALL</code>。</li></ul></li><li>解读 <strong>6 级相关性强度徽标</strong> 与统计卡片：<ul><li><strong>强正相关</strong>（<code>r ≥ +0.70</code>）、<strong>中度正相关</strong>（<code>+0.30 ≤ r &lt; +0.70</code>）、<strong>弱正相关</strong>（<code>0 ≤ r &lt; +0.30</code>）、<strong>弱负相关</strong>（<code>-0.30 &lt; r &lt; 0</code>）、<strong>中度负相关</strong>（<code>-0.70 &lt; r ≤ -0.30</code>）、<strong>强负相关</strong>（<code>r ≤ -0.70</code>）。</li><li>卡片同步给出 <strong>最新滚动 <code>r</code></strong>、<strong>整体 <code>r</code></strong>、<strong>拟合优度 <code>R²</code></strong>、<strong>Beta 贝塔系数（OLS 斜率）</strong>、<strong>滚动最小/均值/最大</strong> 及 <strong>同向 K 线占比</strong>。</li></ul></li><li>鼠标悬停在 <strong>滚动 <code>r</code> 曲线</strong>、<strong>归一化 <code>%</code> 对比曲线</strong> 或 <strong>散点 + OLS 回归图</strong> 均可联动高亮精确日期；点击右上角 <strong><code>导出 PNG</code></strong> 保存高清分析图。</li></ol>
+<hr>
+<h2 id="11-多周期波动率图表">11. 多周期波动率图表<a class="h-anch" href="#11-多周期波动率图表" aria-label="Link to section">#</a></h2>
+<p>洞察任意标的当前处于低波压缩还是极端高波状态，并横向比较各时间周期的波动特征。</p>
+<figure class="guide-fig"><img src="guide/08_volatility_chart.png" alt="波动率分析图表：BTC/USD 多周期历史波动率" loading="lazy" data-zoom="1"><figcaption>波动率分析图表：BTC/USD 多周期历史波动率</figcaption></figure>
+<h3 id="实战示例诊断-btcusd-多周期波动状态">实战示例：诊断 <code>BTC/USD</code> 多周期波动状态<a class="h-anch" href="#实战示例诊断-btcusd-多周期波动状态" aria-label="Link to section">#</a></h3>
+<ol><li>点击顶部 <strong>波动率图表</strong> 图标或按 <strong><code>Alt+U</code></strong>。</li><li>选择分析标的、<strong>周期</strong>（<code>1H</code>、<code>4H</code>、<code>1D</code>、<code>1W</code>、<code>1M</code>）与 <strong>波动率指标</strong>：<ul><li><strong><code>历史波动率 (年化%)</code> (HV)</strong> — 基于收盘对数收益率计算的年化波动率。</li><li><strong><code>Parkinson 高低波动</code></strong> — 利用日内最高/最低价振幅估算的年化波动率，能捕捉收盘涨跌不大的剧烈震荡。</li><li><strong><code>ATR 百分比</code> (ATR%)</strong> — 每根 K 线的 Wilder 真实波幅占收盘价百分比。</li></ul></li><li>设置 <strong>滚动窗口</strong>（<code>10</code>–<code>90</code> 或自定义）与 <strong>时间范围</strong>（<code>3M</code>–<code>ALL</code>）。</li><li>查看顶部波动率状态徽标（如 <code>极高波动</code>、<code>高波动</code>、<code>正常波动</code>、<code>低波动</code>）、<strong>1σ 单根预期波动幅度</strong>、<strong>历史分位数</strong> 及 <strong>单根最大涨跌幅</strong>。</li><li>右下角支持自由切换 <strong><code>多周期对比</code></strong>（<code>1H</code>/<code>4H</code>/<code>1D</code>/<code>1W</code>/<code>1M</code> 当前值 vs 均值柱状图）、<strong><code>期限结构</code></strong> 与 <strong><code>收益分布</code></strong> 直方图；支持一键 <strong><code>导出 PNG</code></strong>。</li></ol>
+<hr>
+<h2 id="12-交易历史复盘">12. 交易历史复盘<a class="h-anch" href="#12-交易历史复盘" aria-label="Link to section">#</a></h2>
+<p>导入真实券商成交记录 CSV（支持 Fidelity 等标准导出），自动清洗配对每一笔多空交易，并在 K 线图上直观复盘每一次开仓与平仓！</p>
+<figure class="guide-fig"><img src="guide/09_trading_history_review.png" alt="交易历史复盘：BITU 2倍做多比特币 ETF 自动路由至 BTC/USD 主图并弹出交易详情" loading="lazy" data-zoom="1"><figcaption>交易历史复盘：BITU 2倍做多比特币 ETF 自动路由至 BTC/USD 主图并弹出交易详情</figcaption></figure>
+<figure class="guide-fig is-gif"><img src="guide/demo_analytics_and_trades.gif" alt="相关性、波动率与交易历史复盘动态演示" loading="lazy" data-zoom="1"><figcaption><span class="fig-badge">动态演示</span>相关性、波动率与交易历史复盘动态演示</figcaption></figure>
+<h3 id="实战示例导入-fidelity-csv-并复盘杠杆-etf-交易">实战示例：导入 Fidelity CSV 并复盘杠杆 ETF 交易<a class="h-anch" href="#实战示例导入-fidelity-csv-并复盘杠杆-etf-交易" aria-label="Link to section">#</a></h3>
+<ol><li>点击顶部 <strong>交易历史复盘</strong> 图标（或按 <strong><code>Alt+Y</code></strong>）打开右侧 <strong><code>交易</code></strong> 标签页。</li><li>点击 <strong><code>导入 CSV…</code></strong> 选择你的券商成交记录文件（例如 <code>Trading History.csv</code>）。</li><li><strong>自动数据整理与 FIFO 核算：</strong><ul><li>自动过滤非交易流水（分红、转账、<code>SPAXX</code> 等货币基金申赎、期权合约）。</li><li>完整保留碎股（如 <code>0.002</code> 股）并按 FIFO 精确核算 <strong>做多（买入→卖出）</strong>、<strong>做空（卖空→买回平仓）</strong>、部分平仓及未平仓持仓成本。</li><li>顶部汇总 <strong>净盈亏</strong>、<strong>胜率</strong>、<strong>交易笔数</strong>、<strong>盈亏比</strong>，支持按标的、盈亏结果（盈利/亏损/持仓中）和多种维度排序筛选。</li></ul></li><li><strong>点击列表中的任意一笔交易</strong>（例如 <code>BITU  23d  →BTC  +$870.00 (+20.47%)</code>）：<ul><li><strong>杠杆 ETF 自动跳转底层标的：</strong> 针对 2×/3× 多空杠杆 ETF（如 <code>BITU</code> → <code>BTC/USD</code>、<code>ETHU</code>/<code>ETHD</code>/<code>ETHT</code> → <code>ETH/USD</code>、<code>TQQQ</code>/<code>SQQQ</code> → <code>QQQ</code>、<code>SOXL</code>/<code>SOXS</code>/<code>USD</code> → <code>SOXX</code>），自动跳转到<strong>底层标的的 1D 图表</strong>以还原真实趋势结构！弹窗内点击 <strong><code>查看 BITU</code></strong> 可随时切回 ETF 自身图表。</li><li>图表精准跳转至该笔交易区间，绘制持仓阴影区与开/平仓标记，并弹出紧凑清晰的大号 <strong>交易复盘卡片</strong>（展示开/平仓价、日期、盈亏、持仓天数、数量、成本与分笔明细）。</li><li>点击卡片右上角 <strong><code>‹</code></strong> / <strong><code>›</code></strong> 快速浏览上一笔/下一笔交易。</li><li><strong>切换周期保持锚定：</strong> 复盘某笔交易时，无论你从 <code>1D</code> 切换到 <code>4H</code>、<code>1W</code> 还是其他周期，图表都会<strong>稳稳停留在那笔交易的开平仓时间窗口</strong>，不会跳回今天最新 K 线！</li></ul></li></ol>
+<hr>
+<h2 id="13-自动数据异常检测与无损修复">13. 自动数据异常检测与无损修复<a class="h-anch" href="#13-自动数据异常检测与无损修复" aria-label="Link to section">#</a></h2>
+<p>公开行情接口偶尔会出现错误数据（如单日成交量异常放大 100 倍、极端错误影线，或交易所暂停交易期间连续数月的零成交量直线）。</p>
+<figure class="guide-fig"><img src="guide/10_anomaly_repair.png" alt="BTC/USD 1D 数据异常检测与无损修复标记" loading="lazy" data-zoom="1"><figcaption>BTC/USD 1D 数据异常检测与无损修复标记</figcaption></figure>
+<h3 id="使用说明">使用说明<a class="h-anch" href="#使用说明" aria-label="Link to section">#</a></h3>
+<ul><li>在 <strong><code>1D</code> 及以上周期</strong>（<code>1D</code>–<code>1Y</code>），程序自动检测极端价格/成交量异常与停滞直线区间，并进行无损修复（如 Coinbase 历史停牌区间自动从 Binance/OKX 拉取真实 K 线替换）。</li><li><strong>日内小时周期（<code>&lt; 1D</code>，即 <code>1H</code>–<code>12H</code>）不应用异常修复</strong>，保留原始日内走势。</li><li>检测到异常时，主图右上角会出现蓝色胶囊（如 <strong><code>F  已修复 2 处异常  ↳</code></strong>）：<ul><li>点击 <strong><code>↳</code></strong> 在图表上逐一跳转定位异常位置。</li><li>将鼠标悬停在主图或成交量面板的蓝色 <strong><code>F</code></strong>（已修复）或琥珀 <strong><code>!</code></strong>（原始）圆标上，可对照查看 <strong>修复值与原始 OHLCV 数值</strong>。</li><li>点击单个圆标可单独开启/关闭该处修复，或点击右上角胶囊一键切换全部修复开关。</li></ul></li></ul>
+<hr>
+<h2 id="14-自选列表标的详情与价格预警">14. 自选列表、标的详情与价格预警<a class="h-anch" href="#14-自选列表标的详情与价格预警" aria-label="Link to section">#</a></h2>
+<figure class="guide-fig"><img src="guide/11_watchlist_hover.png" alt="自选列表分组管理与标的详情面板" loading="lazy" data-zoom="1"><figcaption>自选列表分组管理与标的详情面板</figcaption></figure>
+<h3 id="内置默认自选分组">内置默认自选分组<a class="h-anch" href="#内置默认自选分组" aria-label="Link to section">#</a></h3>
+<p>按 <strong><code>Alt+W</code></strong> 打开 <strong><code>自选列表</code></strong>，点击左上角分组名称即可切换或新建分组：</p>
+<ul><li><strong><code>自选列表</code>：</strong> 精选主流加密货币、美股核心科技/ETF 与加密总市值指数。</li><li><strong><code>加密货币</code>：</strong> 全部加密指数与主流币种，按市值从高到低排序。</li><li><strong><code>全球股指</code>：</strong> 美、中、港、日、韩各大核心股市指数。</li><li><strong><code>大宗商品</code>：</strong> 原油、天然气、黄金、白银、铜、铂金、小麦、玉米及主流商品指数。</li></ul>
+<h3 id="高效管理与交互细节">高效管理与交互细节<a class="h-anch" href="#高效管理与交互细节" aria-label="Link to section">#</a></h3>
+<ul><li>点击 <strong><code>+ 添加当前</code></strong> 将主图标的加入当前分组，或在下拉菜单中新建/重命名分组、调节列表字号（<code>− 12px +</code>）。</li><li><strong>1.5 倍悬停预览弹窗：</strong> 鼠标悬停在列表中任意非当前主图的标的行上，会自动弹出 <strong>1.5 倍大号字体</strong> 的详情预览（当前正在主图查看的标的不重复弹出）。</li><li><strong>简洁 3 列与右键菜单：</strong> 列表保持清爽无冗余图标，支持直接拖拽排序，<strong>右键任意行</strong> 可执行 <strong>移至顶部 / 移至底部</strong> <em>(操作后页面保持在当前滚动位置不跳动)</em>、<strong>在新标签页打开</strong>、<strong>相关性分析</strong>、<strong>波动率图表</strong> 或 <strong>移除</strong>。</li><li><strong>可折叠详情栏：</strong> 点击 <strong><code>详情</code></strong> 开关底部统计卡片（<code>52周最高/最低</code>、<code>昨收</code>、<code>20日量比</code>、<code>RSI (14)</code>、<code>ATR (14)</code>）。</li></ul>
+<h3 id="价格预警-alta">价格预警 (<code>Alt+A</code>)<a class="h-anch" href="#价格预警-alta" aria-label="Link to section">#</a></h3>
+<ul><li>在自选分组下拉菜单勾选 <strong><code>显示预警标签页</code></strong>（或按 <strong><code>Alt+A</code></strong>），或在图表任意价位右键选择 <strong><code>在 $... 添加价格预警</code></strong>。</li><li>支持 <strong><code>穿越</code></strong>、<strong><code>向上突破</code></strong>、<strong><code>向下跌破</code></strong>、自定义备注与提示音开关；标签页保持打开时触发自动弹窗、响铃与桌面通知，并在图表上以琥珀色虚线标示。</li></ul>
+<hr>
+<h2 id="15-多图同屏布局截图导出与数据备份">15. 多图同屏布局、截图导出与数据备份<a class="h-anch" href="#15-多图同屏布局截图导出与数据备份" aria-label="Link to section">#</a></h2>
+<h3 id="多图同屏网格">多图同屏网格<a class="h-anch" href="#多图同屏网格" aria-label="Link to section">#</a></h3>
+<figure class="guide-fig"><img src="guide/12_multi_chart_split.png" alt="四宫格 2x2 多图同屏视图" loading="lazy" data-zoom="1"><figcaption>四宫格 2x2 多图同屏视图</figcaption></figure>
+<ol><li>点击顶部 <strong>多图布局</strong> 图标（或 <code>•••</code> 溢出菜单中打开）。</li><li>选择 <strong><code>单图 (1 × 1)</code></strong>、<strong><code>左右双图 (1 × 2)</code></strong>、<strong><code>上下双图 (2 × 1)</code></strong> 或 <strong><code>四宫格 (2 × 2)</code></strong>。</li><li>每个子窗口均可独立切换标的、周期、指标与实时行情。</li></ol>
+<h3 id="保存截图与全屏">保存截图与全屏<a class="h-anch" href="#保存截图与全屏" aria-label="Link to section">#</a></h3>
+<ul><li><strong>保存截图 (相机图标)：</strong> 一键导出整张图表画布（含指标、画线与对比曲线）为高清 PNG 图片。</li><li><strong>全屏显示：</strong> 一键切换全屏工作区。</li></ul>
+<h3 id="持久化状态与备份-userstatejson">持久化状态与备份 (<code>user_state.json</code>)<a class="h-anch" href="#持久化状态与备份-userstatejson" aria-label="Link to section">#</a></h3>
+<p>点击顶部 <strong>数据与备份</strong>（软盘图标）管理全部个人数据（自选列表、画线、笔记、预警、均线周期、预测 K 线、交易历史与界面语言）：</p>
+<ol><li><strong>浏览器本地存储（始终开启）：</strong> 自动保存于 <code>localStorage</code> 并在多个已打开的标签页间实时同步。</li><li><strong>纯 <code>file://</code> 自动保存到本地文件（Chrome / Edge）：</strong> 在*自动保存到本地文件*栏点击 <strong><code>关联文件…</code></strong>（绑定已有 <code>user_state.json</code>）或 <strong><code>新建文件…</code></strong>，之后每次更改自动写入硬盘。重启浏览器后点击一次 <strong><code>重新连接</code></strong> 即可恢复自动保存。</li><li><strong>手动备份：</strong> 点击 <strong><code>导出…</code></strong> 下载 <code>user_state.json</code>，在新设备上点击 <strong><code>导入…</code></strong> 即可完整迁移。</li><li><strong>可选本地服务：</strong> 运行 <code>python3 serve_market_charts.py</code> 后无需弹窗授权，自动读写当前目录的 <code>user_state.json</code>。</li></ol>
+<hr>
+<h2 id="16-完整快捷键速查表">16. 完整快捷键速查表<a class="h-anch" href="#16-完整快捷键速查表" aria-label="Link to section">#</a></h2>
+<div class="tbl-wrap"><table><thead><tr><th>分类</th><th>快捷键</th><th>功能说明</th></tr></thead><tbody><tr><td><strong>图表导航</strong></td><td><code>/</code></td><td>打开标的搜索框</td></tr><tr><td></td><td><code>Alt+G</code></td><td>打开跳转日期弹窗</td></tr><tr><td></td><td><code>←</code> / <code>→</code></td><td>向左 / 向右平移图表</td></tr><tr><td></td><td><code>+</code> / <code>-</code></td><td>放大 / 缩小 K 线视图</td></tr><tr><td></td><td><code>双击空白图表</code></td><td>重置图表视图（在全部历史与默认缩放间切换）</td></tr><tr><td></td><td><code>双击价格轴</code></td><td>恢复纵轴自动缩放 (Auto)</td></tr><tr><td><strong>面板与弹窗</strong></td><td><code>L</code></td><td>切换对数 / 线性坐标</td></tr><tr><td></td><td><code>M</code></td><td>开关 MACD 面板</td></tr><tr><td></td><td><code>Alt+W</code></td><td>开关自选列表面板</td></tr><tr><td></td><td><code>Alt+L</code></td><td>开关笔记列表面板</td></tr><tr><td></td><td><code>Alt+Y</code></td><td>开关交易历史复盘面板</td></tr><tr><td></td><td><code>Alt+A</code></td><td>开关价格预警面板</td></tr><tr><td></td><td><code>Alt+K</code></td><td>打开相关性分析弹窗</td></tr><tr><td></td><td><code>Alt+U</code></td><td>打开波动率分析弹窗</td></tr><tr><td><strong>画线工具</strong></td><td><code>1</code></td><td>切回光标 / 十字线工具</td></tr><tr><td></td><td><code>Alt+T</code> / <code>Alt+E</code></td><td>趋势线 / 射线</td></tr><tr><td></td><td><code>Alt+C</code></td><td>平行通道</td></tr><tr><td></td><td><code>Alt+H</code> / <code>Alt+J</code> / <code>Alt+V</code></td><td>水平线 / 水平射线 / 垂直线</td></tr><tr><td></td><td><code>Alt+N</code> / <code>Alt+M</code></td><td>文本标签 / 笔记标记</td></tr><tr><td></td><td><code>Alt+P</code> / <code>Alt+R</code></td><td>价格区间 / 目标价位</td></tr><tr><td></td><td><code>Shift+拖动</code></td><td>测距标尺</td></tr><tr><td></td><td><code>Ctrl/Cmd+Z</code> / <code>Ctrl/Cmd+Y</code></td><td>撤销 / 重做画线</td></tr><tr><td></td><td><code>Delete</code> / <code>Backspace</code></td><td>删除选中的未锁定画线</td></tr><tr><td><strong>通用控制</strong></td><td><code>F1</code></td><td>在新标签页打开用户使用指南</td></tr><tr><td></td><td><code>Esc</code></td><td>关闭菜单/弹窗 → 取消当前工具/选价 → 取消选中画线 → 退出回放</td></tr></tbody></table></div>
+<hr>
+<h2 id="17-常见问题解答-faq">17. 常见问题解答 (FAQ)<a class="h-anch" href="#17-常见问题解答-faq" aria-label="Link to section">#</a></h2>
+<ul><li><strong>为什么 Coinbase 暂时中断时加密货币图表依然在实时跳动？</strong> 程序内置多源自动故障转移机制：一旦 Coinbase 断连或卡顿，自动无缝切换至 Binance Vision / OKX / Kraken / Bitstamp / Binance.US，并每 30 秒探测 Coinbase，恢复正常后自动切回主源。</li><li><strong>为什么某些指数（如 <code>VIX</code> 或恐惧贪婪指数）没有成交量面板？</strong> 当主数据源无成交量时，程序会先尝试备用数据源补全（如 <code>SSEC</code>、<code>CSI300</code>、<code>SPX</code>）；如果所有数据源均无成交量数据，成交量面板会自动隐藏以把空间留给主图与 MACD。</li><li><strong>为什么某条画线无法拖动、改色、调整层级或删除？</strong> 请检查该画线是否带有挂锁图标（<strong>单条锁定</strong> — 选中后点击格式条 <strong><code>已锁定</code></strong> 或右键 <strong><code>解锁画线</code></strong>），或检查左侧工具栏的 <strong>锁定全部画线</strong> 图标是否处于高亮状态。</li><li><strong>为什么 <code>1H</code> / <code>4H</code> 上没有显示异常修复提示？</strong> 价格与成交量异常修复仅应用于 <code>1D</code> 及以上周期，日内（<code>&lt; 1D</code>）周期始终保留原始数据不做修改。</li><li><strong>如何在多台电脑之间同步 <code>user_state.json</code>？</strong> 可通过 <strong>数据与备份 → 导出… / 导入…</strong> 手动迁移，或在同步盘目录中使用 <strong>关联文件…</strong> 自动保存。<code>user_state.json</code> 已加入 <code>.gitignore</code>，不会被意外提交到公开仓库。</li></ul>
+    </main>
+  </div>
+  <div class="lightbox" id="lightbox" hidden role="dialog" aria-label="Enlarged screenshot">
+    <img id="lb-img" alt="">
+    <div class="lightbox-cap" id="lb-cap"></div>
+  </div>
+<script>
+(() => {
+  "use strict";
+  const search = document.getElementById("toc-search");
+  const links = Array.from(document.querySelectorAll("#toc-nav .toc-link"));
+  if (search) {
+    search.addEventListener("input", () => {
+      const q = search.value.trim().toLowerCase();
+      for (const a of links) {
+        a.hidden = Boolean(q && !a.textContent.toLowerCase().includes(q));
+      }
+    });
+  }
+  const headings = links.map((a) => document.getElementById(a.dataset.tid)).filter(Boolean);
+  const setActive = (id) => {
+    for (const a of links) a.classList.toggle("active", a.dataset.tid === id);
+  };
+  if ("IntersectionObserver" in window && headings.length) {
+    const io = new IntersectionObserver((entries) => {
+      for (const en of entries) {
+        if (en.isIntersecting) { setActive(en.target.id); break; }
+      }
+    }, { rootMargin: "-60px 0px -75% 0px", threshold: 0 });
+    for (const h of headings) io.observe(h);
+  }
+  const lb = document.getElementById("lightbox");
+  const lbImg = document.getElementById("lb-img");
+  const lbCap = document.getElementById("lb-cap");
+  document.addEventListener("click", (e) => {
+    const img = e.target.closest('img[data-zoom="1"]');
+    if (img && lb && lbImg) {
+      lbImg.src = img.src;
+      lbImg.alt = img.alt;
+      if (lbCap) lbCap.textContent = img.alt || "";
+      lb.hidden = false;
+    }
+  });
+  if (lb) {
+    lb.addEventListener("click", () => { lb.hidden = true; });
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !lb.hidden) lb.hidden = true; });
+  }
+})();
+</script>
+</body>
+</html>

@@ -74,7 +74,7 @@
   function stopReplayTimer() {
     clearInterval(replayTimer);
     replayTimer = null;
-    rpPlayBtn.textContent = "Play";
+    rpPlayBtn.textContent = t("Play");
   }
 
   function fullResampledForReplay() {
@@ -99,7 +99,7 @@
     replayCutoffHourly = Boolean(isHr);
     replayActive = true;
     replayPicking = false;
-    rpBadgeEl.textContent = replayBlind ? "BLIND REPLAY" : "REPLAY";
+    rpBadgeEl.textContent = t(replayBlind ? "BLIND REPLAY" : "REPLAY");
     rpBadgeEl.hidden = false;
     const curSpan = viewEnd - viewStart;
     const prevSpan = curSpan >= 20 ? curSpan : preferredBarsFor(timeframe);
@@ -112,7 +112,7 @@
     if (REAL_N > 0) {
       const lastLbl = formatBarLabel(DATA[REAL_N - 1], timeframe, true);
       rpDateEl.textContent = lastLbl;
-      if (replayBlind) rpBadgeEl.textContent = `BLIND REPLAY \u00b7 ${lastLbl}`;
+      if (replayBlind) rpBadgeEl.textContent = t(`BLIND REPLAY \u00b7 ${lastLbl}`);
       updateReadout(null);
     }
     syncReplayBtns();
@@ -271,7 +271,7 @@
     undoStacks.delete("__blind__");
     redoStacks.delete("__blind__");
     setReplayBarVisible(true);
-    rpBadgeEl.textContent = replayBlind ? "BLIND REPLAY" : "REPLAY";
+    rpBadgeEl.textContent = t(replayBlind ? "BLIND REPLAY" : "REPLAY");
     rpBadgeEl.hidden = false;
     replayBtn.classList.add("active");
     if (cmpPillsEl) cmpPillsEl.hidden = true;
@@ -436,13 +436,13 @@
   rpPlayBtn.addEventListener("click", () => {
     if (!replayActive || replayLoading) return;
     if (replayTimer) { stopReplayTimer(); return; }
-    rpPlayBtn.textContent = "Pause";
+    rpPlayBtn.textContent = t("Pause");
     replayTimer = setInterval(() => stepReplay(1), Number(rpSpeedSel.value) || 800);
   });
   rpSpeedSel.addEventListener("change", () => {
     if (replayTimer) {
       stopReplayTimer();
-      rpPlayBtn.textContent = "Pause";
+      rpPlayBtn.textContent = t("Pause");
       replayTimer = setInterval(() => stepReplay(1), Number(rpSpeedSel.value) || 800);
     }
   });
@@ -543,17 +543,24 @@
     }
   });
 
-  // Fullscreen, User Guide & Auto-scale
+  // Fullscreen, User Guide, Language & Auto-scale
   function openUserGuide() {
     closeAllPopovers();
-    let url = "docs/user_guide.html";
+    const rel = isZh() ? "docs/user_guide_zh.html" : "docs/user_guide.html";
+    let url = rel;
     try {
-      url = new URL("docs/user_guide.html", window.location.href).href;
+      url = new URL(rel, window.location.href).href;
     } catch (_) {}
     window.open(url, "_blank", "noopener,noreferrer");
   }
   if (guideBtn) {
     guideBtn.addEventListener("click", () => openUserGuide());
+  }
+  if (langBtn) {
+    langBtn.addEventListener("click", () => {
+      closeAllPopovers();
+      setUiLang(isZh() ? "en" : "zh", true);
+    });
   }
   if (fsBtn) {
     fsBtn.addEventListener("click", () => {

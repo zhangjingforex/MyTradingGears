@@ -1,10 +1,12 @@
 # MyTradingGears
 
+**English** | [简体中文](README_zh.md)
+
 A lightweight, self-contained multi-asset charting and market-analysis toolkit built with **stdlib-only Python 3** and a **zero-dependency HTML5 Canvas** frontend.
 
 The main artifact, `market_charts.html`, runs directly from `file://` in any desktop browser (including Chromebooks) with **no backend server, no API keys, and no external JavaScript libraries**.
 
-> **Full Manual:** See the **[Complete User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** for step-by-step walkthroughs, concrete examples, screenshots, and animated demos of every feature.
+> **Full Manual:** See the **[Complete User Guide (`docs/USER_GUIDE.md`)](docs/USER_GUIDE.md)** (or **[中文使用指南 (`docs/USER_GUIDE_zh.md`)](docs/USER_GUIDE_zh.md)**) for step-by-step walkthroughs, concrete examples, screenshots, and animated demos of every feature.
 
 ---
 

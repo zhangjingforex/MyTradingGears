@@ -169,9 +169,9 @@
         o.textContent = text;
         nlSymSel.appendChild(o);
       };
-      addOpt("", `All symbols (${symCounts.size})`);
+      addOpt("", t(`All symbols (${symCounts.size})`));
       if (activeSymbol) {
-        addOpt("__cur__", replayBlind ? "Current: HIDDEN" : `Current: ${activeSymbol.label}`);
+        addOpt("__cur__", t(replayBlind ? "Current: HIDDEN" : `Current: ${activeSymbol.label}`));
       }
       const sortedSyms = Array.from(symCounts.keys()).sort((a, b) => symLabels.get(a).localeCompare(symLabels.get(b)));
       for (const sid of sortedSyms) {
@@ -187,8 +187,8 @@
         o.textContent = text;
         nlTfSel.appendChild(o);
       };
-      addOpt("", "All timeframes");
-      addOpt("__cur__", `Current: ${timeframe}`);
+      addOpt("", t("All timeframes"));
+      addOpt("__cur__", t(`Current: ${timeframe}`));
       for (const tf of ALL_TFS) {
         const c = tfCounts.get(tf) || 0;
         addOpt(tf, c > 0 ? `${tf} (${c})` : tf);
@@ -203,20 +203,20 @@
       : all.filter((it) => (!effSym || it.symId === effSym) && (!effTf || it.tf === effTf));
     const hasFilter = Boolean(nlSymFilter || nlTfFilter);
     if (nlCountEl) {
-      nlCountEl.textContent = hasFilter
+      nlCountEl.textContent = t(hasFilter
         ? `${filtered.length} of ${all.length} note${all.length === 1 ? "" : "s"}`
-        : `${all.length} note${all.length === 1 ? "" : "s"}`;
+        : `${all.length} note${all.length === 1 ? "" : "s"}`);
     }
     if (nlClearBtn) nlClearBtn.hidden = !hasFilter;
-    if (nlSortBtn) nlSortBtn.textContent = nlSortDir === "asc" ? "Oldest \u2191" : "Newest \u2193";
+    if (nlSortBtn) nlSortBtn.textContent = t(nlSortDir === "asc" ? "Oldest \u2191" : "Newest \u2193");
 
     nlListEl.innerHTML = "";
     if (!filtered.length) {
       const emp = document.createElement("div");
       emp.className = "sym-empty";
-      emp.textContent = all.length === 0
+      emp.textContent = t(all.length === 0
         ? "No notes yet. Click \"+ Add\" or press Alt+M to place a note marker on any chart panel."
-        : "No notes match the current filter.";
+        : "No notes match the current filter.");
       nlListEl.appendChild(emp);
       return;
     }
@@ -241,13 +241,13 @@
       tfEl.textContent = it.tf;
       const paneEl = document.createElement("span");
       paneEl.className = "nl-badge pane";
-      paneEl.textContent = NOTE_PANE_LABELS[it.pane] || "Price";
+      paneEl.textContent = t(NOTE_PANE_LABELS[it.pane] || "Price");
       tags.append(symEl, tfEl, paneEl);
       if (it.d.locked) {
         const lockEl = document.createElement("span");
         lockEl.className = "nl-badge locked";
-        lockEl.textContent = "Locked";
-        lockEl.title = "Locked \u2014 unlock note to edit or delete";
+        lockEl.textContent = t("Locked");
+        lockEl.title = t("Note is locked \u2014 unlock to edit");
         tags.append(lockEl);
       }
 
@@ -273,7 +273,7 @@
       const meta = document.createElement("div");
       meta.className = "nl-time";
       const addedStr = fmtNoteAddedTime(it.createdMs);
-      meta.textContent = addedStr ? `Added ${addedStr}` : "";
+      meta.textContent = addedStr ? t(`Added ${addedStr}`) : "";
 
       el.append(top, body, meta);
       el.addEventListener("click", () => jumpToNote(it));
@@ -320,15 +320,15 @@
     if (!nlConfirmModal) { opts.onConfirm(); return; }
     pendingConfirmCb = opts.onConfirm;
     pendingDeleteTrigger = opts.triggerEl || null;
-    if (nlConfirmTitle) nlConfirmTitle.textContent = opts.title || "Confirm removal";
-    if (nlConfirmMsg) nlConfirmMsg.textContent = opts.message || "";
+    if (nlConfirmTitle) nlConfirmTitle.textContent = t(opts.title || "Confirm removal");
+    if (nlConfirmMsg) nlConfirmMsg.textContent = t(opts.message || "");
     if (nlConfirmPreview) {
       const prev = typeof opts.preview === "string" ? opts.preview : "";
       nlConfirmPreview.textContent = prev;
       nlConfirmPreview.hidden = !prev;
       nlConfirmPreview.style.borderLeftColor = opts.previewColor || "#0284c7";
     }
-    if (nlConfirmOk) nlConfirmOk.textContent = opts.okLabel || "Delete";
+    if (nlConfirmOk) nlConfirmOk.textContent = t(opts.okLabel || "Delete");
     nlConfirmModal.hidden = false;
     if (nlConfirmCancel) nlConfirmCancel.focus();
   }
@@ -384,14 +384,14 @@
     if (!alerts.length) {
       const empty = document.createElement("div");
       empty.className = "sym-empty";
-      empty.textContent = "No alerts yet. Create one above or right-click the chart.";
+      empty.textContent = t("No alerts yet. Create one above or right-click the chart.");
       alListEl.appendChild(empty);
       return;
     }
     const frag = document.createDocumentFragment();
     for (const a of alerts) {
       const sym = resolveInitialSymbol(a.symId);
-      const condTxt = a.cond === "up" ? "\u2191 above" : a.cond === "down" ? "\u2193 below" : "\u00d7 crossing";
+      const condTxt = a.cond === "up" ? (isZh() ? "\u2191 \u7a81\u7834" : "\u2191 above") : a.cond === "down" ? (isZh() ? "\u2193 \u8dcc\u7834" : "\u2193 below") : (isZh() ? "\u00d7 \u7a7f\u8d8a" : "\u00d7 crossing");
       const el = document.createElement("div");
       el.className = "al-item" + (a.active ? "" : " trig");
       const infoDiv = document.createElement("div");
@@ -400,7 +400,7 @@
       symDiv.textContent = `${sym.label} ${condTxt} ${fmtWlPrice(sym, a.price)}`;
       const metaDiv = document.createElement("div");
       metaDiv.className = "al-meta";
-      metaDiv.textContent = a.active ? (a.note || "Active (tab open)") : `Triggered ${a.triggeredAt || ""}`;
+      metaDiv.textContent = a.active ? (a.note || t("Active (tab open)")) : t(`Triggered ${a.triggeredAt || ""}`);
       infoDiv.append(symDiv, metaDiv);
       const delBtn = document.createElement("button");
       delBtn.type = "button";

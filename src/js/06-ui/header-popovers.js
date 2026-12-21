@@ -3,7 +3,7 @@
     while (toastWrap.children.length >= 3) toastWrap.firstChild.remove();
     const el = document.createElement("div");
     el.className = "toast" + (kind ? " " + kind : "");
-    el.textContent = msg;
+    el.textContent = t(msg);
     toastWrap.appendChild(el);
     setTimeout(() => { el.remove(); }, 4200);
   }
@@ -126,7 +126,7 @@
       morePop.hidden = true;
       if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
     } else if (moreBtn) {
-      moreBtn.title = `More tools (${overflowCnt})`;
+      moreBtn.title = t(`More tools (${overflowCnt})`);
     }
     syncMoreBtnIndicator();
   }

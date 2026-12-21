@@ -18,6 +18,8 @@ from py.io_utils import write_text_atomic
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_GUIDE_MD = BASE_DIR / "docs" / "USER_GUIDE.md"
 DEFAULT_GUIDE_HTML = BASE_DIR / "docs" / "user_guide.html"
+DEFAULT_GUIDE_ZH_MD = BASE_DIR / "docs" / "USER_GUIDE_zh.md"
+DEFAULT_GUIDE_ZH_HTML = BASE_DIR / "docs" / "user_guide_zh.html"
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 _HR_RE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
@@ -68,6 +70,10 @@ def _render_inline(text: str) -> str:
     href = m.group(2).strip()
     if href.lower().startswith(("javascript:", "data:", "vbscript:")):
       href = "#"
+    elif href == "USER_GUIDE_zh.md":
+      href = "user_guide_zh.html"
+    elif href == "USER_GUIDE.md":
+      href = "user_guide.html"
     href_esc = html.escape(href, quote=True)
     ext = ' target="_blank" rel="noopener noreferrer"' if href.startswith(("http://", "https://")) else ""
     return _hold(f'<a href="{href_esc}"{ext}>{label_html}</a>')
@@ -99,15 +105,16 @@ def _split_table_row(line: str) -> list[str]:
   return [cell.strip() for cell in s.split("|")]
 
 
-def markdown_to_html(md_text: str) -> tuple[str, list[tuple[int, str, str]], str]:
+def markdown_to_html(md_text: str, lang: str = "en") -> tuple[str, list[tuple[int, str, str]], str]:
   """Convert Markdown text to (body_html, toc_items[(level, id, title)], doc_title)."""
+  is_zh = lang.lower().startswith("zh")
   lines = md_text.splitlines()
   n = len(lines)
   i = 0
   out: list[str] = []
   toc: list[tuple[int, str, str]] = []
   slug_seen: dict[str, int] = {}
-  doc_title = "MyTradingGears — User Guide"
+  doc_title = "MyTradingGears — 使用指南" if is_zh else "MyTradingGears — User Guide"
   in_toc_section = False
 
   while i < n:
@@ -148,7 +155,7 @@ def markdown_to_html(md_text: str) -> tuple[str, list[tuple[int, str, str]], str
       if lvl == 1:
         doc_title = raw_title
       # Skip duplicating the markdown Table of Contents since we render a sticky sidebar TOC
-      if lvl == 2 and raw_title.lower() == "table of contents":
+      if lvl == 2 and raw_title.lower() in ("table of contents", "目录"):
         in_toc_section = True
         i += 1
         continue
@@ -171,7 +178,8 @@ def markdown_to_html(md_text: str) -> tuple[str, list[tuple[int, str, str]], str
       alt_esc = html.escape(alt_raw, quote=True)
       src_esc = html.escape(src_raw, quote=True)
       is_gif = src_raw.lower().endswith(".gif")
-      badge = '<span class="fig-badge">Animated Demo</span>' if is_gif else ""
+      gif_lbl = "动态演示" if is_zh else "Animated Demo"
+      badge = f'<span class="fig-badge">{gif_lbl}</span>' if is_gif else ""
       cap = f"<figcaption>{badge}{html.escape(alt_raw, quote=False)}</figcaption>" if alt_raw else ""
       out.append(
           f'<figure class="guide-fig{" is-gif" if is_gif else ""}">'
@@ -285,8 +293,15 @@ def markdown_to_html(md_text: str) -> tuple[str, list[tuple[int, str, str]], str
   return "\n".join(out), toc, doc_title
 
 
-def render_guide_html(md_text: str) -> str:
-  body_html, toc, doc_title = markdown_to_html(md_text)
+def render_guide_html(md_text: str, lang: str = "en") -> str:
+  is_zh = lang.lower().startswith("zh")
+  html_lang = "zh-CN" if is_zh else "en"
+  pill_txt = "使用指南" if is_zh else "User Guide"
+  open_charts_txt = "打开图表" if is_zh else "Open Charts"
+  filter_ph = "筛选目录…" if is_zh else "Filter sections…"
+  lang_href = "user_guide.html" if is_zh else "user_guide_zh.html"
+  lang_lbl = "English" if is_zh else "简体中文"
+  body_html, toc, doc_title = markdown_to_html(md_text, lang=html_lang)
   toc_parts: list[str] = []
   for lvl, hid, title in toc:
     cls = "toc-link sub" if lvl == 3 else "toc-link"
@@ -296,7 +311,7 @@ def render_guide_html(md_text: str) -> str:
   title_esc = html.escape(doc_title, quote=False)
 
   return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -603,15 +618,16 @@ def render_guide_html(md_text: str) -> str:
   <header class="topbar">
     <a class="brand" href="#top">
       <span>MyTradingGears</span>
-      <span class="brand-pill">User Guide</span>
+      <span class="brand-pill">{pill_txt}</span>
     </a>
     <div class="topbar-acts">
-      <a class="top-btn" href="../market_charts.html">Open Charts</a>
+      <a class="top-btn" href="{lang_href}">{lang_lbl}</a>
+      <a class="top-btn" href="../market_charts.html">{open_charts_txt}</a>
     </div>
   </header>
   <div class="layout" id="top">
     <aside class="toc-rail" aria-label="Table of contents">
-      <input type="search" id="toc-search" class="toc-search" placeholder="Filter sections…" aria-label="Filter guide sections">
+      <input type="search" id="toc-search" class="toc-search" placeholder="{filter_ph}" aria-label="{filter_ph}">
       <nav class="toc-nav" id="toc-nav">
 {toc_html}
       </nav>
@@ -675,10 +691,22 @@ def render_guide_html(md_text: str) -> str:
 def build_user_guide_html(
     md_path: Path = DEFAULT_GUIDE_MD,
     out_path: Path = DEFAULT_GUIDE_HTML,
+    lang: str = "en",
 ) -> Path | None:
   if not md_path.is_file():
     return None
   md_text = md_path.read_text(encoding="utf-8")
-  rendered = render_guide_html(md_text)
+  rendered = render_guide_html(md_text, lang=lang)
   write_text_atomic(out_path, rendered, mode=0o644)
   return out_path
+
+
+def build_all_user_guides() -> list[Path]:
+  built: list[Path] = []
+  en_out = build_user_guide_html(DEFAULT_GUIDE_MD, DEFAULT_GUIDE_HTML, lang="en")
+  if en_out:
+    built.append(en_out)
+  zh_out = build_user_guide_html(DEFAULT_GUIDE_ZH_MD, DEFAULT_GUIDE_ZH_HTML, lang="zh-CN")
+  if zh_out:
+    built.append(zh_out)
+  return built

@@ -1800,7 +1800,7 @@
       if (loadProg) hintParts.push(loadProg);
       else if (loadErr) hintParts.push(loadErr);
     }
-    const nextHint = hintParts.join(" \u00b7 ");
+    const nextHint = hintParts.map((p) => t(p)).join(" \u00b7 ");
     if (nextHint !== lastHintText) { lastHintText = nextHint; hintEl.textContent = nextHint; }
 
     lastBaseSnap = {

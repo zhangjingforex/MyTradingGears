@@ -4,6 +4,7 @@
   "00-core/registries.js",
   "00-core/dom.js",
   "00-core/storage.js",
+  "00-core/i18n.js",
   "00-core/state.js",
   "01-catalog/symbols-data.js",
   "01-catalog/format-time.js",

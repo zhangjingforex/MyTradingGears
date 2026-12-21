@@ -107,15 +107,19 @@
   function syncServerStatusUi() {
     const meta = getSyncStatusMeta();
     const row = document.getElementById("state-sync-row");
+    const dispTxt = typeof t === "function" ? t(meta.text) : meta.text;
     if (row) {
       row.className = "wl-pop-sync" + (meta.cls ? " " + meta.cls : "");
       const txt = row.querySelector(".wl-pop-sync-txt");
-      if (txt) { txt.textContent = meta.text; txt.title = meta.text; }
+      if (txt) { txt.textContent = dispTxt; txt.title = dispTxt; }
     }
     const dot = document.getElementById("state-btn-dot");
     if (dot) dot.className = "state-btn-dot" + (meta.cls ? " " + meta.cls : "");
     const btn = document.getElementById("state-btn");
-    if (btn) btn.title = `Data & backup (user_state.json) \u00b7 ${meta.text}`;
+    if (btn) {
+      const rawTitle = `Data & backup (user_state.json) \u00b7 ${meta.text}`;
+      btn.title = typeof t === "function" ? t(rawTitle) : rawTitle;
+    }
     if (_onSyncFsaUi) _onSyncFsaUi();
   }
   function queueServerPatch(key, val) {

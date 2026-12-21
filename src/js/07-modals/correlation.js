@@ -67,18 +67,19 @@
 
   function corrTierInfo(r) {
     if (!Number.isFinite(r)) return null;
-    if (Math.abs(r) < 1e-9) return { label: "Neutral (0.00)", short: "Neutral", full: "Neutral (0.00)", cls: "" };
-    if (r >= 0.70) return { label: "Strong Positive", short: "Strong Positive", full: "Strong Positive", cls: "strong-pos" };
-    if (r >= 0.30) return { label: "Medium Positive", short: "Medium Positive", full: "Medium Positive", cls: "med-pos" };
-    if (r > 0)     return { label: "Weak Positive",   short: "Weak Positive",   full: "Weak Positive",   cls: "weak-pos" };
-    if (r > -0.30) return { label: "Weak Negative",   short: "Weak Negative",   full: "Weak Negative",   cls: "weak-neg" };
-    if (r > -0.70) return { label: "Medium Negative", short: "Medium Negative", full: "Medium Negative", cls: "med-neg" };
-    return { label: "Strong Negative", short: "Strong Negative", full: "Strong Negative", cls: "strong-neg" };
+    const mk = (lbl, sh, fl, cls) => ({ label: t(lbl), short: t(sh), full: t(fl), cls });
+    if (Math.abs(r) < 1e-9) return mk("Neutral (0.00)", "Neutral", "Neutral (0.00)", "");
+    if (r >= 0.70) return mk("Strong Positive", "Strong Positive", "Strong Positive", "strong-pos");
+    if (r >= 0.30) return mk("Medium Positive", "Medium Positive", "Medium Positive", "med-pos");
+    if (r > 0)     return mk("Weak Positive",   "Weak Positive",   "Weak Positive",   "weak-pos");
+    if (r > -0.30) return mk("Weak Negative",   "Weak Negative",   "Weak Negative",   "weak-neg");
+    if (r > -0.70) return mk("Medium Negative", "Medium Negative", "Medium Negative", "med-neg");
+    return mk("Strong Negative", "Strong Negative", "Strong Negative", "strong-neg");
   }
 
   function corrStrengthLabel(r) {
     const info = corrTierInfo(r);
-    return info ? info.short : "Insufficient data";
+    return info ? info.short : t("Insufficient data");
   }
 
   function corrValClass(r) {

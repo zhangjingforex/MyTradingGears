@@ -81,7 +81,7 @@
     notePop.style.borderLeftColor = col;
     if (notePopMeta) {
       const metaBase = formatNoteMeta(d);
-      notePopMeta.textContent = locked ? `${metaBase} \u00b7 Locked` : metaBase;
+      notePopMeta.textContent = locked ? `${metaBase} \u00b7 ${t("Locked")}` : metaBase;
     }
     if (noteFsValBtn) noteFsValBtn.textContent = `${fs}px`;
     if (noteFsDecBtn) noteFsDecBtn.disabled = locked;
@@ -89,16 +89,16 @@
     if (noteFsIncBtn) noteFsIncBtn.disabled = locked;
     if (notePopEditBtn) {
       notePopEditBtn.disabled = locked;
-      notePopEditBtn.title = locked ? "Note is locked \u2014 unlock to edit" : "Edit note";
+      notePopEditBtn.title = t(locked ? "Note is locked \u2014 unlock to edit" : "Edit note");
     }
     if (notePopLockBtn) {
       notePopLockBtn.hidden = isEditingThis || !isExisting;
       notePopLockBtn.classList.toggle("active", selfLocked);
       notePopLockBtn.setAttribute("aria-pressed", String(selfLocked));
-      if (notePopLockLbl) notePopLockLbl.textContent = selfLocked ? "Locked" : "Lock";
-      notePopLockBtn.title = selfLocked
+      if (notePopLockLbl) notePopLockLbl.textContent = t(selfLocked ? "Locked" : "Lock");
+      notePopLockBtn.title = t(selfLocked
         ? (drawLocked ? "Unlock this note (global 'Lock all drawings' is also active)" : "Unlock note to allow changes")
-        : (drawLocked ? "Lock this note individually (global 'Lock all drawings' is currently active)" : "Lock note (prevent changes)");
+        : (drawLocked ? "Lock this note individually (global 'Lock all drawings' is currently active)" : "Lock note (prevent changes)"));
     }
     if (notePopBody) {
       notePopBody.style.fontSize = `${fs}px`;

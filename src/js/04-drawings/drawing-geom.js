@@ -238,7 +238,7 @@
       if (dbFsIncBtn) dbFsIncBtn.disabled = locked;
       if (dbNoteEditBtn) {
         dbNoteEditBtn.disabled = locked;
-        dbNoteEditBtn.title = locked ? "Note is locked \u2014 unlock to edit" : "Edit note text";
+        dbNoteEditBtn.title = t(locked ? "Note is locked \u2014 unlock to edit" : "Edit note text");
       }
     } else {
       drawBar.querySelectorAll("[data-dw]").forEach((b) => {
@@ -283,7 +283,7 @@
         dbVisBtn.setAttribute("aria-disabled", "true");
       } else {
         const vis = fmtDrawingVis(d);
-        dbVisBtn.textContent = vis.short;
+        dbVisBtn.textContent = t(vis.short);
         dbVisBtn.classList.toggle("active", vis.custom);
         dbVisBtn.classList.toggle("db-locked", locked);
         dbVisBtn.disabled = locked;
@@ -292,10 +292,10 @@
             dbVisPop.hidden = true;
             dbVisBtn.setAttribute("aria-expanded", "false");
           }
-          dbVisBtn.title = `${vis.tip} \u00b7 Unlock to change`;
+          dbVisBtn.title = `${t(vis.tip)} \u00b7 ${t("Unlock to change")}`;
           dbVisBtn.setAttribute("aria-disabled", "true");
         } else {
-          dbVisBtn.title = `${vis.tip} \u00b7 Click to change`;
+          dbVisBtn.title = `${t(vis.tip)} \u00b7 ${t("Click to change")}`;
           dbVisBtn.removeAttribute("aria-disabled");
           if (keepForVis) syncDrawVisPop(d);
         }
@@ -306,36 +306,36 @@
       dbLayerBtn.disabled = locked;
       dbLayerBtn.classList.toggle("active", isBehind);
       dbLayerBtn.setAttribute("aria-pressed", String(isBehind));
-      if (dbLayerLbl) dbLayerLbl.textContent = isBehind ? "Behind" : "Front";
+      if (dbLayerLbl) dbLayerLbl.textContent = t(isBehind ? "Behind" : "Front");
       if (locked) {
-        dbLayerBtn.title = `Layer: ${isBehind ? "Behind" : "On top of"} candle bars \u00b7 Unlock to change`;
+        dbLayerBtn.title = t(`Layer: ${isBehind ? "Behind" : "On top of"} candle bars \u00b7 Unlock to change`);
       } else {
-        dbLayerBtn.title = isBehind
+        dbLayerBtn.title = t(isBehind
           ? "Layer: Behind candle bars \u2014 click to bring on top of bars"
-          : "Layer: On top of candle bars \u2014 click to send behind bars";
+          : "Layer: On top of candle bars \u2014 click to send behind bars");
       }
     }
     if (dbLockBtn) {
       dbLockBtn.disabled = !isExisting;
       dbLockBtn.classList.toggle("active", selfLocked);
       dbLockBtn.setAttribute("aria-pressed", String(selfLocked));
-      if (dbLockLbl) dbLockLbl.textContent = selfLocked ? "Locked" : "Lock";
+      if (dbLockLbl) dbLockLbl.textContent = t(selfLocked ? "Locked" : "Lock");
       if (!isExisting) {
-        dbLockBtn.title = "Save note first to lock";
+        dbLockBtn.title = t("Save note first to lock");
       } else if (selfLocked && drawLocked) {
-        dbLockBtn.title = "Unlock this drawing (global 'Lock all drawings' is also active)";
+        dbLockBtn.title = t("Unlock this drawing (global 'Lock all drawings' is also active)");
       } else if (selfLocked) {
-        dbLockBtn.title = "Unlock drawing to allow changes";
+        dbLockBtn.title = t("Unlock drawing to allow changes");
       } else if (drawLocked) {
-        dbLockBtn.title = "Lock this drawing individually (global 'Lock all drawings' is currently active)";
+        dbLockBtn.title = t("Lock this drawing individually (global 'Lock all drawings' is currently active)");
       } else {
-        dbLockBtn.title = "Lock drawing (prevent changes until unlocked)";
+        dbLockBtn.title = t("Lock drawing (prevent changes until unlocked)");
       }
     }
     if (dbCloneBtn) dbCloneBtn.disabled = !isExisting;
     if (dbDelBtn) {
       dbDelBtn.disabled = locked;
-      dbDelBtn.title = locked ? "Drawing is locked \u2014 unlock to delete" : "Delete (Del)";
+      dbDelBtn.title = t(locked ? "Drawing is locked \u2014 unlock to delete" : "Delete (Del)");
     }
   }
 
@@ -1182,7 +1182,7 @@
     if (draftDraw && draftDraw.type !== "note") renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
     if (activeTool === "ptarget") {
       const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
-      const hint = `Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`;
+      const hint = t(`Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`);
       ctx.save();
       ctx.font = `500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       const pw = Math.ceil(ctx.measureText(hint).width) + 16;

@@ -862,6 +862,66 @@ def run_all(shots_dir=None):
             save_shot(cdp, Path(shots_dir) / "13_user_guide_html.png")
         results["user_guide_ui_and_html"] = "PASS"
 
+        # 8g. Simplified Chinese (zh-CN) charts UI & docs/user_guide_zh.html verification
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for zh-CN test")
+        time.sleep(0.6)
+        cdp.eval("document.getElementById('lang-btn')?.click(); document.getElementById('panel-btn')?.click();")
+        time.sleep(0.45)
+        zh_ui = cdp.eval("""(() => ({
+          htmlLang: document.documentElement.lang,
+          stored: localStorage.getItem('tv.lang'),
+          shortTxt: document.getElementById('lang-btn-short')?.textContent,
+          wlName: document.getElementById('wl-sel-name')?.textContent,
+          notesTab: document.getElementById('side-tab-nl')?.textContent,
+          tradesTab: document.getElementById('side-tab-th')?.textContent,
+          anomLbl: document.getElementById('anom-pill-lbl')?.textContent,
+          hint: document.getElementById('hint')?.textContent,
+        }))()""")
+        assert zh_ui["htmlLang"] == "zh-CN" and zh_ui["stored"] == '"zh"' and zh_ui["shortTxt"] == "中", f"zh-CN toggle failed: {zh_ui}"
+        assert "自选" in (zh_ui["wlName"] or "") and "笔记" in (zh_ui["notesTab"] or "") and "交易" in (zh_ui["tradesTab"] or ""), f"zh-CN sidebar labels missing: {zh_ui}"
+        assert "异常" in (zh_ui["anomLbl"] or "") and "右键" in (zh_ui["hint"] or ""), f"zh-CN dynamic labels missing: {zh_ui}"
+        # Verify right-click context menu is translated to Simplified Chinese
+        rect_zh = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {l: r.left, t: r.top, w: r.width, h: r.height}; })()")
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {rect_zh['l'] + rect_zh['w'] * 0.4}, clientY: {rect_zh['t'] + rect_zh['h'] * 0.35} }}))")
+        time.sleep(0.2)
+        zh_ctx = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert any("更小周期" in x for x in zh_ctx) and any("使用指南" in x for x in zh_ctx) and any("Switch to English" in x for x in zh_ctx), f"zh-CN ctx menu incomplete: {zh_ctx}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "14_charts_zh_cn.png")
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        # Reload and verify zh-CN persists, then toggle back to English cleanly
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD reload in zh-CN")
+        assert cdp.eval("document.documentElement.lang") == "zh-CN", "zh-CN did not persist across reload"
+        cdp.eval("document.getElementById('lang-btn')?.click()")
+        time.sleep(0.2)
+        assert cdp.eval("document.documentElement.lang") == "en" and cdp.eval("document.getElementById('wl-sel-name')?.textContent") == "Watchlist", "Switching back to English failed"
+
+        # Verify docs/user_guide_zh.html loads all 20 images/GIFs with 0 JS errors
+        zh_guide_url = (ROOT / "docs" / "user_guide_zh.html").resolve().as_uri()
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": zh_guide_url})
+        wait_for(cdp, "document.querySelectorAll('.guide-fig img').length >= 18", 10, "user_guide_zh.html render")
+        cdp.eval("document.querySelectorAll('.guide-fig img').forEach(im => { im.loading = 'eager'; });")
+        wait_for(cdp, "Array.from(document.querySelectorAll('.guide-fig img')).every(im => im.complete && im.naturalWidth > 0)", 15, "all zh guide images loaded")
+        zh_guide_chk = cdp.eval("""(() => ({
+          lang: document.documentElement.lang,
+          tocCount: document.querySelectorAll('#toc-nav .toc-link').length,
+          imgCount: document.querySelectorAll('.guide-fig img').length,
+          brokenImgs: Array.from(document.querySelectorAll('.guide-fig img')).filter(im => !im.complete || im.naturalWidth === 0).map(im => im.getAttribute('src')),
+          errs: window.__ERRS || [],
+        }))()""")
+        assert zh_guide_chk["lang"] == "zh-CN" and zh_guide_chk["tocCount"] >= 15 and zh_guide_chk["imgCount"] >= 18 and not zh_guide_chk["brokenImgs"] and not zh_guide_chk["errs"], f"user_guide_zh.html check failed: {zh_guide_chk}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "15_user_guide_zh_html.png")
+        results["zh_cn_i18n_and_guide"] = "PASS"
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"
