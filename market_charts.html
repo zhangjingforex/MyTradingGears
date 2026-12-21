@@ -1697,8 +1697,7 @@
     flex-shrink: 0;
   }
   .wl-cols span { white-space: nowrap; }
-  .wl-cols span:nth-child(2), .wl-cols span:nth-child(3) { text-align: right; cursor: pointer; }
-  .wl-cols span:nth-child(1) { cursor: pointer; }
+  .wl-cols span:nth-child(2), .wl-cols span:nth-child(3) { text-align: right; }
   .wl-list, .al-list {
     flex: 1 1 auto;
     min-height: 0;
@@ -2081,6 +2080,93 @@
   }
   .th-pop-nav button:hover { background: #e2e8f0; color: #0f172a; }
   .th-pop-nav button:disabled { opacity: 0.35; cursor: default; }
+
+  /* Clicked Candle Bar OHLC Popup on chart canvas */
+  .candle-pop {
+    position: absolute;
+    z-index: 23;
+    width: 248px;
+    max-width: calc(100% - 96px);
+    background: rgba(255, 255, 255, 0.97);
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-left: 3px solid #0284c7;
+    border-radius: 7px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16), 0 2px 5px rgba(15, 23, 42, 0.07);
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    user-select: text;
+  }
+  .candle-pop[hidden] { display: none; }
+  .candle-pop.up { border-left-color: #089981; }
+  .candle-pop.down { border-left-color: #d92d20; }
+  .candle-pop.est { border-left-color: #475569; }
+  .cp-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  }
+  .cp-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .cp-dt {
+    font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: #0f172a;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .cp-tf, .cp-est {
+    font-family: var(--mono); font-size: 9.5px; font-weight: 700;
+    padding: 1px 4px; border-radius: 3px;
+    background: #f1f5f9; border: 1px solid #cbd5e1; color: #475569;
+    flex-shrink: 0;
+  }
+  .cp-est { background: rgba(71, 85, 105, 0.10); color: #334155; }
+  .cp-est[hidden] { display: none; }
+  .cp-nav { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+  .cp-nav button {
+    appearance: none; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155;
+    border-radius: 4px; font-size: 12px; font-weight: 700; line-height: 1;
+    padding: 2px 5px; cursor: pointer;
+  }
+  .cp-nav button:hover { background: #e2e8f0; color: #0f172a; }
+  .cp-nav button:disabled { opacity: 0.35; cursor: default; }
+  .cp-chg-row {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 6px;
+    padding: 4px 7px; border-radius: 5px;
+    background: #f8fafc; border: 1px solid #e2e8f0;
+  }
+  .cp-chg-row.up { background: rgba(8, 153, 129, 0.08); border-color: rgba(8, 153, 129, 0.25); }
+  .cp-chg-row.down { background: rgba(217, 45, 32, 0.07); border-color: rgba(217, 45, 32, 0.22); }
+  .cp-chg-k { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: #64748b; }
+  .cp-chg-v {
+    font-family: var(--mono); font-size: 13.5px; font-weight: 800; color: #0f172a;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .cp-chg-v.up { color: #089981; }
+  .cp-chg-v.down { color: #d92d20; }
+  .cp-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+  }
+  .cp-cell {
+    display: flex; flex-direction: column; gap: 1px;
+    padding: 3px 6px; border-radius: 4px;
+    background: #f8fafc; border: 1px solid #e2e8f0;
+    min-width: 0;
+  }
+  .cp-k { font-size: 9.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; color: #64748b; }
+  .cp-v {
+    font-family: var(--mono); font-size: 13px; font-weight: 700; color: #0f172a;
+    font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .cp-v.up { color: #089981; }
+  .cp-v.down { color: #d92d20; }
+  .cp-meta {
+    display: flex; flex-wrap: wrap; gap: 3px 10px;
+    font-family: var(--mono); font-size: 10.5px; color: #475569;
+    font-variant-numeric: tabular-nums;
+    padding-top: 2px; border-top: 1px solid #e2e8f0;
+  }
+  .cp-meta-item { display: inline-flex; gap: 4px; white-space: nowrap; }
+  .cp-meta-k { color: #64748b; }
+  .cp-meta-v.up { color: #089981; font-weight: 600; }
+  .cp-meta-v.down { color: #d92d20; font-weight: 600; }
   .th-pop-grid {
     display: grid;
     grid-template-columns: minmax(0, 0.88fr) minmax(0, 0.88fr) minmax(0, 1.32fr);
@@ -3176,6 +3262,31 @@
           <button type="button" class="anom-jump-btn" id="anom-jump-btn" title="Jump to next anomaly on chart" aria-label="Jump to next anomaly">&#8627;</button>
         </div>
         <div class="anom-tip" id="anom-tip" role="tooltip" hidden></div>
+        <div class="candle-pop" id="candle-pop" role="dialog" aria-label="Candle OHLC details" hidden>
+          <div class="cp-hdr">
+            <div class="cp-title">
+              <span class="cp-dt" id="cp-dt"></span>
+              <span class="cp-tf" id="cp-tf"></span>
+              <span class="cp-est" id="cp-est" hidden>EST</span>
+            </div>
+            <div class="cp-nav">
+              <button type="button" id="cp-prev" title="Previous candle">&lsaquo;</button>
+              <button type="button" id="cp-next" title="Next candle">&rsaquo;</button>
+              <button type="button" id="cp-close" title="Close (Esc)">&times;</button>
+            </div>
+          </div>
+          <div class="cp-chg-row" id="cp-chg-row">
+            <span class="cp-chg-k" id="cp-chg-k">Change</span>
+            <span class="cp-chg-v" id="cp-chg-v"></span>
+          </div>
+          <div class="cp-grid">
+            <div class="cp-cell"><span class="cp-k">Open</span><span class="cp-v" id="cp-o"></span></div>
+            <div class="cp-cell"><span class="cp-k">High</span><span class="cp-v" id="cp-h"></span></div>
+            <div class="cp-cell"><span class="cp-k">Low</span><span class="cp-v" id="cp-l"></span></div>
+            <div class="cp-cell"><span class="cp-k">Close</span><span class="cp-v" id="cp-c"></span></div>
+          </div>
+          <div class="cp-meta" id="cp-meta"></div>
+        </div>
         <div class="th-pop" id="th-pop" role="dialog" aria-label="Trade review details" hidden>
           <div class="th-pop-hdr">
             <div class="th-pop-title">
@@ -3297,9 +3408,9 @@
           </span>
         </div>
         <div class="wl-cols">
-          <span data-wsort="sym">Symbol</span>
-          <span data-wsort="px">Last</span>
-          <span data-wsort="chg">Chg%</span>
+          <span>Symbol</span>
+          <span>Last</span>
+          <span>Chg%</span>
         </div>
         <div class="wl-list" id="wl-list"></div>
         <div class="stats-box" id="stats-box">
@@ -4851,6 +4962,8 @@
   let stochData = { k: [], d: [] };
   let atrData = [];
   let lastDrawCtx = null;
+  let openCandleIdx = null;
+  let panClickCand = null;
 
   // Placeholder hooks populated by drawing/alert/replay sections below
   let _drawUnderCross = null;
@@ -8589,6 +8702,7 @@
       const selD = curDrawings().find((x) => x.id === selectedDrawId);
       if (!selD || !isDrawingVisibleOn(selD, tf)) selectedDrawId = null;
     }
+    if (typeof hideCandlePop === "function") hideCandlePop();
     syncDrawBar();
     syncButtons();
     syncProjUi(true);
@@ -11056,6 +11170,7 @@
       panes.atr = { id: "atr", top: L.atrTop, bottom: L.atrBottom, h: L.atrH, plotTop: atrState.top, toY: atrState.toY, fromY: atrState.fromY };
     }
 
+    if (typeof drawSelectedCandleHighlight === "function") drawSelectedCandleHighlight(lastDrawCtx, i0, i1);
     if (typeof drawActiveTradeReview === "function") drawActiveTradeReview(lastDrawCtx, i0, i1);
     drawAnomMarkers(lastDrawCtx, i0, i1, showVol, volPlotTop, volToY);
     if (anomPillEl && !anomPillEl.hidden) {
@@ -11064,6 +11179,7 @@
     if (_drawNotes) _drawNotes(lastDrawCtx);
     if (_drawMeasure) _drawMeasure(L, priceToY, idxToX);
     if (_drawReplayGuide) _drawReplayGuide(L, idxToX);
+    if (typeof syncCandlePopOnDraw === "function") syncCandlePopOnDraw(lastDrawCtx);
 
     // Subtle hint update when loading history or clipping an outlier wick
     const hintParts = [
@@ -13769,6 +13885,7 @@
     }
 
     // Default chart pan (horizontal + vertical when autoScale is off)
+    panClickCand = activeTool === "select" ? { x, y, clientX: e.clientX, clientY: e.clientY, moved: false } : null;
     dragMode = "pan";
     isDragging = true;
     dragStartX = e.clientX;
@@ -13964,6 +14081,11 @@
 
     if (dragMode === "pan") {
       const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (panClickCand && !panClickCand.moved) {
+        if (Math.hypot(dx, dy) <= 4) return;
+        panClickCand.moved = true;
+      }
       const shift = -(dx / L.plotW) * (dragOrigEnd - dragOrigStart);
       pendingZoomSpan = null;
       [viewStart, viewEnd] = clampView(dragOrigStart + shift, dragOrigEnd + shift);
@@ -14091,6 +14213,15 @@
         saveDrawings();
       }
     }
+    if (mode === "pan") {
+      const cand = panClickCand;
+      panClickCand = null;
+      if (cand && !cand.moved && e.type !== "pointercancel" && lastDrawCtx && typeof handleCandleClick === "function") {
+        handleCandleClick(cand.x, cand.y, lastDrawCtx);
+      }
+    } else {
+      panClickCand = null;
+    }
     const rect = canvas.getBoundingClientRect();
     hoverIdx = xToIdx(e.clientX - rect.left);
     scheduleDraw();
@@ -14207,6 +14338,7 @@
 
   canvas.addEventListener("dblclick", (e) => {
     if (N === 0) return;
+    if (typeof hideCandlePop === "function") hideCandlePop();
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     const L = lastDrawCtx ? lastDrawCtx.L : layout();
@@ -14329,6 +14461,7 @@
       if (_closeAllPopovers) _closeAllPopovers();
       if (visWasOpen) { dbVisBtn.focus(); return; }
       if (openNoteId) { closeNotePopover(false); return; }
+      if (openCandleIdx !== null && typeof hideCandlePop === "function") { hideCandlePop(); scheduleDraw(); return; }
       if (activeReviewTradeId && typeof closeTradeReviewPop === "function") { closeTradeReviewPop(); return; }
       if (paperPickTarget) { setPaperPickTarget(null); return; }
       if (draftDraw) { draftDraw = null; scheduleDraw(); return; }
@@ -15590,6 +15723,7 @@
           dragOrigEnd += prepended;
         }
         if (hoverIdx !== null) hoverIdx += prepended;
+        if (openCandleIdx !== null) openCandleIdx += prepended;
       }
       if (appended > 0 && wasPinnedRight) {
         viewStart += appended;
@@ -15599,6 +15733,7 @@
     }
 
     if (hoverIdx !== null && hoverIdx >= N) hoverIdx = N - 1;
+    if (openCandleIdx !== null && (openCandleIdx < 0 || openCandleIdx >= N) && typeof hideCandlePop === "function") hideCandlePop();
     if (pendingFocusNote && typeof focusPendingNote === "function") focusPendingNote();
     if (pendingFocusTrade && typeof focusPendingTrade === "function") focusPendingTrade();
     if (activeReviewTradeId && typeof syncActiveTradePopLive === "function") syncActiveTradePopLive();
@@ -22368,7 +22503,6 @@
   }
   let showAlertsTab = lsGet("tv.showAlerts", false) === true;
   let wlQuotes = new Map(); // symId -> { px, chgPct }
-  let wlSort = { col: null, dir: 1 };
   let wlTimer = null;
 
   let alerts = lsGet("tv.alerts", []);
@@ -22427,7 +22561,6 @@
   let wlHoverRowEl = null;
   let wlDirtyIds = new Set();
   let wlPatchTimer = null;
-  let wlLastSortRenderMs = 0;
 
   function isWatchlistVisible() {
     const tabEl = document.getElementById("stab-wl");
@@ -22740,12 +22873,10 @@
     for (const symId of ids) {
       if (patchWlRow(symId)) { needsFull = true; break; }
     }
-    const now = Date.now();
-    if (needsFull || ((wlSort.col === "px" || wlSort.col === "chg") && now - wlLastSortRenderMs >= 1000)) {
+    if (needsFull) {
       if (wlDrag) {
-        if (needsFull) wlRenderPending = true;
+        wlRenderPending = true;
       } else {
-        wlLastSortRenderMs = now;
         renderWatchlist();
       }
     } else if (!wlDrag) {
@@ -22784,12 +22915,10 @@
     wlDirtyIds.delete(q.symId);
     if (!isWatchlistVisible()) return;
     const needsFull = patchWlRow(q.symId);
-    const now = Date.now();
-    if (needsFull || (wlRowRefs.has(q.symId) && (wlSort.col === "px" || wlSort.col === "chg") && now - wlLastSortRenderMs >= 1000)) {
+    if (needsFull) {
       if (wlDrag) {
-        if (needsFull) wlRenderPending = true;
+        wlRenderPending = true;
       } else {
-        wlLastSortRenderMs = now;
         renderWatchlist();
       }
     }
@@ -22963,7 +23092,6 @@
       return { activeId: id };
     });
     if (!ok) return;
-    wlSort = { col: null, dir: 1 };
     syncWlSelectorLabel();
     renderWatchlist();
     syncWatchlistWs();
@@ -22980,7 +23108,6 @@
       lists.push(wl);
       return { activeId: wl.id };
     });
-    wlSort = { col: null, dir: 1 };
     syncWlSelectorLabel();
     renderWatchlist();
     syncWatchlistWs();
@@ -23017,7 +23144,6 @@
     });
     if (!ok) return false;
     if (id === prevActive) {
-      wlSort = { col: null, dir: 1 };
       syncWlSelectorLabel();
       renderWatchlist();
       syncWatchlistWs();
@@ -23463,17 +23589,16 @@
       if (!wl || wl.items.length < 2) return false;
       const idx = wl.items.indexOf(itemId);
       if (idx < 0) return false;
-      if (dest === "top" && idx === 0 && !wlSort.col) return false;
-      if (dest === "bottom" && idx === wl.items.length - 1 && !wlSort.col) return false;
+      if (dest === "top" && idx === 0) return false;
+      if (dest === "bottom" && idx === wl.items.length - 1) return false;
       const next = wl.items.filter((x) => x !== itemId);
       if (dest === "top") next.unshift(itemId);
       else next.push(itemId);
       wl.items = next;
       changed = true;
     });
-    if (!changed && !wlSort.col) return;
+    if (!changed) return;
     const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
-    wlSort = { col: null, dir: 1 };
     renderWatchlist();
     if (wlListEl) wlListEl.scrollTop = prevScroll;
   }
@@ -23494,8 +23619,8 @@
       ctxMenu.appendChild(b);
     };
     const addSep = () => { const s = document.createElement("div"); s.className = "pop-sep"; ctxMenu.appendChild(s); };
-    const atTop = total < 2 || (!wlSort.col && idx === 0);
-    const atBot = total < 2 || (!wlSort.col && idx === total - 1);
+    const atTop = total < 2 || idx === 0;
+    const atBot = total < 2 || idx === total - 1;
     addItem("Move to top", () => moveWatchlistItem(it.id, "top"), { disabled: atTop });
     addItem("Move to bottom", () => moveWatchlistItem(it.id, "bottom"), { disabled: atBot });
     addSep();
@@ -23665,20 +23790,11 @@
         ts: displayedActiveQuote.ts || Date.now(),
       });
     }
-    let items = watchlist.map((id) => {
+    const items = watchlist.map((id) => {
       const sym = resolveInitialSymbol(id);
       return { id, sym, q: wlQuotes.get(sym.id) || wlQuotes.get(id) };
     });
-    if (wlSort.col === "sym") items.sort((a, b) => wlSort.dir * a.sym.label.localeCompare(b.sym.label));
-    else if (wlSort.col === "px") items.sort((a, b) => wlSort.dir * ((a.q?.px || 0) - (b.q?.px || 0)));
-    else if (wlSort.col === "chg") items.sort((a, b) => wlSort.dir * ((Number.isFinite(a.q?.chgPct) ? a.q.chgPct : -1e9) - (Number.isFinite(b.q?.chgPct) ? b.q.chgPct : -1e9)));
     const displayedIds = items.map((it) => it.id);
-
-    const colLabels = { sym: "Symbol", px: "Last", chg: "Chg%" };
-    document.querySelectorAll("[data-wsort]").forEach((el) => {
-      const col = el.dataset.wsort;
-      el.textContent = colLabels[col] + (wlSort.col === col ? (wlSort.dir > 0 ? " \u25b2" : " \u25bc") : "");
-    });
 
     items.forEach((it, idx) => {
       const row = document.createElement("div");
@@ -23847,7 +23963,6 @@
           without.splice(ins, 0, movedId);
           wl.items = without;
         });
-        wlSort = { col: null, dir: 1 };
         renderWatchlist();
         return;
       }
@@ -24221,13 +24336,6 @@
       if (activeSymbol) toggleSymbolInWatchlist(activeSymbol.id, wlAddBtn);
     });
     wlRefreshBtn.addEventListener("click", () => { wlCnbcBackoff = 0; wlQqBackoff = 0; cryptoIdxBackoff = 0; cryptoIdxLastFetchMs = 0; cbPrevCloseFailed.clear(); refreshWatchlistQuotes(true, true); });
-    document.querySelectorAll("[data-wsort]").forEach((el) => el.addEventListener("click", () => {
-      const col = el.dataset.wsort;
-      if (wlSort.col !== col) wlSort = { col, dir: col === "sym" ? 1 : -1 };
-      else if (wlSort.dir === (col === "sym" ? 1 : -1)) wlSort = { col, dir: -wlSort.dir };
-      else wlSort = { col: null, dir: 1 };
-      renderWatchlist();
-    }));
   }
 
   let showWlDetails = lsGet("tv.wlDetails", true) !== false;
@@ -25831,15 +25939,40 @@
       }
     }
     ctxMenu.innerHTML = "";
-    const addItem = (label, fn, danger = false) => {
+    const addItem = (label, fn, opts = false) => {
+      const cfg = typeof opts === "boolean" ? { danger: opts } : (opts || {});
       const b = document.createElement("button");
       b.type = "button"; b.className = "pop-item";
-      if (danger) b.style.color = "var(--down)";
-      b.textContent = label;
-      b.addEventListener("click", () => { ctxMenu.hidden = true; fn(); });
+      if (cfg.danger) b.style.color = "var(--down)";
+      if (cfg.disabled) b.disabled = true;
+      if (cfg.hint) {
+        const lblEl = document.createElement("span");
+        lblEl.textContent = label;
+        const hintEl = document.createElement("span");
+        hintEl.className = "pop-k";
+        hintEl.textContent = cfg.hint;
+        b.append(lblEl, hintEl);
+      } else {
+        b.textContent = label;
+      }
+      if (!cfg.disabled) b.addEventListener("click", () => { ctxMenu.hidden = true; fn(); });
       ctxMenu.appendChild(b);
     };
     const addSep = () => { const s = document.createElement("div"); s.className = "pop-sep"; ctxMenu.appendChild(s); };
+    const availTfs = hasHourlyData() ? ALL_TFS : ALL_TFS.filter((tf) => !isHourly(tf));
+    const curTfIdx = availTfs.indexOf(timeframe);
+    const smallerTf = curTfIdx > 0 ? availTfs[curTfIdx - 1] : null;
+    const largerTf = curTfIdx >= 0 && curTfIdx < availTfs.length - 1 ? availTfs[curTfIdx + 1] : null;
+    const switchToTf = (nextTf) => {
+      if (!nextTf) return;
+      setTimeframe(nextTf);
+      if (isHourly(timeframe)) {
+        for (const cmp of compareList) ensureCompareHourly(cmp);
+      }
+    };
+    addItem("Smaller Timeframe", () => switchToTf(smallerTf), { disabled: !smallerTf, hint: smallerTf || "" });
+    addItem("Larger Timeframe", () => switchToTf(largerTf), { disabled: !largerTf, hint: largerTf || "" });
+    addSep();
     if (inPrice && Number.isFinite(p) && p > 0) {
       const pTxt = fmtPriceFull(p);
       addItem(`Add horizontal line at ${pTxt}`, () => {
@@ -25927,8 +26060,8 @@
     addItem("Reset chart view", () => { userZoomBars = null; autoScale = true; syncButtons(); showLastBars(TF_META[timeframe].defaultBars); });
     ctxMenu.hidden = false;
     const mw = ctxMenu.offsetWidth || 200, mh = ctxMenu.offsetHeight || 200;
-    ctxMenu.style.left = `${Math.min(window.innerWidth - mw - 6, e.clientX)}px`;
-    ctxMenu.style.top = `${Math.min(window.innerHeight - mh - 6, e.clientY)}px`;
+    ctxMenu.style.left = `${Math.max(6, Math.min(window.innerWidth - mw - 6, e.clientX))}px`;
+    ctxMenu.style.top = `${Math.max(6, Math.min(window.innerHeight - mh - 6, e.clientY))}px`;
   });
 
   _onSymbolChangedTv = (sym, phase = "before") => {
@@ -29261,6 +29394,273 @@
   }
   const volBodyEl = document.getElementById("vol-body");
   if (volBodyEl) new ResizeObserver(() => { if (volModal && !volModal.hidden) drawAllVol(); }).observe(volBodyEl);
+
+  const candlePopEl = document.getElementById("candle-pop");
+  const cpDtEl = document.getElementById("cp-dt");
+  const cpTfEl = document.getElementById("cp-tf");
+  const cpEstEl = document.getElementById("cp-est");
+  const cpPrevBtn = document.getElementById("cp-prev");
+  const cpNextBtn = document.getElementById("cp-next");
+  const cpCloseBtn = document.getElementById("cp-close");
+  const cpChgRow = document.getElementById("cp-chg-row");
+  const cpChgVal = document.getElementById("cp-chg-v");
+  const cpOEl = document.getElementById("cp-o");
+  const cpHEl = document.getElementById("cp-h");
+  const cpLEl = document.getElementById("cp-l");
+  const cpCEl = document.getElementById("cp-c");
+  const cpMetaEl = document.getElementById("cp-meta");
+
+  function candleDisplayOhlc(i) {
+    return (i < REAL_N && chartType === "ha" && haData[i])
+      ? haData[i]
+      : [DATA[i][1], DATA[i][2], DATA[i][3], DATA[i][4]];
+  }
+
+  function hitTestCandleBar(x, y, dc) {
+    if (!dc || N === 0) return null;
+    const { L, priceToY, idxToX, xToFracIdx, barW } = dc;
+    if (x < 0 || x > L.plotW || y < L.priceTop || y > L.priceBottom) return null;
+    const centerIdx = Math.round(xToFracIdx(x));
+    const isLine = chartType === "line" || chartType === "area" || chartType === "baseline";
+    let bodyW = Math.max(1, Math.min(56, Math.round(barW * 0.72)));
+    if (bodyW >= 3 && bodyW <= 9 && bodyW % 2 === 0 && bodyW + 1 < barW) bodyW += 1;
+    const wickTol = Math.max(3.5, Math.min(5, barW * 0.45));
+
+    let bestIdx = null;
+    let bestDx = Infinity;
+    for (let cand = Math.max(0, centerIdx - 1); cand <= Math.min(N - 1, centerIdx + 1); cand++) {
+      const [o, h, l, c] = candleDisplayOhlc(cand);
+      const cx = Math.floor(idxToX(cand)) + 0.5;
+      const yO = priceToY(o);
+      const yH = priceToY(h);
+      const yL = priceToY(l);
+      const yC = priceToY(c);
+      const hiY = Math.min(yH, yL);
+      const loY = Math.max(yH, yL);
+      let hit = false;
+
+      if (isLine) {
+        hit = Math.abs(x - cx) <= Math.max(4, barW * 0.45) && Math.abs(y - yC) <= 6;
+      } else if (barW >= 1.2) {
+        const bx = Math.floor(cx - bodyW / 2);
+        const top = Math.min(yO, yC);
+        const bot = Math.max(yO, yC);
+        const inWick = Math.abs(x - cx) <= wickTol && y >= hiY - 3 && y <= loY + 3;
+        if (chartType === "bars") {
+          const tick = Math.max(1.5, bodyW * 0.5);
+          const inOpenTick = x >= cx - tick - 2 && x <= cx + 2 && Math.abs(y - yO) <= 3.5;
+          const inCloseTick = x >= cx - 2 && x <= cx + tick + 2 && Math.abs(y - yC) <= 3.5;
+          hit = inWick || inOpenTick || inCloseTick;
+        } else {
+          const inBody = x >= bx - 1.5 && x <= bx + bodyW + 1.5 && y >= top - 2.5 && y <= bot + 2.5;
+          const isFlatEst = cand >= REAL_N && Math.abs(c - o) <= 1e-12 && Math.abs(h - l) <= 1e-12;
+          const inFlat = isFlatEst && x >= bx - 1.5 && x <= bx + bodyW + 1.5 && Math.abs(y - yC) <= 4;
+          hit = inBody || inWick || inFlat;
+        }
+      } else {
+        hit = Math.abs(x - cx) <= 3.5 && y >= hiY - 3 && y <= loY + 3;
+      }
+
+      if (hit) {
+        const dx = Math.abs(x - cx);
+        if (dx < bestDx) {
+          bestDx = dx;
+          bestIdx = cand;
+        }
+      }
+    }
+    return bestIdx !== null ? { idx: bestIdx } : null;
+  }
+
+  function hideCandlePop() {
+    openCandleIdx = null;
+    if (candlePopEl) candlePopEl.hidden = true;
+  }
+
+  function positionCandlePop(dc = lastDrawCtx) {
+    if (!candlePopEl || candlePopEl.hidden || openCandleIdx === null || !dc || openCandleIdx < 0 || openCandleIdx >= N) return;
+    if (openCandleIdx < viewStart - 0.5 || openCandleIdx > viewEnd + 0.5) {
+      hideCandlePop();
+      return;
+    }
+    const { L, idxToX, priceToY, barW } = dc;
+    const [, h, l] = candleDisplayOhlc(openCandleIdx);
+    const cx = idxToX(openCandleIdx);
+    const yH = priceToY(h);
+    const yL = priceToY(l);
+    const halfBody = Math.max(4, Math.min(28, barW * 0.36));
+    const popW = candlePopEl.offsetWidth || 248;
+    const popH = candlePopEl.offsetHeight || 160;
+    let left = cx + halfBody + 12;
+    if (left + popW > L.plotW - 8) {
+      left = cx - halfBody - popW - 12;
+    }
+    left = Math.max(8, Math.min(L.plotW - popW - 8, left));
+    let top = (yH + yL) * 0.5 - popH * 0.5;
+    top = Math.max(L.priceTop + 6, Math.min(L.priceBottom - popH - 6, top));
+    candlePopEl.style.left = `${Math.round(left)}px`;
+    candlePopEl.style.top = `${Math.round(top)}px`;
+  }
+
+  function renderCandlePop(idx, dc = lastDrawCtx) {
+    if (!candlePopEl || idx == null || idx < 0 || idx >= N) {
+      hideCandlePop();
+      return;
+    }
+    const isEst = idx >= REAL_N;
+    const bar = DATA[idx];
+    let [, o, h, l, c, v] = bar;
+    const label = formatBarLabel(bar, timeframe, false);
+    const q = timeframe === "1D" && !replayActive && !isEst && idx === REAL_N - 1 && displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id
+      ? displayedActiveQuote
+      : null;
+    let prevClose, diff, pct;
+    if (q) {
+      if (Number.isFinite(q.price) && q.price > 0) {
+        c = q.price;
+        if (c > h) h = c;
+        if (c < l) l = c;
+      }
+      prevClose = q.prevClose;
+      diff = q.diff;
+      pct = q.pct;
+    } else {
+      prevClose = idx > 0 ? DATA[idx - 1][4] : o;
+      diff = c - prevClose;
+      pct = prevClose > 0 ? (diff / prevClose) * 100 : 0;
+    }
+    const barCls = isEst ? "est" : (c >= o ? "up" : "down");
+    const chgCls = pctChangeClass(pct);
+    const ref = Math.max(Math.abs(o), Math.abs(h), Math.abs(l), Math.abs(c), Math.abs(Number.isFinite(prevClose) ? prevClose : 0));
+
+    candlePopEl.className = `candle-pop ${barCls}`;
+    if (cpDtEl) cpDtEl.textContent = label;
+    if (cpTfEl) cpTfEl.textContent = timeframe;
+    if (cpEstEl) cpEstEl.hidden = !isEst;
+    if (cpChgRow) cpChgRow.className = chgCls ? `cp-chg-row ${chgCls}` : "cp-chg-row";
+    if (cpChgVal) {
+      cpChgVal.textContent = `${fmtPriceSigned(diff, ref)} (${fmtPctChange(pct)})`;
+      cpChgVal.className = chgCls ? `cp-chg-v ${chgCls}` : "cp-chg-v";
+    }
+    if (cpOEl) cpOEl.textContent = fmtPrice(o, ref);
+    if (cpHEl) cpHEl.textContent = fmtPrice(h, ref);
+    if (cpLEl) cpLEl.textContent = fmtPrice(l, ref);
+    if (cpCEl) {
+      cpCEl.textContent = fmtPrice(c, ref);
+      cpCEl.className = (c > o ? "cp-v up" : c < o ? "cp-v down" : "cp-v");
+    }
+
+    if (cpMetaEl) {
+      cpMetaEl.textContent = "";
+      const addMeta = (k, val, cls = "") => {
+        const sp = document.createElement("span");
+        sp.className = "cp-meta-item";
+        const kEl = document.createElement("span");
+        kEl.className = "cp-meta-k";
+        kEl.textContent = k;
+        const vEl = document.createElement("span");
+        vEl.className = cls ? `cp-meta-v ${cls}` : "cp-meta-v";
+        vEl.textContent = val;
+        sp.append(kEl, vEl);
+        cpMetaEl.appendChild(sp);
+      };
+      const bodyDiff = c - o;
+      const bodyPct = o > 0 ? (bodyDiff / o) * 100 : 0;
+      const bodyCls = pctChangeClass(bodyPct);
+      addMeta("O\u2192C", `${fmtPriceSigned(bodyDiff, ref)} (${fmtPctChange(bodyPct)})`, bodyCls);
+      const rng = h - l;
+      const rngPct = l > 0 ? (rng / l) * 100 : 0;
+      addMeta("Range", `${fmtPrice(rng, ref)} (${rngPct.toFixed(2)}%)`);
+      if (!isEst && hasVolume() && Number.isFinite(v) && v > 0) {
+        addMeta("Vol", fmtVol(v, true));
+      }
+      if (!replayBlind && activeSymbol && activeSymbol.kind === "fng") {
+        const rTxt = fngRating(c);
+        if (rTxt) addMeta("Zone", rTxt);
+      }
+    }
+
+    if (cpPrevBtn) cpPrevBtn.disabled = idx <= 0;
+    if (cpNextBtn) cpNextBtn.disabled = idx >= N - 1;
+    candlePopEl.hidden = false;
+    positionCandlePop(dc);
+  }
+
+  function drawSelectedCandleHighlight(dc, i0, i1) {
+    if (!dc || openCandleIdx === null || openCandleIdx < i0 || openCandleIdx > i1 || openCandleIdx < 0 || openCandleIdx >= N) return;
+    const { L, idxToX, barW } = dc;
+    const cx = Math.floor(idxToX(openCandleIdx)) + 0.5;
+    const halfW = Math.max(3, Math.min(30, barW * 0.45));
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, L.priceTop, L.plotW, L.priceH);
+    ctx.clip();
+    ctx.fillStyle = "rgba(2, 132, 199, 0.08)";
+    ctx.fillRect(cx - halfW, L.priceTop, halfW * 2, L.priceH);
+    ctx.strokeStyle = "rgba(2, 132, 199, 0.35)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW + 0.5, L.priceTop);
+    ctx.lineTo(cx - halfW + 0.5, L.priceBottom);
+    ctx.moveTo(cx + halfW - 0.5, L.priceTop);
+    ctx.lineTo(cx + halfW - 0.5, L.priceBottom);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function syncCandlePopOnDraw(dc) {
+    if (openCandleIdx === null || !candlePopEl || candlePopEl.hidden) return;
+    if (openCandleIdx < 0 || openCandleIdx >= N) {
+      hideCandlePop();
+      return;
+    }
+    renderCandlePop(openCandleIdx, dc);
+  }
+
+  function handleCandleClick(x, y, dc) {
+    const hit = hitTestCandleBar(x, y, dc);
+    if (!hit) {
+      if (openCandleIdx !== null) {
+        hideCandlePop();
+        scheduleDraw();
+      }
+      return;
+    }
+    if (openCandleIdx === hit.idx) {
+      hideCandlePop();
+      scheduleDraw();
+      return;
+    }
+    openCandleIdx = hit.idx;
+    renderCandlePop(openCandleIdx, dc);
+    scheduleDraw();
+  }
+
+  function stepCandlePop(delta) {
+    if (openCandleIdx === null || N === 0) return;
+    const next = Math.max(0, Math.min(N - 1, openCandleIdx + delta));
+    if (next === openCandleIdx) return;
+    openCandleIdx = next;
+    const span = viewEnd - viewStart;
+    const pad = Math.min(6, span * 0.12);
+    if (next < viewStart + pad) {
+      pendingZoomSpan = null;
+      [viewStart, viewEnd] = clampView(next - pad, next - pad + span);
+    } else if (next > viewEnd - pad) {
+      pendingZoomSpan = null;
+      [viewStart, viewEnd] = clampView(next + pad - span, next + pad);
+    }
+    renderCandlePop(openCandleIdx, lastDrawCtx);
+    scheduleDraw();
+  }
+
+  if (candlePopEl) {
+    candlePopEl.addEventListener("pointerdown", (e) => e.stopPropagation());
+    candlePopEl.addEventListener("dblclick", (e) => e.stopPropagation());
+  }
+  if (cpCloseBtn) cpCloseBtn.addEventListener("click", () => { hideCandlePop(); scheduleDraw(); });
+  if (cpPrevBtn) cpPrevBtn.addEventListener("click", () => stepCandlePop(-1));
+  if (cpNextBtn) cpNextBtn.addEventListener("click", () => stepCandlePop(1));
 
   // --- Trading History Review (Fidelity CSV import, sanitization, round-trip matching & chart jump/popup) ---
   const thImportBtn = document.getElementById("th-import-btn");
