@@ -243,15 +243,25 @@
       paneEl.className = "nl-badge pane";
       paneEl.textContent = NOTE_PANE_LABELS[it.pane] || "Price";
       tags.append(symEl, tfEl, paneEl);
+      if (it.d.locked) {
+        const lockEl = document.createElement("span");
+        lockEl.className = "nl-badge locked";
+        lockEl.textContent = "Locked";
+        lockEl.title = "Locked \u2014 unlock note to edit or delete";
+        tags.append(lockEl);
+      }
 
+      const noteLocked = isDrawingLocked(it.d);
       const rm = document.createElement("button");
       rm.type = "button";
       rm.className = "nl-rm";
-      rm.title = "Delete note";
-      rm.setAttribute("aria-label", "Delete note");
+      rm.disabled = noteLocked;
+      rm.title = noteLocked ? "Locked \u2014 unlock note to delete" : "Delete note";
+      rm.setAttribute("aria-label", noteLocked ? "Locked note" : "Delete note");
       rm.textContent = "\u00d7";
       rm.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (isDrawingLocked(it.d)) { lockedReasonToast(it.d, "delete"); return; }
         openNoteDeleteConfirm(it, rm);
       });
       top.append(tags, rm);
@@ -284,6 +294,7 @@
   let pendingDeleteTrigger = null;
   function performNoteDelete(it) {
     if (!it || !it.d) return;
+    if (isDrawingLocked(it.d)) { lockedReasonToast(it.d, "delete"); return; }
     const arr = Array.isArray(drawingsBySym[it.symId]) ? drawingsBySym[it.symId] : [];
     const next = arr.filter((x) => x && x.id !== it.d.id);
     if (next.length === arr.length) return;
@@ -323,6 +334,7 @@
   }
   function openNoteDeleteConfirm(it, triggerEl = null) {
     if (!it || !it.d) return;
+    if (isDrawingLocked(it.d)) { lockedReasonToast(it.d, "delete"); return; }
     const paneLbl = NOTE_PANE_LABELS[it.pane] || "Price";
     openConfirmModal({
       title: "Delete note?",

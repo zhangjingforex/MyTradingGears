@@ -251,7 +251,7 @@
           if (openNoteId) closeNotePopover(true);
           selectedDrawId = d.id;
           syncDrawBar();
-          if (!drawLocked) {
+          if (!isDrawingLocked(d)) {
             pushUndo();
             dragDrawOrig = cloneDraw(d);
             dragUndoPushed = true;
@@ -338,7 +338,7 @@
         setCanvasCursor("grab");
       } else if (!drawHidden) {
         const hovered = curDrawings().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
-        if (hovered) setCanvasCursor((hovered.type === "note" || drawLocked) ? "pointer" : "move");
+        if (hovered) setCanvasCursor((hovered.type === "note" || isDrawingLocked(hovered)) ? "pointer" : "move");
         else setCanvasCursor("crosshair");
       } else {
         setCanvasCursor("crosshair");
@@ -449,7 +449,7 @@
         if (d.type === "note") {
           const dist = Math.hypot(mouseX - dragStartX, mouseY - dragStartY);
           if (dist > 4 && noteClickCand) noteClickCand.moved = true;
-          if (!drawLocked && dist > 4) {
+          if (!isDrawingLocked(d) && dist > 4) {
             if (!dragUndoPushed) { pushUndo(); dragUndoPushed = true; }
             const targetPane = paneAtY(mouseY, dc) || paneForNote(d, dc);
             if (targetPane) {
@@ -475,6 +475,7 @@
           }
           return;
         }
+        if (isDrawingLocked(d)) return;
         if (dragMode === "draw_move") {
           const dIdx = dc.xToFracIdx(mouseX) - dc.xToFracIdx(dragStartX);
           const p0 = dc.yToPrice(dragStartY), p1 = dc.yToPrice(mouseY);
@@ -772,8 +773,19 @@
     if (!drawHidden && lastDrawCtx) {
       for (const d of curDrawings()) {
         if (!isDrawingVisibleOn(d) || !hitTestDrawing(d, x, y, lastDrawCtx)) continue;
-        if (d.type === "note") { openNoteEditor(d, false); return; }
-        if (d.type === "text") { openTextEditor(d, x, y); return; }
+        if (d.type === "note") {
+          if (isDrawingLocked(d)) { openNoteView(d); lockedReasonToast(d, "edit"); }
+          else openNoteEditor(d, false);
+          return;
+        }
+        if (d.type === "text") {
+          selectedDrawId = d.id;
+          syncDrawBar();
+          scheduleDraw();
+          if (isDrawingLocked(d)) lockedReasonToast(d, "edit");
+          else openTextEditor(d, x, y);
+          return;
+        }
       }
     }
     pendingZoomSpan = null;
@@ -875,8 +887,10 @@
         return;
       }
       const visWasOpen = dbVisPop && !dbVisPop.hidden;
+      const ctxWasOpen = ctxMenu && !ctxMenu.hidden;
       if (_closeAllPopovers) _closeAllPopovers();
       if (visWasOpen) { dbVisBtn.focus(); return; }
+      if (ctxWasOpen) return;
       if (openNoteId) { closeNotePopover(false); return; }
       if (openCandleIdx !== null && typeof hideCandlePop === "function") { hideCandlePop(); scheduleDraw(); return; }
       if (activeReviewTradeId && typeof closeTradeReviewPop === "function") { closeTradeReviewPop(); return; }
@@ -896,7 +910,12 @@
     if (e.key === "1") { setActiveTool("select"); return; }
     if ((e.key === "Delete" || e.key === "Backspace") && selectedDrawId) {
       const selD = curDrawings().find((x) => x.id === selectedDrawId);
-      if (selD && isDrawingVisibleOn(selD)) { e.preventDefault(); dbDelBtn.click(); return; }
+      if (selD && isDrawingVisibleOn(selD)) {
+        e.preventDefault();
+        if (isDrawingLocked(selD)) { lockedReasonToast(selD, "delete"); return; }
+        dbDelBtn.click();
+        return;
+      }
     }
     if (N === 0) return;
     const span = viewEnd - viewStart;

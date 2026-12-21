@@ -89,7 +89,13 @@
 
     .tool-btn.active,
     .db-btn.active,
-    .rp-badge {
+    .rp-badge,
+    .nl-badge.locked {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.48);
+      color: #7dd3fc;
+    }
+    .db-btn.active:disabled:hover {
       background: rgba(56, 189, 248, 0.16);
       border-color: rgba(56, 189, 248, 0.48);
       color: #7dd3fc;

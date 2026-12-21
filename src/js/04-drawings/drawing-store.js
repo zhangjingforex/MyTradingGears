@@ -14,6 +14,16 @@
   let magnetStrength = "strong"; // "weak" | "strong"
   let drawLocked = false;
   let drawHidden = false;
+  function isDrawingLocked(d) {
+    return Boolean(d && (d.locked || drawLocked));
+  }
+  function lockedReasonToast(d, action = "edit") {
+    if (d && d.locked) {
+      showToast(`Drawing is locked \u2014 unlock it to ${action}`);
+    } else if (drawLocked) {
+      showToast(`All drawings are locked \u2014 unlock from the left rail to ${action}`);
+    }
+  }
   function clampNoteFontSize(v) {
     const n = Number(v);
     if (!Number.isFinite(n)) return NOTE_FONT_DEFAULT;

@@ -219,6 +219,8 @@
   const dbVpAbove = document.getElementById("db-vp-above");
   const dbVisGroups = document.getElementById("db-vis-groups");
   const dbVisMeta = document.getElementById("db-vis-meta");
+  const dbLockBtn = document.getElementById("db-lock");
+  const dbLockLbl = document.getElementById("db-lock-lbl");
   const dbCloneBtn = document.getElementById("db-clone");
   const dbDelBtn = document.getElementById("db-del");
   const textEditor = document.getElementById("text-editor");
@@ -228,6 +230,8 @@
   const noteFsDecBtn = document.getElementById("note-fs-dec");
   const noteFsValBtn = document.getElementById("note-fs-val");
   const noteFsIncBtn = document.getElementById("note-fs-inc");
+  const notePopLockBtn = document.getElementById("note-pop-lock-btn");
+  const notePopLockLbl = document.getElementById("note-pop-lock-lbl");
   const notePopEditBtn = document.getElementById("note-pop-edit-btn");
   const notePopCloseBtn = document.getElementById("note-pop-close");
   const notePopBody = document.getElementById("note-pop-body");

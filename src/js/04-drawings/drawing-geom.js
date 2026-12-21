@@ -166,6 +166,7 @@
   function applyDrawingTfs(nextList) {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || d.type === "note") return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "change visibility"); return; }
     const norm = normalizeDrawingTfs(nextList);
     if (norm === null) return;
     const prevKey = Array.isArray(d.tfs) ? d.tfs.join(",") : "";
@@ -182,6 +183,7 @@
   function openDrawVisPop() {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || d.type === "note" || drawHidden || !dbVisPop) return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "change visibility"); return; }
     const wasHidden = dbVisPop.hidden;
     if (_closeAllPopovers) _closeAllPopovers(wasHidden ? dbVisPop : null);
     if (!wasHidden) return;
@@ -217,21 +219,44 @@
       return;
     }
     const isNote = d.type === "note";
+    const isExisting = curDrawings().includes(d);
+    const selfLocked = Boolean(d.locked);
+    const locked = isExisting && isDrawingLocked(d);
     drawBar.hidden = false;
-    drawBar.querySelectorAll(".swatch-btn").forEach((b) => b.classList.toggle("active", b.dataset.dcol === d.color));
+    drawBar.classList.toggle("is-locked", locked);
+    drawBar.querySelectorAll(".swatch-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.dcol === d.color);
+      b.disabled = locked;
+    });
     if (dbLineGrp) dbLineGrp.hidden = isNote;
     if (dbNoteGrp) dbNoteGrp.hidden = !isNote;
     if (isNote) {
       const fs = clampNoteFontSize(d.fontSize);
       if (dbFsValBtn) dbFsValBtn.textContent = `${fs}px`;
+      if (dbFsDecBtn) dbFsDecBtn.disabled = locked;
+      if (dbFsValBtn) dbFsValBtn.disabled = locked;
+      if (dbFsIncBtn) dbFsIncBtn.disabled = locked;
+      if (dbNoteEditBtn) {
+        dbNoteEditBtn.disabled = locked;
+        dbNoteEditBtn.title = locked ? "Note is locked \u2014 unlock to edit" : "Edit note text";
+      }
     } else {
-      drawBar.querySelectorAll("[data-dw]").forEach((b) => b.classList.toggle("active", Number(b.dataset.dw) === (d.width || 1.5)));
-      drawBar.querySelectorAll("[data-ds]").forEach((b) => b.classList.toggle("active", b.dataset.ds === (d.style || "solid")));
+      drawBar.querySelectorAll("[data-dw]").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.dw) === (d.width || 1.5));
+        b.disabled = locked;
+      });
+      drawBar.querySelectorAll("[data-ds]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.ds === (d.style || "solid"));
+        b.disabled = locked;
+      });
     }
     const isChan = d.type === "channel";
     const canExt = d.type === "trend" || d.type === "ray" || d.type === "ptarget";
     dbExtBtn.hidden = !canExt;
-    if (canExt) dbExtBtn.classList.toggle("active", d.type === "ray" || Boolean(d.extend));
+    if (canExt) {
+      dbExtBtn.classList.toggle("active", d.type === "ray" || Boolean(d.extend));
+      dbExtBtn.disabled = locked;
+    }
     if (dbExtLBtn && dbExtRBtn) {
       dbExtLBtn.hidden = !isChan;
       dbExtRBtn.hidden = !isChan;
@@ -239,6 +264,8 @@
         const ef = channelExtFlags(d);
         dbExtLBtn.classList.toggle("active", ef.left);
         dbExtRBtn.classList.toggle("active", ef.right);
+        dbExtLBtn.disabled = locked;
+        dbExtRBtn.disabled = locked;
       }
     }
     if (dbVisBtn) {
@@ -252,16 +279,49 @@
         dbVisBtn.title = `Notes are only visible on the timeframe where they were added (${ntf})`;
         dbVisBtn.classList.remove("active");
         dbVisBtn.classList.add("db-locked");
+        dbVisBtn.disabled = true;
         dbVisBtn.setAttribute("aria-disabled", "true");
       } else {
         const vis = fmtDrawingVis(d);
         dbVisBtn.textContent = vis.short;
-        dbVisBtn.title = `${vis.tip} \u00b7 Click to change`;
         dbVisBtn.classList.toggle("active", vis.custom);
-        dbVisBtn.classList.remove("db-locked");
-        dbVisBtn.removeAttribute("aria-disabled");
-        if (keepForVis) syncDrawVisPop(d);
+        dbVisBtn.classList.toggle("db-locked", locked);
+        dbVisBtn.disabled = locked;
+        if (locked) {
+          if (dbVisPop && !dbVisPop.hidden) {
+            dbVisPop.hidden = true;
+            dbVisBtn.setAttribute("aria-expanded", "false");
+          }
+          dbVisBtn.title = `${vis.tip} \u00b7 Unlock to change`;
+          dbVisBtn.setAttribute("aria-disabled", "true");
+        } else {
+          dbVisBtn.title = `${vis.tip} \u00b7 Click to change`;
+          dbVisBtn.removeAttribute("aria-disabled");
+          if (keepForVis) syncDrawVisPop(d);
+        }
       }
+    }
+    if (dbLockBtn) {
+      dbLockBtn.disabled = !isExisting;
+      dbLockBtn.classList.toggle("active", selfLocked);
+      dbLockBtn.setAttribute("aria-pressed", String(selfLocked));
+      if (dbLockLbl) dbLockLbl.textContent = selfLocked ? "Locked" : "Lock";
+      if (!isExisting) {
+        dbLockBtn.title = "Save note first to lock";
+      } else if (selfLocked && drawLocked) {
+        dbLockBtn.title = "Unlock this drawing (global 'Lock all drawings' is also active)";
+      } else if (selfLocked) {
+        dbLockBtn.title = "Unlock drawing to allow changes";
+      } else if (drawLocked) {
+        dbLockBtn.title = "Lock this drawing individually (global 'Lock all drawings' is currently active)";
+      } else {
+        dbLockBtn.title = "Lock drawing (prevent changes until unlocked)";
+      }
+    }
+    if (dbCloneBtn) dbCloneBtn.disabled = !isExisting;
+    if (dbDelBtn) {
+      dbDelBtn.disabled = locked;
+      dbDelBtn.title = locked ? "Drawing is locked \u2014 unlock to delete" : "Delete (Del)";
     }
   }
 
@@ -549,9 +609,14 @@
     } else if (my < L.priceTop || my > L.priceTop + L.priceH) {
       return null;
     }
-    const handles = drawingHandles(d, dc);
-    for (let i = 0; i < handles.length; i++) {
-      if (Math.hypot(mx - handles[i].x, my - handles[i].y) <= 8) return { kind: "handle", idx: i };
+    if (!isDrawingLocked(d)) {
+      const handles = drawingHandles(d, dc);
+      for (let i = 0; i < handles.length; i++) {
+        if (Math.hypot(mx - handles[i].x, my - handles[i].y) <= 8) return { kind: "handle", idx: i };
+      }
+    } else if (d.locked || d.id === selectedDrawId) {
+      const anch = drawingLockAnchor(d, L, dc.priceToY, dc.idxToX);
+      if (anch && Math.hypot(mx - anch.x, my - anch.y) <= 10) return { kind: "body" };
     }
     const tol = 7;
     if (d.type === "hline") return Math.abs(my - py(d.p1.price)) <= tol ? { kind: "body" } : null;
@@ -618,6 +683,71 @@
       ctx.restore();
       return mx >= x - 2 && mx <= x + tw + 2 && my >= y - 18 && my <= y + 6 ? { kind: "body" } : null;
     }
+    return null;
+  }
+
+  function drawCanvasLockBadge(cx, cy, selected) {
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+    const sz = selected ? 16 : 13;
+    const half = sz * 0.5;
+    const x = Math.round(cx - half) + 0.5;
+    const y = Math.round(cy - half) + 0.5;
+    const r = selected ? 4 : 3.5;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + sz - r, y);
+    ctx.quadraticCurveTo(x + sz, y, x + sz, y + r);
+    ctx.lineTo(x + sz, y + sz - r);
+    ctx.quadraticCurveTo(x + sz, y + sz, x + sz - r, y + sz);
+    ctx.lineTo(x + r, y + sz);
+    ctx.quadraticCurveTo(x, y + sz, x, y + sz - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fillStyle = selected ? "#e0f2fe" : "rgba(255, 255, 255, 0.94)";
+    ctx.fill();
+    ctx.strokeStyle = selected ? "#0284c7" : "#94a3b8";
+    ctx.lineWidth = selected ? 1.25 : 1;
+    ctx.stroke();
+
+    const s = selected ? 1 : 0.8;
+    ctx.strokeStyle = selected ? "#0369a1" : "#475569";
+    ctx.fillStyle = selected ? "#0369a1" : "#475569";
+    ctx.lineWidth = selected ? 1.3 : 1.1;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.arc(cx, cy - 1.2 * s, 2.2 * s, Math.PI, 0, false);
+    ctx.stroke();
+    const bw = 6.6 * s, bh = 4.6 * s;
+    ctx.fillRect(cx - bw * 0.5, cy - 0.8 * s, bw, bh);
+    ctx.restore();
+  }
+
+  function drawingLockAnchor(d, L, priceToY, idxToX) {
+    const tx = (ts) => idxToX(tsToIdx(ts));
+    const py = (p) => priceToY(p);
+    if (d.type === "hline") return { x: Math.max(18, L.plotW - 22), y: py(d.p1.price) };
+    if (d.type === "hray") return { x: Math.max(14, Math.min(L.plotW - 18, tx(d.p1.ts) + 14)), y: py(d.p1.price) };
+    if (d.type === "vline") return { x: tx(d.p1.ts), y: L.priceTop + 16 };
+    if (d.type === "trend" || d.type === "ray") {
+      return { x: (tx(d.p1.ts) + tx(d.p2.ts)) * 0.5, y: (py(d.p1.price) + py(d.p2.price)) * 0.5 };
+    }
+    if (d.type === "channel") {
+      const g = channelGeom(d, priceToY, idxToX, L.plotW);
+      return { x: (g.x1 + g.x2) * 0.5, y: (g.y1 + g.y2) * 0.5 };
+    }
+    if (d.type === "prange") {
+      return { x: (tx(d.p1.ts) + tx(d.p2.ts)) * 0.5, y: Math.min(py(d.p1.price), py(d.p2.price)) };
+    }
+    if (d.type === "ptarget") {
+      const g = priceTargetGeom(d, priceToY, idxToX, lastDrawCtx && lastDrawCtx.yToPrice, L.plotW);
+      if (!g) return null;
+      return { x: (g.xL + g.xR) * 0.5, y: (g.yL + g.yR) * 0.5 };
+    }
+    if (d.type === "text") return { x: tx(d.p1.ts) - 8, y: py(d.p1.price) - 6 };
     return null;
   }
 
@@ -852,17 +982,31 @@
       }
     }
 
+    const locked = isDrawingLocked(d);
     if (isSel && lastDrawCtx) {
       const hs = drawingHandles(d, lastDrawCtx);
       const maxHY = (d.type === "vline" ? L.axisY : L.priceBottom) + 8;
       ctx.save();
       for (const h of hs) {
         if (h.x < -8 || h.x > L.plotW + 8 || h.y < L.priceTop - 8 || h.y > maxHY) continue;
-        ctx.beginPath(); ctx.arc(h.x, h.y, 4.2, 0, Math.PI * 2);
-        ctx.fillStyle = "#ffffff"; ctx.fill();
-        ctx.strokeStyle = "#0284c7"; ctx.lineWidth = 1.6; ctx.stroke();
+        if (locked) {
+          ctx.beginPath(); ctx.arc(h.x, h.y, 2.8, 0, Math.PI * 2);
+          ctx.fillStyle = "#64748b"; ctx.fill();
+          ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2; ctx.stroke();
+        } else {
+          ctx.beginPath(); ctx.arc(h.x, h.y, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = "#ffffff"; ctx.fill();
+          ctx.strokeStyle = "#0284c7"; ctx.lineWidth = 1.6; ctx.stroke();
+        }
       }
       ctx.restore();
+    }
+    if (d.locked || (isSel && locked)) {
+      const anch = drawingLockAnchor(d, L, priceToY, idxToX);
+      const maxBY = d.type === "vline" ? L.axisY - 6 : L.priceBottom - 6;
+      if (anch && anch.x >= 6 && anch.x <= L.plotW - 6 && anch.y >= L.priceTop + 6 && anch.y <= maxBY) {
+        drawCanvasLockBadge(anch.x, anch.y, isSel);
+      }
     }
   }
 
@@ -931,6 +1075,11 @@
     ctx.moveTo(lx0, ly2); ctx.lineTo(bx + bw - 4.5, ly2);
     ctx.moveTo(lx0, ly3); ctx.lineTo(bx + bw - 8, ly3);
     ctx.stroke();
+    if (d.locked || (isSel && isDrawingLocked(d))) {
+      const lcx = Math.max(8, Math.min(dc.L.plotW - 8, bx + bw));
+      const lcy = Math.max(pane.top + 8, Math.min(pane.bottom - 8, by + 1));
+      drawCanvasLockBadge(lcx, lcy, isSel);
+    }
     ctx.restore();
   }
 

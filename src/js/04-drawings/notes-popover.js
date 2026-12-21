@@ -1,4 +1,8 @@
   function openTextEditor(d, x, y) {
+    if (d && curDrawings().includes(d) && isDrawingLocked(d)) {
+      lockedReasonToast(d, "edit");
+      return;
+    }
     editingTextDraw = d;
     textEditor.value = d.text || "";
     textEditor.hidden = false;
@@ -15,9 +19,11 @@
     textEditor.hidden = true;
     const txt = textEditor.value.trim();
     if (save && txt) {
+      const isExisting = curDrawings().includes(d);
+      if (isExisting && isDrawingLocked(d)) { scheduleDraw(); return; }
       pushUndo();
       d.text = txt;
-      if (!curDrawings().includes(d)) curDrawings().push(d);
+      if (!isExisting) curDrawings().push(d);
       selectedDrawId = d.id;
       saveDrawings(); syncDrawBar();
     } else if (!curDrawings().includes(d) && save) {
@@ -68,9 +74,32 @@
     if (!notePop || !d) return;
     const fs = clampNoteFontSize(d.fontSize);
     const col = d.color || "#0284c7";
+    const isExisting = curDrawings().includes(d);
+    const selfLocked = Boolean(d.locked);
+    const locked = isExisting && isDrawingLocked(d);
+    const isEditingThis = editingNoteDraw === d;
     notePop.style.borderLeftColor = col;
-    if (notePopMeta) notePopMeta.textContent = formatNoteMeta(d);
+    if (notePopMeta) {
+      const metaBase = formatNoteMeta(d);
+      notePopMeta.textContent = locked ? `${metaBase} \u00b7 Locked` : metaBase;
+    }
     if (noteFsValBtn) noteFsValBtn.textContent = `${fs}px`;
+    if (noteFsDecBtn) noteFsDecBtn.disabled = locked;
+    if (noteFsValBtn) noteFsValBtn.disabled = locked;
+    if (noteFsIncBtn) noteFsIncBtn.disabled = locked;
+    if (notePopEditBtn) {
+      notePopEditBtn.disabled = locked;
+      notePopEditBtn.title = locked ? "Note is locked \u2014 unlock to edit" : "Edit note";
+    }
+    if (notePopLockBtn) {
+      notePopLockBtn.hidden = isEditingThis || !isExisting;
+      notePopLockBtn.classList.toggle("active", selfLocked);
+      notePopLockBtn.setAttribute("aria-pressed", String(selfLocked));
+      if (notePopLockLbl) notePopLockLbl.textContent = selfLocked ? "Locked" : "Lock";
+      notePopLockBtn.title = selfLocked
+        ? (drawLocked ? "Unlock this note (global 'Lock all drawings' is also active)" : "Unlock note to allow changes")
+        : (drawLocked ? "Lock this note individually (global 'Lock all drawings' is currently active)" : "Lock note (prevent changes)");
+    }
     if (notePopBody) {
       notePopBody.style.fontSize = `${fs}px`;
       notePopBody.style.maxWidth = fs > 15 ? `min(${Math.round(340 + (fs - 15) * 18)}px, calc(100vw - 88px))` : "360px";
@@ -139,6 +168,11 @@
 
   function openNoteEditor(d, isNew = false) {
     if (!d || d.type !== "note" || !notePop) return;
+    if (!isNew && isDrawingLocked(d)) {
+      lockedReasonToast(d, "edit");
+      openNoteView(d);
+      return;
+    }
     if (editingNoteDraw && editingNoteDraw.id !== d.id) commitNoteEditor(true);
     editingNoteDraw = d;
     openNoteId = d.id;
@@ -222,11 +256,12 @@
   function setNoteFontSize(nextSize) {
     const d = editingNoteDraw || curDrawings().find((x) => x.id === selectedDrawId && x.type === "note");
     if (!d) return;
+    const isExisting = curDrawings().includes(d);
+    if (isExisting && isDrawingLocked(d)) { lockedReasonToast(d, "resize text"); return; }
     const fs = clampNoteFontSize(nextSize);
     drawFontSize = fs;
     saveDrawPrefs();
     if (clampNoteFontSize(d.fontSize) !== fs) {
-      const isExisting = curDrawings().includes(d);
       if (isExisting) pushUndo();
       d.fontSize = fs;
       if (isExisting) saveDrawings();
@@ -251,6 +286,12 @@
       const d = activeNoteDraw();
       if (d) openNoteEditor(d, false);
     });
+    if (notePopLockBtn) {
+      notePopLockBtn.addEventListener("click", () => {
+        const d = activeNoteDraw();
+        if (d) toggleDrawingLock(d);
+      });
+    }
     noteFsDecBtn.addEventListener("click", () => {
       const d = activeNoteDraw();
       if (d) setNoteFontSize(clampNoteFontSize(d.fontSize) - 1);
@@ -351,7 +392,20 @@
       saveDrawPrefs();
     });
   }
-  lockDrawBtn.addEventListener("click", () => { drawLocked = !drawLocked; syncDrawPrefsUi(); saveDrawPrefs(); });
+  lockDrawBtn.addEventListener("click", () => {
+    drawLocked = !drawLocked;
+    if (drawLocked) {
+      if (editingTextDraw && curDrawings().includes(editingTextDraw)) commitTextEditor(true);
+      if (editingNoteDraw && curDrawings().includes(editingNoteDraw)) commitNoteEditor(true);
+    }
+    syncDrawPrefsUi();
+    saveDrawPrefs();
+    const openD = activeNoteDraw();
+    if (openD && !editingNoteDraw) syncNotePopoverStyle(openD);
+    syncDrawBar();
+    if (_onNotesChanged) _onNotesChanged();
+    scheduleDraw();
+  });
   hideDrawBtn.addEventListener("click", () => { drawHidden = !drawHidden; if (drawHidden) closeNotePopover(true); syncDrawPrefsUi(); saveDrawPrefs(); syncDrawBar(); scheduleDraw(); });
   syncDrawPrefsUi();
   undoBtn.addEventListener("click", undoDrawing);
@@ -361,12 +415,43 @@
     hline: "Horizontal Line", hray: "Horizontal Ray", vline: "Vertical Line",
     text: "Text Label", note: "Note Marker", prange: "Price Range", ptarget: "Price Target",
   };
+  function toggleDrawingLock(d) {
+    if (!d || !curDrawings().includes(d)) return;
+    if (!d.locked && editingNoteDraw === d) {
+      commitNoteEditor(true);
+      selectedDrawId = d.id;
+    }
+    if (!d.locked && editingTextDraw === d) {
+      commitTextEditor(true);
+      selectedDrawId = d.id;
+    }
+    pushUndo();
+    if (d.locked) delete d.locked;
+    else d.locked = true;
+    if (d.locked && dbVisPop && !dbVisPop.hidden) {
+      dbVisPop.hidden = true;
+      if (dbVisBtn) dbVisBtn.setAttribute("aria-expanded", "false");
+    }
+    saveDrawings();
+    if (d.type === "note" && openNoteId === d.id && !editingNoteDraw) syncNotePopoverStyle(d);
+    syncDrawBar();
+    scheduleDraw();
+    const lbl = d.type === "note" ? "Note" : (DRAW_TYPE_LABELS[d.type] || "Drawing");
+    if (d.locked) {
+      showToast(`${lbl} locked \u2014 unlock to edit or delete`);
+    } else if (drawLocked) {
+      showToast(`${lbl} unlocked (global lock is still on)`);
+    } else {
+      showToast(`${lbl} unlocked`);
+    }
+  }
   function requestConfirm(opts) {
     if (typeof _openConfirmModal === "function") _openConfirmModal(opts);
     else if (opts && typeof opts.onConfirm === "function") opts.onConfirm();
   }
   function requestDeleteDrawing(d, triggerEl = null) {
     if (!d || !activeSymbol) return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "delete"); return; }
     const wasBlind = replayBlind;
     const symId = activeSymbol.id;
     const symLabel = wasBlind ? "Blind Replay" : (activeSymbol.label || symId);
@@ -416,34 +501,47 @@
   clearDrawBtn.addEventListener("click", () => {
     const list = curDrawings();
     if (!list.length || !activeSymbol) return;
+    const unlockedList = list.filter((x) => x && !isDrawingLocked(x));
+    const lockedCnt = list.length - unlockedList.length;
+    if (!unlockedList.length) {
+      if (drawLocked && !list.some((x) => x && x.locked)) {
+        showToast("All drawings are locked \u2014 unlock from the left rail to remove");
+      } else {
+        showToast("All drawings are locked \u2014 unlock them before removing");
+      }
+      return;
+    }
     const wasBlind = replayBlind;
     const symId = activeSymbol.id;
     const symLabel = wasBlind ? "Blind Replay" : (activeSymbol.label || symId);
-    const total = list.length;
-    const noteCnt = list.filter((x) => x && x.type === "note").length;
+    const remCnt = unlockedList.length;
+    const noteCnt = unlockedList.filter((x) => x && x.type === "note").length;
     const noteSuffix = noteCnt > 0 ? ` (including ${noteCnt} note${noteCnt === 1 ? "" : "s"})` : "";
+    const keepSuffix = lockedCnt > 0 ? ` (${lockedCnt} locked drawing${lockedCnt === 1 ? "" : "s"} will be kept.)` : "";
     requestConfirm({
-      title: "Remove all drawings?",
-      message: `Remove all ${total} drawing${total === 1 ? "" : "s"}${noteSuffix} from ${symLabel}?`,
-      okLabel: "Remove all",
+      title: lockedCnt > 0 ? "Remove unlocked drawings?" : "Remove all drawings?",
+      message: `Remove ${lockedCnt > 0 ? "" : "all "}${remCnt} ${lockedCnt > 0 ? "unlocked " : ""}drawing${remCnt === 1 ? "" : "s"}${noteSuffix} from ${symLabel}?${keepSuffix}`,
+      okLabel: lockedCnt > 0 ? "Remove unlocked" : "Remove all",
       triggerEl: clearDrawBtn,
       onConfirm: () => {
         if (wasBlind && replayBlind) {
-          if (!blindDrawings.length) return;
+          const kept = blindDrawings.filter((x) => x && isDrawingLocked(x));
+          if (kept.length === blindDrawings.length) return;
           pushUndo();
-          blindDrawings = [];
-          closeNotePopover(false);
-          selectedDrawId = null;
+          blindDrawings = kept;
+          if (openNoteId && !kept.some((x) => x.id === openNoteId)) closeNotePopover(false);
+          if (selectedDrawId && !kept.some((x) => x.id === selectedDrawId)) selectedDrawId = null;
           syncUndoBtns(); syncDrawBar(); scheduleDraw();
           return;
         }
         const cur = Array.isArray(drawingsBySym[symId]) ? drawingsBySym[symId] : [];
-        if (!cur.length) return;
+        const kept = cur.filter((x) => x && isDrawingLocked(x));
+        if (kept.length === cur.length) return;
         if (activeSymbol && activeSymbol.id === symId) pushUndo();
-        drawingsBySym[symId] = [];
+        drawingsBySym[symId] = kept;
         if (activeSymbol && activeSymbol.id === symId) {
-          selectedDrawId = null;
-          closeNotePopover(false);
+          if (selectedDrawId && !kept.some((x) => x.id === selectedDrawId)) selectedDrawId = null;
+          if (openNoteId && !kept.some((x) => x.id === openNoteId)) closeNotePopover(false);
           syncDrawBar();
           scheduleDraw();
         }
@@ -455,6 +553,7 @@
     const d = editingNoteDraw || curDrawings().find((x) => x.id === selectedDrawId);
     if (!d) return;
     const isExisting = curDrawings().includes(d);
+    if (isExisting && isDrawingLocked(d)) { lockedReasonToast(d, "change style"); return; }
     if (isExisting) pushUndo();
     d.color = drawColor = b.dataset.dcol;
     if (isExisting) saveDrawings();
@@ -465,16 +564,19 @@
   drawBar.querySelectorAll("[data-dw]").forEach((b) => b.addEventListener("click", () => {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d) return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "change style"); return; }
     pushUndo(); d.width = drawWidth = Number(b.dataset.dw); saveDrawings(); saveDrawPrefs(); syncDrawBar(); scheduleDraw();
   }));
   drawBar.querySelectorAll("[data-ds]").forEach((b) => b.addEventListener("click", () => {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d) return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "change style"); return; }
     pushUndo(); d.style = drawStyle = b.dataset.ds; saveDrawings(); saveDrawPrefs(); syncDrawBar(); scheduleDraw();
   }));
   dbExtBtn.addEventListener("click", () => {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d) return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
     pushUndo();
     if (d.type === "ray") { d.type = "trend"; d.extend = false; }
     else d.extend = !d.extend;
@@ -483,6 +585,7 @@
   function toggleChannelExt(side) {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || d.type !== "channel") return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
     pushUndo();
     const cur = channelExtFlags(d);
     d.extendLeft = side === "left" ? !cur.left : cur.left;
@@ -526,11 +629,17 @@
       applyDrawingTfs(Array.from(set));
     });
   }
+  if (dbLockBtn) {
+    dbLockBtn.addEventListener("click", () => {
+      const d = curDrawings().find((x) => x.id === selectedDrawId);
+      if (d) toggleDrawingLock(d);
+    });
+  }
   dbCloneBtn.addEventListener("click", () => {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || !lastDrawCtx) return;
     pushUndo();
-    const c = cloneDraw(d); c.id = newDrawId();
+    const c = cloneDraw(d); c.id = newDrawId(); delete c.locked;
     if (c.type === "note") {
       c.tfs = [timeframe];
       c.createdMs = Date.now();

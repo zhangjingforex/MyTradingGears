@@ -509,6 +509,172 @@ def run_all(shots_dir=None):
         assert not pill_1d_after, "Daily 1D anomaly pill should remain active"
         results["no_hourly_anomaly_fixes"] = "PASS"
 
+        # 8d. Per-drawing lock capability (hline + note, persistence, drag/edit/delete/clear-all guards, unlock)
+        cdp.eval("document.getElementById('side-close')?.click();")
+        time.sleep(0.2)
+        rect = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {l: r.left, t: r.top, w: r.width, h: r.height}; })()")
+        hl1_x = rect["l"] + rect["w"] * 0.42
+        hl1_y = rect["t"] + rect["h"] * 0.30
+        hl2_x = rect["l"] + rect["w"] * 0.42
+        hl2_y = rect["t"] + rect["h"] * 0.48
+        # Draw first hline (to lock) and second hline (to stay unlocked)
+        cdp.eval("document.querySelector('#draw-rail button[data-tool=\"hline\"]')?.click()")
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("document.querySelector('#draw-rail button[data-tool=\"hline\"]')?.click()")
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": hl2_x, "y": hl2_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": hl2_x, "y": hl2_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        # Select first hline and lock it via #db-lock
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("document.getElementById('db-lock')?.click()")
+        time.sleep(0.25)
+        lock_state = cdp.eval("""(() => {
+          const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || [];
+          const d0 = ds[0];
+          const d1 = ds[1];
+          return {
+            cnt: ds.length,
+            d0Id: d0?.id,
+            d0Locked: Boolean(d0?.locked),
+            d0Price: d0?.p1?.price,
+            d0Color: d0?.color,
+            d1Locked: Boolean(d1?.locked),
+            lockActive: document.getElementById('db-lock')?.classList.contains('active'),
+            lockLbl: document.getElementById('db-lock-lbl')?.textContent,
+            delDisabled: document.getElementById('db-del')?.disabled,
+            visDisabled: document.getElementById('db-vis')?.disabled,
+            cloneDisabled: document.getElementById('db-clone')?.disabled,
+            swatchDisabled: document.querySelector('#draw-bar .swatch-btn')?.disabled,
+            widthDisabled: document.querySelector('#draw-bar [data-dw]')?.disabled,
+            styleDisabled: document.querySelector('#draw-bar [data-ds]')?.disabled,
+          };
+        })()""")
+        assert lock_state["cnt"] == 2 and lock_state["d0Locked"] and not lock_state["d1Locked"], f"Unexpected initial lock state: {lock_state}"
+        assert lock_state["lockActive"] and lock_state["lockLbl"] == "Locked", f"db-lock UI mismatch: {lock_state}"
+        assert lock_state["delDisabled"] and lock_state["visDisabled"] and lock_state["swatchDisabled"] and lock_state["widthDisabled"] and lock_state["styleDisabled"], f"Edit controls not disabled when locked: {lock_state}"
+        assert not lock_state["cloneDisabled"], f"Clone should stay enabled when locked: {lock_state}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "07_locked_drawing.png")
+
+        # Try dragging the locked hline vertically -> price MUST NOT change
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": hl1_x, "y": hl1_y + 60, "buttons": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": hl1_x, "y": hl1_y + 60, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        after_drag_price = cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || [])[0]?.p1?.price")
+        assert abs(after_drag_price - lock_state["d0Price"]) < 1e-9, f"Locked drawing moved on drag! {lock_state['d0Price']} -> {after_drag_price}"
+
+        # Try Delete key on locked drawing -> MUST NOT delete
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))")
+        time.sleep(0.2)
+        after_del_key = cdp.eval("({ cnt: ((JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || []).length, modalHidden: document.getElementById('nl-confirm-modal').hidden })")
+        assert after_del_key["cnt"] == 2 and after_del_key["modalHidden"], f"Delete key affected locked drawing: {after_del_key}"
+
+        # Right-click on locked drawing -> context menu must show Unlock drawing, NOT Delete or Visibility
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {hl1_x}, clientY: {hl1_y} }}))")
+        time.sleep(0.2)
+        ctx_items = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert "Unlock drawing" in ctx_items, f"Missing Unlock drawing in ctx menu: {ctx_items}"
+        assert "Delete drawing" not in ctx_items and "Visibility on timeframes\u2026" not in ctx_items, f"Mutating items leaked into locked ctx menu: {ctx_items}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "08_locked_ctx_menu.png")
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        time.sleep(0.15)
+
+        # Clone locked drawing -> clone must start unlocked
+        cdp.eval("document.getElementById('db-clone')?.click()")
+        time.sleep(0.2)
+        after_clone = cdp.eval("((JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || []).map(d => ({ id: d.id, locked: Boolean(d.locked) }))")
+        assert len(after_clone) == 3 and after_clone[0]["locked"] and not after_clone[2]["locked"], f"Clone of locked drawing should start unlocked: {after_clone}"
+
+        # Clear All -> must remove unlocked drawings and KEEP locked drawing
+        cdp.eval("document.getElementById('clear-draw-btn')?.click()")
+        time.sleep(0.2)
+        clr_msg = cdp.eval("document.getElementById('nl-confirm-msg')?.textContent || ''")
+        assert "locked" in clr_msg.lower() and "kept" in clr_msg.lower(), f"Clear-all confirm should mention kept locked drawings: {clr_msg}"
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.25)
+        after_clear = cdp.eval("((JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || []).map(d => ({ id: d.id, locked: Boolean(d.locked) }))")
+        assert len(after_clear) == 1 and after_clear[0]["id"] == lock_state["d0Id"] and after_clear[0]["locked"], f"Clear-all failed to preserve locked drawing: {after_clear}"
+
+        # Clear All when ONLY locked drawing remains -> no confirm modal, drawing preserved
+        cdp.eval("document.getElementById('clear-draw-btn')?.click()")
+        time.sleep(0.2)
+        assert cdp.eval("document.getElementById('nl-confirm-modal').hidden"), "Clear-all should not open confirm modal when all drawings are locked"
+
+        # Reload page -> locked drawing state persists
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD reload after lock")
+        time.sleep(0.8)
+        persisted = cdp.eval("((JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || []).map(d => ({ id: d.id, locked: Boolean(d.locked), price: d.p1?.price }))")
+        assert len(persisted) == 1 and persisted[0]["id"] == lock_state["d0Id"] and persisted[0]["locked"], f"Locked drawing did not persist across reload: {persisted}"
+
+        # Select locked drawing -> Unlock via #db-lock -> edit color & delete cleanly
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("document.getElementById('db-lock')?.click()")
+        time.sleep(0.2)
+        cdp.eval("document.querySelector('#draw-bar .swatch-btn[data-dcol=\"#d92d20\"]')?.click()")
+        time.sleep(0.2)
+        unlocked_check = cdp.eval("""(() => {
+          const d = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || [])[0];
+          return { locked: Boolean(d?.locked), color: d?.color, delDisabled: document.getElementById('db-del')?.disabled };
+        })()""")
+        assert not unlocked_check["locked"] and unlocked_check["color"] == "#d92d20" and not unlocked_check["delDisabled"], f"Unlock did not restore editability: {unlocked_check}"
+        cdp.eval("document.getElementById('db-del')?.click()")
+        time.sleep(0.2)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.2)
+        assert len(cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || []")) == 0, "Unlocked drawing was not deleted"
+
+        # Note Marker lock check (popover + Note List badge & delete guard)
+        cdp.eval("document.querySelector('#draw-rail button[data-tool=\"note\"]')?.click()")
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("""(() => {
+          const ta = document.getElementById('note-pop-ta');
+          ta.value = 'Locked note check';
+          document.getElementById('note-pop-save')?.click();
+        })()""")
+        time.sleep(0.2)
+        # Re-open note view and lock via #note-pop-lock-btn
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": hl1_x, "y": hl1_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("document.getElementById('note-pop-lock-btn')?.click()")
+        time.sleep(0.2)
+        # Open Note List side tab to verify Locked badge + disabled delete button
+        cdp.eval("document.getElementById('panel-btn')?.click(); document.querySelector('[data-stab=\"nl\"]')?.click();")
+        time.sleep(0.25)
+        note_lock_chk = cdp.eval("""(() => ({
+          meta: document.getElementById('note-pop-meta')?.textContent || '',
+          editDisabled: document.getElementById('note-pop-edit-btn')?.disabled,
+          fsIncDisabled: document.getElementById('note-fs-inc')?.disabled,
+          lockActive: document.getElementById('note-pop-lock-btn')?.classList.contains('active'),
+          nlLockedBadge: Boolean(document.querySelector('#nl-list .nl-badge.locked')),
+          nlRmDisabled: document.querySelector('#nl-list .nl-rm')?.disabled,
+        }))()""")
+        assert "Locked" in note_lock_chk["meta"] and note_lock_chk["editDisabled"] and note_lock_chk["fsIncDisabled"] and note_lock_chk["lockActive"], f"Note popover lock UI mismatch: {note_lock_chk}"
+        assert note_lock_chk["nlLockedBadge"] and note_lock_chk["nlRmDisabled"], f"Note List lock UI mismatch: {note_lock_chk}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "09_locked_note.png")
+        # Unlock & clean up note
+        cdp.eval("document.getElementById('note-pop-lock-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('db-del')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.2)
+        results["per_drawing_lock"] = "PASS"
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

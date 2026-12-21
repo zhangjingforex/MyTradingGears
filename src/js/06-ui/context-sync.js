@@ -97,19 +97,32 @@
       addSep();
     }
     if (hitDraw) {
+      const locked = isDrawingLocked(hitDraw);
+      const selfLocked = Boolean(hitDraw.locked);
+      const kindLbl = hitDraw.type === "note" ? "note" : "drawing";
+      addItem(selfLocked ? `Unlock ${kindLbl}` : `Lock ${kindLbl}`, () => {
+        selectedDrawId = hitDraw.id;
+        toggleDrawingLock(hitDraw);
+      });
       if (hitDraw.type === "note") {
-        addItem("Edit note\u2026", () => {
-          openNoteEditor(hitDraw, false);
-        });
-      } else {
+        if (locked) {
+          addItem("View note", () => {
+            openNoteView(hitDraw);
+          });
+        } else {
+          addItem("Edit note\u2026", () => {
+            openNoteEditor(hitDraw, false);
+          });
+        }
+      } else if (!locked) {
         addItem("Visibility on timeframes\u2026", () => {
           selectedDrawId = hitDraw.id;
           syncDrawBar();
           openDrawVisPop();
         });
       }
-      if (!drawLocked) {
-        addItem("Delete drawing", () => {
+      if (!locked) {
+        addItem(`Delete ${kindLbl}`, () => {
           requestDeleteDrawing(hitDraw);
         }, true);
       }
@@ -251,7 +264,9 @@
       case "tv.drawPrefs":
         loadDrawPrefsFromStorage();
         syncDrawPrefsUi();
+        syncNoteAfterMutation();
         syncDrawBar();
+        renderNoteList();
         scheduleDraw();
         break;
       case "tv.scaleMode":
