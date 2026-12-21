@@ -9,8 +9,8 @@
     const inPrice = y >= lastDrawCtx.L.priceTop && y <= lastDrawCtx.L.priceBottom;
     let hitDraw = null;
     if (!drawHidden && x <= lastDrawCtx.L.plotW) {
-      for (let i = curDrawings().length - 1; i >= 0; i--) {
-        if (isDrawingVisibleOn(curDrawings()[i]) && hitTestDrawing(curDrawings()[i], x, y, lastDrawCtx)) { hitDraw = curDrawings()[i]; break; }
+      for (const d of drawingsInHitOrder()) {
+        if (isDrawingVisibleOn(d) && hitTestDrawing(d, x, y, lastDrawCtx)) { hitDraw = d; break; }
       }
     }
     ctxMenu.innerHTML = "";
@@ -104,6 +104,13 @@
         selectedDrawId = hitDraw.id;
         toggleDrawingLock(hitDraw);
       });
+      if (!locked) {
+        const isBehind = drawingLayer(hitDraw) === "behind";
+        addItem(isBehind ? "Bring on top of bars" : "Send behind bars", () => {
+          selectedDrawId = hitDraw.id;
+          toggleDrawingLayer(hitDraw);
+        });
+      }
       if (hitDraw.type === "note") {
         if (locked) {
           addItem("View note", () => {

@@ -652,6 +652,9 @@
       drawPill(blindLastPill.x, L.axisY + 4, blindLastPill.w, 20, blindLastPill.label, "#0284c7", "#ffffff");
     }
 
+    // Drawings placed behind candle bars / volume bars (rendered after grid, before bars & indicators)
+    if (_drawBehindBars) _drawBehindBars(L, priceToY, idxToX);
+
     // Volume bars & 3-period MA (batched into 2 fills; inline legend rendered on overlay canvas)
     const realEnd = Math.min(i1, REAL_N - 1);
     if (L.volH > 0) {
@@ -1536,6 +1539,8 @@
           ctx.stroke();
         }
 
+        if (_drawBehindPaneNotes) _drawBehindPaneNotes(lastDrawCtx, "macd");
+
         // Clipped histogram + MACD & signal lines
         ctx.save();
         ctx.beginPath();
@@ -1680,13 +1685,14 @@
 
     // Extra oscillator sub-panes: RSI (14), Stochastic (14, 3, 3), ATR (14) (legends rendered on overlay canvas)
     let rsiState = null, stochState = null, atrState = null;
-    const drawOscPane = (top, h, bottom, lo, hi, ticks, bands, seriesList, fmtFn) => {
+    const drawOscPane = (paneId, top, h, bottom, lo, hi, ticks, bands, seriesList, fmtFn) => {
       const legH = 16;
       const pTop = top + legH;
       const pH = Math.max(16, bottom - pTop);
       const sp = hi - lo || 1;
       const toY = (v) => bottom - ((v - lo) / sp) * pH;
       const fromY = (y) => lo + ((bottom - y) / pH) * sp;
+      panes[paneId] = { id: paneId, top, bottom, h, plotTop: pTop, toY, fromY };
       if (bands) {
         const yHi = toY(bands[1]), yLo = toY(bands[0]);
         ctx.fillStyle = "rgba(2, 132, 199, 0.05)";
@@ -1707,6 +1713,7 @@
         ctx.fillStyle = COLORS.muted;
         ctx.fillText(fmtFn(t), primaryAxisRight, py);
       }
+      if (_drawBehindPaneNotes) _drawBehindPaneNotes(lastDrawCtx, paneId);
       ctx.save();
       ctx.beginPath(); ctx.rect(0, pTop, L.plotW, pH); ctx.clip();
       for (const ser of seriesList) {
@@ -1729,14 +1736,14 @@
 
     if (L.rsiH > 0) {
       rsiState = drawOscPane(
-        L.rsiTop, L.rsiH, L.rsiBottom, 0, 100, [30, 50, 70], [30, 70],
+        "rsi", L.rsiTop, L.rsiH, L.rsiBottom, 0, 100, [30, 50, 70], [30, 70],
         [{ arr: rsiData, color: "#0284c7", includeEst: true }],
         (t) => String(Math.round(t))
       );
     }
     if (L.stochH > 0) {
       stochState = drawOscPane(
-        L.stochTop, L.stochH, L.stochBottom, 0, 100, [20, 50, 80], [20, 80],
+        "stoch", L.stochTop, L.stochH, L.stochBottom, 0, 100, [20, 50, 80], [20, 80],
         [{ arr: stochData.k, color: "#0284c7" }, { arr: stochData.d, color: "#d97706" }],
         (t) => String(Math.round(t))
       );
@@ -1752,7 +1759,7 @@
       aLo = Math.max(0, aLo - pad); aHi += pad;
       const aSpan = aHi - aLo;
       atrState = drawOscPane(
-        L.atrTop, L.atrH, L.atrBottom, aLo, aHi, niceLinearTicks(aLo, aHi, 3), null,
+        "atr", L.atrTop, L.atrH, L.atrBottom, aLo, aHi, niceLinearTicks(aLo, aHi, 3), null,
         [{ arr: atrData, color: "#0d9488" }],
         (t) => fmtMacd(t, aSpan)
       );

@@ -225,10 +225,10 @@
       }
     }
 
-    // Select / drag existing drawing
+    // Select / drag existing drawing (front layer wins over behind layer)
     if (!drawHidden && x <= L.plotW) {
-      const list = curDrawings();
-      for (let i = list.length - 1; i >= 0; i--) {
+      const list = drawingsInHitOrder();
+      for (let i = 0; i < list.length; i++) {
         const d = list[i];
         if (!isDrawingVisibleOn(d)) continue;
         const hit = hitTestDrawing(d, x, y, dc);
@@ -337,7 +337,7 @@
         hoverProjPivotIdx = hitPi;
         setCanvasCursor("grab");
       } else if (!drawHidden) {
-        const hovered = curDrawings().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
+        const hovered = drawingsInHitOrder().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
         if (hovered) setCanvasCursor((hovered.type === "note" || isDrawingLocked(hovered)) ? "pointer" : "move");
         else setCanvasCursor("crosshair");
       } else {
@@ -771,7 +771,7 @@
       autoScale = true; syncButtons(); scheduleDraw(); return;
     }
     if (!drawHidden && lastDrawCtx) {
-      for (const d of curDrawings()) {
+      for (const d of drawingsInHitOrder()) {
         if (!isDrawingVisibleOn(d) || !hitTestDrawing(d, x, y, lastDrawCtx)) continue;
         if (d.type === "note") {
           if (isDrawingLocked(d)) { openNoteView(d); lockedReasonToast(d, "edit"); }

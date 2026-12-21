@@ -415,6 +415,20 @@
     hline: "Horizontal Line", hray: "Horizontal Ray", vline: "Vertical Line",
     text: "Text Label", note: "Note Marker", prange: "Price Range", ptarget: "Price Target",
   };
+  function toggleDrawingLayer(d) {
+    if (!d) return;
+    const isExisting = curDrawings().includes(d);
+    if (isExisting && isDrawingLocked(d)) { lockedReasonToast(d, "change layer"); return; }
+    if (isExisting) pushUndo();
+    const nextBehind = drawingLayer(d) !== "behind";
+    if (nextBehind) d.layer = "behind";
+    else delete d.layer;
+    if (isExisting) saveDrawings();
+    syncDrawBar();
+    scheduleDraw();
+    const lbl = d.type === "note" ? "Note" : (DRAW_TYPE_LABELS[d.type] || "Drawing");
+    showToast(nextBehind ? `${lbl} sent behind candle bars` : `${lbl} brought on top of candle bars`);
+  }
   function toggleDrawingLock(d) {
     if (!d || !curDrawings().includes(d)) return;
     if (!d.locked && editingNoteDraw === d) {
@@ -627,6 +641,12 @@
       if (set.has(tf)) { if (set.size <= 1) return; set.delete(tf); }
       else set.add(tf);
       applyDrawingTfs(Array.from(set));
+    });
+  }
+  if (dbLayerBtn) {
+    dbLayerBtn.addEventListener("click", () => {
+      const d = editingNoteDraw || curDrawings().find((x) => x.id === selectedDrawId);
+      if (d) toggleDrawingLayer(d);
     });
   }
   if (dbLockBtn) {

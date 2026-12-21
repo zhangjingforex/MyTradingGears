@@ -148,12 +148,12 @@
   .db-btn:disabled { opacity: 0.42; cursor: not-allowed; }
   .db-btn:disabled:hover { background: var(--bg); border-color: var(--border); color: var(--text); }
   .db-btn.active:disabled:hover { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
-  .db-lock-btn, .note-lock-btn {
+  .db-lock-btn, .note-lock-btn, .db-layer-btn {
     display: inline-flex;
     align-items: center;
     gap: 3px;
   }
-  .db-lock-ico {
+  .db-lock-ico, .db-layer-ico {
     width: 11px;
     height: 11px;
     fill: none;
@@ -163,6 +163,9 @@
     stroke-linejoin: round;
     flex-shrink: 0;
   }
+  .db-layer-btn:not(.active) .layer-top { fill: currentColor; fill-opacity: 0.22; }
+  .db-layer-btn.active .layer-top { opacity: 0.45; }
+  .db-layer-btn.active .layer-bot { stroke-width: 2.1; }
   .db-lock-btn.active .lock-shackle-open,
   .note-lock-btn.active .lock-shackle-open { display: none; }
   .db-lock-btn:not(.active) .lock-shackle-closed,

@@ -219,6 +219,8 @@
   const dbVpAbove = document.getElementById("db-vp-above");
   const dbVisGroups = document.getElementById("db-vis-groups");
   const dbVisMeta = document.getElementById("db-vis-meta");
+  const dbLayerBtn = document.getElementById("db-layer");
+  const dbLayerLbl = document.getElementById("db-layer-lbl");
   const dbLockBtn = document.getElementById("db-lock");
   const dbLockLbl = document.getElementById("db-lock-lbl");
   const dbCloneBtn = document.getElementById("db-clone");

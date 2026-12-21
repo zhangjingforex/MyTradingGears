@@ -44,6 +44,8 @@
   let panClickCand = null;
 
   // Placeholder hooks populated by drawing/alert/replay sections below
+  let _drawBehindBars = null;
+  let _drawBehindPaneNotes = null;
   let _drawUnderCross = null;
   let _drawNotes = null;
   let _drawAlerts = null;

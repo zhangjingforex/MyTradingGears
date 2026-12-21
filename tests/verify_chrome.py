@@ -675,6 +675,150 @@ def run_all(shots_dir=None):
         time.sleep(0.2)
         results["per_drawing_lock"] = "PASS"
 
+        # 8e. Drawing layer (Front vs Behind candle bars) with pixel-level verification
+        cdp.eval("document.getElementById('side-close')?.click();")
+        time.sleep(0.2)
+        # Switch to solid candles and zoom in so candle bodies are wide and unmistakable
+        cdp.eval("""(() => {
+          document.getElementById('ctype-btn')?.click();
+          document.querySelector('#ctype-pop [data-ctype="candles"]')?.click();
+          for (let k = 0; k < 5; k++) {
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+          }
+        })()""")
+        time.sleep(0.35)
+        # Find a tall, opaque red/green candle pixel inside the price plot area
+        probe = cdp.eval("""(() => {
+          const c = document.getElementById('chart');
+          const r = c.getBoundingClientRect();
+          const ctx = c.getContext('2d');
+          const dpr = c.width / r.width;
+          // Scan right-half price area for a thick solid red or green candle interior (at least 5px wide & 10px tall)
+          const isCandle = (x, y) => {
+            const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+            const red = p[0] > 180 && p[1] < 90 && p[2] < 80;
+            const grn = p[1] > 120 && p[0] < 60 && p[2] > 90 && p[2] < 160;
+            return red ? 'red' : (grn ? 'grn' : null);
+          };
+          for (let x = Math.round(r.width * 0.55); x < Math.round(r.width * 0.86); x += 2) {
+            for (let y = Math.round(r.height * 0.14); y < Math.round(r.height * 0.58); y += 2) {
+              const kind = isCandle(x, y);
+              if (!kind) continue;
+              if (isCandle(x - 2, y) === kind && isCandle(x + 2, y) === kind &&
+                  isCandle(x, y - 4) === kind && isCandle(x, y + 4) === kind) {
+                return { x, y, clientX: r.left + x, clientY: r.top + y, kind };
+              }
+            }
+          }
+          return null;
+        })()""")
+        assert probe is not None, "Could not locate a solid candle body pixel for layer test"
+        # Draw a thick 2.5px bright-blue (#0284c7) hline right through that candle pixel
+        cdp.eval("document.querySelector('#draw-rail button[data-tool=\"hline\"]')?.click()")
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": probe["clientX"], "y": probe["clientY"], "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": probe["clientX"], "y": probe["clientY"], "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("""(() => {
+          document.querySelector('#draw-bar .swatch-btn[data-dcol="#0284c7"]')?.click();
+          document.querySelector('#draw-bar [data-dw="2.5"]')?.click();
+        })()""")
+        time.sleep(0.2)
+        # Deselect so no handles interfere, then inspect pixel at (probe.x, probe.y) -> must be BLUE (on top of candle)
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        time.sleep(0.25)
+        px_front = cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          const dpr = c.width / c.getBoundingClientRect().width;
+          return Array.from(c.getContext('2d').getImageData(Math.round({probe["x"]} * dpr), Math.round({probe["y"]} * dpr), 1, 1).data);
+        }})()""")
+        assert px_front[2] > 150 and px_front[2] > px_front[0] + 60, f"Expected blue drawing pixel on top of candle (front), got RGBA {px_front}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "10_layer_front.png")
+
+        # Right-click the line -> verify "Send behind bars" is offered, then send behind via #db-layer
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {probe['clientX']}, clientY: {probe['clientY']} }}))")
+        time.sleep(0.2)
+        ctx_front = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert "Send behind bars" in ctx_front, f"Missing 'Send behind bars' in ctx menu: {ctx_front}"
+        # Click "Send behind bars" right in context menu!
+        cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).find(el => el.textContent.trim() === 'Send behind bars')?.click()")
+        time.sleep(0.25)
+        behind_ui = cdp.eval("""(() => {
+          const d = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || [])[0];
+          return {
+            layer: d?.layer,
+            active: document.getElementById('db-layer')?.classList.contains('active'),
+            lbl: document.getElementById('db-layer-lbl')?.textContent,
+          };
+        })()""")
+        assert behind_ui["layer"] == "behind" and behind_ui["active"] and behind_ui["lbl"] == "Behind", f"Layer UI mismatch after sending behind: {behind_ui}"
+        # Deselect and inspect the EXACT same pixel -> candle MUST now cover the blue line!
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        time.sleep(0.25)
+        px_behind = cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          const dpr = c.width / c.getBoundingClientRect().width;
+          return Array.from(c.getContext('2d').getImageData(Math.round({probe["x"]} * dpr), Math.round({probe["y"]} * dpr), 1, 1).data);
+        }})()""")
+        if probe["kind"] == "red":
+            assert px_behind[0] > 180 and px_behind[2] < 80, f"Expected red candle on top of behind drawing, got RGBA {px_behind}"
+        else:
+            assert px_behind[1] > 120 and px_behind[0] < 60 and px_behind[2] < 160, f"Expected green candle on top of behind drawing, got RGBA {px_behind}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "11_layer_behind.png")
+
+        # Verify lock disables #db-layer and hides layer toggle in context menu
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": probe["clientX"], "y": probe["clientY"], "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": probe["clientX"], "y": probe["clientY"], "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "12_layer_behind_selected.png")
+        cdp.eval("document.getElementById('db-lock')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('db-layer')?.disabled"), "db-layer must be disabled while drawing is locked"
+        cdp.eval("document.getElementById('db-lock')?.click()")
+        time.sleep(0.15)
+
+        # Verify layer persists across reload, then bring back on top via right-click and clean up
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD reload after layer change")
+        time.sleep(0.5)
+        persisted_layer = cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || [])[0]?.layer")
+        assert persisted_layer == "behind", f"Drawing layer did not persist across reload: {persisted_layer}"
+        # Find the horizontal blue line's Y coordinate at the post-reload default zoom
+        line_pt = cdp.eval("""(() => {
+          const c = document.getElementById('chart');
+          const r = c.getBoundingClientRect();
+          const ctx = c.getContext('2d');
+          const dpr = c.width / r.width;
+          const x = Math.round(r.width * 0.25);
+          for (let y = Math.round(r.height * 0.08); y < Math.round(r.height * 0.62); y++) {
+            const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+            if (p[2] > 165 && p[0] < 45 && p[1] > 100 && p[1] < 165) {
+              return { clientX: r.left + x, clientY: r.top + y };
+            }
+          }
+          return null;
+        })()""")
+        assert line_pt is not None, "Could not locate persisted behind-layer hline after reload"
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {line_pt['clientX']}, clientY: {line_pt['clientY']} }}))")
+        time.sleep(0.2)
+        ctx_behind = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert "Bring on top of bars" in ctx_behind, f"Missing 'Bring on top of bars' in ctx menu: {ctx_behind}"
+        cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).find(el => el.textContent.trim() === 'Bring on top of bars')?.click()")
+        time.sleep(0.2)
+        assert cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || [])[0]?.layer") is None, "Bringing back to front should clear layer='behind'"
+        # Clean up drawing & restore hollow candles
+        cdp.eval("document.getElementById('db-del')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('ctype-btn')?.click(); document.querySelector('#ctype-pop [data-ctype=\"hollow\"]')?.click();")
+        time.sleep(0.15)
+        results["drawing_layer_front_behind"] = "PASS"
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

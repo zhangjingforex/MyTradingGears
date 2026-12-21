@@ -17,6 +17,20 @@
   function isDrawingLocked(d) {
     return Boolean(d && (d.locked || drawLocked));
   }
+  function drawingLayer(d) {
+    return d && d.layer === "behind" ? "behind" : "front";
+  }
+  function drawingsInHitOrder() {
+    const list = curDrawings();
+    const out = [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (drawingLayer(list[i]) === "front") out.push(list[i]);
+    }
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (drawingLayer(list[i]) === "behind") out.push(list[i]);
+    }
+    return out;
+  }
   function lockedReasonToast(d, action = "edit") {
     if (d && d.locked) {
       showToast(`Drawing is locked \u2014 unlock it to ${action}`);

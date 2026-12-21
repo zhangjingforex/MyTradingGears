@@ -1166,12 +1166,12 @@
   .db-btn:disabled { opacity: 0.42; cursor: not-allowed; }
   .db-btn:disabled:hover { background: var(--bg); border-color: var(--border); color: var(--text); }
   .db-btn.active:disabled:hover { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
-  .db-lock-btn, .note-lock-btn {
+  .db-lock-btn, .note-lock-btn, .db-layer-btn {
     display: inline-flex;
     align-items: center;
     gap: 3px;
   }
-  .db-lock-ico {
+  .db-lock-ico, .db-layer-ico {
     width: 11px;
     height: 11px;
     fill: none;
@@ -1181,6 +1181,9 @@
     stroke-linejoin: round;
     flex-shrink: 0;
   }
+  .db-layer-btn:not(.active) .layer-top { fill: currentColor; fill-opacity: 0.22; }
+  .db-layer-btn.active .layer-top { opacity: 0.45; }
+  .db-layer-btn.active .layer-bot { stroke-width: 2.1; }
   .db-lock-btn.active .lock-shackle-open,
   .note-lock-btn.active .lock-shackle-open { display: none; }
   .db-lock-btn:not(.active) .lock-shackle-closed,
@@ -3274,6 +3277,10 @@
             </div>
           </div>
         </div>
+        <button type="button" class="db-btn db-layer-btn" id="db-layer" title="Layer: On top of candle bars (click to send behind bars)" aria-pressed="false">
+          <svg class="db-layer-ico" viewBox="0 0 16 16" aria-hidden="true"><path class="layer-top" d="M8 2.4 14 5.7 8 9 2 5.7Z"/><path class="layer-bot" d="M2 10.3 8 13.6 14 10.3"/></svg>
+          <span id="db-layer-lbl">Front</span>
+        </button>
         <button type="button" class="db-btn db-lock-btn" id="db-lock" title="Lock drawing (prevent changes)" aria-pressed="false">
           <svg class="db-lock-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7.5" width="9" height="6.5" rx="1.2"/><path class="lock-shackle-closed" d="M5.5 7.5V5.3a2.5 2.5 0 0 1 5 0v2.2"/><path class="lock-shackle-open" d="M5.5 7.5V5.3a2.5 2.5 0 0 1 4.6-1.3"/></svg>
           <span id="db-lock-lbl">Lock</span>
@@ -28662,6 +28669,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   const dbVpAbove = document.getElementById("db-vp-above");
   const dbVisGroups = document.getElementById("db-vis-groups");
   const dbVisMeta = document.getElementById("db-vis-meta");
+  const dbLayerBtn = document.getElementById("db-layer");
+  const dbLayerLbl = document.getElementById("db-layer-lbl");
   const dbLockBtn = document.getElementById("db-lock");
   const dbLockLbl = document.getElementById("db-lock-lbl");
   const dbCloneBtn = document.getElementById("db-clone");
@@ -29164,6 +29173,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   let panClickCand = null;
 
   // Placeholder hooks populated by drawing/alert/replay sections below
+  let _drawBehindBars = null;
+  let _drawBehindPaneNotes = null;
   let _drawUnderCross = null;
   let _drawNotes = null;
   let _drawAlerts = null;
@@ -34518,6 +34529,9 @@ ZYN|PTL LTD (Class A)|Q</script>
       drawPill(blindLastPill.x, L.axisY + 4, blindLastPill.w, 20, blindLastPill.label, "#0284c7", "#ffffff");
     }
 
+    // Drawings placed behind candle bars / volume bars (rendered after grid, before bars & indicators)
+    if (_drawBehindBars) _drawBehindBars(L, priceToY, idxToX);
+
     // Volume bars & 3-period MA (batched into 2 fills; inline legend rendered on overlay canvas)
     const realEnd = Math.min(i1, REAL_N - 1);
     if (L.volH > 0) {
@@ -35402,6 +35416,8 @@ ZYN|PTL LTD (Class A)|Q</script>
           ctx.stroke();
         }
 
+        if (_drawBehindPaneNotes) _drawBehindPaneNotes(lastDrawCtx, "macd");
+
         // Clipped histogram + MACD & signal lines
         ctx.save();
         ctx.beginPath();
@@ -35546,13 +35562,14 @@ ZYN|PTL LTD (Class A)|Q</script>
 
     // Extra oscillator sub-panes: RSI (14), Stochastic (14, 3, 3), ATR (14) (legends rendered on overlay canvas)
     let rsiState = null, stochState = null, atrState = null;
-    const drawOscPane = (top, h, bottom, lo, hi, ticks, bands, seriesList, fmtFn) => {
+    const drawOscPane = (paneId, top, h, bottom, lo, hi, ticks, bands, seriesList, fmtFn) => {
       const legH = 16;
       const pTop = top + legH;
       const pH = Math.max(16, bottom - pTop);
       const sp = hi - lo || 1;
       const toY = (v) => bottom - ((v - lo) / sp) * pH;
       const fromY = (y) => lo + ((bottom - y) / pH) * sp;
+      panes[paneId] = { id: paneId, top, bottom, h, plotTop: pTop, toY, fromY };
       if (bands) {
         const yHi = toY(bands[1]), yLo = toY(bands[0]);
         ctx.fillStyle = "rgba(2, 132, 199, 0.05)";
@@ -35573,6 +35590,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         ctx.fillStyle = COLORS.muted;
         ctx.fillText(fmtFn(t), primaryAxisRight, py);
       }
+      if (_drawBehindPaneNotes) _drawBehindPaneNotes(lastDrawCtx, paneId);
       ctx.save();
       ctx.beginPath(); ctx.rect(0, pTop, L.plotW, pH); ctx.clip();
       for (const ser of seriesList) {
@@ -35595,14 +35613,14 @@ ZYN|PTL LTD (Class A)|Q</script>
 
     if (L.rsiH > 0) {
       rsiState = drawOscPane(
-        L.rsiTop, L.rsiH, L.rsiBottom, 0, 100, [30, 50, 70], [30, 70],
+        "rsi", L.rsiTop, L.rsiH, L.rsiBottom, 0, 100, [30, 50, 70], [30, 70],
         [{ arr: rsiData, color: "#0284c7", includeEst: true }],
         (t) => String(Math.round(t))
       );
     }
     if (L.stochH > 0) {
       stochState = drawOscPane(
-        L.stochTop, L.stochH, L.stochBottom, 0, 100, [20, 50, 80], [20, 80],
+        "stoch", L.stochTop, L.stochH, L.stochBottom, 0, 100, [20, 50, 80], [20, 80],
         [{ arr: stochData.k, color: "#0284c7" }, { arr: stochData.d, color: "#d97706" }],
         (t) => String(Math.round(t))
       );
@@ -35618,7 +35636,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       aLo = Math.max(0, aLo - pad); aHi += pad;
       const aSpan = aHi - aLo;
       atrState = drawOscPane(
-        L.atrTop, L.atrH, L.atrBottom, aLo, aHi, niceLinearTicks(aLo, aHi, 3), null,
+        "atr", L.atrTop, L.atrH, L.atrBottom, aLo, aHi, niceLinearTicks(aLo, aHi, 3), null,
         [{ arr: atrData, color: "#0d9488" }],
         (t) => fmtMacd(t, aSpan)
       );
@@ -36157,6 +36175,20 @@ ZYN|PTL LTD (Class A)|Q</script>
   function isDrawingLocked(d) {
     return Boolean(d && (d.locked || drawLocked));
   }
+  function drawingLayer(d) {
+    return d && d.layer === "behind" ? "behind" : "front";
+  }
+  function drawingsInHitOrder() {
+    const list = curDrawings();
+    const out = [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (drawingLayer(list[i]) === "front") out.push(list[i]);
+    }
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (drawingLayer(list[i]) === "behind") out.push(list[i]);
+    }
+    return out;
+  }
   function lockedReasonToast(d, action = "edit") {
     if (d && d.locked) {
       showToast(`Drawing is locked \u2014 unlock it to ${action}`);
@@ -36621,6 +36653,20 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
       }
     }
+    if (dbLayerBtn) {
+      const isBehind = drawingLayer(d) === "behind";
+      dbLayerBtn.disabled = locked;
+      dbLayerBtn.classList.toggle("active", isBehind);
+      dbLayerBtn.setAttribute("aria-pressed", String(isBehind));
+      if (dbLayerLbl) dbLayerLbl.textContent = isBehind ? "Behind" : "Front";
+      if (locked) {
+        dbLayerBtn.title = `Layer: ${isBehind ? "Behind" : "On top of"} candle bars \u00b7 Unlock to change`;
+      } else {
+        dbLayerBtn.title = isBehind
+          ? "Layer: Behind candle bars \u2014 click to bring on top of bars"
+          : "Layer: On top of candle bars \u2014 click to send behind bars";
+      }
+    }
     if (dbLockBtn) {
       dbLockBtn.disabled = !isExisting;
       dbLockBtn.classList.toggle("active", selfLocked);
@@ -37077,7 +37123,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     return `rgba(${r},${g},${b},${a})`;
   }
 
-  function renderOneDrawing(d, L, priceToY, idxToX, isSel) {
+  function renderOneDrawing(d, L, priceToY, idxToX, isSel, drawSelChrome = true) {
     const tx = (ts) => idxToX(tsToIdx(ts));
     const py = (p) => priceToY(p);
     const col = d.color || "#0284c7";
@@ -37261,7 +37307,7 @@ ZYN|PTL LTD (Class A)|Q</script>
               ctx.restore();
             }
           }
-          if (isSel) {
+          if (isSel && drawSelChrome) {
             const topAbove = g.yT <= g.yNeckT;
             const targetDown = g.yTarget >= g.yB;
             drawSmallDrawTag("top", g.xT, g.yT + (g.step >= 2 ? (topAbove ? -13 : 13) : -13), col, L);
@@ -37303,29 +37349,77 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     const locked = isDrawingLocked(d);
-    if (isSel && lastDrawCtx) {
-      const hs = drawingHandles(d, lastDrawCtx);
-      const maxHY = (d.type === "vline" ? L.axisY : L.priceBottom) + 8;
-      ctx.save();
-      for (const h of hs) {
-        if (h.x < -8 || h.x > L.plotW + 8 || h.y < L.priceTop - 8 || h.y > maxHY) continue;
-        if (locked) {
-          ctx.beginPath(); ctx.arc(h.x, h.y, 2.8, 0, Math.PI * 2);
-          ctx.fillStyle = "#64748b"; ctx.fill();
-          ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2; ctx.stroke();
-        } else {
-          ctx.beginPath(); ctx.arc(h.x, h.y, 4.2, 0, Math.PI * 2);
-          ctx.fillStyle = "#ffffff"; ctx.fill();
-          ctx.strokeStyle = "#0284c7"; ctx.lineWidth = 1.6; ctx.stroke();
+    if (drawSelChrome) {
+      if (isSel && lastDrawCtx) {
+        renderDrawingSelectionChrome(d, L, priceToY, idxToX);
+      } else if (d.locked) {
+        const anch = drawingLockAnchor(d, L, priceToY, idxToX);
+        const maxBY = d.type === "vline" ? L.axisY - 6 : L.priceBottom - 6;
+        if (anch && anch.x >= 6 && anch.x <= L.plotW - 6 && anch.y >= L.priceTop + 6 && anch.y <= maxBY) {
+          drawCanvasLockBadge(anch.x, anch.y, false);
         }
       }
-      ctx.restore();
-    }
-    if (d.locked || (isSel && locked)) {
+    } else if (!isSel && d.locked) {
       const anch = drawingLockAnchor(d, L, priceToY, idxToX);
       const maxBY = d.type === "vline" ? L.axisY - 6 : L.priceBottom - 6;
       if (anch && anch.x >= 6 && anch.x <= L.plotW - 6 && anch.y >= L.priceTop + 6 && anch.y <= maxBY) {
-        drawCanvasLockBadge(anch.x, anch.y, isSel);
+        drawCanvasLockBadge(anch.x, anch.y, false);
+      }
+    }
+  }
+
+  function renderDrawingSelectionChrome(d, L, priceToY, idxToX) {
+    if (!d || !lastDrawCtx) return;
+    if (d.type === "ptarget") {
+      const g = priceTargetGeom(d, priceToY, idxToX, lastDrawCtx.yToPrice, L.plotW);
+      if (g) {
+        const col = d.color || "#0284c7";
+        const topAbove = g.yT <= g.yNeckT;
+        const targetDown = g.yTarget >= g.yB;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, L.priceTop, L.plotW, L.priceH); ctx.clip();
+        drawSmallDrawTag("top", g.xT, g.yT + (g.step >= 2 ? (topAbove ? -13 : 13) : -13), col, L);
+        drawSmallDrawTag("left", g.xL, g.yL + (g.step >= 2 ? (topAbove ? 13 : -13) : 13), col, L);
+        if (g.step >= 2) {
+          drawSmallDrawTag("right", g.xR, g.yR + (topAbove ? 13 : -13), col, L);
+          if (Math.hypot(g.xR - g.xL, g.yR - g.yL) >= 44) {
+            drawSmallDrawTag("neck", (g.xL + g.xR) * 0.5, (g.yL + g.yR) * 0.5 + (topAbove ? 11 : -11), col, L);
+          }
+          if (Math.abs(g.hY) >= 28) {
+            drawSmallDrawTag("height", g.xT + 22, (g.yT + g.yNeckT) * 0.5, col, L);
+          }
+        }
+        if (g.step >= 3) {
+          drawSmallDrawTag("break", g.xB, g.yB + (targetDown ? -13 : 13), col, L);
+          if (Math.abs(g.hY) >= 28) {
+            drawSmallDrawTag("target", g.xB - 22, (g.yB + g.yTarget) * 0.5, col, L);
+          }
+        }
+        ctx.restore();
+      }
+    }
+    const locked = isDrawingLocked(d);
+    const hs = drawingHandles(d, lastDrawCtx);
+    const maxHY = (d.type === "vline" ? L.axisY : L.priceBottom) + 8;
+    ctx.save();
+    for (const h of hs) {
+      if (h.x < -8 || h.x > L.plotW + 8 || h.y < L.priceTop - 8 || h.y > maxHY) continue;
+      if (locked) {
+        ctx.beginPath(); ctx.arc(h.x, h.y, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = "#64748b"; ctx.fill();
+        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2; ctx.stroke();
+      } else {
+        ctx.beginPath(); ctx.arc(h.x, h.y, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff"; ctx.fill();
+        ctx.strokeStyle = "#0284c7"; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+    }
+    ctx.restore();
+    if (d.locked || locked) {
+      const anch = drawingLockAnchor(d, L, priceToY, idxToX);
+      const maxBY = d.type === "vline" ? L.axisY - 6 : L.priceBottom - 6;
+      if (anch && anch.x >= 6 && anch.x <= L.plotW - 6 && anch.y >= L.priceTop + 6 && anch.y <= maxBY) {
+        drawCanvasLockBadge(anch.x, anch.y, true);
       }
     }
   }
@@ -37403,13 +37497,41 @@ ZYN|PTL LTD (Class A)|Q</script>
     ctx.restore();
   }
 
+  _drawBehindBars = (L, priceToY, idxToX) => {
+    if (drawHidden) return;
+    for (const d of curDrawings()) {
+      if (drawingLayer(d) !== "behind" || !isDrawingVisibleOn(d)) continue;
+      if (d.type === "note") {
+        const pid = d.pane || "price";
+        if ((pid === "price" || pid === "vol") && lastDrawCtx) {
+          renderNoteMarker(d, lastDrawCtx, d.id === selectedDrawId);
+        }
+        continue;
+      }
+      renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, false);
+    }
+  };
+
+  _drawBehindPaneNotes = (dc, paneId) => {
+    if (drawHidden || !dc || !paneId) return;
+    for (const d of curDrawings()) {
+      if (d.type !== "note" || drawingLayer(d) !== "behind") continue;
+      if ((d.pane || "price") !== paneId || !isDrawingVisibleOn(d)) continue;
+      renderNoteMarker(d, dc, d.id === selectedDrawId);
+    }
+  };
+
   _drawUnderCross = (L, priceToY, idxToX) => {
     if (drawHidden) return;
     for (const d of curDrawings()) {
-      if (d.type === "note") continue;
-      if (isDrawingVisibleOn(d)) renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId);
+      if (d.type === "note" || !isDrawingVisibleOn(d)) continue;
+      if (drawingLayer(d) === "behind") {
+        if (d.id === selectedDrawId) renderDrawingSelectionChrome(d, L, priceToY, idxToX);
+        continue;
+      }
+      renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, true);
     }
-    if (draftDraw && draftDraw.type !== "note") renderOneDrawing(draftDraw, L, priceToY, idxToX, true);
+    if (draftDraw && draftDraw.type !== "note") renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
     if (activeTool === "ptarget") {
       const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
       const hint = `Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`;
@@ -37516,8 +37638,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (drawHidden) return null;
     const tx = (ts) => dc.idxToX(tsToIdx(ts));
     const py = (p) => dc.priceToY(p);
-    const list = curDrawings();
-    for (let i = list.length - 1; i >= 0; i--) {
+    const list = drawingsInHitOrder();
+    for (let i = 0; i < list.length; i++) {
       const d = list[i];
       if (!isDrawingVisibleOn(d)) continue;
       if (d.type === "prange") {
@@ -37592,7 +37714,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   _drawNotes = (dc) => {
     if (!drawHidden && dc) {
       for (const d of curDrawings()) {
-        if (d.type !== "note") continue;
+        if (d.type !== "note" || drawingLayer(d) === "behind") continue;
         if (isDrawingVisibleOn(d)) renderNoteMarker(d, dc, d.id === selectedDrawId);
       }
       if (editingNoteDraw && !curDrawings().includes(editingNoteDraw)) {
@@ -38048,6 +38170,20 @@ ZYN|PTL LTD (Class A)|Q</script>
     hline: "Horizontal Line", hray: "Horizontal Ray", vline: "Vertical Line",
     text: "Text Label", note: "Note Marker", prange: "Price Range", ptarget: "Price Target",
   };
+  function toggleDrawingLayer(d) {
+    if (!d) return;
+    const isExisting = curDrawings().includes(d);
+    if (isExisting && isDrawingLocked(d)) { lockedReasonToast(d, "change layer"); return; }
+    if (isExisting) pushUndo();
+    const nextBehind = drawingLayer(d) !== "behind";
+    if (nextBehind) d.layer = "behind";
+    else delete d.layer;
+    if (isExisting) saveDrawings();
+    syncDrawBar();
+    scheduleDraw();
+    const lbl = d.type === "note" ? "Note" : (DRAW_TYPE_LABELS[d.type] || "Drawing");
+    showToast(nextBehind ? `${lbl} sent behind candle bars` : `${lbl} brought on top of candle bars`);
+  }
   function toggleDrawingLock(d) {
     if (!d || !curDrawings().includes(d)) return;
     if (!d.locked && editingNoteDraw === d) {
@@ -38260,6 +38396,12 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (set.has(tf)) { if (set.size <= 1) return; set.delete(tf); }
       else set.add(tf);
       applyDrawingTfs(Array.from(set));
+    });
+  }
+  if (dbLayerBtn) {
+    dbLayerBtn.addEventListener("click", () => {
+      const d = editingNoteDraw || curDrawings().find((x) => x.id === selectedDrawId);
+      if (d) toggleDrawingLayer(d);
     });
   }
   if (dbLockBtn) {
@@ -38925,10 +39067,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     }
 
-    // Select / drag existing drawing
+    // Select / drag existing drawing (front layer wins over behind layer)
     if (!drawHidden && x <= L.plotW) {
-      const list = curDrawings();
-      for (let i = list.length - 1; i >= 0; i--) {
+      const list = drawingsInHitOrder();
+      for (let i = 0; i < list.length; i++) {
         const d = list[i];
         if (!isDrawingVisibleOn(d)) continue;
         const hit = hitTestDrawing(d, x, y, dc);
@@ -39037,7 +39179,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         hoverProjPivotIdx = hitPi;
         setCanvasCursor("grab");
       } else if (!drawHidden) {
-        const hovered = curDrawings().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
+        const hovered = drawingsInHitOrder().find((d) => isDrawingVisibleOn(d) && hitTestDrawing(d, mouseX, mouseY, dc));
         if (hovered) setCanvasCursor((hovered.type === "note" || isDrawingLocked(hovered)) ? "pointer" : "move");
         else setCanvasCursor("crosshair");
       } else {
@@ -39471,7 +39613,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       autoScale = true; syncButtons(); scheduleDraw(); return;
     }
     if (!drawHidden && lastDrawCtx) {
-      for (const d of curDrawings()) {
+      for (const d of drawingsInHitOrder()) {
         if (!isDrawingVisibleOn(d) || !hitTestDrawing(d, x, y, lastDrawCtx)) continue;
         if (d.type === "note") {
           if (isDrawingLocked(d)) { openNoteView(d); lockedReasonToast(d, "edit"); }
@@ -52128,8 +52270,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     const inPrice = y >= lastDrawCtx.L.priceTop && y <= lastDrawCtx.L.priceBottom;
     let hitDraw = null;
     if (!drawHidden && x <= lastDrawCtx.L.plotW) {
-      for (let i = curDrawings().length - 1; i >= 0; i--) {
-        if (isDrawingVisibleOn(curDrawings()[i]) && hitTestDrawing(curDrawings()[i], x, y, lastDrawCtx)) { hitDraw = curDrawings()[i]; break; }
+      for (const d of drawingsInHitOrder()) {
+        if (isDrawingVisibleOn(d) && hitTestDrawing(d, x, y, lastDrawCtx)) { hitDraw = d; break; }
       }
     }
     ctxMenu.innerHTML = "";
@@ -52223,6 +52365,13 @@ ZYN|PTL LTD (Class A)|Q</script>
         selectedDrawId = hitDraw.id;
         toggleDrawingLock(hitDraw);
       });
+      if (!locked) {
+        const isBehind = drawingLayer(hitDraw) === "behind";
+        addItem(isBehind ? "Bring on top of bars" : "Send behind bars", () => {
+          selectedDrawId = hitDraw.id;
+          toggleDrawingLayer(hitDraw);
+        });
+      }
       if (hitDraw.type === "note") {
         if (locked) {
           addItem("View note", () => {

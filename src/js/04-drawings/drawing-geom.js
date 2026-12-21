@@ -301,6 +301,20 @@
         }
       }
     }
+    if (dbLayerBtn) {
+      const isBehind = drawingLayer(d) === "behind";
+      dbLayerBtn.disabled = locked;
+      dbLayerBtn.classList.toggle("active", isBehind);
+      dbLayerBtn.setAttribute("aria-pressed", String(isBehind));
+      if (dbLayerLbl) dbLayerLbl.textContent = isBehind ? "Behind" : "Front";
+      if (locked) {
+        dbLayerBtn.title = `Layer: ${isBehind ? "Behind" : "On top of"} candle bars \u00b7 Unlock to change`;
+      } else {
+        dbLayerBtn.title = isBehind
+          ? "Layer: Behind candle bars \u2014 click to bring on top of bars"
+          : "Layer: On top of candle bars \u2014 click to send behind bars";
+      }
+    }
     if (dbLockBtn) {
       dbLockBtn.disabled = !isExisting;
       dbLockBtn.classList.toggle("active", selfLocked);
@@ -757,7 +771,7 @@
     return `rgba(${r},${g},${b},${a})`;
   }
 
-  function renderOneDrawing(d, L, priceToY, idxToX, isSel) {
+  function renderOneDrawing(d, L, priceToY, idxToX, isSel, drawSelChrome = true) {
     const tx = (ts) => idxToX(tsToIdx(ts));
     const py = (p) => priceToY(p);
     const col = d.color || "#0284c7";
@@ -941,7 +955,7 @@
               ctx.restore();
             }
           }
-          if (isSel) {
+          if (isSel && drawSelChrome) {
             const topAbove = g.yT <= g.yNeckT;
             const targetDown = g.yTarget >= g.yB;
             drawSmallDrawTag("top", g.xT, g.yT + (g.step >= 2 ? (topAbove ? -13 : 13) : -13), col, L);
@@ -983,29 +997,77 @@
     }
 
     const locked = isDrawingLocked(d);
-    if (isSel && lastDrawCtx) {
-      const hs = drawingHandles(d, lastDrawCtx);
-      const maxHY = (d.type === "vline" ? L.axisY : L.priceBottom) + 8;
-      ctx.save();
-      for (const h of hs) {
-        if (h.x < -8 || h.x > L.plotW + 8 || h.y < L.priceTop - 8 || h.y > maxHY) continue;
-        if (locked) {
-          ctx.beginPath(); ctx.arc(h.x, h.y, 2.8, 0, Math.PI * 2);
-          ctx.fillStyle = "#64748b"; ctx.fill();
-          ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2; ctx.stroke();
-        } else {
-          ctx.beginPath(); ctx.arc(h.x, h.y, 4.2, 0, Math.PI * 2);
-          ctx.fillStyle = "#ffffff"; ctx.fill();
-          ctx.strokeStyle = "#0284c7"; ctx.lineWidth = 1.6; ctx.stroke();
+    if (drawSelChrome) {
+      if (isSel && lastDrawCtx) {
+        renderDrawingSelectionChrome(d, L, priceToY, idxToX);
+      } else if (d.locked) {
+        const anch = drawingLockAnchor(d, L, priceToY, idxToX);
+        const maxBY = d.type === "vline" ? L.axisY - 6 : L.priceBottom - 6;
+        if (anch && anch.x >= 6 && anch.x <= L.plotW - 6 && anch.y >= L.priceTop + 6 && anch.y <= maxBY) {
+          drawCanvasLockBadge(anch.x, anch.y, false);
         }
       }
-      ctx.restore();
-    }
-    if (d.locked || (isSel && locked)) {
+    } else if (!isSel && d.locked) {
       const anch = drawingLockAnchor(d, L, priceToY, idxToX);
       const maxBY = d.type === "vline" ? L.axisY - 6 : L.priceBottom - 6;
       if (anch && anch.x >= 6 && anch.x <= L.plotW - 6 && anch.y >= L.priceTop + 6 && anch.y <= maxBY) {
-        drawCanvasLockBadge(anch.x, anch.y, isSel);
+        drawCanvasLockBadge(anch.x, anch.y, false);
+      }
+    }
+  }
+
+  function renderDrawingSelectionChrome(d, L, priceToY, idxToX) {
+    if (!d || !lastDrawCtx) return;
+    if (d.type === "ptarget") {
+      const g = priceTargetGeom(d, priceToY, idxToX, lastDrawCtx.yToPrice, L.plotW);
+      if (g) {
+        const col = d.color || "#0284c7";
+        const topAbove = g.yT <= g.yNeckT;
+        const targetDown = g.yTarget >= g.yB;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, L.priceTop, L.plotW, L.priceH); ctx.clip();
+        drawSmallDrawTag("top", g.xT, g.yT + (g.step >= 2 ? (topAbove ? -13 : 13) : -13), col, L);
+        drawSmallDrawTag("left", g.xL, g.yL + (g.step >= 2 ? (topAbove ? 13 : -13) : 13), col, L);
+        if (g.step >= 2) {
+          drawSmallDrawTag("right", g.xR, g.yR + (topAbove ? 13 : -13), col, L);
+          if (Math.hypot(g.xR - g.xL, g.yR - g.yL) >= 44) {
+            drawSmallDrawTag("neck", (g.xL + g.xR) * 0.5, (g.yL + g.yR) * 0.5 + (topAbove ? 11 : -11), col, L);
+          }
+          if (Math.abs(g.hY) >= 28) {
+            drawSmallDrawTag("height", g.xT + 22, (g.yT + g.yNeckT) * 0.5, col, L);
+          }
+        }
+        if (g.step >= 3) {
+          drawSmallDrawTag("break", g.xB, g.yB + (targetDown ? -13 : 13), col, L);
+          if (Math.abs(g.hY) >= 28) {
+            drawSmallDrawTag("target", g.xB - 22, (g.yB + g.yTarget) * 0.5, col, L);
+          }
+        }
+        ctx.restore();
+      }
+    }
+    const locked = isDrawingLocked(d);
+    const hs = drawingHandles(d, lastDrawCtx);
+    const maxHY = (d.type === "vline" ? L.axisY : L.priceBottom) + 8;
+    ctx.save();
+    for (const h of hs) {
+      if (h.x < -8 || h.x > L.plotW + 8 || h.y < L.priceTop - 8 || h.y > maxHY) continue;
+      if (locked) {
+        ctx.beginPath(); ctx.arc(h.x, h.y, 2.8, 0, Math.PI * 2);
+        ctx.fillStyle = "#64748b"; ctx.fill();
+        ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.2; ctx.stroke();
+      } else {
+        ctx.beginPath(); ctx.arc(h.x, h.y, 4.2, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff"; ctx.fill();
+        ctx.strokeStyle = "#0284c7"; ctx.lineWidth = 1.6; ctx.stroke();
+      }
+    }
+    ctx.restore();
+    if (d.locked || locked) {
+      const anch = drawingLockAnchor(d, L, priceToY, idxToX);
+      const maxBY = d.type === "vline" ? L.axisY - 6 : L.priceBottom - 6;
+      if (anch && anch.x >= 6 && anch.x <= L.plotW - 6 && anch.y >= L.priceTop + 6 && anch.y <= maxBY) {
+        drawCanvasLockBadge(anch.x, anch.y, true);
       }
     }
   }
@@ -1083,13 +1145,41 @@
     ctx.restore();
   }
 
+  _drawBehindBars = (L, priceToY, idxToX) => {
+    if (drawHidden) return;
+    for (const d of curDrawings()) {
+      if (drawingLayer(d) !== "behind" || !isDrawingVisibleOn(d)) continue;
+      if (d.type === "note") {
+        const pid = d.pane || "price";
+        if ((pid === "price" || pid === "vol") && lastDrawCtx) {
+          renderNoteMarker(d, lastDrawCtx, d.id === selectedDrawId);
+        }
+        continue;
+      }
+      renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, false);
+    }
+  };
+
+  _drawBehindPaneNotes = (dc, paneId) => {
+    if (drawHidden || !dc || !paneId) return;
+    for (const d of curDrawings()) {
+      if (d.type !== "note" || drawingLayer(d) !== "behind") continue;
+      if ((d.pane || "price") !== paneId || !isDrawingVisibleOn(d)) continue;
+      renderNoteMarker(d, dc, d.id === selectedDrawId);
+    }
+  };
+
   _drawUnderCross = (L, priceToY, idxToX) => {
     if (drawHidden) return;
     for (const d of curDrawings()) {
-      if (d.type === "note") continue;
-      if (isDrawingVisibleOn(d)) renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId);
+      if (d.type === "note" || !isDrawingVisibleOn(d)) continue;
+      if (drawingLayer(d) === "behind") {
+        if (d.id === selectedDrawId) renderDrawingSelectionChrome(d, L, priceToY, idxToX);
+        continue;
+      }
+      renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, true);
     }
-    if (draftDraw && draftDraw.type !== "note") renderOneDrawing(draftDraw, L, priceToY, idxToX, true);
+    if (draftDraw && draftDraw.type !== "note") renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
     if (activeTool === "ptarget") {
       const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
       const hint = `Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`;
@@ -1196,8 +1286,8 @@
     if (drawHidden) return null;
     const tx = (ts) => dc.idxToX(tsToIdx(ts));
     const py = (p) => dc.priceToY(p);
-    const list = curDrawings();
-    for (let i = list.length - 1; i >= 0; i--) {
+    const list = drawingsInHitOrder();
+    for (let i = 0; i < list.length; i++) {
       const d = list[i];
       if (!isDrawingVisibleOn(d)) continue;
       if (d.type === "prange") {
@@ -1272,7 +1362,7 @@
   _drawNotes = (dc) => {
     if (!drawHidden && dc) {
       for (const d of curDrawings()) {
-        if (d.type !== "note") continue;
+        if (d.type !== "note" || drawingLayer(d) === "behind") continue;
         if (isDrawingVisibleOn(d)) renderNoteMarker(d, dc, d.id === selectedDrawId);
       }
       if (editingNoteDraw && !curDrawings().includes(editingNoteDraw)) {
