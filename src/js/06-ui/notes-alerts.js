@@ -1,0 +1,501 @@
+
+  // Note List sidebar tab (all Note Marker drawings across symbols & timeframes)
+  const _nlSaved = lsGet("tv.noteList", null);
+  let nlSymFilter = _nlSaved && typeof _nlSaved.sym === "string" ? _nlSaved.sym : "";
+  let nlTfFilter = _nlSaved && typeof _nlSaved.tf === "string" ? _nlSaved.tf : "";
+  let nlSortDir = _nlSaved && _nlSaved.sort === "asc" ? "asc" : "desc";
+  function saveNoteListPrefs() {
+    lsSet("tv.noteList", { sym: nlSymFilter, tf: nlTfFilter, sort: nlSortDir });
+  }
+  function noteCreatedMs(d) {
+    const c = Number(d && d.createdMs);
+    if (Number.isFinite(c) && c > 0) return c;
+    // Recover creation timestamp from newDrawId() format: "d" + Date.now().toString(36) + 4-char rand
+    const id = String((d && d.id) || "");
+    if (/^d[0-9a-z]{11,13}$/i.test(id)) {
+      const parsed = parseInt(id.slice(1, -4), 36);
+      if (Number.isFinite(parsed) && parsed > 1577836800000 && parsed < 4102444800000) return parsed;
+    }
+    return d && d.p1 && Number.isFinite(d.p1.ts) ? d.p1.ts * 1000 : 0;
+  }
+  function fmtNoteAddedTime(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    const dt = new Date(ms);
+    const p2 = (n) => String(n).padStart(2, "0");
+    return `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())} ${p2(dt.getHours())}:${p2(dt.getMinutes())}`;
+  }
+  function collectAllNotes() {
+    const out = [];
+    const src = drawingsBySym && typeof drawingsBySym === "object" ? drawingsBySym : {};
+    for (const [symId, list] of Object.entries(src)) {
+      if (!Array.isArray(list)) continue;
+      for (let i = 0; i < list.length; i++) {
+        const d = list[i];
+        if (!d || d.type !== "note") continue;
+        const txt = String(d.text || "").trim();
+        if (!txt) continue;
+        const tf = noteTimeframe(d);
+        const sym = SYMBOL_BY_ID.get(symId) || resolveInitialSymbol(symId);
+        const label = sym ? sym.label : symId;
+        out.push({
+          symId,
+          label,
+          d,
+          tf,
+          pane: d.pane || "price",
+          createdMs: noteCreatedMs(d),
+          txt,
+        });
+      }
+    }
+    out.sort((a, b) => {
+      const diff = nlSortDir === "asc" ? (a.createdMs - b.createdMs) : (b.createdMs - a.createdMs);
+      if (diff !== 0) return diff;
+      return nlSortDir === "asc" ? String(a.d.id).localeCompare(String(b.d.id)) : String(b.d.id).localeCompare(String(a.d.id));
+    });
+    return out;
+  }
+  function updateNoteTabCount(allNotes = null) {
+    if (!nlTabCntEl) return;
+    let cnt = 0;
+    if (Array.isArray(allNotes)) cnt = allNotes.length;
+    else {
+      const src = drawingsBySym && typeof drawingsBySym === "object" ? drawingsBySym : {};
+      for (const list of Object.values(src)) {
+        if (!Array.isArray(list)) continue;
+        for (let i = 0; i < list.length; i++) {
+          if (list[i] && list[i].type === "note" && String(list[i].text || "").trim()) cnt++;
+        }
+      }
+    }
+    nlTabCntEl.textContent = String(cnt);
+    nlTabCntEl.hidden = cnt === 0;
+  }
+  function focusPendingNote() {
+    const pf = pendingFocusNote;
+    if (!pf || !activeSymbol || activeSymbol.id !== pf.symId || timeframe !== pf.tf) return;
+    if (REAL_N === 0) return;
+    const d = curDrawings().find((x) => x.id === pf.id && x.type === "note");
+    if (!d) { pendingFocusNote = null; return; }
+    const ts = d.p1 && Number.isFinite(d.p1.ts) ? d.p1.ts : pf.ts;
+    const earliestLoaded = DATA[0][8];
+    const step = barStepSec();
+    const stillFetchingOlder = ts < earliestLoaded - step && (
+      isHourly(timeframe)
+        ? (!hourlyExhausted && !hourlyError && (hourlyEarliestTs === null || hourlyEarliestTs > hourlyEarliestBound()))
+        : (isSpotSymbol() && !dailyFullyLoaded && !dailyError)
+    );
+    if (stillFetchingOlder) return;
+    const idx = tsToIdx(ts);
+    const span = viewEnd - viewStart;
+    [viewStart, viewEnd] = clampView(idx - span * 0.5, idx + span * 0.5);
+    pendingZoomSpan = null;
+    selectedDrawId = d.id;
+    pendingFocusNote = null;
+    syncDrawBar();
+    scheduleDraw();
+    if (drawHidden) {
+      showToast("Drawings are currently hidden");
+    } else {
+      requestAnimationFrame(() => {
+        if (activeSymbol && activeSymbol.id === pf.symId && timeframe === pf.tf && !drawHidden) {
+          const cur = curDrawings().find((x) => x.id === pf.id && x.type === "note");
+          if (cur) openNoteView(cur);
+        }
+      });
+    }
+    if (isNoteListVisible()) renderNoteList();
+  }
+  function jumpToNote(item) {
+    if (!item || !item.d) return;
+    const targetSymId = item.symId;
+    const targetTf = item.tf;
+    const pane = item.pane || "price";
+    const ts = item.d.p1 && Number.isFinite(item.d.p1.ts) ? item.d.p1.ts : 0;
+    // Ensure the note's indicator pane is visible if it was toggled off.
+    if (pane === "macd" && !showMacd) toggleMacd();
+    else if (pane === "vol" && !ind.vol) { ind.vol = true; lsMergeObj("tv.ind", { vol: true }, DEFAULT_IND); syncFxUi(); }
+    else if (pane === "rsi" && !ind.rsi) { ind.rsi = true; lsMergeObj("tv.ind", { rsi: true }, DEFAULT_IND); recomputeExtraIndicators(); syncFxUi(); }
+    else if (pane === "stoch" && !ind.stoch) { ind.stoch = true; lsMergeObj("tv.ind", { stoch: true }, DEFAULT_IND); recomputeExtraIndicators(); syncFxUi(); }
+    else if (pane === "atr" && !ind.atr) { ind.atr = true; lsMergeObj("tv.ind", { atr: true }, DEFAULT_IND); recomputeExtraIndicators(); syncFxUi(); }
+    pendingFocusNote = { symId: targetSymId, id: item.d.id, tf: targetTf, ts, pane };
+    jumpingToNote = true;
+    try {
+      if (!activeSymbol || activeSymbol.id !== targetSymId) {
+        setSymbol(targetSymId, false);
+      }
+      if (timeframe !== targetTf && TF_META[targetTf]) {
+        setTimeframe(targetTf);
+      }
+      if (isHourly(timeframe) && ts > 0 && isSpotSymbol()) {
+        const wantTs = ts - 12 * TF_META[timeframe].hours * HOUR_SEC;
+        if (hourlyEarliestTs === null || wantTs < hourlyEarliestTs) {
+          ensureHourlyRange(Math.max(hourlyEarliestBound(), wantTs));
+        }
+      }
+    } finally {
+      jumpingToNote = false;
+    }
+    focusPendingNote();
+  }
+  function isNoteListVisible() {
+    const body = document.getElementById("stab-nl");
+    return Boolean(!IS_EMBED && sidePanel && !sidePanel.hidden && body && !body.hidden);
+  }
+  function renderNoteList() {
+    if (!nlListEl) return;
+    const all = collectAllNotes();
+    updateNoteTabCount(all);
+    if (!isNoteListVisible()) return;
+
+    // Populate symbol filter dropdown
+    const symCounts = new Map();
+    const symLabels = new Map();
+    const tfCounts = new Map();
+    for (const it of all) {
+      symCounts.set(it.symId, (symCounts.get(it.symId) || 0) + 1);
+      if (!symLabels.has(it.symId)) symLabels.set(it.symId, it.label);
+      tfCounts.set(it.tf, (tfCounts.get(it.tf) || 0) + 1);
+    }
+    if (nlSymFilter && nlSymFilter !== "__cur__" && !symCounts.has(nlSymFilter)) {
+      nlSymFilter = "";
+      saveNoteListPrefs();
+    }
+    if (nlSymSel) {
+      nlSymSel.innerHTML = "";
+      const addOpt = (val, text) => {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = text;
+        nlSymSel.appendChild(o);
+      };
+      addOpt("", `All symbols (${symCounts.size})`);
+      if (activeSymbol) {
+        addOpt("__cur__", replayBlind ? "Current: HIDDEN" : `Current: ${activeSymbol.label}`);
+      }
+      const sortedSyms = Array.from(symCounts.keys()).sort((a, b) => symLabels.get(a).localeCompare(symLabels.get(b)));
+      for (const sid of sortedSyms) {
+        addOpt(sid, `${symLabels.get(sid)} (${symCounts.get(sid)})`);
+      }
+      nlSymSel.value = nlSymFilter;
+    }
+    if (nlTfSel) {
+      nlTfSel.innerHTML = "";
+      const addOpt = (val, text) => {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = text;
+        nlTfSel.appendChild(o);
+      };
+      addOpt("", "All timeframes");
+      addOpt("__cur__", `Current: ${timeframe}`);
+      for (const tf of ALL_TFS) {
+        const c = tfCounts.get(tf) || 0;
+        addOpt(tf, c > 0 ? `${tf} (${c})` : tf);
+      }
+      nlTfSel.value = nlTfFilter;
+    }
+
+    const effSym = nlSymFilter === "__cur__" ? (replayBlind ? "__BLIND_NONE__" : (activeSymbol ? activeSymbol.id : "")) : nlSymFilter;
+    const effTf = nlTfFilter === "__cur__" ? timeframe : nlTfFilter;
+    const filtered = effSym === "__BLIND_NONE__"
+      ? []
+      : all.filter((it) => (!effSym || it.symId === effSym) && (!effTf || it.tf === effTf));
+    const hasFilter = Boolean(nlSymFilter || nlTfFilter);
+    if (nlCountEl) {
+      nlCountEl.textContent = hasFilter
+        ? `${filtered.length} of ${all.length} note${all.length === 1 ? "" : "s"}`
+        : `${all.length} note${all.length === 1 ? "" : "s"}`;
+    }
+    if (nlClearBtn) nlClearBtn.hidden = !hasFilter;
+    if (nlSortBtn) nlSortBtn.textContent = nlSortDir === "asc" ? "Oldest \u2191" : "Newest \u2193";
+
+    nlListEl.innerHTML = "";
+    if (!filtered.length) {
+      const emp = document.createElement("div");
+      emp.className = "sym-empty";
+      emp.textContent = all.length === 0
+        ? "No notes yet. Click \"+ Add\" or press Alt+M to place a note marker on any chart panel."
+        : "No notes match the current filter.";
+      nlListEl.appendChild(emp);
+      return;
+    }
+    for (const it of filtered) {
+      const el = document.createElement("div");
+      const isAct = Boolean(activeSymbol && it.symId === activeSymbol.id && (it.d.id === openNoteId || it.d.id === selectedDrawId));
+      el.className = "nl-item" + (isAct ? " active" : "");
+      el.dataset.noteId = it.d.id;
+      el.dataset.noteSym = it.symId;
+      el.dataset.noteTf = it.tf;
+      el.style.borderLeftColor = it.d.color || "#0284c7";
+
+      const top = document.createElement("div");
+      top.className = "nl-item-top";
+      const tags = document.createElement("span");
+      tags.className = "nl-item-tags";
+      const symEl = document.createElement("span");
+      symEl.className = "nl-sym";
+      symEl.textContent = it.label;
+      const tfEl = document.createElement("span");
+      tfEl.className = "nl-badge";
+      tfEl.textContent = it.tf;
+      const paneEl = document.createElement("span");
+      paneEl.className = "nl-badge pane";
+      paneEl.textContent = NOTE_PANE_LABELS[it.pane] || "Price";
+      tags.append(symEl, tfEl, paneEl);
+
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.className = "nl-rm";
+      rm.title = "Delete note";
+      rm.setAttribute("aria-label", "Delete note");
+      rm.textContent = "\u00d7";
+      rm.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openNoteDeleteConfirm(it, rm);
+      });
+      top.append(tags, rm);
+
+      const body = document.createElement("div");
+      body.className = "nl-txt";
+      body.textContent = it.txt;
+
+      const meta = document.createElement("div");
+      meta.className = "nl-time";
+      const addedStr = fmtNoteAddedTime(it.createdMs);
+      meta.textContent = addedStr ? `Added ${addedStr}` : "";
+
+      el.append(top, body, meta);
+      el.addEventListener("click", () => jumpToNote(it));
+      nlListEl.appendChild(el);
+    }
+  }
+  function updateNoteListActive() {
+    if (!nlListEl || !isNoteListVisible()) return;
+    const actSym = activeSymbol ? activeSymbol.id : "";
+    const cards = nlListEl.querySelectorAll(".nl-item");
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      const on = Boolean(actSym && c.dataset.noteSym === actSym && (c.dataset.noteId === openNoteId || c.dataset.noteId === selectedDrawId));
+      c.classList.toggle("active", on);
+    }
+  }
+  let pendingConfirmCb = null;
+  let pendingDeleteTrigger = null;
+  function performNoteDelete(it) {
+    if (!it || !it.d) return;
+    const arr = Array.isArray(drawingsBySym[it.symId]) ? drawingsBySym[it.symId] : [];
+    const next = arr.filter((x) => x && x.id !== it.d.id);
+    if (next.length === arr.length) return;
+    if (activeSymbol && it.symId === activeSymbol.id) pushUndo();
+    drawingsBySym[it.symId] = next;
+    if (activeSymbol && it.symId === activeSymbol.id) {
+      if (openNoteId === it.d.id) closeNotePopover(false);
+      if (selectedDrawId === it.d.id) selectedDrawId = null;
+      syncDrawBar();
+      scheduleDraw();
+    }
+    saveDrawings(it.symId);
+  }
+  function closeNoteDeleteConfirm(restoreFocus = true) {
+    const trig = pendingDeleteTrigger;
+    pendingConfirmCb = null;
+    pendingDeleteTrigger = null;
+    if (nlConfirmModal) nlConfirmModal.hidden = true;
+    if (restoreFocus && trig && trig.isConnected) trig.focus();
+  }
+  function openConfirmModal(opts) {
+    if (!opts || typeof opts.onConfirm !== "function") return;
+    if (!nlConfirmModal) { opts.onConfirm(); return; }
+    pendingConfirmCb = opts.onConfirm;
+    pendingDeleteTrigger = opts.triggerEl || null;
+    if (nlConfirmTitle) nlConfirmTitle.textContent = opts.title || "Confirm removal";
+    if (nlConfirmMsg) nlConfirmMsg.textContent = opts.message || "";
+    if (nlConfirmPreview) {
+      const prev = typeof opts.preview === "string" ? opts.preview : "";
+      nlConfirmPreview.textContent = prev;
+      nlConfirmPreview.hidden = !prev;
+      nlConfirmPreview.style.borderLeftColor = opts.previewColor || "#0284c7";
+    }
+    if (nlConfirmOk) nlConfirmOk.textContent = opts.okLabel || "Delete";
+    nlConfirmModal.hidden = false;
+    if (nlConfirmCancel) nlConfirmCancel.focus();
+  }
+  function openNoteDeleteConfirm(it, triggerEl = null) {
+    if (!it || !it.d) return;
+    const paneLbl = NOTE_PANE_LABELS[it.pane] || "Price";
+    openConfirmModal({
+      title: "Delete note?",
+      message: `Remove this note from ${it.label} (${it.tf} \u00b7 ${paneLbl})?`,
+      preview: it.txt,
+      previewColor: it.d.color || "#0284c7",
+      okLabel: "Delete",
+      triggerEl,
+      onConfirm: () => performNoteDelete(it),
+    });
+  }
+  _openConfirmModal = openConfirmModal;
+  _closeNoteDeleteConfirm = closeNoteDeleteConfirm;
+  if (nlConfirmModal) {
+    nlConfirmModal.addEventListener("pointerdown", (e) => {
+      e.stopPropagation();
+      if (e.target === nlConfirmModal) closeNoteDeleteConfirm(true);
+    });
+    if (nlConfirmCancel) nlConfirmCancel.addEventListener("click", () => closeNoteDeleteConfirm(true));
+    if (nlConfirmOk) nlConfirmOk.addEventListener("click", () => {
+      const cb = pendingConfirmCb;
+      closeNoteDeleteConfirm(false);
+      if (typeof cb === "function") cb();
+    });
+  }
+  _onNotesChanged = () => renderNoteList();
+  _onNoteActiveChanged = () => updateNoteListActive();
+  if (nlSymSel) nlSymSel.addEventListener("change", () => { nlSymFilter = nlSymSel.value; saveNoteListPrefs(); renderNoteList(); });
+  if (nlTfSel) nlTfSel.addEventListener("change", () => { nlTfFilter = nlTfSel.value; saveNoteListPrefs(); renderNoteList(); });
+  if (nlClearBtn) nlClearBtn.addEventListener("click", () => { nlSymFilter = ""; nlTfFilter = ""; saveNoteListPrefs(); renderNoteList(); });
+  if (nlSortBtn) nlSortBtn.addEventListener("click", () => { nlSortDir = nlSortDir === "asc" ? "desc" : "asc"; saveNoteListPrefs(); renderNoteList(); });
+  if (nlAddBtn) nlAddBtn.addEventListener("click", () => setActiveTool("note"));
+
+  // Alerts
+  function mutateAlerts(mutator) {
+    const raw = lsGet("tv.alerts", []);
+    const list = Array.isArray(raw) ? raw.slice() : [];
+    const res = mutator(list);
+    if (res === false) return false;
+    alerts = list;
+    lsSet("tv.alerts", alerts);
+    return true;
+  }
+  function renderAlerts() {
+    if (!alListEl) return;
+    alListEl.textContent = "";
+    if (!alerts.length) {
+      const empty = document.createElement("div");
+      empty.className = "sym-empty";
+      empty.textContent = "No alerts yet. Create one above or right-click the chart.";
+      alListEl.appendChild(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const a of alerts) {
+      const sym = resolveInitialSymbol(a.symId);
+      const condTxt = a.cond === "up" ? "\u2191 above" : a.cond === "down" ? "\u2193 below" : "\u00d7 crossing";
+      const el = document.createElement("div");
+      el.className = "al-item" + (a.active ? "" : " trig");
+      const infoDiv = document.createElement("div");
+      const symDiv = document.createElement("div");
+      symDiv.className = "wl-sym";
+      symDiv.textContent = `${sym.label} ${condTxt} ${fmtWlPrice(sym, a.price)}`;
+      const metaDiv = document.createElement("div");
+      metaDiv.className = "al-meta";
+      metaDiv.textContent = a.active ? (a.note || "Active (tab open)") : `Triggered ${a.triggeredAt || ""}`;
+      infoDiv.append(symDiv, metaDiv);
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "side-close";
+      delBtn.title = "Delete";
+      delBtn.textContent = "\u00d7";
+      el.append(infoDiv, delBtn);
+      el.addEventListener("click", () => setSymbol(sym.id));
+      delBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        requestConfirm({
+          title: "Delete alert?",
+          message: `Remove alert: ${sym.label} ${condTxt} ${fmtWlPrice(sym, a.price)}?`,
+          preview: a.note ? String(a.note) : "",
+          okLabel: "Delete",
+          triggerEl: e.currentTarget,
+          onConfirm: () => {
+            mutateAlerts((list) => {
+              const idx = list.findIndex((x) => x && x.id === a.id);
+              if (idx < 0) return false;
+              list.splice(idx, 1);
+            });
+            renderAlerts(); scheduleDraw();
+          },
+        });
+      });
+      frag.appendChild(el);
+    }
+    alListEl.appendChild(frag);
+  }
+
+  function createAlert(symId, cond, price, note = "") {
+    if (!Number.isFinite(price) || price <= 0) return;
+    const sym = resolveInitialSymbol(symId);
+    const entry = { id: "a" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), symId: sym.id, cond, price, note, active: true, triggeredAt: null };
+    mutateAlerts((list) => { list.unshift(entry); });
+    renderAlerts(); scheduleDraw();
+    showToast(`Alert set: ${sym.label} ${cond} ${fmtWlPrice(sym, price)}`, "alert");
+    if (window.Notification && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+  }
+
+  if (alForm) {
+    alForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      createAlert(activeSymbol.id, alCondSel.value, Number(alPriceIn.value), alNoteIn.value.trim());
+      alNoteIn.value = "";
+    });
+  }
+
+  _checkAlerts = (symId, price) => {
+    const prev = prevAlertPrice.get(symId);
+    prevAlertPrice.set(symId, price);
+    if (prev === undefined || prev === price) return;
+    const triggered = [];
+    for (const a of alerts) {
+      if (!a.active || a.symId !== symId) continue;
+      const hitUp = prev < a.price && price >= a.price;
+      const hitDn = prev > a.price && price <= a.price;
+      if ((a.cond === "up" && hitUp) || (a.cond === "down" && hitDn) || (a.cond === "cross" && (hitUp || hitDn))) {
+        triggered.push(a);
+      }
+    }
+    if (triggered.length) {
+      const when = formatLocalClock(new Date());
+      const ids = new Set(triggered.map((a) => a.id));
+      const actuallyHit = [];
+      mutateAlerts((list) => {
+        let any = false;
+        for (const a of list) {
+          if (a && a.active && ids.has(a.id)) {
+            a.active = false;
+            a.triggeredAt = when;
+            any = true;
+            actuallyHit.push(a);
+          }
+        }
+        return any;
+      });
+      for (const a of actuallyHit) {
+        const sym = resolveInitialSymbol(symId);
+        const msg = `Alert: ${sym.label} hit ${fmtWlPrice(sym, price)}` + (a.note ? ` \u2014 ${a.note}` : "");
+        showToast(msg, "alert");
+        playAlertBeep();
+        if (window.Notification && Notification.permission === "granted") {
+          try { new Notification(msg); } catch (_) {}
+        }
+      }
+      if (actuallyHit.length) { renderAlerts(); scheduleDraw(); }
+    }
+  };
+
+  _drawAlerts = (L, priceToY) => {
+    const list = alerts.filter((a) => a.active && a.symId === activeSymbol.id);
+    if (!list.length) return;
+    ctx.save();
+    for (const a of list) {
+      const y = Math.floor(priceToY(a.price)) + 0.5;
+      if (y < L.priceTop || y > L.priceBottom) continue;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "rgba(217, 119, 6, 0.8)";
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(L.plotW, y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = `10px ${COLORS.mono}`; ctx.textAlign = "center";
+      drawPill(L.axisX + 2, y - 8, RIGHT_AXIS_W - 4, 16, `AL ${fmtPrice(a.price)}`, "#d97706", "#ffffff");
+    }
+    ctx.restore();
+  };

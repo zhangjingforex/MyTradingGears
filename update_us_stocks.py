@@ -10,13 +10,12 @@ security-name suffixes, and writes us_stocks_list.csv atomically.
 from __future__ import annotations
 
 import argparse
-import csv
-import os
+from pathlib import Path
 import re
 import sys
-import tempfile
-import urllib.request
-from pathlib import Path
+
+from py.http_utils import fetch_text
+from py.io_utils import write_csv_rows_atomic
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = BASE_DIR / "us_stocks_list.csv"
@@ -72,12 +71,6 @@ def normalize_symbol(raw: str) -> str:
   return sym
 
 
-def fetch_text(url: str) -> str:
-  req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-  with urllib.request.urlopen(req, timeout=20) as resp:
-    return resp.read().decode("utf-8", errors="replace")
-
-
 def parse_directories(nasdaq_text: str, other_text: str) -> list[tuple[str, str, str, str]]:
   records: dict[str, tuple[str, str, str, int]] = {}
 
@@ -113,29 +106,10 @@ def parse_directories(nasdaq_text: str, other_text: str) -> list[tuple[str, str,
       continue
     put(act, name, exch.strip().upper() or "N", etf.strip().upper())
 
-  out = [
+  return [
       (sym, rec[0], rec[1], rec[2])
       for sym, rec in sorted(records.items(), key=lambda kv: kv[0])
   ]
-  return out
-
-
-def write_atomic(path: Path, rows: list[tuple[str, str, str, str]]) -> None:
-  path.parent.mkdir(parents=True, exist_ok=True)
-  fd, tmp_name = tempfile.mkstemp(
-      prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
-  )
-  try:
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-      w = csv.writer(f)
-      w.writerow(["symbol", "name", "exchange", "etf"])
-      w.writerows(rows)
-    os.chmod(tmp_name, 0o644)
-    os.replace(tmp_name, path)
-  except BaseException:
-    if os.path.exists(tmp_name):
-      os.unlink(tmp_name)
-    raise
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -151,13 +125,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
   args = parse_args(argv)
-  nasdaq_text = fetch_text(NASDAQ_URL)
-  other_text = fetch_text(OTHER_URL)
+  nasdaq_text = fetch_text(NASDAQ_URL, user_agent=USER_AGENT, retries=3)
+  other_text = fetch_text(OTHER_URL, user_agent=USER_AGENT, retries=3)
   rows = parse_directories(nasdaq_text, other_text)
   if not rows:
     print("No tickers parsed from NASDAQ Trader directories.", file=sys.stderr)
     return 1
-  write_atomic(args.output, rows)
+  write_csv_rows_atomic(args.output, ["symbol", "name", "exchange", "etf"], rows)
   counts: dict[str, int] = {}
   etfs = 0
   for _s, _n, ex, etf in rows:

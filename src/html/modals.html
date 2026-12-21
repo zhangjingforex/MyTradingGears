@@ -1,0 +1,268 @@
+  <div class="ctx-menu" id="ctx-menu" hidden></div>
+  <div class="pop-menu magnet-pop" id="magnet-pop" role="menu" aria-label="Magnet mode" hidden>
+    <button type="button" class="mag-item" role="menuitemradio" data-mag="weak">
+      <span class="mag-chk" aria-hidden="true"></span>
+      <span class="mag-txt"><span class="mag-name">Weak Magnet</span><span class="mag-desc">Snap when close to OHLC (18 px)</span></span>
+    </button>
+    <button type="button" class="mag-item" role="menuitemradio" data-mag="strong">
+      <span class="mag-chk" aria-hidden="true"></span>
+      <span class="mag-txt"><span class="mag-name">Strong Magnet</span><span class="mag-desc">Always snap to nearest OHLC</span></span>
+    </button>
+    <div class="pop-sep"></div>
+    <button type="button" class="mag-item" role="menuitemradio" data-mag="off">
+      <span class="mag-chk" aria-hidden="true"></span>
+      <span class="mag-txt"><span class="mag-name">Off</span><span class="mag-desc">Free cursor placement</span></span>
+    </button>
+  </div>
+  <div class="corr-backdrop" id="corr-modal" hidden>
+    <div class="corr-card" role="dialog" aria-modal="true" aria-label="Correlation chart">
+      <div class="corr-hdr">
+        <div class="corr-hdr-left">
+          <span class="corr-title">Correlation</span>
+          <div class="corr-sym-wrap">
+            <button type="button" class="corr-sym-btn a" id="corr-sym-a" title="Choose first symbol (Symbol A)">
+              <span class="corr-dot a" aria-hidden="true"></span>
+              <span id="corr-sym-a-lbl">BTC/USD</span>
+              <span aria-hidden="true">&#9662;</span>
+            </button>
+          </div>
+          <button type="button" class="corr-swap" id="corr-swap" title="Swap Symbol A &amp; Symbol B">&#8644;</button>
+          <div class="corr-sym-wrap">
+            <button type="button" class="corr-sym-btn b" id="corr-sym-b" title="Choose second symbol (Symbol B)">
+              <span class="corr-dot b" aria-hidden="true"></span>
+              <span id="corr-sym-b-lbl">SPX</span>
+              <span aria-hidden="true">&#9662;</span>
+            </button>
+          </div>
+          <span class="corr-badge" id="corr-badge" hidden></span>
+        </div>
+        <div class="corr-hdr-acts">
+          <button type="button" class="db-btn" id="corr-export" title="Download correlation chart as PNG">Export PNG</button>
+          <button type="button" class="corr-close" id="corr-close" title="Close (Esc)" aria-label="Close correlation chart">&times;</button>
+        </div>
+      </div>
+      <div class="corr-ctrl-bar">
+        <div class="corr-grp" role="group" aria-label="Timeframe">
+          <span class="corr-lbl">TF</span>
+          <div class="corr-seg" id="corr-tf-seg">
+            <button type="button" class="active" data-ctf="1D">1D</button>
+            <button type="button" data-ctf="1W">1W</button>
+            <button type="button" data-ctf="1M">1M</button>
+          </div>
+        </div>
+        <div class="corr-grp" role="group" aria-label="Rolling window">
+          <span class="corr-lbl">Window</span>
+          <button type="button" class="corr-chip" data-cwin="20">20</button>
+          <button type="button" class="corr-chip" data-cwin="30">30</button>
+          <button type="button" class="corr-chip active" data-cwin="60">60</button>
+          <button type="button" class="corr-chip" data-cwin="90">90</button>
+          <button type="button" class="corr-chip" data-cwin="180">180</button>
+          <input type="number" id="corr-win-in" class="corr-win-in" min="5" max="500" step="1" value="60" aria-label="Custom rolling window bars">
+        </div>
+        <div class="corr-grp" role="group" aria-label="Correlation mode">
+          <span class="corr-lbl">Mode</span>
+          <div class="corr-seg" id="corr-mode-seg">
+            <button type="button" class="active" data-cmode="returns" title="Pearson correlation of period % returns (standard)">Returns</button>
+            <button type="button" data-cmode="price" title="Pearson correlation of raw price levels">Price</button>
+          </div>
+        </div>
+        <div class="corr-grp" role="group" aria-label="Visible range">
+          <span class="corr-lbl">Range</span>
+          <div class="corr-seg" id="corr-rng-seg">
+            <button type="button" data-crng="3M">3M</button>
+            <button type="button" data-crng="6M">6M</button>
+            <button type="button" class="active" data-crng="1Y">1Y</button>
+            <button type="button" data-crng="2Y">2Y</button>
+            <button type="button" data-crng="5Y">5Y</button>
+            <button type="button" data-crng="ALL">ALL</button>
+          </div>
+        </div>
+        <span class="corr-meta" id="corr-meta"></span>
+      </div>
+      <div class="corr-stats" id="corr-stats">
+        <div class="corr-stat">
+          <span class="corr-stat-k" id="corr-st-roll-k">Rolling r (60)</span>
+          <span class="corr-stat-v" id="corr-st-roll-v">&mdash;</span>
+          <span class="corr-stat-sub" id="corr-st-roll-s">Latest</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Overall r</span>
+          <span class="corr-stat-v" id="corr-st-all-v">&mdash;</span>
+          <span class="corr-stat-sub" id="corr-st-all-s">Visible range</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">R&sup2; (Fit)</span>
+          <span class="corr-stat-v" id="corr-st-r2-v">&mdash;</span>
+          <span class="corr-stat-sub" id="corr-st-r2-s">Explained variance</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k" id="corr-st-beta-k">Beta (A vs B)</span>
+          <span class="corr-stat-v" id="corr-st-beta-v">&mdash;</span>
+          <span class="corr-stat-sub" id="corr-st-beta-s">OLS slope</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Rolling Min / Avg / Max</span>
+          <span class="corr-stat-v" id="corr-st-rng-v">&mdash;</span>
+          <span class="corr-stat-sub" id="corr-st-rng-s">Visible rolling range</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k" id="corr-st-agr-k">Same-Dir Bars</span>
+          <span class="corr-stat-v" id="corr-st-agr-v">&mdash;</span>
+          <span class="corr-stat-sub" id="corr-st-agr-s">Directional agreement</span>
+        </div>
+      </div>
+      <div class="corr-body" id="corr-body">
+        <div class="corr-pane-top">
+          <div class="corr-ro" id="corr-roll-ro"></div>
+          <canvas id="corr-roll-canvas" class="corr-canvas"></canvas>
+        </div>
+        <div class="corr-pane-bot">
+          <div class="corr-pane-norm">
+            <div class="corr-ro" id="corr-norm-ro"></div>
+            <canvas id="corr-norm-canvas" class="corr-canvas"></canvas>
+          </div>
+          <div class="corr-pane-scat">
+            <div class="corr-ro" id="corr-scat-ro"></div>
+            <canvas id="corr-scat-canvas" class="corr-canvas"></canvas>
+          </div>
+        </div>
+        <div class="corr-overlay" id="corr-overlay" hidden>Loading historical data&hellip;</div>
+      </div>
+    </div>
+  </div>
+  <div class="corr-backdrop" id="vol-modal" hidden>
+    <div class="corr-card" role="dialog" aria-modal="true" aria-label="Volatility chart">
+      <div class="corr-hdr">
+        <div class="corr-hdr-left">
+          <span class="corr-title">Volatility</span>
+          <div class="corr-sym-wrap">
+            <button type="button" class="corr-sym-btn a" id="vol-sym-btn" title="Choose symbol for volatility analysis">
+              <span class="corr-dot a" aria-hidden="true"></span>
+              <span id="vol-sym-lbl">BTC/USD</span>
+              <span aria-hidden="true">&#9662;</span>
+            </button>
+          </div>
+          <span class="corr-badge" id="vol-badge" hidden></span>
+        </div>
+        <div class="corr-hdr-acts">
+          <button type="button" class="db-btn" id="vol-export" title="Download volatility chart as PNG">Export PNG</button>
+          <button type="button" class="corr-close" id="vol-close" title="Close (Esc)" aria-label="Close volatility chart">&times;</button>
+        </div>
+      </div>
+      <div class="corr-ctrl-bar">
+        <div class="corr-grp" role="group" aria-label="Timeframe">
+          <span class="corr-lbl">TF</span>
+          <div class="corr-seg" id="vol-tf-seg">
+            <button type="button" data-vtf="1H">1H</button>
+            <button type="button" data-vtf="4H">4H</button>
+            <button type="button" class="active" data-vtf="1D">1D</button>
+            <button type="button" data-vtf="1W">1W</button>
+            <button type="button" data-vtf="1M">1M</button>
+          </div>
+        </div>
+        <div class="corr-grp" role="group" aria-label="Volatility metric">
+          <span class="corr-lbl">Metric</span>
+          <div class="corr-seg" id="vol-met-seg">
+            <button type="button" class="active" data-vmet="hv" title="Annualized close-to-close log-return volatility (%)">HV (Ann%)</button>
+            <button type="button" data-vmet="pk" title="Annualized Parkinson High-Low range volatility (%)">Parkinson</button>
+            <button type="button" data-vmet="atrp" title="Average True Range as % of Close (per bar)">ATR%</button>
+          </div>
+        </div>
+        <div class="corr-grp" role="group" aria-label="Rolling window">
+          <span class="corr-lbl">Window</span>
+          <button type="button" class="corr-chip" data-vwin="10">10</button>
+          <button type="button" class="corr-chip" data-vwin="14">14</button>
+          <button type="button" class="corr-chip active" data-vwin="20">20</button>
+          <button type="button" class="corr-chip" data-vwin="30">30</button>
+          <button type="button" class="corr-chip" data-vwin="60">60</button>
+          <button type="button" class="corr-chip" data-vwin="90">90</button>
+          <input type="number" id="vol-win-in" class="corr-win-in" min="3" max="365" step="1" value="20" aria-label="Custom volatility rolling window">
+        </div>
+        <div class="corr-grp" role="group" aria-label="Visible range">
+          <span class="corr-lbl">Range</span>
+          <div class="corr-seg" id="vol-rng-seg">
+            <button type="button" data-vrng="3M">3M</button>
+            <button type="button" data-vrng="6M">6M</button>
+            <button type="button" class="active" data-vrng="1Y">1Y</button>
+            <button type="button" data-vrng="2Y">2Y</button>
+            <button type="button" data-vrng="5Y">5Y</button>
+            <button type="button" data-vrng="ALL">ALL</button>
+          </div>
+        </div>
+        <span class="corr-meta" id="vol-meta"></span>
+      </div>
+      <div class="corr-stats" id="vol-stats">
+        <div class="corr-stat">
+          <span class="corr-stat-k" id="vol-st-cur-k">Current HV (20)</span>
+          <span class="corr-stat-v" id="vol-st-cur-v">&mdash;</span>
+          <span class="corr-stat-sub" id="vol-st-cur-s">Annualized</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Percentile / Rank</span>
+          <span class="corr-stat-v" id="vol-st-pct-v">&mdash;</span>
+          <span class="corr-stat-sub" id="vol-st-pct-s">Visible range</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k" id="vol-st-sig-k">1&sigma; Bar Move</span>
+          <span class="corr-stat-v" id="vol-st-sig-v">&mdash;</span>
+          <span class="corr-stat-sub" id="vol-st-sig-s">Implied swing</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Min / Avg / Max</span>
+          <span class="corr-stat-v" id="vol-st-rng-v">&mdash;</span>
+          <span class="corr-stat-sub" id="vol-st-rng-s">Visible range</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Parkinson / ATR%</span>
+          <span class="corr-stat-v" id="vol-st-alt-v">&mdash;</span>
+          <span class="corr-stat-sub" id="vol-st-alt-s">Range-based vol</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Max Bar Swing</span>
+          <span class="corr-stat-v" id="vol-st-max-v">&mdash;</span>
+          <span class="corr-stat-sub" id="vol-st-max-s">Largest up / down</span>
+        </div>
+      </div>
+      <div class="corr-body" id="vol-body">
+        <div class="corr-pane-top">
+          <div class="corr-ro" id="vol-main-ro"></div>
+          <canvas id="vol-main-canvas" class="corr-canvas"></canvas>
+        </div>
+        <div class="corr-pane-bot">
+          <div class="corr-pane-norm">
+            <div class="corr-ro" id="vol-px-ro"></div>
+            <canvas id="vol-px-canvas" class="corr-canvas"></canvas>
+          </div>
+          <div class="corr-pane-scat">
+            <div class="corr-ro" id="vol-side-ro"></div>
+            <div class="vol-side-tabs" id="vol-side-tabs" role="tablist" aria-label="Volatility breakdown view">
+              <button type="button" class="active" data-vside="mtf" title="Compare annualized volatility across 1H, 4H, 1D, 1W, 1M">Multi-TF</button>
+              <button type="button" data-vside="term" title="Volatility term structure across 10/20/30/60/90/180-bar windows">Term</button>
+              <button type="button" data-vside="dist" title="Bar return distribution histogram with ±1σ / ±2σ markers">Dist</button>
+            </div>
+            <canvas id="vol-side-canvas" class="corr-canvas"></canvas>
+          </div>
+        </div>
+        <div class="corr-overlay" id="vol-overlay" hidden>Loading historical data&hellip;</div>
+      </div>
+    </div>
+  </div>
+  <div class="corr-pick-pop" id="corr-pick-pop" hidden>
+    <div class="pop-pad">
+      <input id="corr-pick-search" class="pop-input" type="text" placeholder="Search any ticker (BTC, SPX, AAPL, GC1!, HSI…)" autocomplete="off" spellcheck="false">
+    </div>
+    <div id="corr-pick-list" class="corr-pick-list"></div>
+  </div>
+  <div class="wl-hover-pop" id="wl-hover-pop" role="tooltip" hidden></div>
+  <div class="nl-confirm-backdrop" id="nl-confirm-modal" hidden>
+    <div class="nl-confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="nl-confirm-title" aria-describedby="nl-confirm-msg">
+      <div class="nl-confirm-title" id="nl-confirm-title">Delete note?</div>
+      <div class="nl-confirm-meta" id="nl-confirm-msg"></div>
+      <div class="nl-confirm-preview" id="nl-confirm-preview"></div>
+      <div class="nl-confirm-acts">
+        <button type="button" class="db-btn" id="nl-confirm-cancel">Cancel</button>
+        <button type="button" class="db-btn nl-confirm-del" id="nl-confirm-ok">Delete</button>
+      </div>
+    </div>
+  </div>
+</div>

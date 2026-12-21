@@ -1,0 +1,162 @@
+    <nav class="draw-rail" id="draw-rail" aria-label="Drawing tools">
+      <button type="button" class="tool-btn active" data-tool="select" title="Cursor / Crosshair (1 · Esc)"><svg viewBox="0 0 16 16"><path d="M8 2v4m0 4v4M2 8h4m4 0h4"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="trend" title="Trendline (Alt+T)"><svg viewBox="0 0 16 16"><circle cx="3.2" cy="12.5" r="1.2"/><circle cx="12.8" cy="3.5" r="1.2"/><path d="M4.1 11.6l7.8-7.2"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="ray" title="Ray (Alt+E)"><svg viewBox="0 0 16 16"><circle cx="3.2" cy="12.2" r="1.2"/><path d="M4.2 11.3L13.5 3m0 0h-3m3 0v3"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="channel" title="Parallel Channel (Alt+C · 3 clicks)"><svg viewBox="0 0 16 16"><path d="M2 10.5L11.5 2.5M4.5 13.5L14 5.5"/><path d="M3.2 12L12.8 4" stroke-dasharray="1.6 1.8" stroke-width="1"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="hline" title="Horizontal Line (Alt+H)"><svg viewBox="0 0 16 16"><path d="M1.8 8h12.4"/><circle cx="8" cy="8" r="1.3"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="hray" title="Horizontal Ray (Alt+J)"><svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.2"/><path d="M4.8 8h9.4"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="vline" title="Vertical Line (Alt+V)"><svg viewBox="0 0 16 16"><path d="M8 1.8v12.4"/><circle cx="8" cy="8" r="1.3"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="text" title="Text Label (Alt+N)"><svg viewBox="0 0 16 16"><path d="M3.2 3.5h9.6M8 3.5v9.2M6.2 12.7h3.6"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="note" title="Note Marker (Alt+M · any panel)"><svg viewBox="0 0 16 16"><path d="M3 3h10a1 1 0 011 1v6.2a1 1 0 01-1 1H9.8L8 13.6l-1.8-2.4H3a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M5 6.2h6M5 8.5h4.2"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="prange" title="Price Range (Alt+P)"><svg viewBox="0 0 16 16"><path d="M2.5 3h11M2.5 13h11M8 4v8M6 6l2-2 2 2M6 10l2 2 2-2"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="ptarget" title="Price Target (Alt+R · 4 clicks: top, left, right, break)"><svg viewBox="0 0 16 16"><path d="M1.8 10L11 7.2"/><path d="M6.2 2.4v6.2" stroke-dasharray="1.6 1.4"/><path d="M12.4 7.2v6.2m0 0l-1.9-2m1.9 2l1.9-2"/><circle cx="6.2" cy="2.4" r="1.1"/><circle cx="12.4" cy="7.2" r="1.1"/></svg></button>
+      <button type="button" class="tool-btn" data-tool="measure" title="Measure / Ruler (Shift+Drag)"><svg viewBox="0 0 16 16"><path d="M2.5 11.5l9-9 2 2-9 9zM6 8l1.2 1.2M8.5 5.5l1.2 1.2"/></svg></button>
+      <div class="tool-sep"></div>
+      <div class="tool-menu-wrap pop-wrap" id="magnet-wrap">
+        <button type="button" class="tool-btn" id="magnet-btn" title="Magnet mode (snap to OHLC)"><svg viewBox="0 0 16 16"><path d="M4 3v5a4 4 0 008 0V3M4 5.5h2M10 5.5h2"/></svg></button>
+        <button type="button" class="tool-menu-caret" id="magnet-menu-btn" title="Magnet strength options" aria-label="Magnet strength options" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 6 6"><path d="M6 0v6H0z"/></svg></button>
+      </div>
+      <button type="button" class="tool-btn" id="lock-draw-btn" title="Lock all drawings"><svg viewBox="0 0 16 16"><rect x="3.5" y="7.2" width="9" height="6.2" rx="1"/><path d="M5.5 7.2V5.4a2.5 2.5 0 015 0v1.8"/></svg></button>
+      <button type="button" class="tool-btn" id="hide-draw-btn" title="Hide / show drawings"><svg viewBox="0 0 16 16"><path d="M1.8 8s2.4-4 6.2-4 6.2 4 6.2 4-2.4 4-6.2 4-6.2-4-6.2-4z"/><circle cx="8" cy="8" r="1.6"/></svg></button>
+      <div class="tool-sep"></div>
+      <button type="button" class="tool-btn" id="undo-btn" title="Undo drawing (Ctrl/Cmd+Z)" disabled><svg viewBox="0 0 16 16"><path d="M4.5 6.2H2v-2.5M2.3 6A5.5 5.5 0 1113 10.5"/></svg></button>
+      <button type="button" class="tool-btn" id="redo-btn" title="Redo drawing (Ctrl/Cmd+Y)" disabled><svg viewBox="0 0 16 16"><path d="M11.5 6.2H14v-2.5M13.7 6A5.5 5.5 0 103 10.5"/></svg></button>
+      <button type="button" class="tool-btn" id="clear-draw-btn" title="Remove all drawings for this symbol"><svg viewBox="0 0 16 16"><path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5"/></svg></button>
+    </nav>
+    <div class="stage-wrap">
+      <div class="stage" id="stage">
+        <canvas id="chart"></canvas>
+        <canvas id="chart-overlay" class="chart-overlay" aria-hidden="true"></canvas>
+        <div class="ma-legend" id="ma-legend" aria-label="Moving averages" hidden></div>
+        <input type="text" id="text-editor" class="text-editor" placeholder="Enter label…" hidden>
+        <div class="draw-lbl-pop" id="draw-lbl-pop" aria-hidden="true" hidden></div>
+        <div class="anom-pill" id="anom-pill" hidden>
+          <button type="button" class="anom-toggle-btn" id="anom-toggle-btn" title="Click to toggle data anomaly repair on or off">
+            <span class="anom-dot" id="anom-pill-dot" aria-hidden="true">F</span>
+            <span id="anom-pill-lbl">1 anomaly fixed</span>
+          </button>
+          <button type="button" class="anom-jump-btn" id="anom-jump-btn" title="Jump to next anomaly on chart" aria-label="Jump to next anomaly">&#8627;</button>
+        </div>
+        <div class="anom-tip" id="anom-tip" role="tooltip" hidden></div>
+        <div class="candle-pop" id="candle-pop" role="dialog" aria-label="Candle OHLC details" hidden>
+          <div class="cp-hdr">
+            <div class="cp-title">
+              <span class="cp-dt" id="cp-dt"></span>
+              <span class="cp-tf" id="cp-tf"></span>
+              <span class="cp-est" id="cp-est" hidden>EST</span>
+            </div>
+            <div class="cp-nav">
+              <button type="button" id="cp-prev" title="Previous candle">&lsaquo;</button>
+              <button type="button" id="cp-next" title="Next candle">&rsaquo;</button>
+              <button type="button" id="cp-close" title="Close (Esc)">&times;</button>
+            </div>
+          </div>
+          <div class="cp-chg-row" id="cp-chg-row">
+            <span class="cp-chg-k" id="cp-chg-k">Change</span>
+            <span class="cp-chg-v" id="cp-chg-v"></span>
+          </div>
+          <div class="cp-grid">
+            <div class="cp-cell"><span class="cp-k">Open</span><span class="cp-v" id="cp-o"></span></div>
+            <div class="cp-cell"><span class="cp-k">High</span><span class="cp-v" id="cp-h"></span></div>
+            <div class="cp-cell"><span class="cp-k">Low</span><span class="cp-v" id="cp-l"></span></div>
+            <div class="cp-cell"><span class="cp-k">Close</span><span class="cp-v" id="cp-c"></span></div>
+          </div>
+          <div class="cp-meta" id="cp-meta"></div>
+        </div>
+        <div class="th-pop" id="th-pop" role="dialog" aria-label="Trade review details" hidden>
+          <div class="th-pop-hdr">
+            <div class="th-pop-title">
+              <span class="th-pop-sym" id="th-pop-sym"></span>
+              <span class="th-pop-badge" id="th-pop-badge"></span>
+            </div>
+            <div class="th-pop-nav">
+              <button type="button" id="th-pop-prev" title="Previous trade in list">&lsaquo;</button>
+              <button type="button" id="th-pop-next" title="Next trade in list">&rsaquo;</button>
+              <button type="button" id="th-pop-close" title="Close (Esc)">&times;</button>
+            </div>
+          </div>
+          <div class="th-pop-desc" id="th-pop-desc"></div>
+          <div class="th-pop-proxy-row" id="th-pop-proxy-row" hidden>
+            <span id="th-pop-proxy-lbl"></span>
+            <button type="button" class="th-pop-proxy-btn" id="th-pop-proxy-btn" title="Switch between underlying chart and ETF chart"></button>
+          </div>
+          <div class="th-pop-grid">
+            <div class="th-pop-box">
+              <span class="th-pop-k">Open</span>
+              <span class="th-pop-v" id="th-pop-open-px">&mdash;</span>
+              <span class="th-pop-sub" id="th-pop-open-dt">&mdash;</span>
+            </div>
+            <div class="th-pop-box">
+              <span class="th-pop-k" id="th-pop-close-k">Close</span>
+              <span class="th-pop-v" id="th-pop-close-px">&mdash;</span>
+              <span class="th-pop-sub" id="th-pop-close-dt">&mdash;</span>
+            </div>
+            <div class="th-pop-box">
+              <span class="th-pop-k" id="th-pop-pnl-k">Profit</span>
+              <span class="th-pop-v pnl" id="th-pop-pnl">&mdash;</span>
+              <span class="th-pop-sub" id="th-pop-pnl-pct">&mdash;</span>
+            </div>
+          </div>
+          <div class="th-pop-meta" id="th-pop-meta"></div>
+          <div class="th-pop-legs" id="th-pop-legs" hidden></div>
+        </div>
+        <div class="note-pop" id="note-pop" role="dialog" aria-label="Chart note" hidden>
+          <div class="note-pop-hdr">
+            <span class="note-pop-meta" id="note-pop-meta"></span>
+            <div class="note-pop-acts">
+              <span class="note-fs-grp" role="group" aria-label="Note text size">
+                <button type="button" id="note-fs-dec" title="Decrease text size">&minus;</button>
+                <button type="button" id="note-fs-val" class="note-fs-val" title="Reset text size to 13px">13px</button>
+                <button type="button" id="note-fs-inc" title="Increase text size">+</button>
+              </span>
+              <button type="button" class="note-pop-btn" id="note-pop-edit-btn" title="Edit note">Edit</button>
+              <button type="button" class="note-pop-btn close" id="note-pop-close" title="Close (Esc)">&times;</button>
+            </div>
+          </div>
+          <div class="note-pop-body" id="note-pop-body"></div>
+          <div class="note-pop-edit" id="note-pop-edit" hidden>
+            <textarea id="note-pop-ta" class="note-pop-ta" placeholder="Write a note…"></textarea>
+            <div class="note-pop-ftr">
+              <span id="note-pop-hint">Ctrl+Enter to save &middot; Esc to cancel</span>
+              <div class="note-pop-ftr-acts">
+                <button type="button" class="note-pop-btn" id="note-pop-cancel">Cancel</button>
+                <button type="button" class="note-pop-btn primary" id="note-pop-save">Save</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="toast-wrap" id="toast-wrap"></div>
+        <div class="stage-overlay" id="stage-overlay" role="status" aria-live="polite">
+          <span id="overlay-text"></span>
+          <button type="button" id="overlay-retry" hidden>Retry</button>
+        </div>
+      </div>
+      <div class="replay-bar" id="replay-bar" hidden>
+        <span class="rp-date" id="rp-date">Click a bar…</span>
+        <button type="button" class="db-btn" id="rp-back" title="Step back">&lsaquo;</button>
+        <button type="button" class="db-btn" id="rp-play" title="Play / Pause">Play</button>
+        <button type="button" class="db-btn" id="rp-step" title="Step forward">&rsaquo;</button>
+        <select id="rp-speed" title="Replay speed">
+          <option value="800" selected>1&times;</option>
+          <option value="350">2&times;</option>
+          <option value="120">5&times;</option>
+        </select>
+        <button type="button" class="db-btn" id="rp-pick" title="Pick another start bar">Jump</button>
+        <span class="db-sep"></span>
+        <select id="rp-pool" title="Random replay symbol pool">
+          <option value="curated" selected>Mix</option>
+          <option value="wl">Watchlist</option>
+          <option value="all">All (24k)</option>
+          <option value="us">US</option>
+          <option value="hkcn">HK/CN</option>
+          <option value="crypto">Crypto</option>
+          <option value="fxfut">FX/Fut</option>
+          <option value="index">Indices</option>
+        </select>
+        <button type="button" class="db-btn" id="rp-rand" title="Pick a random hidden symbol and start near the first 50% of daily bars">Random</button>
+        <button type="button" class="db-btn" id="rp-paper-btn" title="Toggle Paper Trading panel" hidden>Paper</button>
+        <button type="button" class="db-btn active" id="rp-reveal" title="Reveal hidden symbol, date, and real prices" hidden>Reveal</button>
+        <button type="button" class="db-btn danger" id="rp-exit" title="Exit replay (Esc)">Exit</button>
+      </div>
+      <div id="split-grid" hidden></div>
+    </div>

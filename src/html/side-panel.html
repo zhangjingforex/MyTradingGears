@@ -1,0 +1,249 @@
+    <aside class="side-panel hide-embed" id="side-panel" hidden aria-label="Watchlist and alerts">
+      <div class="side-hdr">
+        <div class="pop-wrap wl-menu-wrap">
+          <button type="button" class="side-tab wl-sel-btn active" id="wl-sel-btn" data-stab="wl" aria-haspopup="true" aria-expanded="false" title="Switch or manage watchlists">
+            <span class="wl-sel-name" id="wl-sel-name">Watchlist</span>
+            <span class="wl-sel-caret" aria-hidden="true">&#9662;</span>
+          </button>
+          <div class="pop-menu wl-pop" id="wl-pop" hidden></div>
+        </div>
+        <button type="button" class="side-tab" id="side-tab-nl" data-stab="nl" title="All note markers (Alt+L)">Notes<span class="nl-tab-cnt" id="nl-tab-cnt" hidden></span></button>
+        <button type="button" class="side-tab" id="side-tab-th" data-stab="th" title="Trading history review (Alt+Y)">Trades<span class="nl-tab-cnt" id="th-tab-cnt" hidden></span></button>
+        <button type="button" class="side-tab" id="side-tab-pt" data-stab="pt" title="Replay Paper Trading" hidden>Paper</button>
+        <button type="button" class="side-tab" id="side-tab-al" data-stab="al" hidden>Alerts</button>
+        <button type="button" class="side-close" id="side-close" title="Close panel">&times;</button>
+      </div>
+      <div class="side-body" id="stab-wl">
+        <div class="side-bar">
+          <button type="button" class="db-btn" id="wl-add-btn">+ Add current</button>
+          <span class="side-bar-acts">
+            <button type="button" class="db-btn active" id="wl-details-btn" title="Show or hide symbol details" aria-pressed="true">Details</button>
+            <button type="button" class="db-btn" id="wl-refresh-btn" title="Refresh quotes">Refresh</button>
+          </span>
+        </div>
+        <div class="wl-cols">
+          <span>Symbol</span>
+          <span>Last</span>
+          <span>Chg%</span>
+        </div>
+        <div class="wl-list" id="wl-list"></div>
+        <div class="stats-box" id="stats-box">
+          <div class="stats-hdr">
+            <div class="stats-title" id="stats-title">Details</div>
+            <button type="button" class="stats-hide" id="stats-hide-btn" title="Hide details" aria-label="Hide details">&times;</button>
+          </div>
+          <div class="stats-grid" id="stats-grid"></div>
+        </div>
+      </div>
+      <div class="side-body" id="stab-nl" hidden>
+        <div class="nl-bar">
+          <div class="nl-filters">
+            <select id="nl-sym-sel" class="nl-sel" aria-label="Filter notes by symbol"></select>
+            <select id="nl-tf-sel" class="nl-sel" aria-label="Filter notes by timeframe"></select>
+          </div>
+          <div class="nl-sub">
+            <span id="nl-count">0 notes</span>
+            <span class="nl-sub-acts">
+              <button type="button" class="db-btn" id="nl-clear-btn" title="Clear filters" hidden>Clear</button>
+              <button type="button" class="db-btn" id="nl-sort-btn" title="Toggle sort order">Newest &darr;</button>
+              <button type="button" class="db-btn" id="nl-add-btn" title="Add note marker on chart (Alt+M)">+ Add</button>
+            </span>
+          </div>
+        </div>
+        <div class="nl-list" id="nl-list"></div>
+      </div>
+      <div class="side-body" id="stab-th" hidden>
+        <div class="th-bar">
+          <div class="th-top-acts">
+            <button type="button" class="db-btn active th-import-btn" id="th-import-btn" title="Import Fidelity or generic trading history CSV">Import CSV&hellip;</button>
+            <input type="file" id="th-file-in" accept=".csv,text/csv" hidden>
+            <button type="button" class="db-btn danger" id="th-clear-btn" title="Clear imported trading history" hidden>Clear</button>
+          </div>
+          <div class="th-san-bar" id="th-san-bar" hidden></div>
+          <div class="th-summary" id="th-summary" hidden>
+            <div class="th-stat"><span class="th-stat-k">Net P&amp;L</span><span class="th-stat-v" id="th-sum-pnl">&mdash;</span></div>
+            <div class="th-stat"><span class="th-stat-k">Win Rate</span><span class="th-stat-v" id="th-sum-wr">&mdash;</span></div>
+            <div class="th-stat"><span class="th-stat-k">Trades</span><span class="th-stat-v" id="th-sum-cnt">&mdash;</span></div>
+            <div class="th-stat"><span class="th-stat-k">Profit Factor</span><span class="th-stat-v" id="th-sum-pf">&mdash;</span></div>
+          </div>
+          <div class="th-filters" id="th-filters" hidden>
+            <select id="th-sym-sel" class="nl-sel" aria-label="Filter trades by symbol"></select>
+            <select id="th-res-sel" class="nl-sel" aria-label="Filter trades by result">
+              <option value="">All</option>
+              <option value="win">Wins</option>
+              <option value="loss">Losses</option>
+              <option value="open">Open</option>
+            </select>
+            <select id="th-sort-sel" class="nl-sel" aria-label="Sort trades">
+              <option value="newest">Newest</option>
+              <option value="oldest">Oldest</option>
+              <option value="best_pnl">Best $</option>
+              <option value="worst_pnl">Worst $</option>
+              <option value="best_pct">Best %</option>
+              <option value="worst_pct">Worst %</option>
+            </select>
+          </div>
+          <div class="nl-sub" id="th-sub" hidden>
+            <span id="th-count">0 trades</span>
+            <button type="button" class="db-btn" id="th-filter-clr" title="Reset filters" hidden>Reset</button>
+          </div>
+        </div>
+        <div class="th-list" id="th-list"></div>
+      </div>
+      <div class="side-body" id="stab-pt" hidden>
+        <div class="pt-scroll">
+          <div class="pt-card">
+            <div class="pt-hdr">
+              <span>Paper Account</span>
+              <span class="pt-bal-row">
+                <label for="pt-start-bal">Start $</label>
+                <input type="number" id="pt-start-bal" class="pt-bal-in" min="100" step="1000" value="100000" title="Starting balance for new replay sessions">
+                <button type="button" class="db-btn danger" id="pt-reset-btn" title="Reset paper trading session">Reset</button>
+              </span>
+            </div>
+            <div class="pt-grid">
+              <div class="pt-stat">
+                <span class="pt-stat-k">Equity</span>
+                <span class="pt-stat-v" id="pt-eq">$100,000.00</span>
+                <span class="pt-stat-sub" id="pt-eq-pct">0.00%</span>
+              </div>
+              <div class="pt-stat">
+                <span class="pt-stat-k">Available</span>
+                <span class="pt-stat-v" id="pt-avail">$100,000.00</span>
+                <span class="pt-stat-sub" id="pt-used">Used $0</span>
+              </div>
+              <div class="pt-stat">
+                <span class="pt-stat-k">Unrealized</span>
+                <span class="pt-stat-v" id="pt-unrl">$0.00</span>
+              </div>
+              <div class="pt-stat">
+                <span class="pt-stat-k">Realized</span>
+                <span class="pt-stat-v" id="pt-real">$0.00</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-hdr">
+              <span>Order Ticket</span>
+              <span class="pt-est" id="pt-mark-lbl">Mark &mdash;</span>
+            </div>
+            <div class="pt-seg" id="pt-ord-type" role="tablist" aria-label="Order type">
+              <button type="button" data-ot="market" class="active">Market</button>
+              <button type="button" data-ot="limit">Limit</button>
+              <button type="button" data-ot="stop">Stop</button>
+            </div>
+            <div class="pt-chips" id="pt-size-chips">
+              <button type="button" class="pt-chip" data-pct="10">10%</button>
+              <button type="button" class="pt-chip active" data-pct="25">25%</button>
+              <button type="button" class="pt-chip" data-pct="50">50%</button>
+              <button type="button" class="pt-chip" data-pct="100">100%</button>
+              <input type="number" id="pt-pct" class="pt-pct-in" min="1" max="100" step="1" value="25" aria-label="Order size percent of equity">
+              <span class="pt-est" id="pt-est-usd">$25,000</span>
+            </div>
+            <div class="pt-field-row" id="pt-price-row" hidden>
+              <div class="pt-field">
+                <label for="pt-price" id="pt-price-lbl">Limit Price</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-price" class="pt-num" step="any" placeholder="Click chart or enter">
+                  <button type="button" class="pt-pick-btn" data-ptpick="entry" title="Pick entry price from chart">&#8982;</button>
+                </div>
+              </div>
+            </div>
+            <div class="pt-field-row">
+              <div class="pt-field">
+                <label for="pt-sl">Stop Loss (opt)</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-sl" class="pt-num" step="any" placeholder="SL price">
+                  <button type="button" class="pt-pick-btn" data-ptpick="sl" title="Pick Stop Loss from chart">&#8982;</button>
+                </div>
+              </div>
+              <div class="pt-field">
+                <label for="pt-tp">Take Profit (opt)</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-tp" class="pt-num" step="any" placeholder="TP price">
+                  <button type="button" class="pt-pick-btn" data-ptpick="tp" title="Pick Take Profit from chart">&#8982;</button>
+                </div>
+              </div>
+            </div>
+            <div class="pt-acts">
+              <button type="button" class="pt-act-btn buy" id="pt-buy-btn">
+                <span id="pt-buy-lbl">Buy / Long</span>
+                <small id="pt-buy-px">&mdash;</small>
+              </button>
+              <button type="button" class="pt-act-btn sell" id="pt-sell-btn">
+                <span id="pt-sell-lbl">Sell / Short</span>
+                <small id="pt-sell-px">&mdash;</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="pt-card" id="pt-pos-card" hidden>
+            <div class="pt-hdr">
+              <span><span class="pt-badge long" id="pt-pos-badge">LONG</span> <span id="pt-pos-qty">0 u</span></span>
+              <span id="pt-pos-pnl">$0.00 (0.00%)</span>
+            </div>
+            <div class="pt-pos-meta">
+              <span id="pt-pos-avg">Avg &mdash;</span>
+              <span id="pt-pos-val">Val &mdash;</span>
+            </div>
+            <div class="pt-field-row">
+              <div class="pt-field">
+                <label for="pt-pos-sl">Position SL</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-pos-sl" class="pt-num" step="any" placeholder="None">
+                  <button type="button" class="pt-pick-btn" data-ptpick="pos-sl" title="Pick Position SL from chart">&#8982;</button>
+                </div>
+              </div>
+              <div class="pt-field">
+                <label for="pt-pos-tp">Position TP</label>
+                <div class="pt-in-wrap">
+                  <input type="number" id="pt-pos-tp" class="pt-num" step="any" placeholder="None">
+                  <button type="button" class="pt-pick-btn" data-ptpick="pos-tp" title="Pick Position TP from chart">&#8982;</button>
+                </div>
+              </div>
+              <button type="button" class="db-btn active" id="pt-pos-sltp-btn" style="align-self:flex-end;height:24px;">Set</button>
+            </div>
+            <div class="pt-pos-btns">
+              <button type="button" class="db-btn" id="pt-close50-btn">Close 50%</button>
+              <button type="button" class="db-btn danger" id="pt-close-btn">Close All</button>
+              <button type="button" class="db-btn" id="pt-rev-btn">Reverse</button>
+            </div>
+          </div>
+
+          <div class="pt-card" id="pt-orders-card" hidden>
+            <div class="pt-hdr">
+              <span id="pt-orders-title">Pending Orders (0)</span>
+              <button type="button" class="db-btn danger" id="pt-cancel-all-btn">Cancel All</button>
+            </div>
+            <div class="pt-list" id="pt-orders-list"></div>
+          </div>
+
+          <div class="pt-card">
+            <div class="pt-hdr">
+              <span id="pt-hist-title">Trade History (0)</span>
+            </div>
+            <div class="pt-perf" id="pt-perf"></div>
+            <div class="pt-list" id="pt-hist-list"></div>
+          </div>
+        </div>
+      </div>
+      <div class="side-body" id="stab-al" hidden>
+        <form class="al-form" id="al-form">
+          <div class="al-row-in">
+            <select id="al-cond" style="flex:1">
+              <option value="cross">Crossing</option>
+              <option value="up">Crossing Up</option>
+              <option value="down">Crossing Down</option>
+            </select>
+            <button type="button" class="db-btn" id="al-mute" title="Toggle alert sound">Sound</button>
+          </div>
+          <input type="number" id="al-price" step="any" placeholder="Target price" required>
+          <div class="al-row-in">
+            <input type="text" id="al-note" placeholder="Optional note" style="flex:1">
+            <button type="submit" class="db-btn active">Create</button>
+          </div>
+        </form>
+        <div class="al-list" id="al-list"></div>
+      </div>
+    </aside>

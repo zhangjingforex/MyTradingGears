@@ -5,12 +5,11 @@ Supports two modes:
   1. Crypto market-cap & dominance indices (default -> crypto_indices_daily.csv):
      Combines CoinMarketCap hourly global-metrics snapshots (aggregated into true
      UTC daily OHLCV candles with feed-glitch filtering) and DefiLlama stablecoin
-     circulating supply. From this CSV, build_market_charts.py derives:
-       TOTAL, TOTALES, TOTAL2, TOTAL2ES, TOTAL3, TOTAL3ES, STABLES, BTC.D, ETH.D
-  2. Spot crypto pair daily OHLCV (--pair BTC-USD, ETH-USD, SOL-USD, ...):
-     Fetches UTC daily OHLCV candles via Coinbase Exchange with automatic
-     Kraken -> Bitstamp failover when Coinbase is unreachable or serving stale
-     data, writing date,open,high,low,close,volume sorted ascending.
+     circulating supply, plus CMC benchmarks (crypto_benchmarks_daily.csv).
+  2. Spot crypto pair daily OHLCV (--pair BTC-USD, ETH-USD, SOL-USD, XRP-USD, ...):
+     Fetches UTC daily OHLCV candles via py/crypto_feeds.py (Coinbase Exchange
+     with Binance Vision / OKX / Kraken / Bitstamp failover and automatic
+     frozen/halted stale-run healing).
 """
 
 from __future__ import annotations
@@ -20,22 +19,29 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import csv
 import datetime as dt
 from decimal import Decimal
-import json
-import os
 from pathlib import Path
 import sys
-import tempfile
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
+
+from py.crypto_feeds import (
+    EARLIEST_DATE,
+    fetch_spot_daily_candles,
+    normalize_pair,
+)
+from py.http_utils import fetch_json
+from py.io_utils import write_csv_dicts_atomic
+from py.state_schema import (
+    BENCHMARK_COLUMNS,
+    INDEX_ALL_COLUMNS,
+    INDEX_BASE_COLUMNS,
+    INDEX_OHLC_COLUMNS,
+    SPOT_COLUMNS,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_INDICES_OUTPUT = BASE_DIR / "crypto_indices_daily.csv"
 DEFAULT_BENCHMARKS_OUTPUT = BASE_DIR / "crypto_benchmarks_daily.csv"
-EARLIEST_DATE = dt.date(2015, 7, 20)
 
-# Indices endpoints
 CMC_URL = "https://api.coinmarketcap.com/data-api/v3/global-metrics/quotes/historical"
 CMC_COIN_HIST_URL = "https://api.coinmarketcap.com/data-api/v3/cryptocurrency/historical"
 CMC_ALTSEASON_URL = "https://api.coinmarketcap.com/data-api/v3/altcoin-season/chart"
@@ -43,67 +49,14 @@ CMC_TOP100_URL = "https://api.coinmarketcap.com/data-api/v3/top100/historical/ch
 CMC_TOP20_URL = "https://api.coinmarketcap.com/data-api/v3/top20/historical/chart"
 DEFILLAMA_STABLES_URL = "https://stablecoins.llama.fi/stablecoincharts/all"
 DEFILLAMA_STABLE_COIN_URL = "https://stablecoins.llama.fi/stablecoin"
-CMC_HOURLY_CHUNK_DAYS = 85  # 85*24 + 1 = 2041 < CMC's ~2200 point cap
-CMC_DAILY_CHUNK_DAYS = 700  # CMC cryptocurrency/historical returns up to ~730 daily bars per call
+CMC_HOURLY_CHUNK_DAYS = 85
+CMC_DAILY_CHUNK_DAYS = 700
 CMC_WORKERS = 4
 CMC_COIN_WORKERS = 6
 
-# Spot OHLCV endpoints (Coinbase primary -> Kraken -> Bitstamp fallback)
-COINBASE_API = "https://api.exchange.coinbase.com/products"
-KRAKEN_OHLC_API = "https://api.kraken.com/0/public/OHLC"
-BITSTAMP_OHLC_API = "https://www.bitstamp.net/api/v2/ohlc"
-GRANULARITY_SECONDS = 86400
-MAX_CANDLES_PER_REQUEST = 300
-REQUEST_DELAY_SECONDS = 0.25
+BASE_INDEX_COLUMNS = list(INDEX_BASE_COLUMNS + INDEX_OHLC_COLUMNS)
+INDEX_COLUMNS = list(INDEX_ALL_COLUMNS)
 
-SPOT_COLUMNS = ["date", "open", "high", "low", "close", "volume"]
-BASE_INDEX_COLUMNS = [
-    "date",
-    "total_usd",
-    "alt_usd",
-    "btc_dom",
-    "eth_dom",
-    "total_vol_usd",
-    "alt_vol_usd",
-    "stable_usd",
-    "total_o",
-    "total_h",
-    "total_l",
-    "alt_o",
-    "alt_h",
-    "alt_l",
-    "t3_o",
-    "t3_h",
-    "t3_l",
-    "t3_usd",
-    "btc_dom_o",
-    "btc_dom_h",
-    "btc_dom_l",
-    "eth_dom_o",
-    "eth_dom_h",
-    "eth_dom_l",
-]
-EXTRA_INDEX_COLUMNS = [
-    "usdt_usd",
-    "usdc_usd",
-    "others_usd",
-    "sol_dom",
-    "bnb_dom",
-    "xrp_dom",
-    "doge_dom",
-    "trx_dom",
-    "ada_dom",
-    "link_dom",
-    "avax_dom",
-    "ltc_dom",
-    "bch_dom",
-    "sui_dom",
-    "shib_dom",
-]
-INDEX_COLUMNS = BASE_INDEX_COLUMNS + EXTRA_INDEX_COLUMNS
-BENCHMARK_COLUMNS = ["date", "altseason", "cmc100", "cmc20"]
-
-# Major altcoins tracked for individual dominance indices (col_name -> CMC id)
 ALT_DOM_COINS: list[tuple[str, int]] = [
     ("sol_dom", 5426),
     ("bnb_dom", 1839),
@@ -119,7 +72,6 @@ ALT_DOM_COINS: list[tuple[str, int]] = [
     ("shib_dom", 5994),
 ]
 
-# Additional historical Top-10 non-BTC/ETH coins used so OTHERS (= TOTAL - Top 10) is accurate 2015..present
 TOP10_EXTRA_CMC_IDS: list[tuple[str, int]] = [
     ("USDT", 825),
     ("USDC", 3408),
@@ -147,230 +99,13 @@ TOP10_EXTRA_CMC_IDS: list[tuple[str, int]] = [
     ("HBAR", 4642),
 ]
 
-KRAKEN_BASE_ALIAS = {
-    "BTC": "XBT",
-    "DOGE": "XDG",
-}
-
-
-def normalize_pair(raw: str) -> str:
-  """Normalize inputs like 'btc', 'BTC/USD', 'eth-usd' -> 'BTC-USD'."""
-  s = raw.strip().upper().replace("/", "-").replace("_", "-")
-  if "-" not in s:
-    s = f"{s}-USD"
-  return s
-
-
-def _get_json(url: str, timeout: int = 25, retries: int = 5, parse_float=None) -> dict | list:
-  headers = {
-      "Accept": "application/json",
-      "User-Agent": "MyTradingGears-crypto-updater/2.0",
-  }
-  for attempt in range(1, retries + 1):
-    req = urllib.request.Request(url, headers=headers)
-    try:
-      with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8")
-      return json.loads(raw, parse_float=parse_float) if parse_float else json.loads(raw)
-    except urllib.error.HTTPError as exc:
-      if exc.code not in (429, 500, 502, 503, 504) or attempt == retries:
-        body = exc.read().decode("utf-8", "replace")
-        raise RuntimeError(f"HTTP {exc.code} for {url}: {body[:200]}") from exc
-      ra = exc.headers.get("Retry-After")
-      time.sleep(float(ra) if ra else 1.5 * (2.0 ** (attempt - 1)))
-    except (urllib.error.URLError, TimeoutError) as exc:
-      if attempt == retries:
-        raise RuntimeError(f"Network error for {url}: {exc}") from exc
-      time.sleep(1.5 * (2.0 ** (attempt - 1)))
-  raise AssertionError("unreachable")
-
-
-def _write_csv_atomic(path: Path, columns: list[str], rows: dict[str, dict[str, str]]) -> None:
-  path.parent.mkdir(parents=True, exist_ok=True)
-  fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-  try:
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-      writer = csv.DictWriter(f, fieldnames=columns, lineterminator="\n")
-      writer.writeheader()
-      for date_str in sorted(rows):
-        writer.writerow(rows[date_str])
-    os.replace(tmp, path)
-  except BaseException:
-    if os.path.exists(tmp):
-      os.unlink(tmp)
-    raise
-
-
-# ---------------------------------------------------------------------------
-# Spot crypto daily OHLCV (Coinbase primary -> Kraken -> Bitstamp failover)
-# ---------------------------------------------------------------------------
-
-def _fetch_coinbase_chunk(pair: str, start: dt.date, end: dt.date) -> list[dict[str, str]]:
-  params = urllib.parse.urlencode({
-      "granularity": GRANULARITY_SECONDS,
-      "start": f"{start.isoformat()}T00:00:00Z",
-      "end": f"{end.isoformat()}T00:00:00Z",
-  })
-  url = f"{COINBASE_API}/{urllib.parse.quote(pair)}/candles?{params}"
-  data = _get_json(url, timeout=20, retries=3, parse_float=str)
-  if not isinstance(data, list):
-    raise RuntimeError(f"Unexpected Coinbase response for {pair}: {str(data)[:160]}")
-  out: list[dict[str, str]] = []
-  # Coinbase format: [time, low, high, open, close, volume]
-  for item in data:
-    if not isinstance(item, list) or len(item) < 6:
-      continue
-    ts, low, high, open_, close, volume = item[:6]
-    if not isinstance(ts, int) or ts % GRANULARITY_SECONDS != 0:
-      continue
-    d = dt.datetime.fromtimestamp(ts, dt.timezone.utc).date()
-    if d < start or d > end:
-      continue
-    out.append({
-        "date": d.isoformat(),
-        "open": str(open_),
-        "high": str(high),
-        "low": str(low),
-        "close": str(close),
-        "volume": str(volume),
-    })
-  return out
-
-
-def _fetch_kraken_daily(pair: str, start: dt.date, end: dt.date) -> list[dict[str, str]]:
-  base, _, quote = pair.partition("-")
-  kbase = KRAKEN_BASE_ALIAS.get(base, base)
-  kpair = f"{kbase}{quote or 'USD'}"
-  since = int(dt.datetime(start.year, start.month, start.day, tzinfo=dt.timezone.utc).timestamp()) - GRANULARITY_SECONDS
-  params = urllib.parse.urlencode({"pair": kpair, "interval": 1440, "since": max(0, since)})
-  data = _get_json(f"{KRAKEN_OHLC_API}?{params}", timeout=20, retries=3, parse_float=str)
-  if not isinstance(data, dict) or data.get("error"):
-    raise RuntimeError(f"Kraken error for {pair}: {data.get('error') if isinstance(data, dict) else data}")
-  result = data.get("result") or {}
-  series = next((v for k, v in result.items() if k != "last" and isinstance(v, list)), [])
-  out: list[dict[str, str]] = []
-  # Kraken format: [time, open, high, low, close, vwap, volume, count]
-  for item in series:
-    if not isinstance(item, list) or len(item) < 7:
-      continue
-    ts = int(item[0])
-    d = dt.datetime.fromtimestamp(ts, dt.timezone.utc).date()
-    if d < start or d > end:
-      continue
-    out.append({
-        "date": d.isoformat(),
-        "open": str(item[1]),
-        "high": str(item[2]),
-        "low": str(item[3]),
-        "close": str(item[4]),
-        "volume": str(item[6]),
-    })
-  return out
-
-
-def _fetch_bitstamp_chunk(pair: str, start: dt.date, end: dt.date) -> list[dict[str, str]]:
-  bpair = pair.replace("-", "").lower()
-  t0 = int(dt.datetime(start.year, start.month, start.day, tzinfo=dt.timezone.utc).timestamp())
-  t1 = int(dt.datetime(end.year, end.month, end.day, tzinfo=dt.timezone.utc).timestamp())
-  days = min(1000, max(1, (end - start).days + 1))
-  params = urllib.parse.urlencode({"step": GRANULARITY_SECONDS, "limit": days, "start": t0, "end": t1})
-  data = _get_json(f"{BITSTAMP_OHLC_API}/{urllib.parse.quote(bpair)}/?{params}", timeout=20, retries=3, parse_float=str)
-  ohlc = (data.get("data") or {}).get("ohlc") if isinstance(data, dict) else None
-  if not isinstance(ohlc, list):
-    raise RuntimeError(f"Unexpected Bitstamp response for {pair}")
-  out: list[dict[str, str]] = []
-  for b in ohlc:
-    ts = int(b["timestamp"])
-    d = dt.datetime.fromtimestamp(ts, dt.timezone.utc).date()
-    if d < start or d > end:
-      continue
-    out.append({
-        "date": d.isoformat(),
-        "open": str(b["open"]),
-        "high": str(b["high"]),
-        "low": str(b["low"]),
-        "close": str(b["close"]),
-        "volume": str(b["volume"]),
-    })
-  return out
-
-
-def fetch_spot_daily_candles(
-    pair: str,
-    start: dt.date,
-    end: dt.date,
-    delay: float = REQUEST_DELAY_SECONDS,
-) -> tuple[dict[str, dict[str, str]], int, str]:
-  """Fetch UTC daily OHLCV rows for any crypto spot pair over [start, end] inclusive.
-
-  Uses Coinbase Exchange as primary source and falls back automatically to
-  Bitstamp or Kraken if Coinbase fails or omits recent candles.
-  Returns (rows_by_date, requests_made, source_label).
-  """
-  pair = normalize_pair(pair)
-  rows: dict[str, dict[str, str]] = {}
-  requests_made = 0
-  sources_used: list[str] = []
-  step = dt.timedelta(days=MAX_CANDLES_PER_REQUEST - 1)
-  one_day = dt.timedelta(days=1)
-
-  cur = start
-  cb_failed = False
-  while cur <= end:
-    chunk_end = min(cur + step, end)
-    if requests_made > 0 and delay > 0:
-      time.sleep(delay)
-    try:
-      chunk = _fetch_coinbase_chunk(pair, cur, chunk_end)
-      requests_made += 1
-      for r in chunk:
-        rows[r["date"]] = r
-      if "Coinbase" not in sources_used:
-        sources_used.append("Coinbase")
-    except RuntimeError:
-      cb_failed = True
-      break
-    cur = chunk_end + one_day
-
-  # Check if Coinbase failed or is stale (missing the most recent requested days)
-  latest_saved = dt.date.fromisoformat(max(rows)) if rows else None
-  needs_fallback = cb_failed or latest_saved is None or (end - latest_saved).days >= 2
-  if needs_fallback:
-    fb_start = max(start, (latest_saved - one_day) if latest_saved else start)
-    for fb_name, fn in (("Bitstamp", _fetch_bitstamp_chunk), ("Kraken", _fetch_kraken_daily)):
-      try:
-        fb_cur = fb_start
-        fb_step = dt.timedelta(days=999 if fb_name == "Bitstamp" else 719)
-        fb_got = 0
-        while fb_cur <= end:
-          fb_end = min(fb_cur + fb_step, end)
-          chunk = fn(pair, fb_cur, fb_end)
-          requests_made += 1
-          for r in chunk:
-            if r["date"] not in rows or r["date"] >= fb_start.isoformat():
-              rows[r["date"]] = r
-              fb_got += 1
-          if fb_name == "Kraken":
-            break  # Kraken OHLC returns up to 720 newest daily bars in one call
-          fb_cur = fb_end + one_day
-        if fb_got > 0:
-          if fb_name not in sources_used:
-            sources_used.append(fb_name)
-          break
-      except RuntimeError:
-        continue
-
-  if not rows:
-    raise RuntimeError(f"Unable to fetch daily candles for {pair} ({start}..{end}) from Coinbase, Bitstamp, or Kraken")
-  return rows, requests_made, "+".join(sources_used) or "Coinbase"
-
 
 def load_existing_spot(path: Path) -> dict[str, dict[str, str]]:
   rows: dict[str, dict[str, str]] = {}
   with path.open("r", encoding="utf-8", newline="") as f:
     reader = csv.DictReader(f)
-    if reader.fieldnames != SPOT_COLUMNS:
-      raise ValueError(f"Expected columns {SPOT_COLUMNS} in {path}, found {reader.fieldnames}")
+    if reader.fieldnames != list(SPOT_COLUMNS):
+      raise ValueError(f"Expected columns {list(SPOT_COLUMNS)} in {path}, found {reader.fieldnames}")
     for row in reader:
       rows[row["date"]] = row
   return rows
@@ -434,7 +169,7 @@ def update_spot_pair(
   if not sorted_dates:
     print(f"No rows returned for {pair} ({start_date}..{end_date}); nothing written.", file=sys.stderr)
     return 1
-  _write_csv_atomic(output, SPOT_COLUMNS, rows)
+  write_csv_dicts_atomic(output, SPOT_COLUMNS, rows)
 
   missing = find_missing_dates(sorted_dates)
   print(
@@ -453,10 +188,6 @@ def update_spot_pair(
   return 0
 
 
-# ---------------------------------------------------------------------------
-# Crypto market-cap & dominance indices (CoinMarketCap + DefiLlama)
-# ---------------------------------------------------------------------------
-
 def _parse_iso_utc(ts_str: str) -> dt.datetime | None:
   if not ts_str or len(ts_str) < 19:
     return None
@@ -473,7 +204,7 @@ def _fetch_cmc_hourly_chunk(
   next_day = chunk_end + dt.timedelta(days=1)
   t1 = int(dt.datetime(next_day.year, next_day.month, next_day.day, tzinfo=dt.timezone.utc).timestamp())
   params = urllib.parse.urlencode({"interval": "1h", "timeStart": t0, "timeEnd": t1})
-  payload = _get_json(f"{CMC_URL}?{params}", timeout=30)
+  payload = fetch_json(f"{CMC_URL}?{params}", timeout=30)
   if not isinstance(payload, dict) or "data" not in payload or not isinstance(payload["data"], dict):
     raise RuntimeError(f"Unexpected CMC response for {chunk_start}..{chunk_end}: {str(payload)[:200]}")
   pts = []
@@ -614,7 +345,7 @@ def fetch_cmc_daily_ohlcv(start: dt.date, end: dt.date) -> dict[str, dict[str, f
 
 
 def fetch_defillama_stables() -> dict[str, float]:
-  payload = _get_json(DEFILLAMA_STABLES_URL, timeout=30)
+  payload = fetch_json(DEFILLAMA_STABLES_URL, timeout=30)
   if not isinstance(payload, list):
     raise RuntimeError("Unexpected DefiLlama response")
   out: dict[str, float] = {}
@@ -629,7 +360,7 @@ def fetch_defillama_stables() -> dict[str, float]:
 
 
 def fetch_defillama_stablecoin(coin_id: int) -> dict[str, float]:
-  payload = _get_json(f"{DEFILLAMA_STABLE_COIN_URL}/{coin_id}", timeout=30)
+  payload = fetch_json(f"{DEFILLAMA_STABLE_COIN_URL}/{coin_id}", timeout=30)
   tokens = payload.get("tokens") if isinstance(payload, dict) else None
   if not isinstance(tokens, list):
     return {}
@@ -648,7 +379,6 @@ def fetch_defillama_stablecoin(coin_id: int) -> dict[str, float]:
 
 
 def fetch_cmc_coin_mcap_history(cmc_id: int, start: dt.date, end: dt.date) -> dict[str, float]:
-  """Fetch daily USD market cap history for a single CMC coin ID over [start, end]."""
   out: dict[str, float] = {}
   cur = start
   step = dt.timedelta(days=CMC_DAILY_CHUNK_DAYS)
@@ -665,7 +395,7 @@ def fetch_cmc_coin_mcap_history(cmc_id: int, start: dt.date, end: dt.date) -> di
         "interval": "1d",
     })
     try:
-      j = _get_json(f"{CMC_COIN_HIST_URL}?{params}", timeout=25, retries=3)
+      j = fetch_json(f"{CMC_COIN_HIST_URL}?{params}", timeout=25, retries=3)
       quotes = ((j.get("data") or {}).get("quotes") or []) if isinstance(j, dict) else []
       for q in quotes:
         to = str(q.get("timeOpen") or "")[:10]
@@ -681,7 +411,6 @@ def fetch_cmc_coin_mcap_history(cmc_id: int, start: dt.date, end: dt.date) -> di
 
 
 def fetch_all_coin_mcaps(start: dt.date, end: dt.date) -> dict[int, dict[str, float]]:
-  """Concurrently fetch daily market caps for all tracked dominance & historical Top-10 coins."""
   ids: list[tuple[str, int]] = []
   seen: set[int] = set()
   for name, cid in ALT_DOM_COINS + TOP10_EXTRA_CMC_IDS:
@@ -693,7 +422,7 @@ def fetch_all_coin_mcaps(start: dt.date, end: dt.date) -> dict[int, dict[str, fl
     futs = {ex.submit(fetch_cmc_coin_mcap_history, cid, start, end): (name, cid) for name, cid in ids}
     done = 0
     for fut in as_completed(futs):
-      name, cid = futs[fut]
+      _name, cid = futs[fut]
       try:
         results[cid] = fut.result()
       except Exception:
@@ -705,14 +434,13 @@ def fetch_all_coin_mcaps(start: dt.date, end: dt.date) -> dict[int, dict[str, fl
 
 
 def fetch_cmc_benchmarks(end_date: dt.date) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
-  """Fetch Altcoin Season Index, CMC 100, and CMC 20 historical series from CoinMarketCap."""
   alt_map: dict[str, float] = {}
   cmc100_map: dict[str, float] = {}
   cmc20_map: dict[str, float] = {}
   end_ts = int(dt.datetime(end_date.year, end_date.month, end_date.day, 23, 59, 59, tzinfo=dt.timezone.utc).timestamp())
 
   try:
-    j = _get_json(f"{CMC_ALTSEASON_URL}?start=1514764800&end={end_ts}", timeout=25)
+    j = fetch_json(f"{CMC_ALTSEASON_URL}?start=1514764800&end={end_ts}", timeout=25)
     for pt in ((j.get("data") or {}).get("points") or []):
       ts = int(pt.get("timestamp") or 0)
       val = float(pt.get("altcoinIndex") or -1)
@@ -725,7 +453,7 @@ def fetch_cmc_benchmarks(end_date: dt.date) -> tuple[dict[str, float], dict[str,
   for url, target in ((CMC_TOP100_URL, cmc100_map), (CMC_TOP20_URL, cmc20_map)):
     for rng in ("ALL", "1Y"):
       try:
-        j = _get_json(f"{url}?range={rng}", timeout=25)
+        j = fetch_json(f"{url}?range={rng}", timeout=25)
         for pt in ((j.get("data") or {}).get("values") or []):
           ts = int(pt.get("timestamp") or 0)
           val = float(pt.get("value") or 0.0)
@@ -743,7 +471,7 @@ def update_benchmarks(output: Path, end_date: dt.date) -> int:
   if output.exists():
     with output.open("r", encoding="utf-8", newline="") as f:
       reader = csv.DictReader(f)
-      if reader.fieldnames == BENCHMARK_COLUMNS:
+      if reader.fieldnames == list(BENCHMARK_COLUMNS):
         for r in reader:
           existing[r["date"]] = r
 
@@ -763,7 +491,7 @@ def update_benchmarks(output: Path, end_date: dt.date) -> int:
 
   if not rows:
     return 0
-  _write_csv_atomic(output, BENCHMARK_COLUMNS, rows)
+  write_csv_dicts_atomic(output, BENCHMARK_COLUMNS, rows)
   dates_sorted = sorted(rows)
   n_alt = sum(1 for r in rows.values() if r["altseason"])
   n_100 = sum(1 for r in rows.values() if r["cmc100"])
@@ -777,7 +505,6 @@ def update_benchmarks(output: Path, end_date: dt.date) -> int:
 
 
 def load_existing_indices(path: Path) -> tuple[dict[str, dict[str, str]] | None, bool]:
-  """Load existing crypto_indices_daily.csv. Returns (rows, needs_extra_backfill)."""
   rows: dict[str, dict[str, str]] = {}
   with path.open("r", encoding="utf-8", newline="") as f:
     reader = csv.DictReader(f)
@@ -868,7 +595,6 @@ def update_indices(output: Path, full: bool = False, include_today: bool = False
         "eth_dom_l": f"{m['eth_dom_l']:.4f}",
     }
 
-  # Populate USDT/USDC/OTHERS and 12 altcoin dominances across updated/backfilled dates
   coin_start_iso = coin_start.isoformat()
   all_tracked_ids = sorted(coin_mcaps.keys())
   for d_iso, row in existing.items():
@@ -880,7 +606,6 @@ def update_indices(output: Path, full: bool = False, include_today: bool = False
     usdc_v = _dl_close(dl_usdc, d_iso) or coin_mcaps.get(3408, {}).get(d_iso, 0.0)
     row["usdt_usd"] = f"{usdt_v:.2f}"
     row["usdc_usd"] = f"{usdc_v:.2f}"
-    # Sum top 8 non-BTC/ETH market caps on date d_iso -> OTHERS = max(0, TOTAL3 - top8)
     day_caps: list[float] = []
     for cid in all_tracked_ids:
       if cid == 825:
@@ -906,7 +631,7 @@ def update_indices(output: Path, full: bool = False, include_today: bool = False
     print("No index rows fetched.", file=sys.stderr)
     return 1
 
-  _write_csv_atomic(output, INDEX_COLUMNS, cleaned)
+  write_csv_dicts_atomic(output, INDEX_COLUMNS, cleaned)
   dates_sorted = sorted(cleaned)
   last = cleaned[dates_sorted[-1]]
   tot = float(last["total_usd"])
@@ -935,14 +660,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p = argparse.ArgumentParser(
       description="Update crypto market-cap/dominance indices (default) or any spot crypto pair's daily OHLCV CSV."
   )
-  p.add_argument(
-      "-p", "--pair", type=str, default=None,
-      help="Optional spot crypto pair to download/update (e.g. BTC-USD, ETH-USD, SOL-USD). Omit to update crypto_indices_daily.csv.",
-  )
-  p.add_argument(
-      "-o", "--output", type=Path, default=None,
-      help="Output CSV path (default: crypto_indices_daily.csv for indices, or <pair_lower>_daily.csv for --pair).",
-  )
+  p.add_argument("-p", "--pair", type=str, default=None, help="Optional spot crypto pair to download/update (e.g. BTC-USD, ETH-USD, XRP-USD).")
+  p.add_argument("-o", "--output", type=Path, default=None, help="Output CSV path.")
   p.add_argument("--full", action="store_true", help="Re-download full history from 2015-07-20.")
   p.add_argument("--include-today", action="store_true", help="Include today's in-progress UTC candle.")
   return p.parse_args(argv)

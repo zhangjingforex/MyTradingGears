@@ -1,0 +1,25 @@
+  <footer class="statusbar">
+    <div class="sb-left">
+      <div class="pop-wrap">
+        <button type="button" class="sb-btn" id="goto-btn" title="Go to date (Alt+G)">Go to&hellip;</button>
+        <div id="goto-pop" class="pop-menu up" style="width:190px;" hidden>
+          <div class="pop-pad" style="display:flex;gap:5px;">
+            <input type="date" id="goto-input" class="pop-input">
+            <button type="button" class="db-btn active" id="goto-go">Go</button>
+          </div>
+        </div>
+      </div>
+      <div class="hint" id="hint">Drag to pan &middot; Scroll to zoom &middot; Shift+drag measure &middot; Right-click menu &middot; / symbol</div>
+    </div>
+    <div class="sb-right">
+      <span class="meta" id="tz-meta">Coinbase &middot; Local</span>
+      <span class="sb-clock" id="sb-clock"></span>
+      <button type="button" class="sb-btn" id="adj-btn" title="Adjust historical prices for dividends" hidden>ADJ</button>
+      <div class="sb-scales" id="scale-buttons" role="group" aria-label="Price scale">
+        <button type="button" data-scale="linear" title="Linear price scale">Lin</button>
+        <button type="button" data-scale="log" title="Logarithmic price scale (L)">Log</button>
+        <button type="button" data-scale="pct" title="Percent change from left edge">%</button>
+      </div>
+      <button type="button" class="sb-btn active" id="auto-btn" title="Auto-fit price axis (double-click price axis)">A</button>
+    </div>
+  </footer>

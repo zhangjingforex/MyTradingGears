@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Market Charts</title>
+<style>
+__CSS_BUNDLE__
+</style>
+</head>
+<body>
+<div class="app">
+<!--__INCLUDE:header.html__-->
+  <div class="workspace">
+<!--__INCLUDE:workspace-stage.html__-->
+<!--__INCLUDE:side-panel.html__-->
+  </div>
+<!--__INCLUDE:statusbar.html__-->
+<!--__INCLUDE:modals.html__-->
+</div>
+<script type="application/json" id="data-indices">__INDICES_JSON__</script>
+<script type="application/json" id="data-benchmarks">__BENCHMARKS_JSON__</script>
+<script type="text/plain" id="data-stocks">__STOCKS_RAW_TEXT__</script>
+<script type="text/plain" id="data-hkcn-stocks">__HKCN_STOCKS_RAW_TEXT__</script>
+<!--__SERVER_STATE__-->
+<script>
+__JS_BUNDLE__
+</script>
+</body>
+</html>

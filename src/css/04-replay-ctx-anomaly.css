@@ -1,0 +1,146 @@
+  .replay-bar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 4px 10px;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text);
+    white-space: nowrap;
+    overflow-x: auto;
+    flex-shrink: 0;
+    z-index: 12;
+  }
+  .replay-bar[hidden] { display: none; }
+  .replay-bar .rp-date { font-family: var(--mono); font-size: 11px; color: var(--muted); min-width: 78px; max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+  .replay-bar select { font-size: 11px; border: 1px solid var(--border); border-radius: 4px; padding: 2px 4px; background: var(--bg); color: var(--text); }
+  .replay-bar .db-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .replay-bar .db-sep { height: 14px; margin: 0 1px; }
+
+  .ctx-menu {
+    position: fixed;
+    min-width: 196px;
+    background: var(--bg);
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+    padding: 4px 0;
+    z-index: 40;
+  }
+  .ctx-menu[hidden] { display: none; }
+
+  .toast-wrap {
+    position: absolute;
+    top: 10px;
+    right: 106px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 30;
+    pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    padding: 7px 11px;
+    background: #0f172a;
+    color: #f8fafc;
+    border-radius: 6px;
+    font-size: 12px;
+    box-shadow: 0 6px 18px rgba(15,23,42,0.2);
+    max-width: 300px;
+    border-left: 3px solid #0284c7;
+  }
+  .toast.alert { border-left-color: #d97706; }
+
+  .anom-pill {
+    position: absolute;
+    top: 6px;
+    right: 98px;
+    z-index: 16;
+    display: inline-flex;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.94);
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.10);
+    font-size: 11px;
+    font-family: var(--mono);
+    overflow: hidden;
+    user-select: none;
+  }
+  .anom-pill[hidden] { display: none; }
+  .anom-pill.is-fixed { border-color: #7dd3fc; background: rgba(240, 249, 255, 0.96); }
+  .anom-pill.is-raw { border-color: #fcd34d; background: rgba(255, 251, 235, 0.96); }
+  .anom-pill button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #0f172a;
+    font: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .anom-pill button:hover { background: rgba(15, 23, 42, 0.05); }
+  .anom-pill.is-fixed .anom-toggle-btn { color: #0369a1; font-weight: 600; }
+  .anom-pill.is-raw .anom-toggle-btn { color: #b45309; font-weight: 600; }
+  .anom-pill .anom-dot {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 700;
+    color: #ffffff;
+    flex-shrink: 0;
+  }
+  .anom-pill.is-fixed .anom-dot { background: #0284c7; }
+  .anom-pill.is-raw .anom-dot { background: #d97706; }
+  .anom-pill .anom-jump-btn {
+    border-left: 1px solid rgba(148, 163, 184, 0.45);
+    color: #475569;
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  .anom-pill .anom-jump-btn:hover { color: #0f172a; }
+
+  .anom-tip {
+    position: absolute;
+    z-index: 26;
+    pointer-events: none;
+    background: rgba(255, 255, 255, 0.97);
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+    padding: 7px 10px;
+    max-width: 310px;
+    font-size: 11.5px;
+    line-height: 1.4;
+    user-select: none;
+  }
+  .anom-tip[hidden] { display: none; }
+  .anom-tip.is-fixed { border-color: #38bdf8; }
+  .anom-tip.is-raw { border-color: #f59e0b; }
+  .anom-tip-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-weight: 700;
+    margin-bottom: 3px;
+  }
+  .anom-tip-st.fixed { color: #0369a1; }
+  .anom-tip-st.raw { color: #b45309; }
+  .anom-tip-dt { font-family: var(--mono); font-size: 10.5px; color: #64748b; font-weight: 500; }
+  .anom-tip-row { font-family: var(--mono); font-size: 11px; color: #334155; }
+  .anom-tip-hint { font-size: 10px; color: #64748b; margin-top: 4px; border-top: 1px solid #e2e8f0; padding-top: 3px; }

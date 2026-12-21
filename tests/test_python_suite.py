@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+"""Unit & integration test suite for the Python backend modules (py/)."""
+
+import datetime as dt
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from py import crypto_feeds, indicators, io_utils, server, state_schema
+
+
+class TestIoUtils(unittest.TestCase):
+    def test_atomic_json_and_text_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p_txt = Path(tmp) / "sub" / "hello.txt"
+            io_utils.write_text_atomic(p_txt, "hello world\n")
+            self.assertEqual(p_txt.read_text(encoding="utf-8"), "hello world\n")
+
+            p_json = Path(tmp) / "state.json"
+            payload = {"a": 1, "b": ["x", "y"]}
+            io_utils.write_json_atomic(p_json, payload, mode=0o600)
+            self.assertEqual(json.loads(p_json.read_text(encoding="utf-8")), payload)
+            self.assertEqual(os.stat(p_json).st_mode & 0o777, 0o600)
+            leftovers = [f for f in Path(tmp).rglob("*.tmp")]
+            self.assertEqual(leftovers, [])
+
+
+class TestStateSchemaParity(unittest.TestCase):
+    def test_critical_keys_present(self):
+        # C1 regression: tv.fixAnomalies & tv.tradeHistory must be persisted & accepted by server
+        self.assertIn("tv.fixAnomalies", state_schema.PERSISTED_STATE_KEYS)
+        self.assertIn("tv.tradeHistory", state_schema.PERSISTED_STATE_KEYS)
+        self.assertTrue(
+            set(state_schema.MERGEABLE_STATE_KEYS).issubset(
+                set(state_schema.PERSISTED_STATE_KEYS)
+            )
+        )
+
+    def test_built_html_matches_python_schema(self):
+        html_path = ROOT / "market_charts.html"
+        self.assertTrue(html_path.exists(), "market_charts.html must be built first")
+        html = html_path.read_text(encoding="utf-8")
+        for token in (
+            "__CSS__",
+            "__JS__",
+            "__BODY__",
+            "__PERSISTED_KEYS_JSON__",
+            "__INDICES_JSON__",
+            "__BENCHMARKS_JSON__",
+            "__STOCKS_RAW__",
+            "__HKCN_STOCKS_RAW__",
+        ):
+            self.assertNotIn(token, html, f"Unreplaced builder placeholder: {token}")
+
+        self.assertIn('<script type="application/json" id="data-indices">', html)
+        self.assertIn('<script type="text/plain" id="data-stocks">', html)
+        self.assertIn('<canvas id="chart-overlay"', html)
+
+        m = re.search(r"const SERVER_PERSISTED_KEYS = new Set\((\[[^\]]+\])\);", html)
+        self.assertIsNotNone(m, "SERVER_PERSISTED_KEYS not found in market_charts.html")
+        js_keys = json.loads(m.group(1))
+        self.assertEqual(js_keys, list(state_schema.PERSISTED_STATE_KEYS))
+
+
+class TestServerStateStore(unittest.TestCase):
+    def test_http_state_roundtrip_and_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "user_state.json"
+            html_file = Path(tmp) / "market_charts.html"
+            html_file.write_text(
+                "<!doctype html><html><head><!--__SERVER_STATE__--></head><body>ok</body></html>",
+                encoding="utf-8",
+            )
+            store = server.StateStore(state_file)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_file, store, verbose=False)
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                body = json.dumps({
+                    "patch": {
+                        "tv.fixAnomalies": False,
+                        "tv.tradeHistory": {"trades": [{"id": "th_1", "sym": "AAPL"}]},
+                        "tv.disallowedEvilKey": "nope",
+                    },
+                    "merge": {
+                        "tv.drawings": {"BTC-USD": [{"id": "d1"}]},
+                    },
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{base}/api/state",
+                    data=body,
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    res = json.loads(resp.read().decode("utf-8"))
+                    self.assertTrue(res.get("ok"))
+
+                with urllib.request.urlopen(f"{base}/api/state", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    got = json.loads(resp.read().decode("utf-8"))
+                st = got.get("state", {})
+                self.assertIs(st.get("tv.fixAnomalies"), False)
+                self.assertEqual(st["tv.tradeHistory"]["trades"][0]["sym"], "AAPL")
+                self.assertEqual(st["tv.drawings"]["BTC-USD"][0]["id"], "d1")
+                self.assertNotIn("tv.disallowedEvilKey", st)
+
+                # Verify disk persistence + 0600 permissions
+                disk = json.loads(state_file.read_text(encoding="utf-8"))
+                self.assertIs(disk["state"].get("tv.fixAnomalies"), False)
+                self.assertEqual(os.stat(state_file).st_mode & 0o777, 0o600)
+
+                # Verify /api/volume rejects invalid symbol cleanly
+                try:
+                    urllib.request.urlopen(f"{base}/api/volume?symbol=BAD%20SYM!", timeout=5)
+                    self.fail("Expected HTTP 400 on invalid /api/volume symbol")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 400)
+
+                # Verify HTML injection includes __SERVER_STATE__ & C1 keys
+                with urllib.request.urlopen(f"{base}/market_charts.html", timeout=5) as resp:
+                    page = resp.read().decode("utf-8")
+                    self.assertIn("window.__SERVER_STATE__=", page)
+                    self.assertIn("tv.fixAnomalies", page)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+
+class TestIndicators(unittest.TestCase):
+    def test_sma_and_macd_basic(self):
+        vals = [10.0 + i for i in range(40)]
+        s5 = indicators.sma(vals, 5)
+        self.assertIsNone(s5[3])
+        self.assertAlmostEqual(s5[4], 12.0)
+        self.assertAlmostEqual(s5[-1], 47.0)
+
+        m, sig, hist = indicators.compute_macd(vals, 12, 26, 9)
+        self.assertIsNone(m[24])
+        self.assertIsNotNone(m[25])
+        self.assertIsNone(sig[32])
+        self.assertIsNotNone(sig[33])
+        self.assertAlmostEqual(hist[33], m[33] - sig[33])
+
+    def test_weekly_macd_forming_sunday_bar_h4_and_calendar_hold_days_l6(self):
+        start = dt.date(2024, 1, 1)  # Monday
+        rows = []
+        # 42 weeks = 294 days ending on 2024-10-20 (Sunday)
+        for d_off in range(42 * 7):
+            d = start + dt.timedelta(days=d_off)
+            w_idx = d_off // 7
+            px = 100.0 - w_idx * 1.2 if w_idx < 30 else 64.0 + (w_idx - 30) * 5.0
+            rows.append((d, px, px * 1.01, px * 0.99, px, 1000.0))
+
+        last_sun = rows[-1][0]
+        self.assertEqual(last_sun.weekday(), 6)  # Sunday
+
+        dates = [r[0] for r in rows]
+        closes = [r[4] for r in rows]
+        # When today == last_sun, the final Sunday candle is FORMING -> must use previous week (cw = w - 1)
+        wl_form, ws_form, wd_form = indicators.compute_completed_weekly_macd(
+            dates, closes, today=last_sun
+        )
+        # When today > last_sun, the final Sunday candle is COMPLETED -> uses current week (cw = w)
+        wl_done, ws_done, wd_done = indicators.compute_completed_weekly_macd(
+            dates, closes, today=last_sun + dt.timedelta(days=1)
+        )
+        self.assertEqual(wd_form[-1], last_sun - dt.timedelta(days=7))
+        self.assertEqual(wd_done[-1], last_sun)
+        self.assertNotEqual(wl_form[-1], wl_done[-1])
+
+        # Verify L6 calendar hold days in evaluate_strategy (even with gaps in dates)
+        sparse_rows = [r for idx, r in enumerate(rows) if idx % 2 == 0]  # 2-day gaps
+        ind = indicators.compute_all_indicators(sparse_rows, today=last_sun + dt.timedelta(days=1))
+        _, events = indicators.evaluate_strategy(ind, "hybrid")
+        for ev_idx in range(1, len(events)):
+            ev = events[ev_idx]
+            prev = events[ev_idx - 1]
+            if ev["prev_hold_days"] is not None:
+                d0 = dt.date.fromisoformat(prev["date"])
+                d1 = dt.date.fromisoformat(ev["date"])
+                self.assertEqual(ev["prev_hold_days"], (d1 - d0).days)
+
+
+class TestCryptoFeedsStaleRuns(unittest.TestCase):
+    def test_find_stale_flat_runs(self):
+        rows_by_date = {}
+        start = dt.date(2021, 1, 1)
+        # 15 normal active days so pos_vol >= 10 threshold passes
+        for i in range(15):
+            d = (start + dt.timedelta(days=i)).isoformat()
+            px = 0.25 + i * 0.005
+            rows_by_date[d] = {
+                "date": d,
+                "open": f"{px:.4f}",
+                "high": f"{px + 0.02:.4f}",
+                "low": f"{px - 0.01:.4f}",
+                "close": f"{px + 0.003:.4f}",
+                "volume": "50000000",
+            }
+        # 5-day identical zero-volume flatline (Coinbase XRP suspension pattern)
+        for i in range(15, 20):
+            d = (start + dt.timedelta(days=i)).isoformat()
+            rows_by_date[d] = {
+                "date": d,
+                "open": "0.30",
+                "high": "0.30",
+                "low": "0.30",
+                "close": "0.30",
+                "volume": "0",
+            }
+        # 3 normal days after relisting
+        for i in range(20, 23):
+            d = (start + dt.timedelta(days=i)).isoformat()
+            rows_by_date[d] = {
+                "date": d,
+                "open": "0.35",
+                "high": "0.38",
+                "low": "0.34",
+                "close": "0.37",
+                "volume": "60000000",
+            }
+
+        runs = crypto_feeds.find_stale_flat_runs(rows_by_date, min_len=3)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(runs[0][0], "2021-01-16")
+        self.assertEqual(runs[0][1], "2021-01-20")
+        self.assertEqual(runs[0][2], "2021-01-15")
+        self.assertEqual(runs[0][3], "2021-01-21")
+
+        # Pure active series produces 0 false positives
+        normal = {k: v for k, v in rows_by_date.items() if float(v["volume"]) > 0}
+        self.assertEqual(crypto_feeds.find_stale_flat_runs(normal, min_len=3), [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

@@ -1,0 +1,1536 @@
+  // --- Real-time sync, per-symbol cache & multi-symbol picker ---
+  const symbolCache = new Map();
+  let activeState = null;
+  let dailyIndex = new Map();
+  let hourlyIndex = new Map();
+
+  let liveEnabled = true;
+  let ws = null;
+  let wsSubscribedId = null;
+  let reconnectTimer = null;
+  let reconcileTimer = null;
+  let cnbcPollTimer = null;
+  let fngPollTimer = null;
+  let rolloverTimer = null;
+  let hourlyRolloverTimer = null;
+  let staleTimer = null;
+  let lastWsMsgMs = 0;
+  let reconnectAttempt = 0;
+
+  // Dedicated Worker-backed timers avoid Chrome's main-thread background-tab
+  // throttling so tab titles stay current while the tab is hidden.
+  let bgWorker = null;
+  let bgWorkerFailed = IS_EMBED || typeof Worker === "undefined";
+  let bgTimerSeq = 1;
+  const bgTimers = new Map();
+
+  function fireBgTimer(id) {
+    const entry = bgTimers.get(id);
+    if (!entry) return;
+    if (entry.repeat) {
+      scheduleBgEntry(id, entry);
+    } else {
+      bgTimers.delete(id);
+    }
+    entry.fn();
+  }
+
+  function fallbackBgTimersToNative() {
+    bgWorkerFailed = true;
+    if (bgWorker) {
+      try { bgWorker.terminate(); } catch (_) {}
+      bgWorker = null;
+    }
+    const now = Date.now();
+    for (const [id, entry] of bgTimers) {
+      if (entry.nativeId === null) {
+        entry.nativeId = window.setTimeout(() => { entry.nativeId = null; fireBgTimer(id); }, Math.max(0, entry.due - now));
+      }
+    }
+  }
+
+  function ensureBgWorker() {
+    if (bgWorkerFailed) return null;
+    if (bgWorker) return bgWorker;
+    try {
+      const code = "const m=new Map();onmessage=e=>{const d=e.data;if(d.op==='s'){clearTimeout(m.get(d.id));m.set(d.id,setTimeout(()=>{m.delete(d.id);postMessage(d.id);},d.ms));}else if(d.op==='c'){clearTimeout(m.get(d.id));m.delete(d.id);}};";
+      const blobUrl = URL.createObjectURL(new Blob([code], { type: "application/javascript" }));
+      const w = new Worker(blobUrl);
+      URL.revokeObjectURL(blobUrl);
+      w.onmessage = (e) => fireBgTimer(e.data);
+      w.onerror = () => fallbackBgTimersToNative();
+      bgWorker = w;
+      return w;
+    } catch (_) {
+      bgWorkerFailed = true;
+      return null;
+    }
+  }
+
+  function scheduleBgEntry(id, entry) {
+    entry.due = Date.now() + entry.ms;
+    const w = ensureBgWorker();
+    if (w) {
+      entry.nativeId = null;
+      w.postMessage({ op: "s", id, ms: entry.ms });
+    } else {
+      entry.nativeId = window.setTimeout(() => { entry.nativeId = null; fireBgTimer(id); }, entry.ms);
+    }
+  }
+
+  function bgSetTimeout(fn, ms, repeat = false) {
+    const id = bgTimerSeq++;
+    const entry = { fn, ms: Math.max(0, ms || 0), due: 0, nativeId: null, repeat };
+    bgTimers.set(id, entry);
+    scheduleBgEntry(id, entry);
+    return id;
+  }
+
+  function bgClearTimeout(id) {
+    if (id === null || id === undefined) return;
+    const entry = bgTimers.get(id);
+    if (!entry) return;
+    bgTimers.delete(id);
+    if (entry.nativeId !== null) window.clearTimeout(entry.nativeId);
+    else if (bgWorker) bgWorker.postMessage({ op: "c", id });
+  }
+  let syncAbort = null;
+  let dailyAbort = null;
+  let hourlyAbort = null;
+  let hourlyTargetStart = null;
+  let indicatorsDirty = false;
+  let idlePrefetchTimer = null;
+  let batchRebuildTimer = null;
+
+  // --- Persistent IndexedDB candle cache (shared across tabs & reloads; safe no-op if unavailable) ---
+  const IDB_NAME = "tv_candles_v1";
+  const DAILY_HIST_VERSION = 2;
+  const HOURLY_HIST_VERSION = 2;
+  const IDB_MAX_HOURLY_ROWS = 60000;
+  const IDB_MAX_SYMBOLS = 80;
+  const DIV_IDB_NAME = "tv_dividends_v1";
+  const DIV_CACHE_VERSION = 2;
+  const DIV_CACHE_TTL_MS = 24 * 3600 * 1000;
+  const DIV_IDB_MAX_SYMBOLS = 2000;
+  const DIV_BG_CONCURRENCY = 2;
+  const DIV_BG_EXTRA_CAP = 40;
+  const DIV_BG_POLL_MS = 60 * 60 * 1000;
+  let idbPromise = null;
+  let divIdbPromise = null;
+  const idbSaveTimers = new Map();
+  let idbDailyWriteCount = 0;
+  let idbHourlyWriteCount = 0;
+  let divIdbWriteCount = 0;
+  const SYMBOL_CACHE_MAX = 16;
+
+  function evictSymbolCacheLru() {
+    if (symbolCache.size <= SYMBOL_CACHE_MAX) return;
+    const pinned = new Set();
+    if (activeSymbol) pinned.add(activeSymbol.id);
+    if (Array.isArray(compareList)) {
+      for (const c of compareList) if (c && c.sym) pinned.add(c.sym.id);
+    }
+    for (const k of symbolCache.keys()) {
+      if (symbolCache.size <= SYMBOL_CACHE_MAX) break;
+      if (pinned.has(k)) continue;
+      symbolCache.delete(k);
+    }
+  }
+
+  function openCandleDb() {
+    if (idbPromise) return idbPromise;
+    if (typeof indexedDB === "undefined") {
+      idbPromise = Promise.resolve(null);
+      return idbPromise;
+    }
+    idbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("daily")) db.createObjectStore("daily", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("hourly")) db.createObjectStore("hourly", { keyPath: "id" });
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => { try { db.close(); } catch (_) {} idbPromise = null; };
+          resolve(db);
+        };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return idbPromise;
+  }
+
+  async function idbGetRecord(storeName, id) {
+    const db = await openCandleDb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readonly");
+        const req = tx.objectStore(storeName).get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbPruneStore(db, storeName) {
+    try {
+      const entries = await new Promise((resolve) => {
+        const out = [];
+        const tx = db.transaction(storeName, "readonly");
+        const cur = tx.objectStore(storeName).openCursor();
+        cur.onsuccess = () => {
+          const c = cur.result;
+          if (c) { out.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
+          else resolve(out);
+        };
+        cur.onerror = () => resolve([]);
+      });
+      if (entries.length <= IDB_MAX_SYMBOLS) return;
+      entries.sort((a, b) => a[1] - b[1]);
+      const drop = entries.slice(0, entries.length - IDB_MAX_SYMBOLS);
+      const tx = db.transaction(storeName, "readwrite");
+      const st = tx.objectStore(storeName);
+      for (const [k] of drop) st.delete(k);
+    } catch (_) {}
+  }
+
+  function flushIdbSave(storeName, symId) {
+    const key = `${storeName}:${symId}`;
+    const prev = idbSaveTimers.get(key);
+    if (prev) { clearTimeout(prev); idbSaveTimers.delete(key); }
+    const sym = SYMBOL_BY_ID.get(symId);
+    if (!sym || !isSpotSymbol(sym)) return;
+    if (activeSymbol && activeSymbol.id === symId) saveActiveState();
+    const st = symbolCache.get(symId);
+    if (!st) return;
+    let rec = null;
+    if (storeName === "daily") {
+      if (!st.daily.length) return;
+      rec = {
+        id: symId,
+        rows: st.daily,
+        altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
+        fullyLoaded: st.dailyFullyLoaded,
+        histVer: DAILY_HIST_VERSION,
+        savedMs: Date.now(),
+      };
+    } else {
+      if (!st.hourly.length) return;
+      const rows = st.hourly.length > IDB_MAX_HOURLY_ROWS ? st.hourly.slice(st.hourly.length - IDB_MAX_HOURLY_ROWS) : st.hourly;
+      const trimmed = rows.length < st.hourly.length;
+      rec = {
+        id: symId,
+        rows,
+        altFixes: st.hourlyAltFixes && st.hourlyAltFixes.size ? Array.from(st.hourlyAltFixes.entries()) : undefined,
+        earliestTs: trimmed ? rows[0][0] : st.hourlyEarliestTs,
+        latestTs: st.hourlyLatestTs,
+        exhausted: trimmed ? false : st.hourlyExhausted,
+        histVer: HOURLY_HIST_VERSION,
+        savedMs: Date.now(),
+      };
+    }
+    openCandleDb().then((db) => {
+      if (!db) return;
+      try {
+        // Merge with existing IDB record in one transaction so a partial tab never clobbers fuller history/altFixes
+        const tx = db.transaction(storeName, "readwrite");
+        const store = tx.objectStore(storeName);
+        const getReq = store.get(symId);
+        getReq.onsuccess = () => {
+          const existing = getReq.result;
+          let finalRec = rec;
+          if (existing && Array.isArray(existing.rows) && existing.rows.length) {
+            if (existing.histVer === rec.histVer && existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+              const merged = new Map();
+              for (const r of existing.rows) merged.set(r[0], r);
+              for (const r of rec.rows) merged.set(r[0], r);
+              const rowsOut = Array.from(merged.values()).sort(storeName === "daily" ? (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) : (a, b) => a[0] - b[0]);
+              finalRec = {
+                ...existing,
+                ...rec,
+                rows: storeName === "hourly" && rowsOut.length > IDB_MAX_HOURLY_ROWS ? rowsOut.slice(rowsOut.length - IDB_MAX_HOURLY_ROWS) : rowsOut,
+                fullyLoaded: Boolean(existing.fullyLoaded || rec.fullyLoaded),
+                exhausted: Boolean(existing.exhausted || rec.exhausted),
+              };
+            }
+            if (Array.isArray(existing.altFixes) && existing.altFixes.length) {
+              const afMap = new Map(existing.altFixes);
+              if (Array.isArray(finalRec.altFixes)) for (const [k, v] of finalRec.altFixes) afMap.set(k, v);
+              finalRec.altFixes = Array.from(afMap.entries());
+            }
+          }
+          try { store.put(finalRec); } catch (_) {}
+        };
+        getReq.onerror = () => { try { store.put(rec); } catch (_) {} };
+        if (storeName === "daily") {
+          idbDailyWriteCount++;
+          if (idbDailyWriteCount % 12 === 0) idbPruneStore(db, storeName);
+        } else {
+          idbHourlyWriteCount++;
+          if (idbHourlyWriteCount % 12 === 0) idbPruneStore(db, storeName);
+        }
+      } catch (_) {}
+    });
+  }
+
+  function scheduleIdbSave(storeName, symId, delayMs = 700) {
+    const key = `${storeName}:${symId}`;
+    const prev = idbSaveTimers.get(key);
+    if (prev) clearTimeout(prev);
+    idbSaveTimers.set(key, setTimeout(() => flushIdbSave(storeName, symId), delayMs));
+  }
+
+  function hydrateDailyFromIdb(symId) {
+    const sym = SYMBOL_BY_ID.get(symId);
+    if (!sym || !isSpotSymbol(sym)) return Promise.resolve(false);
+    const st = getOrCreateSymbolState(sym);
+    if (st.idbDailyPromise) return st.idbDailyPromise;
+    st.idbDailyPromise = (async () => {
+      const rec = await idbGetRecord("daily", symId);
+      if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+      const isAct = activeSymbol && activeSymbol.id === symId;
+      const recFull = Boolean(rec.fullyLoaded) && rec.histVer === DAILY_HIST_VERSION;
+      let addedAlt = 0;
+      if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
+        if (!st.dailyAltFixes) st.dailyAltFixes = new Map();
+        for (const [k, v] of rec.altFixes) {
+          if (!st.dailyAltFixes.has(k)) { st.dailyAltFixes.set(k, v); addedAlt++; }
+        }
+      }
+      if (isAct) {
+        if (DAILY.length === 0 || rec.rows.length > DAILY.length || rec.rows[0][0] < DAILY[0][0] || rec.rows[rec.rows.length - 1][0] > DAILY[DAILY.length - 1][0]) {
+          // preferExisting=true so stale IDB rows never overwrite fresher live/REST candles
+          upsertDailyCandles(rec.rows, true, false, true);
+        } else if (addedAlt > 0) {
+          st.dailyAnomCache = null;
+          st.dailyVer++;
+          if (!isHourly(timeframe)) rebuildTimeframe();
+        }
+        if (recFull) dailyFullyLoaded = true;
+        if (rec.savedMs && !lastDailyRestSyncMs) lastDailyRestSyncMs = rec.savedMs;
+        activeState.dailySavedMs = rec.savedMs || 0;
+        if (!isHourly(timeframe) && N > 0) refreshTitle(true);
+      } else if (st.daily.length === 0) {
+        st.daily = rec.rows;
+        st.dailyIndexDirty = true;
+        st.dailyVer++;
+        st.dailyFullyLoaded = recFull;
+        st.dailySavedMs = rec.savedMs || 0;
+      }
+      return true;
+    })();
+    return st.idbDailyPromise;
+  }
+
+  function hydrateHourlyFromIdb(symId) {
+    const sym = SYMBOL_BY_ID.get(symId);
+    if (!sym || !isSpotSymbol(sym)) return Promise.resolve(false);
+    const st = getOrCreateSymbolState(sym);
+    if (st.idbHourlyPromise) return st.idbHourlyPromise;
+    st.idbHourlyPromise = (async () => {
+      const rec = await idbGetRecord("hourly", symId);
+      if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+      const isAct = activeSymbol && activeSymbol.id === symId;
+      const recEarliest = Number.isFinite(rec.earliestTs) ? rec.earliestTs : rec.rows[0][0];
+      const recLatest = Number.isFinite(rec.latestTs) ? rec.latestTs : rec.rows[rec.rows.length - 1][0];
+      const recExh = Boolean(rec.exhausted) && (!isPollSymbol(sym) || rec.histVer === HOURLY_HIST_VERSION);
+      let addedAlt = 0;
+      if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
+        if (!st.hourlyAltFixes) st.hourlyAltFixes = new Map();
+        for (const [k, v] of rec.altFixes) {
+          if (!st.hourlyAltFixes.has(k)) { st.hourlyAltFixes.set(k, v); addedAlt++; }
+        }
+      }
+      if (isAct) {
+        if (HOURLY.length === 0 || rec.rows.length > HOURLY.length || recEarliest < (hourlyEarliestTs === null ? Infinity : hourlyEarliestTs)) {
+          hourlyEarliestTs = hourlyEarliestTs === null ? recEarliest : Math.min(hourlyEarliestTs, recEarliest);
+          hourlyLatestTs = hourlyLatestTs === null ? recLatest : Math.max(hourlyLatestTs, recLatest);
+          if (recExh) hourlyExhausted = true;
+          upsertHourlyCandles(rec.rows, true, false, true);
+        } else if (addedAlt > 0) {
+          st.hourlyAnomCache = null;
+          st.hourlyVer++;
+          if (isHourly(timeframe)) rebuildTimeframe();
+        }
+        activeState.hourlySavedMs = rec.savedMs || 0;
+        if (isHourly(timeframe) && N > 0) refreshTitle(true);
+      } else if (st.hourly.length === 0) {
+        st.hourly = rec.rows;
+        st.hourlyIndexDirty = true;
+        st.hourlyVer++;
+        st.hourlyEarliestTs = recEarliest;
+        st.hourlyLatestTs = recLatest;
+        st.hourlyExhausted = recExh;
+        st.hourlySavedMs = rec.savedMs || 0;
+      }
+      return true;
+    })();
+    return st.idbHourlyPromise;
+  }
+
+  function openDivDb() {
+    if (divIdbPromise) return divIdbPromise;
+    if (typeof indexedDB === "undefined") {
+      divIdbPromise = Promise.resolve(null);
+      return divIdbPromise;
+    }
+    divIdbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(DIV_IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("dividends")) db.createObjectStore("dividends", { keyPath: "id" });
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          db.onversionchange = () => { try { db.close(); } catch (_) {} divIdbPromise = null; };
+          resolve(db);
+        };
+        req.onerror = () => resolve(null);
+        req.onblocked = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return divIdbPromise;
+  }
+
+  async function idbGetDivRecord(id) {
+    const db = await openDivDb();
+    if (!db) return null;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("dividends", "readonly");
+        const req = tx.objectStore("dividends").get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  async function idbListDivMeta() {
+    const db = await openDivDb();
+    if (!db) return [];
+    return new Promise((resolve) => {
+      try {
+        const out = [];
+        const tx = db.transaction("dividends", "readonly");
+        const cur = tx.objectStore("dividends").openCursor();
+        cur.onsuccess = () => {
+          const c = cur.result;
+          if (c) {
+            const v = c.value || {};
+            out.push({ id: String(c.key), savedMs: Number(v.savedMs) || 0, savedDate: String(v.savedDate || ""), v: Number(v.v) || 0 });
+            c.continue();
+          } else resolve(out);
+        };
+        cur.onerror = () => resolve([]);
+      } catch (_) {
+        resolve([]);
+      }
+    });
+  }
+
+  function idbPutDivRecord(rec) {
+    openDivDb().then((db) => {
+      if (!db) return;
+      try {
+        const tx = db.transaction("dividends", "readwrite");
+        tx.objectStore("dividends").put(rec);
+        divIdbWriteCount++;
+        if (divIdbWriteCount % 50 === 0) {
+          const entries = [];
+          const rtx = db.transaction("dividends", "readonly");
+          const cur = rtx.objectStore("dividends").openCursor();
+          cur.onsuccess = () => {
+            const c = cur.result;
+            if (c) { entries.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
+            else if (entries.length > DIV_IDB_MAX_SYMBOLS) {
+              entries.sort((a, b) => a[1] - b[1]);
+              const dtx = db.transaction("dividends", "readwrite");
+              const st = dtx.objectStore("dividends");
+              for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
+            }
+          };
+        }
+      } catch (_) {}
+    });
+  }
+
+  function scheduleBatchedRebuild() {
+    if (batchRebuildTimer) return;
+    batchRebuildTimer = setTimeout(() => {
+      batchRebuildTimer = null;
+      rebuildTimeframe();
+    }, 220);
+  }
+
+  function flushBatchedRebuild() {
+    if (batchRebuildTimer) {
+      clearTimeout(batchRebuildTimer);
+      batchRebuildTimer = null;
+      rebuildTimeframe();
+    }
+  }
+
+  function patchTailIndicators(price) {
+    if (document.hidden) {
+      indicatorsDirty = true;
+      return;
+    }
+    indicatorsDirty = false;
+    syncFutureBarsPrice(price);
+    if (supportsMa()) updateMaLast();
+    updateVolMaLast();
+    updateMacdLast();
+    if (timeframe === "1D" && signalMode !== "off") recomputeSignals();
+    scheduleDraw();
+  }
+
+  function scheduleIdleHourlyPrefetch() {
+    if (idlePrefetchTimer) { clearTimeout(idlePrefetchTimer); idlePrefetchTimer = null; }
+    if (IS_EMBED || document.hidden || !liveEnabled || !hasHourlyData() || isHourly(timeframe)) return;
+    if (hourlyEarliestTs !== null || hourlyExhausted || hourlyAbort) return;
+    const symId = activeSymbol.id;
+    idlePrefetchTimer = setTimeout(async () => {
+      idlePrefetchTimer = null;
+      if (IS_EMBED || document.hidden || !liveEnabled || !activeSymbol || activeSymbol.id !== symId) return;
+      if (hourlyEarliestTs !== null || hourlyExhausted || hourlyAbort) return;
+      const had = await hydrateHourlyFromIdb(symId);
+      if (had || !activeSymbol || activeSymbol.id !== symId) return;
+      if (hourlyEarliestTs !== null || hourlyExhausted || hourlyAbort) return;
+      const curHour = nowHourTs();
+      const oneSpan = isPollSymbol() ? cnbcHourlyChunkSec(activeSymbol) : (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC;
+      ensureHourlyRange(curHour - oneSpan);
+    }, 1200);
+  }
+
+  let dailyLoadPromise = null;
+  let dailyFullyLoaded = false;
+  let dailyProgress = "";
+  let dailyError = "";
+  let hourlyEarliestTs = null;
+  let hourlyLatestTs = null;
+  let hourlyExhausted = false;
+  let hourlyProgress = "";
+  let hourlyError = "";
+  let lastDailyRestSyncMs = 0;
+  let lastHourlyRestSyncMs = 0;
+  let lastSyncTime = "";
+  let lastTradeId = 0;
+  const TITLE_UPDATE_MS = 200;
+  let lastQuoteFlushMs = 0;
+  let quoteFlushTimer = null;
+  let pendingActiveQuote = null;
+  let displayedActiveQuote = null;
+  let lastCnbcQuoteTsMs = 0;
+  let cnbcQuoteBackoff = 0;
+  let cnbcPollIsWatchdog = false;
+  let symbolInitialized = false;
+
+  const EMBEDDED_INDEX_LAST_DATE = getIndicesRaw().length > 0 ? getIndicesRaw()[getIndicesRaw().length - 1][0] : "";
+  const INDEX_BY_TV_SYM = new Map(INDEX_DEFS.filter((s) => s.tvSym).map((s) => [s.tvSym.toUpperCase(), s]));
+  const savedIdxBars = (() => {
+    const raw = lsGet("tv.idxBars", null);
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  })();
+  let idxBarsSaveTimer = null;
+  let idxBarsDirty = false;
+
+  function flushSavedIdxBars() {
+    if (idxBarsSaveTimer) { clearTimeout(idxBarsSaveTimer); idxBarsSaveTimer = null; }
+    if (!idxBarsDirty) return;
+    idxBarsDirty = false;
+    const stored = lsGet("tv.idxBars", null);
+    const merged = stored && typeof stored === "object" && !Array.isArray(stored) ? { ...stored } : {};
+    for (const [symId, list] of Object.entries(savedIdxBars)) {
+      if (!Array.isArray(list)) continue;
+      const byDate = new Map();
+      const prev = Array.isArray(merged[symId]) ? merged[symId] : [];
+      for (const r of prev) if (Array.isArray(r) && r[0]) byDate.set(r[0], r);
+      for (const r of list) if (Array.isArray(r) && r[0]) byDate.set(r[0], r);
+      let arr = Array.from(byDate.values()).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+      if (EMBEDDED_INDEX_LAST_DATE) arr = arr.filter((r) => r[0] > EMBEDDED_INDEX_LAST_DATE);
+      if (arr.length > 90) arr = arr.slice(arr.length - 90);
+      merged[symId] = arr;
+      savedIdxBars[symId] = arr;
+    }
+    lsSet("tv.idxBars", merged);
+  }
+
+  function recordIdxBar(symId, bar, immediate = false) {
+    if (!bar || !/^\d{4}-\d{2}-\d{2}$/.test(bar[0])) return;
+    if (EMBEDDED_INDEX_LAST_DATE && bar[0] <= EMBEDDED_INDEX_LAST_DATE) return;
+    let list = Array.isArray(savedIdxBars[symId]) ? savedIdxBars[symId] : [];
+    const copy = [bar[0], bar[1], bar[2], bar[3], bar[4], Math.max(0, Number.isFinite(bar[5]) ? bar[5] : 0)];
+    let isNewDate = false;
+    if (list.length > 0 && list[list.length - 1][0] === copy[0]) {
+      list[list.length - 1] = copy;
+    } else if (list.length === 0 || copy[0] > list[list.length - 1][0]) {
+      list.push(copy);
+      isNewDate = true;
+    } else {
+      const idx = list.findIndex((r) => r[0] === copy[0]);
+      if (idx >= 0) list[idx] = copy;
+      else { list.push(copy); list.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)); isNewDate = true; }
+    }
+    if (EMBEDDED_INDEX_LAST_DATE) list = list.filter((r) => r && r[0] > EMBEDDED_INDEX_LAST_DATE);
+    if (list.length > 90) list = list.slice(list.length - 90);
+    savedIdxBars[symId] = list;
+    idxBarsDirty = true;
+    if (immediate || isNewDate) flushSavedIdxBars();
+    else if (!idxBarsSaveTimer) idxBarsSaveTimer = setTimeout(flushSavedIdxBars, 15000);
+  }
+
+  const ALT_DOM_IDX_MAP = {
+    "SOL.D": 27, "BNB.D": 28, "XRP.D": 29, "DOGE.D": 30,
+    "TRX.D": 31, "ADA.D": 32, "LINK.D": 33, "AVAX.D": 34,
+    "LTC.D": 35, "BCH.D": 36, "SUI.D": 37, "SHIB.D": 38,
+  };
+  const BENCH_COL_MAP = { ALTSEASON: 1, CMC100: 2, CMC20: 3 };
+
+  function buildIndexRows(symId) {
+    const out = [];
+    let prev = null;
+    if (Object.prototype.hasOwnProperty.call(BENCH_COL_MAP, symId)) {
+      const col = BENCH_COL_MAP[symId];
+      const allowZero = symId === "ALTSEASON";
+      for (const r of getBenchmarksRaw()) {
+        const date = r[0];
+        const c = Number(r[col]);
+        if (r[col] === null || r[col] === undefined || !Number.isFinite(c) || (allowZero ? c < 0 : c <= 0)) continue;
+        const o = prev !== null ? prev : c;
+        out.push([date, o, Math.max(o, c), Math.min(o, c), c, 0]);
+        prev = c;
+      }
+      const extraB = savedIdxBars[symId];
+      if (Array.isArray(extraB) && extraB.length) {
+        let lastD = out.length > 0 ? out[out.length - 1][0] : "";
+        for (const r of extraB) {
+          if (!Array.isArray(r) || r.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(r[0]) || r[0] <= lastD) continue;
+          const c = Number(r[4]);
+          if (!Number.isFinite(c) || (allowZero ? c < 0 : c <= 0)) continue;
+          const o = prev !== null ? prev : c;
+          out.push([r[0], o, Math.max(o, c), Math.min(o, c), c, 0]);
+          lastD = r[0];
+          prev = c;
+        }
+      }
+      return out;
+    }
+    let prevStB = null;
+    for (const r of getIndicesRaw()) {
+      const [date, totB, altB, btcDom, ethDom, tvolB, avolB, stableB] = r;
+      const hasOhlc = r.length >= 24;
+      const hasExtra = r.length >= 39;
+      const stO = prevStB !== null ? prevStB : stableB;
+      const stMid = 0.5 * (stO + stableB);
+      let o = 0, h = 0, l = 0, c = 0, vol = 0;
+      let ohlcSet = false;
+      const setScaled = (bo, bh, bl, bc, subO, subMid, subC, v) => {
+        c = Math.max(0, bc - subC) * 1e9;
+        o = Math.max(0, bo - subO) * 1e9;
+        h = Math.max(o, c, Math.max(0, bh - subMid) * 1e9);
+        l = Math.min(o, c, Math.max(0, bl - subMid) * 1e9);
+        vol = v * 1e9;
+        ohlcSet = true;
+      };
+      const t3Def = Math.max(0, altB - totB * (ethDom / 100));
+      if (symId === "TOTAL") {
+        if (hasOhlc) setScaled(r[8], r[9], r[10], totB, 0, 0, 0, tvolB);
+        else { c = totB * 1e9; vol = tvolB * 1e9; }
+      } else if (symId === "TOTALES") {
+        if (hasOhlc) setScaled(r[8], r[9], r[10], totB, stO, stMid, stableB, tvolB);
+        else { c = Math.max(0, totB - stableB) * 1e9; vol = tvolB * 1e9; }
+      } else if (symId === "TOTAL2") {
+        if (hasOhlc) setScaled(r[11], r[12], r[13], altB, 0, 0, 0, avolB);
+        else { c = altB * 1e9; vol = avolB * 1e9; }
+      } else if (symId === "TOTAL2ES") {
+        if (hasOhlc) setScaled(r[11], r[12], r[13], altB, stO, stMid, stableB, avolB);
+        else { c = Math.max(0, altB - stableB) * 1e9; vol = avolB * 1e9; }
+      } else if (symId === "TOTAL3") {
+        if (hasOhlc) setScaled(r[14], r[15], r[16], r[17], 0, 0, 0, avolB);
+        else { c = t3Def * 1e9; vol = avolB * 1e9; }
+      } else if (symId === "TOTAL3ES") {
+        if (hasOhlc) setScaled(r[14], r[15], r[16], r[17], stO, stMid, stableB, avolB);
+        else { c = Math.max(0, t3Def - stableB) * 1e9; vol = avolB * 1e9; }
+      } else if (symId === "OTHERS") {
+        if (hasExtra) c = r[26] * 1e9;
+      } else if (symId === "OTHERS.D") {
+        if (hasExtra && totB > 0 && r[26] > 0) c = (r[26] / totB) * 100;
+      } else if (symId === "BTC.M") {
+        // Avoid impossible phantom wicks from multiplying non-simultaneous daily total_h * dom_h
+        c = totB * (btcDom / 100) * 1e9;
+      } else if (symId === "ETH.M") {
+        c = totB * (ethDom / 100) * 1e9;
+      } else if (symId === "STABLES") {
+        c = stableB * 1e9;
+      } else if (symId === "STABLES.D") {
+        if (totB > 0 && stableB > 0) c = (stableB / totB) * 100;
+      } else if (symId === "TOTALES.D") {
+        if (totB > 0 && stableB > 0) c = Math.max(0, (totB - stableB) / totB) * 100;
+      } else if (symId === "USDT.M") {
+        if (hasExtra) c = r[24] * 1e9;
+      } else if (symId === "USDC.M") {
+        if (hasExtra) c = r[25] * 1e9;
+      } else if (symId === "USDT.D") {
+        if (hasExtra && totB > 0 && r[24] > 0) c = (r[24] / totB) * 100;
+      } else if (symId === "USDC.D") {
+        if (hasExtra && totB > 0 && r[25] > 0) c = (r[25] / totB) * 100;
+      } else if (symId === "BTC.D") {
+        c = btcDom;
+        if (hasOhlc) { o = r[18]; h = Math.max(o, c, r[19]); l = Math.min(o, c, r[20]); ohlcSet = true; }
+      } else if (symId === "ETH.D") {
+        c = ethDom;
+        if (hasOhlc) { o = r[21]; h = Math.max(o, c, r[22]); l = Math.min(o, c, r[23]); ohlcSet = true; }
+      } else if (hasExtra && Object.prototype.hasOwnProperty.call(ALT_DOM_IDX_MAP, symId)) {
+        c = r[ALT_DOM_IDX_MAP[symId]];
+      }
+      prevStB = stableB;
+      if (!Number.isFinite(c) || c <= 0) continue;
+      if (!ohlcSet) {
+        o = prev !== null ? prev : c;
+        h = Math.max(o, c);
+        l = Math.min(o, c);
+      }
+      out.push([date, o, h, l, c, Math.max(0, Number.isFinite(vol) ? vol : 0)]);
+      prev = c;
+    }
+    const extra = savedIdxBars[symId];
+    if (Array.isArray(extra) && extra.length) {
+      let lastD = out.length > 0 ? out[out.length - 1][0] : "";
+      for (const r of extra) {
+        if (!Array.isArray(r) || r.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(r[0]) || r[0] <= lastD) continue;
+        const c = Number(r[4]);
+        if (!Number.isFinite(c) || c <= 0) continue;
+        const o = Number.isFinite(Number(r[1])) && Number(r[1]) > 0 ? Number(r[1]) : (prev !== null ? prev : c);
+        const h = Math.max(o, c, Number.isFinite(Number(r[2])) ? Number(r[2]) : c);
+        const l = Math.min(o, c, Number.isFinite(Number(r[3])) && Number(r[3]) > 0 ? Number(r[3]) : c);
+        const v = Number.isFinite(Number(r[5])) && Number(r[5]) >= 0 ? Number(r[5]) : 0;
+        out.push([r[0], o, h, l, c, v]);
+        lastD = r[0];
+        prev = c;
+      }
+    }
+    return out;
+  }
+
+  function extractIndexCloseFromRawRow(symId, r) {
+    if (!r) return NaN;
+    const [, totB, altB, btcDom, ethDom, , , stableB] = r;
+    const hasOhlc = r.length >= 24;
+    const hasExtra = r.length >= 39;
+    const t3Def = Math.max(0, altB - totB * (ethDom / 100));
+    if (symId === "TOTAL") return totB * 1e9;
+    if (symId === "TOTALES") return Math.max(0, totB - stableB) * 1e9;
+    if (symId === "TOTAL2") return altB * 1e9;
+    if (symId === "TOTAL2ES") return Math.max(0, altB - stableB) * 1e9;
+    if (symId === "TOTAL3") return (hasOhlc ? r[17] : t3Def) * 1e9;
+    if (symId === "TOTAL3ES") return Math.max(0, (hasOhlc ? r[17] : t3Def) - stableB) * 1e9;
+    if (symId === "OTHERS") return hasExtra ? r[26] * 1e9 : NaN;
+    if (symId === "OTHERS.D") return hasExtra && totB > 0 && r[26] > 0 ? (r[26] / totB) * 100 : NaN;
+    if (symId === "BTC.M") return totB * (btcDom / 100) * 1e9;
+    if (symId === "ETH.M") return totB * (ethDom / 100) * 1e9;
+    if (symId === "STABLES") return stableB * 1e9;
+    if (symId === "STABLES.D") return totB > 0 && stableB > 0 ? (stableB / totB) * 100 : NaN;
+    if (symId === "TOTALES.D") return totB > 0 && stableB > 0 ? Math.max(0, (totB - stableB) / totB) * 100 : NaN;
+    if (symId === "USDT.M") return hasExtra ? r[24] * 1e9 : NaN;
+    if (symId === "USDC.M") return hasExtra ? r[25] * 1e9 : NaN;
+    if (symId === "USDT.D") return hasExtra && totB > 0 && r[24] > 0 ? (r[24] / totB) * 100 : NaN;
+    if (symId === "USDC.D") return hasExtra && totB > 0 && r[25] > 0 ? (r[25] / totB) * 100 : NaN;
+    if (symId === "BTC.D") return btcDom;
+    if (symId === "ETH.D") return ethDom;
+    if (hasExtra && Object.prototype.hasOwnProperty.call(ALT_DOM_IDX_MAP, symId)) return r[ALT_DOM_IDX_MAP[symId]];
+    return NaN;
+  }
+
+  // O(1) tail lookup for watchlist seeding — avoids building 4,000+ rows per index symbol.
+  function latestIndexQuote(symId) {
+    const cached = symbolCache.get(symId);
+    if (cached && cached.daily && cached.daily.length >= 2) {
+      const n = cached.daily.length;
+      const c = cached.daily[n - 1][4], pc = cached.daily[n - 2][4];
+      return { c, pc, chgPct: pc > 0 ? ((c - pc) / pc) * 100 : 0 };
+    }
+    const isBench = Object.prototype.hasOwnProperty.call(BENCH_COL_MAP, symId);
+    const allowZero = symId === "ALTSEASON";
+    const okVal = (v) => Number.isFinite(v) && (allowZero ? v >= 0 : v > 0);
+    const tail = []; // newest first, up to 2 entries: [date, close]
+    const extra = savedIdxBars[symId];
+    if (Array.isArray(extra) && extra.length) {
+      for (let i = extra.length - 1; i >= 0 && tail.length < 2; i--) {
+        const r = extra[i];
+        if (!Array.isArray(r) || r.length < 5 || !/^\d{4}-\d{2}-\d{2}$/.test(r[0])) continue;
+        const c = Number(r[4]);
+        if (okVal(c)) tail.push([r[0], c]);
+      }
+    }
+    const earliestExtra = tail.length ? tail[tail.length - 1][0] : "";
+    if (tail.length < 2) {
+      const raw = isBench ? getBenchmarksRaw() : getIndicesRaw();
+      const col = isBench ? BENCH_COL_MAP[symId] : -1;
+      for (let i = raw.length - 1; i >= 0 && tail.length < 2; i--) {
+        const r = raw[i];
+        if (!r || !r[0]) continue;
+        if (earliestExtra && r[0] >= earliestExtra) continue;
+        const c = isBench ? (r[col] == null ? NaN : Number(r[col])) : extractIndexCloseFromRawRow(symId, r);
+        if (okVal(c)) tail.push([r[0], c]);
+      }
+    }
+    if (tail.length < 2) return null;
+    const c = tail[0][1], pc = tail[1][1];
+    return { c, pc, chgPct: pc > 0 ? ((c - pc) / pc) * 100 : 0 };
+  }
+
+  function getOrCreateSymbolState(sym) {
+    let st = symbolCache.get(sym.id);
+    if (st) {
+      // Refresh LRU recency order
+      symbolCache.delete(sym.id);
+      symbolCache.set(sym.id, st);
+      return st;
+    }
+    let daily = [];
+    let loaded = false;
+    if (!isSpotSymbol(sym)) {
+      daily = buildIndexRows(sym.id);
+      loaded = true;
+    }
+    const dIdx = new Map();
+    for (let i = 0; i < daily.length; i++) dIdx.set(daily[i][0], i);
+    st = {
+      daily,
+      hourly: [],
+      dailyIndex: dIdx,
+      hourlyIndex: new Map(),
+      dailyIndexDirty: false,
+      hourlyIndexDirty: false,
+      dailyVer: 0,
+      hourlyVer: 0,
+      tfCache: new Map(),
+      dailyAnomCache: null,
+      hourlyAnomCache: null,
+      dailyAltFixes: new Map(),
+      hourlyAltFixes: new Map(),
+      altRepairTried: new Set(),
+      altVolFullTried: false,
+      altVolSource: "",
+      altVolUnit: "",
+      altVolLiveQq: null,
+      altVolLastLiveMs: 0,
+      dailyFullyLoaded: loaded,
+      hourlyEarliestTs: null,
+      hourlyLatestTs: null,
+      hourlyExhausted: false,
+      lastDailyRestSyncMs: 0,
+      lastHourlyRestSyncMs: 0,
+      lastSyncTime: "",
+      lastTradeId: 0,
+      dailySavedMs: 0,
+      hourlySavedMs: 0,
+      idbDailyPromise: null,
+      idbHourlyPromise: null,
+      dividends: null,
+      divStatus: "idle",
+      divSavedMs: 0,
+      divSavedDate: "",
+      divRawSig: "",
+      divSource: "",
+      divCacheVer: 0,
+      divVer: 0,
+      divCurrency: "",
+      divTz: "",
+      divTable: null,
+      divTableKey: "",
+      divPromise: null,
+    };
+    symbolCache.set(sym.id, st);
+    evictSymbolCacheLru();
+    return st;
+  }
+
+  function saveActiveState() {
+    if (!activeState) return;
+    activeState.daily = DAILY;
+    activeState.hourly = HOURLY;
+    activeState.dailyIndex = dailyIndex;
+    activeState.hourlyIndex = hourlyIndex;
+    activeState.dailyFullyLoaded = dailyFullyLoaded;
+    activeState.hourlyEarliestTs = hourlyEarliestTs;
+    activeState.hourlyLatestTs = hourlyLatestTs;
+    activeState.hourlyExhausted = hourlyExhausted;
+    activeState.lastDailyRestSyncMs = lastDailyRestSyncMs;
+    activeState.lastHourlyRestSyncMs = lastHourlyRestSyncMs;
+    activeState.lastSyncTime = lastSyncTime;
+    activeState.lastTradeId = lastTradeId;
+  }
+
+  function utcTodayIso() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function setLiveStatus(state, label, detail) {
+    liveBtn.className = `live-btn ${state}`;
+    liveLabelEl.textContent = label;
+    liveBtn.setAttribute("aria-pressed", String(hasLiveFeed() && liveEnabled));
+    liveBtn.title = detail;
+  }
+
+  function shortTitleLabel(sym) {
+    if (!sym) return "";
+    if (sym.kind === "spot" && sym.base) return sym.base;
+    if (sym.kind === "fx" && sym.pair) return sym.pair;
+    return sym.label;
+  }
+
+  function fmtTitlePrice(price, sym) {
+    if (!Number.isFinite(price)) return "";
+    const kind = sym.kind;
+    if (kind === "mcap") return fmtCompact(price, false, "", "full");
+    if (kind === "pct") return `${price.toFixed(2)}%`;
+    return price.toFixed(priceDecimalsFor(sym, price));
+  }
+
+  const CB_PREV_CLOSE_RETRY_MS = 15000;
+  const CB_PREV_CLOSE_CONCURRENCY = 4;
+  const cbDailyPrevClose = new Map(); // symId -> { d: "YYYY-MM-DD", pc, o }
+  const cbPrevCloseInFlight = new Map(); // symId -> Promise<number>
+  const cbPrevCloseFailed = new Map(); // symId -> failTsMs
+  let cbPrevCloseSaveTimer = null;
+  let cbPrevCloseDirty = false;
+
+  function flushSavedCbPrevClose() {
+    if (cbPrevCloseSaveTimer) { clearTimeout(cbPrevCloseSaveTimer); cbPrevCloseSaveTimer = null; }
+    if (!cbPrevCloseDirty) return;
+    cbPrevCloseDirty = false;
+    const today = utcTodayIso();
+    const stored = lsGet("tv.cbPrevClose", null);
+    const obj = {};
+    if (stored && typeof stored === "object" && !Array.isArray(stored)) {
+      for (const [k, v] of Object.entries(stored)) {
+        if (v && v.d === today && Number.isFinite(v.pc) && v.pc > 0) obj[k] = v;
+      }
+    }
+    for (const [k, v] of cbDailyPrevClose) {
+      if (v && v.d === today && Number.isFinite(v.pc) && v.pc > 0) {
+        obj[k] = Number.isFinite(v.o) && v.o > 0 ? { d: v.d, pc: v.pc, o: v.o } : { d: v.d, pc: v.pc };
+      } else {
+        cbDailyPrevClose.delete(k);
+      }
+    }
+    lsSet("tv.cbPrevClose", obj);
+  }
+
+  (() => {
+    const raw = lsGet("tv.cbPrevClose", null);
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    const today = utcTodayIso();
+    let pruned = false;
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && v.d === today && Number.isFinite(v.pc) && v.pc > 0) {
+        cbDailyPrevClose.set(k, { d: today, pc: v.pc, o: Number.isFinite(v.o) && v.o > 0 ? v.o : NaN });
+      } else {
+        pruned = true;
+      }
+    }
+    if (pruned) { cbPrevCloseDirty = true; flushSavedCbPrevClose(); }
+  })();
+
+  function recordCbPrevClose(symId, utcDate, pc, openUtc = NaN) {
+    if (!symId || !utcDate || !Number.isFinite(pc) || pc <= 0) return false;
+    const today = utcTodayIso();
+    if (utcDate !== today) return false;
+    cbPrevCloseFailed.delete(symId);
+    const o = Number.isFinite(openUtc) && openUtc > 0 ? openUtc : NaN;
+    const prev = cbDailyPrevClose.get(symId);
+    if (prev && prev.d === today && prev.pc === pc && (Number.isNaN(prev.o) ? Number.isNaN(o) : prev.o === o)) {
+      return false;
+    }
+    cbDailyPrevClose.set(symId, { d: today, pc, o });
+    cbPrevCloseDirty = true;
+    if (!cbPrevCloseSaveTimer) cbPrevCloseSaveTimer = setTimeout(flushSavedCbPrevClose, 500);
+    return true;
+  }
+
+  function recordCbPrevCloseFromRows(symId, rows, syncedMs = Date.now()) {
+    if (!symId || !Array.isArray(rows) || !rows.length) return NaN;
+    const today = utcTodayIso();
+    const yest = addDaysIso(today, -1);
+    let todayRow = null;
+    let yestRow = null;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i];
+      if (!r) continue;
+      if (r[0] === today) todayRow = r;
+      else if (r[0] === yest) yestRow = r;
+    }
+    let pc = NaN;
+    const openUtc = todayRow && Number.isFinite(todayRow[1]) && todayRow[1] > 0 ? todayRow[1] : NaN;
+    if (todayRow) {
+      if (yestRow && Number.isFinite(yestRow[4]) && yestRow[4] > 0) pc = yestRow[4];
+      else if (Number.isFinite(openUtc)) pc = openUtc;
+    } else if (yestRow && syncedMs >= tsFromDateIso(today) * 1000 + 5000) {
+      if (Number.isFinite(yestRow[4]) && yestRow[4] > 0) pc = yestRow[4];
+    }
+    if (!Number.isFinite(pc) || pc <= 0) return NaN;
+    recordCbPrevClose(symId, today, pc, openUtc);
+    return pc;
+  }
+
+  function ensureCbPrevClose(symId, force = false) {
+    if (!symId || !navigator.onLine) return Promise.resolve(NaN);
+    const today = utcTodayIso();
+    if (!force) {
+      const cached = cbDailyPrevClose.get(symId);
+      if (cached && cached.d === today && Number.isFinite(cached.pc) && cached.pc > 0) {
+        return Promise.resolve(cached.pc);
+      }
+      const failTs = cbPrevCloseFailed.get(symId);
+      if (failTs && Date.now() - failTs < CB_PREV_CLOSE_RETRY_MS) {
+        return Promise.resolve(NaN);
+      }
+    }
+    const existing = cbPrevCloseInFlight.get(symId);
+    if (existing) return existing;
+    const task = (async () => {
+      try {
+        const reqToday = utcTodayIso();
+        const startedMs = Date.now();
+        const payload = await fetchCoinbaseCandles(
+          symId,
+          DAY_SEC,
+          tsFromDateIso(addDaysIso(reqToday, -3)),
+          tsFromDateIso(reqToday)
+        );
+        const rows = parseDailyPayload(payload, utcTodayIso());
+        const pc = recordCbPrevCloseFromRows(symId, rows, startedMs);
+        if (Number.isFinite(pc) && pc > 0) {
+          if (activeSymbol && activeSymbol.id === symId) {
+            refreshActiveQuoteFromBars(true);
+          }
+          if (_onCbPrevCloseUpdated) _onCbPrevCloseUpdated(symId, pc);
+          return pc;
+        }
+        cbPrevCloseFailed.set(symId, Date.now());
+        if (_onCbPrevCloseUpdated) _onCbPrevCloseUpdated(symId, NaN);
+        return NaN;
+      } catch (_) {
+        cbPrevCloseFailed.set(symId, Date.now());
+        if (_onCbPrevCloseUpdated) _onCbPrevCloseUpdated(symId, NaN);
+        return NaN;
+      }
+    })();
+    cbPrevCloseInFlight.set(symId, task);
+    task.finally(() => {
+      if (cbPrevCloseInFlight.get(symId) === task) cbPrevCloseInFlight.delete(symId);
+    });
+    return task;
+  }
+
+  async function fetchCbPrevClosesBatch(symIds, force = false) {
+    if (!navigator.onLine || !Array.isArray(symIds) || !symIds.length) return;
+    const today = utcTodayIso();
+    const queue = [];
+    const seen = new Set();
+    for (const id of symIds) {
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      if (!force) {
+        const cached = cbDailyPrevClose.get(id);
+        if (cached && cached.d === today && Number.isFinite(cached.pc) && cached.pc > 0) continue;
+        const failTs = cbPrevCloseFailed.get(id);
+        if (failTs && Date.now() - failTs < CB_PREV_CLOSE_RETRY_MS) continue;
+      }
+      queue.push(id);
+    }
+    if (!queue.length) return;
+    let idx = 0;
+    const worker = async () => {
+      while (idx < queue.length) {
+        const id = queue[idx++];
+        await ensureCbPrevClose(id, force);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CB_PREV_CLOSE_CONCURRENCY, queue.length) }, worker));
+  }
+
+  function getCoinbaseDailyPrevClose(symId, forLiveTick = false) {
+    const isAct = Boolean(activeSymbol && activeSymbol.id === symId);
+    const st = isAct ? null : symbolCache.get(symId);
+    const rows = isAct ? DAILY : (st?.daily || null);
+    if (!forLiveTick) {
+      if (!rows || rows.length < 2) return NaN;
+      return rows[rows.length - 2][4];
+    }
+    const today = utcTodayIso();
+    const cached = cbDailyPrevClose.get(symId);
+    if (cached && cached.d === today && Number.isFinite(cached.pc) && cached.pc > 0) {
+      return cached.pc;
+    }
+    if (!rows || rows.length === 0) return NaN;
+    const last = rows[rows.length - 1];
+    const yest = addDaysIso(today, -1);
+    if (last[0] === today) {
+      if (rows.length >= 2 && rows[rows.length - 2][0] === yest) return rows[rows.length - 2][4];
+      return Number.isFinite(last[1]) && last[1] > 0 ? last[1] : NaN;
+    }
+    const stLastSyncMs = isAct ? lastDailyRestSyncMs : (st?.lastDailyRestSyncMs || 0);
+    if (last[0] === yest && stLastSyncMs >= tsFromDateIso(today) * 1000 + 5000) {
+      return last[4];
+    }
+    return NaN;
+  }
+
+  function getActiveDailyPrevClose(fallbackPrevClose = NaN, forLiveTick = false) {
+    if (!activeSymbol) return NaN;
+    if (isCoinbaseSymbol()) {
+      const cbPc = getCoinbaseDailyPrevClose(activeSymbol.id, forLiveTick);
+      if (Number.isFinite(cbPc) && cbPc > 0) return cbPc;
+      if (forLiveTick) {
+        if (cbPrevCloseFailed.has(activeSymbol.id)) {
+          return Number.isFinite(fallbackPrevClose) && fallbackPrevClose > 0 ? fallbackPrevClose : NaN;
+        }
+        ensureCbPrevClose(activeSymbol.id);
+        return NaN;
+      }
+    }
+    if (!forLiveTick) {
+      if (DAILY.length >= 2) return DAILY[DAILY.length - 2][4];
+      if (DAILY.length === 1) return DAILY[0][1];
+    }
+    if (Number.isFinite(fallbackPrevClose) && fallbackPrevClose > 0) return fallbackPrevClose;
+    const q = (pendingActiveQuote && pendingActiveQuote.symId === activeSymbol.id)
+      ? pendingActiveQuote
+      : (displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id ? displayedActiveQuote : null);
+    if (q && Number.isFinite(q.prevClose) && q.prevClose > 0) return q.prevClose;
+    if (DAILY.length >= 2) return DAILY[DAILY.length - 2][4];
+    if (DAILY.length === 1) return DAILY[0][1];
+    if (REAL_N >= 2) return DATA[REAL_N - 2][4];
+    if (REAL_N === 1) return DATA[0][1];
+    return NaN;
+  }
+
+  function buildActiveQuote(price, prevClose, opts = {}) {
+    if (!activeSymbol || !Number.isFinite(price) || (activeSymbol.kind === "fng" ? price < 0 : price <= 0)) return null;
+    const pc = Number.isFinite(prevClose) && (activeSymbol.kind === "fng" ? prevClose >= 0 : prevClose > 0) ? prevClose : NaN;
+    const diff = Number.isFinite(pc) ? price - pc : NaN;
+    const pct = Number.isFinite(opts.pctOverride)
+      ? opts.pctOverride
+      : (Number.isFinite(pc) && pc > 0 ? (diff / pc) * 100 : NaN);
+    return {
+      symId: activeSymbol.id,
+      price,
+      prevClose: pc,
+      diff,
+      pct,
+      ext: opts.ext,
+      status: opts.status,
+      src: opts.src || "api",
+      ts: opts.ts || Date.now(),
+    };
+  }
+
+  function syncActiveQuoteDom() {
+    if (!activeSymbol) return;
+    if (replayBlind) {
+      if (document.title !== "Blind Replay") document.title = "Blind Replay";
+      return;
+    }
+    const q = displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id ? displayedActiveQuote : null;
+    if ((hasLiveFeed() && !liveEnabled) || !q) {
+      const idleTitle = `${shortTitleLabel(activeSymbol)} ${timeframe}`;
+      if (document.title !== idleTitle) document.title = idleTitle;
+    } else {
+      const pctStr = fmtPctChange(q.pct);
+      const nextTitle = pctStr === "\u2014"
+        ? `${shortTitleLabel(activeSymbol)} ${fmtTitlePrice(q.price, activeSymbol)}`
+        : `${shortTitleLabel(activeSymbol)} ${fmtTitlePrice(q.price, activeSymbol)} ${pctStr}`;
+      if (document.title !== nextTitle) document.title = nextTitle;
+    }
+    if (!q) return;
+    if (!document.hidden && REAL_N > 0 && !replayActive && (hoverIdx === null || hoverIdx === REAL_N - 1)) {
+      updateReadout(hoverIdx);
+    }
+    if (!document.hidden && projPop && !projPop.hidden && (projTarget !== null || projLegacyPct)) {
+      syncProjUi(false);
+    }
+    if (_onActiveQuoteFlushed) _onActiveQuoteFlushed(q);
+  }
+
+  function flushActiveQuoteDisplay() {
+    bgClearTimeout(quoteFlushTimer);
+    quoteFlushTimer = null;
+    const q = pendingActiveQuote;
+    pendingActiveQuote = null;
+    if (q && activeSymbol && q.symId === activeSymbol.id) {
+      displayedActiveQuote = q;
+      lastQuoteFlushMs = Date.now();
+    }
+    syncActiveQuoteDom();
+  }
+
+  function publishActiveQuote(price, prevClose, opts = {}) {
+    const q = buildActiveQuote(price, prevClose, opts);
+    if (!q) return;
+    if (q.ext === undefined && pendingActiveQuote && pendingActiveQuote.symId === q.symId && pendingActiveQuote.ext !== undefined) {
+      q.ext = pendingActiveQuote.ext;
+    }
+    if (q.status === undefined && pendingActiveQuote && pendingActiveQuote.symId === q.symId && pendingActiveQuote.status !== undefined) {
+      q.status = pendingActiveQuote.status;
+    }
+    const now = Date.now();
+    const wait = TITLE_UPDATE_MS - (now - lastQuoteFlushMs);
+    pendingActiveQuote = q;
+    if (opts.force || !displayedActiveQuote || displayedActiveQuote.symId !== q.symId || wait <= 0) {
+      flushActiveQuoteDisplay();
+      return;
+    }
+    if (!quoteFlushTimer) {
+      const symId = q.symId;
+      quoteFlushTimer = bgSetTimeout(() => {
+        quoteFlushTimer = null;
+        if (activeSymbol && activeSymbol.id === symId && pendingActiveQuote && pendingActiveQuote.symId === symId) {
+          flushActiveQuoteDisplay();
+        }
+      }, wait);
+    }
+  }
+
+  function resetTitle() {
+    bgClearTimeout(quoteFlushTimer);
+    quoteFlushTimer = null;
+    pendingActiveQuote = null;
+    const idleTitle = replayBlind ? "Blind Replay" : `${shortTitleLabel(activeSymbol)} ${timeframe}`;
+    if (document.title !== idleTitle) document.title = idleTitle;
+  }
+
+  function refreshActiveQuoteFromBars(force = false, opts = {}) {
+    if (!activeSymbol) return;
+    const existing = (pendingActiveQuote && pendingActiveQuote.symId === activeSymbol.id)
+      ? pendingActiveQuote
+      : (displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id ? displayedActiveQuote : null);
+
+    if (!opts.allowReplaceApi && existing && existing.src === "api") {
+      if (isPollSymbol() || isIndexSymbol()) {
+        if (force) flushActiveQuoteDisplay();
+        else syncActiveQuoteDom();
+        return;
+      }
+      if (isCoinbaseSymbol() && (!opts.syncStartedMs || existing.ts > opts.syncStartedMs)) {
+        const freshPc = getActiveDailyPrevClose(existing.prevClose, true);
+        if (Number.isFinite(freshPc) && freshPc > 0 && freshPc !== existing.prevClose) {
+          publishActiveQuote(existing.price, freshPc, { src: "api", ts: existing.ts, force: true });
+        } else if (force) {
+          flushActiveQuoteDisplay();
+        } else {
+          syncActiveQuoteDom();
+        }
+        return;
+      }
+    }
+
+    if (REAL_N === 0 && DAILY.length === 0) {
+      resetTitle();
+      return;
+    }
+
+    let price = NaN;
+    let prevClose = NaN;
+    const cleanRowClose = (rows, idx, isHr) => {
+      const r = rows[idx];
+      if (!r) return NaN;
+      const aInfo = getBaseAnomalyInfo(isHr);
+      const rec = aInfo && aInfo.byIdx ? aInfo.byIdx.get(idx) : null;
+      return rec && isBaseAnomalyFixed(activeSymbol.id, isHr, rec.key) ? rec.fixed[3] : r[4];
+    };
+    const cleanRowOpen = (rows, idx, isHr) => {
+      const r = rows[idx];
+      if (!r) return NaN;
+      const aInfo = getBaseAnomalyInfo(isHr);
+      const rec = aInfo && aInfo.byIdx ? aInfo.byIdx.get(idx) : null;
+      return rec && isBaseAnomalyFixed(activeSymbol.id, isHr, rec.key) ? rec.fixed[0] : r[1];
+    };
+    if (isHourly(timeframe) && HOURLY.length > 0 && (DAILY.length === 0 || (isCoinbaseSymbol() && lastHourlyRestSyncMs > lastDailyRestSyncMs))) {
+      const lh = HOURLY[HOURLY.length - 1];
+      price = cleanRowClose(HOURLY, HOURLY.length - 1, true);
+      const wlPrev = _getWlPrevClose ? _getWlPrevClose(activeSymbol.id) : NaN;
+      const lhDate = new Date(lh[0] * 1000).toISOString().slice(0, 10);
+      prevClose = getActiveDailyPrevClose(wlPrev, lhDate === utcTodayIso());
+    } else if (DAILY.length > 0) {
+      price = cleanRowClose(DAILY, DAILY.length - 1, false);
+      prevClose = DAILY.length >= 2 ? cleanRowClose(DAILY, DAILY.length - 2, false) : cleanRowOpen(DAILY, DAILY.length - 1, false);
+    } else if (REAL_N > 0) {
+      price = DATA[REAL_N - 1][4];
+      prevClose = REAL_N >= 2 ? DATA[REAL_N - 2][4] : DATA[0][1];
+    }
+
+    if (!Number.isFinite(price) || price <= 0) {
+      resetTitle();
+      return;
+    }
+    publishActiveQuote(price, prevClose, { src: "daily", force });
+  }
+
+  function refreshTitle(force = false) {
+    refreshActiveQuoteFromBars(force);
+  }
+
+  function rebuildTimeframe() {
+    if (batchRebuildTimer) { clearTimeout(batchRebuildTimer); batchRebuildTimer = null; }
+    indicatorsDirty = false;
+    const prevN = N;
+    const prevFirstTs = prevN > 0 ? DATA[0][8] : null;
+    const wasPinnedRight = prevN > 0 && viewEnd >= prevN - 0.5;
+
+    setActiveData(timeframe);
+    if (projPop && !projPop.hidden) syncProjUi(false);
+    MIN_BARS = Math.max(1, Math.min(TF_META[timeframe].minBars, N || 1));
+    recomputeMas();
+    recomputeVolMa();
+    recomputeMacd();
+    recomputeSignals();
+    if (timeframe === "1D" && signalMode !== "off") syncButtons();
+
+    if (N === 0) {
+      hoverIdx = null;
+      scheduleDraw();
+      return;
+    }
+
+    if (prevN === 0) {
+      const target = pendingZoomSpan || preferredBarsFor(timeframe);
+      showLastBars(target);
+      if (
+        N >= target ||
+        (isHourly(timeframe)
+          ? (hourlyExhausted || (hourlyEarliestTs !== null && hourlyEarliestTs <= hourlyEarliestBound()))
+          : dailyFullyLoaded)
+      ) {
+        pendingZoomSpan = null;
+      }
+      if (pendingFocusNote && typeof focusPendingNote === "function") focusPendingNote();
+      if (pendingFocusTrade && typeof focusPendingTrade === "function") focusPendingTrade();
+      return;
+    }
+
+    let prepended = 0;
+    if (prevFirstTs !== null) {
+      const idx = findTsIndex(prevFirstTs);
+      prepended = DATA[idx][8] >= prevFirstTs ? idx : N;
+    }
+    const appended = N - prevN - prepended;
+
+    if (pendingZoomSpan !== null) {
+      const targetSpan = Math.min(maxViewSpan(), pendingZoomSpan);
+      if (wasPinnedRight) {
+        const count = Math.max(MIN_BARS, Math.min(N, pendingZoomSpan));
+        viewStart = Math.max(0, N - count);
+        viewEnd = N + Math.max(0.5, count * 0.015);
+      } else {
+        const shiftedEnd = viewEnd + prepended + Math.max(0, appended);
+        [viewStart, viewEnd] = clampView(shiftedEnd - targetSpan, shiftedEnd);
+      }
+      if (
+        N >= pendingZoomSpan ||
+        (isHourly(timeframe)
+          ? (hourlyExhausted || (hourlyEarliestTs !== null && hourlyEarliestTs <= hourlyEarliestBound()))
+          : dailyFullyLoaded)
+      ) {
+        pendingZoomSpan = null;
+      }
+    } else {
+      if (prepended !== 0) {
+        viewStart += prepended;
+        viewEnd += prepended;
+        if (isDragging) {
+          dragOrigStart += prepended;
+          dragOrigEnd += prepended;
+        }
+        if (hoverIdx !== null) hoverIdx += prepended;
+        if (openCandleIdx !== null) openCandleIdx += prepended;
+      }
+      if (appended > 0 && wasPinnedRight) {
+        viewStart += appended;
+        viewEnd += appended;
+      }
+      [viewStart, viewEnd] = clampView(viewStart, viewEnd);
+    }
+
+    if (hoverIdx !== null && hoverIdx >= N) hoverIdx = N - 1;
+    if (openCandleIdx !== null && (openCandleIdx < 0 || openCandleIdx >= N) && typeof hideCandlePop === "function") hideCandlePop();
+    if (pendingFocusNote && typeof focusPendingNote === "function") focusPendingNote();
+    if (pendingFocusTrade && typeof focusPendingTrade === "function") focusPendingTrade();
+    if (activeReviewTradeId && typeof syncActiveTradePopLive === "function") syncActiveTradePopLive();
+    scheduleDraw();
+  }
+
+  function ensureDailyIndex() {
+    if (!activeState || !activeState.dailyIndexDirty) return;
+    dailyIndex.clear();
+    for (let i = 0; i < DAILY.length; i++) dailyIndex.set(DAILY[i][0], i);
+    activeState.dailyIndexDirty = false;
+  }
+
+  function ensureHourlyIndex() {
+    if (!activeState || !activeState.hourlyIndexDirty) return;
+    hourlyIndex.clear();
+    for (let i = 0; i < HOURLY.length; i++) hourlyIndex.set(HOURLY[i][0], i);
+    activeState.hourlyIndexDirty = false;
+  }
+
+  function dedupSortedByKey(rows, cmp) {
+    if (rows.length <= 1) return rows.slice();
+    const sorted = rows.slice().sort(cmp);
+    const out = [sorted[0]];
+    for (let i = 1; i < sorted.length; i++) {
+      if (sorted[i][0] === out[out.length - 1][0]) out[out.length - 1] = sorted[i];
+      else out.push(sorted[i]);
+    }
+    return out;
+  }
+
+  function upsertDailyCandles(newRows, rebuild = true, persist = true, preferExisting = false) {
+    if (!newRows.length) return 0;
+    const cmp = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    let added = 0;
+    if (DAILY.length === 0) {
+      DAILY = dedupSortedByKey(newRows, cmp);
+      if (activeState) { activeState.daily = DAILY; activeState.dailyIndexDirty = true; }
+      added = DAILY.length;
+    } else {
+      let minK = newRows[0][0], maxK = newRows[0][0];
+      for (let i = 1; i < newRows.length; i++) {
+        const k = newRows[i][0];
+        if (k < minK) minK = k;
+        if (k > maxK) maxK = k;
+      }
+      if (maxK < DAILY[0][0]) {
+        const prep = dedupSortedByKey(newRows, cmp);
+        DAILY = prep.concat(DAILY);
+        if (activeState) { activeState.daily = DAILY; activeState.dailyIndexDirty = true; }
+        added = prep.length;
+      } else if (minK > DAILY[DAILY.length - 1][0]) {
+        const app = dedupSortedByKey(newRows, cmp);
+        const startI = DAILY.length;
+        for (let i = 0; i < app.length; i++) {
+          DAILY.push(app[i]);
+          if (activeState && !activeState.dailyIndexDirty) dailyIndex.set(app[i][0], startI + i);
+        }
+        added = app.length;
+      } else {
+        ensureDailyIndex();
+        let needsSort = false;
+        for (const row of newRows) {
+          const idx = dailyIndex.get(row[0]);
+          if (idx !== undefined) {
+            if (!preferExisting) DAILY[idx] = row;
+          } else {
+            if (DAILY.length > 0 && row[0] < DAILY[DAILY.length - 1][0]) needsSort = true;
+            dailyIndex.set(row[0], DAILY.length);
+            DAILY.push(row);
+            added++;
+          }
+        }
+        if (needsSort) {
+          DAILY.sort(cmp);
+          if (activeState) activeState.dailyIndexDirty = true;
+        }
+      }
+    }
+
+    if (activeState) {
+      activeState.daily = DAILY;
+      activeState.dailyVer++;
+      if (persist && isSpotSymbol(activeSymbol)) scheduleIdbSave("daily", activeSymbol.id);
+    }
+    if (!isHourly(timeframe)) {
+      if (rebuild) rebuildTimeframe();
+      else scheduleBatchedRebuild();
+    } else if (isDivAdjustActive() && HOURLY.length > 0 && activeState) {
+      const prevTblVer = activeState.divTable ? activeState.divTable.ver : 0;
+      const nextTbl = getDivFactorTable();
+      if (nextTbl && nextTbl.ver !== prevTblVer) {
+        if (rebuild) rebuildTimeframe();
+        else scheduleBatchedRebuild();
+      }
+    }
+    return added;
+  }
+
+  function upsertHourlyCandles(newRows, rebuild = true, persist = true, preferExisting = false) {
+    if (!newRows.length) {
+      if (isHourly(timeframe) && rebuild) scheduleDraw();
+      return 0;
+    }
+    const cmp = (a, b) => a[0] - b[0];
+    let added = 0;
+    if (HOURLY.length === 0) {
+      HOURLY = dedupSortedByKey(newRows, cmp);
+      if (activeState) { activeState.hourly = HOURLY; activeState.hourlyIndexDirty = true; }
+      added = HOURLY.length;
+    } else {
+      let minK = newRows[0][0], maxK = newRows[0][0];
+      for (let i = 1; i < newRows.length; i++) {
+        const k = newRows[i][0];
+        if (k < minK) minK = k;
+        if (k > maxK) maxK = k;
+      }
+      if (maxK < HOURLY[0][0]) {
+        const prep = dedupSortedByKey(newRows, cmp);
+        HOURLY = prep.concat(HOURLY);
+        if (activeState) { activeState.hourly = HOURLY; activeState.hourlyIndexDirty = true; }
+        added = prep.length;
+      } else if (minK > HOURLY[HOURLY.length - 1][0]) {
+        const app = dedupSortedByKey(newRows, cmp);
+        const startI = HOURLY.length;
+        for (let i = 0; i < app.length; i++) {
+          HOURLY.push(app[i]);
+          if (activeState && !activeState.hourlyIndexDirty) hourlyIndex.set(app[i][0], startI + i);
+        }
+        added = app.length;
+      } else {
+        ensureHourlyIndex();
+        let needsSort = false;
+        for (const row of newRows) {
+          const idx = hourlyIndex.get(row[0]);
+          if (idx !== undefined) {
+            if (!preferExisting) HOURLY[idx] = row;
+          } else {
+            if (HOURLY.length > 0 && row[0] < HOURLY[HOURLY.length - 1][0]) needsSort = true;
+            hourlyIndex.set(row[0], HOURLY.length);
+            HOURLY.push(row);
+            added++;
+          }
+        }
+        if (needsSort) {
+          HOURLY.sort(cmp);
+          if (activeState) activeState.hourlyIndexDirty = true;
+        }
+      }
+    }
+
+    if (activeState) {
+      activeState.hourly = HOURLY;
+      activeState.hourlyVer++;
+      if (persist && isSpotSymbol(activeSymbol)) scheduleIdbSave("hourly", activeSymbol.id);
+    }
+    if (isHourly(timeframe)) {
+      if (rebuild) rebuildTimeframe();
+      else scheduleBatchedRebuild();
+    }
+    return added;
+  }

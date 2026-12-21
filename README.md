@@ -9,27 +9,25 @@ The main artifact, `market_charts.html`, runs directly from `file://` in any des
 ## Key Features
 
 ### Multi-Asset Coverage & Deep History
-- **Crypto (with Auto-Failover):** All spot pairs (`BTC/USD`, `ETH/USD`, `SOL/USD`, `XRP/USD`, `DOGE/USD`, and any Coinbase USD pair) load on demand via Coinbase Exchange (live WebSocket ticks + REST history, cached in IndexedDB) with automatic pre-Coinbase daily backfill via Bitstamp (`BTC/USD` back to `2011-08-18`, `XRP/USD` back to `2017-01-01`). If Coinbase is unreachable or serves stale prices, live feeds and history automatically cascade through **Kraken → Bitstamp → Binance.US** and probe Coinbase every 30s to recover automatically.
-- **Crypto Market-Cap & Dominance Indices:** `TOTAL`, `TOTALES`, `TOTAL2`, `TOTAL2ES`, `TOTAL3`, `TOTAL3ES`, `STABLES`, `BTC.D`, `ETH.D` (seeded from `crypto_indices_daily.csv`, with live polling via TradingView → CoinLore → CoinGecko fallback).
-- **US Stocks & ETFs:** `13,280` symbols (`us_stocks_list.csv`), live & historical data from CNBC.
+- **Crypto (with Auto-Failover & Stale-Run Healing):** All spot pairs (`BTC/USD`, `ETH/USD`, `SOL/USD`, `XRP/USD`, `DOGE/USD`, and any Coinbase USD pair) load on demand via Coinbase Exchange (live WebSocket ticks + REST history, cached in IndexedDB) with automatic pre-Coinbase daily backfill via Bitstamp (`BTC/USD` back to `2011-08-18`, `XRP/USD` back to `2017-01-01`). If Coinbase is unreachable, stale, or contains frozen zero-volume flatline ranges (e.g. suspended trading periods), live feeds and history automatically cascade through **Binance Vision / OKX / Kraken / Bitstamp / Binance.US**, non-destructively healing anomalies with a chart-level toggle and probing Coinbase every 30s to recover automatically.
+- **Crypto Indices, Benchmarks & Sentiment:** `TOTAL`, `TOTALES`, `TOTAL2`, `TOTAL2ES`, `TOTAL3`, `TOTAL3ES`, `STABLES`, dominance indices (`BTC.D`, `ETH.D`, `SOL.D`, etc.), institutional & broad benchmarks (`CMC100`, `CMC20`, `ALTSEASON`, MVDA/CoinDesk/S&P crypto indices), DeFi TVL/DEX volume, and Crypto/US Fear & Greed indices.
+- **US Stocks & ETFs:** `13,280` symbols (`us_stocks_list.csv`), live & historical data from CNBC (lazy-loaded on first search or symbol lookup for fast boot).
 - **HK & China Stocks/ETFs:** `10,705` symbols (`hk_cn_stocks_list.csv`, HKEX/SSE/STAR/SZSE/ChiNext/BSE), live & historical data from Tencent Finance (`qfq` forward-adjusted).
-- **Global Indices, Forex & Futures:** US, China, Hong Kong, South Korea, Germany, and Japan indices plus FX pairs and futures via CNBC (including long historical series such as `DJI` back to `1896-05-26`, `SPX` to `1928-01-03`, and pre-1980 stocks/FX/futures where published).
-- **Hourly History:** Lazy-loaded on pan/zoom (Coinbase back to `2015-07-20`; CNBC stocks/FX/futures back to earliest available down to `2010-01-01`).
-- **IndexedDB Caching:** Versioned local candle & dividend caches (`tv_candles_v1`, `tv_dividends_v1`) for fast switching and offline viewing.
-- **Dividend Adjustment:** Automatic background dividend adjustment (`ADJ`, enabled by default) using Eastmoney + CNBC unadjusted closes.
+- **Global Indices, Commodities, Forex & Futures:** US, China, Hong Kong, South Korea, Germany, and Japan indices plus commodities, commodity indices, FX pairs, and futures via CNBC (including long historical series such as `DJI` back to `1896-05-26` and `SPX` to `1928-01-03`).
+- **Hourly History & IndexedDB Caching:** Lazy-loaded on pan/zoom; versioned local candle & dividend caches (`tv_candles_v1`, `tv_dividends_v1`) with merge-on-write safety and LRU eviction.
+- **Dividend Adjustment & Anomaly Repair:** Automatic background dividend adjustment (`ADJ`, enabled by default) and non-destructive price/volume/stale-range anomaly detection & repair with per-bar/range toggles.
 
-### Charting & Indicators
-- **20 Timeframes:** `1H`, `2H`, `3H`, `4H`, `6H`, `8H`, `12H`, `1D`, `2D`, `3D`, `4D`, `1W`, `2W`, `3W`, `1M`, `2M`, `3M`, `4M`, `6M`, `1Y`.
-- **Scales & Layout:** Linear, Log (default), and `%` scales; hollow candlesticks on a white chart canvas with system light/dark-matched browser chrome; pane order **Price → MACD → Volume → RSI → Stoch → ATR** (Volume auto-hides for symbols without volume data).
-- **Moving Averages (SMA):** Editable `MA1–MA5` periods per timeframe group with 1-click hide-all and crossover markers aligned to the crossing candle:
-  - `1H–12H`: `8, 32, 128, 512, 2048`
-  - `1D–4D` (7-day / crypto): `7, 30, 91, 182, 365`
-  - `1D–4D` (5-day / stocks & indices): `5, 21, 63, 126, 252`
-  - `1W–3W`: `4, 13, 26, 52, 208`
-  - `1M–1Y`: `6, 24, 48, 96, 192`
-- **MACD & Oscillators:** MACD (`12, 26, 9`) with intersection cross markers (MACD/signal/zero), plus optional RSI, Stochastic, and ATR sub-panes.
-- **Navigation & Readout:** Preserves zoom bar count across symbols and timeframes; anchors the last candle when zooming on the right half of the chart; per-symbol **Projected Candles** (on/off, bar count, target price, Elliott Wave forms — Straight, Impulse 1–5, Diagonal 1–5, Zigzag A–C, Flat A–C, Triangle A–E — automatically scaled across smaller and larger timeframes); header OHLC and change reflect the active timeframe's own bar while `1D` stays synced with the browser tab title and watchlist.
-- **Multi-Tab, Compare, Bar Replay & Paper Trading:** Independent symbol URL hashes (`#BTC-USD`, `#US:AAPL`, `#SPX`) so multiple browser tabs keep their own charts; split/multi-chart view; comparison overlays; manual & blind random bar replay with built-in paper trading (see [Bar Replay & Paper Trading](#bar-replay--paper-trading)).
+### Charting, Analytics & Performance
+- **2-Layer Batched HTML5 Canvas Renderer:** Splits static chart geometry (batched candles, grids, MAs, MACD, Volume, drawings on an opaque base `#chart` canvas) from interactive crosshair, axis pills, legends, and hover markers on a dedicated `#chart-overlay` canvas — delivering locked 60 FPS cursor tracking with zero forced layout reflows.
+- **20 Timeframes:** `1H`, `2H`, `3H`, `4H`, `6H`, `8H`, `12H`, `1D`, `2D`, `3D`, `4D`, `1W`, `2W`, `3W`, `1M`, `2M`, `3M`, `4M`, `6M`, `1Y` (plus right-click *Smaller/Larger Timeframe* navigation).
+- **Scales & Layout:** Linear, Log (default), and `%` scales; dual independent Y-axes for Compare overlays; hollow candlesticks on a white chart canvas with system light/dark-matched browser chrome; pane order **Price → MACD → Volume → RSI → Stoch → ATR** (Volume auto-hides for symbols without volume data).
+- **Moving Averages (SMA), MACD & Oscillators:** Editable `MA1–MA5` periods per timeframe group and MACD (`12, 26, 9`) with intersection cross markers (thick blue highlight when crossing on the current candle), plus optional BB, EMA, VWAP, Supertrend, RSI, Stochastic, and ATR.
+- **Interactive Analytics Modals:**
+  - **Correlation Chart:** Rolling Pearson `r`, rebased `%` overlay, scatter + OLS regression, and 6-tier strength badges between any two symbols.
+  - **Volatility Chart:** Historical Volatility (Ann%), Parkinson range volatility, Wilder ATR%, multi-timeframe comparison (`1H`/`4H`/`1D`/`1W`/`1M`), term structure, and return distribution.
+  - **Trading History Review:** Import and sanitize Fidelity/generic CSV exports (FIFO long & short accounting, leveraged ETF → underlying chart jump, timeframe anchoring, and trade summary popups).
+- **Navigation, Projected Candles & Candle Inspector:** Preserves zoom bar count across symbols and timeframes; per-symbol **Projected Candles** with draggable Elliott Wave pivot handles (Straight, Impulse 1–5, Diagonal 1–5, Zigzag A–C, Flat A–C, Triangle A–E); click any candle to inspect OHLC, change, range, and volume in a floating popup.
+- **Multi-Tab, Compare, Bar Replay & Paper Trading:** Independent symbol URL hashes (`#BTC-USD`, `#US:AAPL`, `#SPX`); split/multi-chart view; manual & blind random bar replay with built-in paper trading (see [Bar Replay & Paper Trading](#bar-replay--paper-trading)).
 
 ### Drawing Tools
 - **Tools:** Trendline, Ray, Parallel Channel (6 control handles — 3 per line; left & right extensions enabled by default with independent `Ext L` / `Ext R` toggles), Horizontal Line, Horizontal Ray, Vertical Line, Text Label, Note Marker (multi-panel, adjustable font size, scoped to its creation timeframe), Price Range, Price Target (4-point `top`/`left`/`right`/`break` with neck-line constraint and dotted extension), and Measure ruler.
@@ -138,6 +136,12 @@ python3 crypto_signal.py -p BTC-USD --only-on-change --state-file .crypto_sig_st
 ```
 Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) for any USD crypto pair using the shared multi-source fetcher (Coinbase Exchange with Bitstamp/Kraken failover) and the exact same zero-look-ahead weekly/daily indicator formulas as `market_charts.html`. Suitable for scheduling via `cron` shortly after `00:00 UTC`.
 
+### 6. Run the verification test suite
+```bash
+python3 tests/test_python_suite.py    # Python unit & server/schema integration tests (stdlib unittest)
+python3 tests/verify_chrome.py        # Headless Chrome E2E verification (XSS, Trading History, Replay, Modals)
+```
+
 > **Disclaimer:** `crypto_signal.py` and the chart signal overlays are for research and alerting only—they do not execute orders and are not financial advice.
 
 ---
@@ -166,17 +170,21 @@ Evaluates daily-close strategies (`hybrid`, `r2`, `s8c`, plus `dip` watch) for a
 
 ## Repository Layout
 
-| File | Description |
+| Path | Description |
 | --- | --- |
-| `build_market_charts.py` | Generator script producing the standalone `market_charts.html` (Python 3 stdlib) |
-| `market_charts.html` | Pre-built single-file interactive chart (ready to open via `file://`) |
-| `serve_market_charts.py` | Optional loopback HTTP server with atomic `user_state.json` persistence |
+| `src/` | Modular frontend source assembled into `market_charts.html`: `src/css/` (10 ordered stylesheets), `src/html/` (6 HTML partials), and `src/js/` (`manifest.json` + 39 ordered JS modules across `00-core`, `01-catalog`, `02-engine`, `03-chart`, `04-drawings`, `05-providers`, `06-ui`, `07-modals`, `99-boot.js`) |
+| `py/` | Shared stdlib-only Python 3 backend package: `state_schema.py` (single source of truth for persisted keys), `io_utils.py` (atomic fsync writes), `http_utils.py` (retry/backoff fetcher), `indicators.py` (shared SMA/MACD/weekly signals), `crypto_feeds.py` (multi-source failover + stale-run healing), `builder.py` (HTML bundler), `server.py` (loopback state/dividend server) |
+| `tests/` | Automated test suites: `test_python_suite.py` (Python unit & HTTP/schema tests) and `verify_chrome.py` (headless Chrome E2E verification) |
+| `build_market_charts.py` | CLI wrapper for `py/builder.py` generating standalone `market_charts.html` |
+| `market_charts.html` | Pre-built single-file interactive chart (ready to open directly via `file://`) |
+| `serve_market_charts.py` | CLI wrapper for `py/server.py` with atomic `user_state.json` persistence |
 | `crypto_signal.py` | Daily-close crypto strategy signal & alert CLI (any USD pair) |
-| `update_crypto_data.py` | Updates `crypto_indices_daily.csv` (CoinMarketCap & DefiLlama) and any spot crypto pair daily CSV (Coinbase with Bitstamp/Kraken failover) |
+| `update_crypto_data.py` | Updates `crypto_indices_daily.csv`, `crypto_benchmarks_daily.csv`, and any spot crypto pair daily CSV |
 | `update_us_stocks.py` | Updates `us_stocks_list.csv` from NASDAQ Trader |
 | `update_hk_cn_stocks.py` | Updates `hk_cn_stocks_list.csv` from HKEX, SSE, and Sina Finance |
 | `get_data.py` | Standalone `yfinance` OHLCV sample script (requires `yfinance` and `pandas`; unused by the main chart) |
-| `crypto_indices_daily.csv` | Embedded crypto market-cap/dominance daily OHLCV seed (`4,169` rows from `2015-07-20`) |
+| `crypto_indices_daily.csv` | Embedded crypto market-cap/dominance daily OHLCV seed (`4,171` rows from `2015-07-20`) |
+| `crypto_benchmarks_daily.csv` | Embedded crypto benchmark indices daily seed (`ALTSEASON`, `CMC100`, `CMC20`) |
 | `us_stocks_list.csv` | US stock & ETF symbol directory (`13,280` entries) |
 | `hk_cn_stocks_list.csv` | HK & China stock/ETF symbol directory (`10,705` entries) |
 | `docs/` | README walkthrough screenshots and animated GIF demo for Bar Replay & Paper Trading |

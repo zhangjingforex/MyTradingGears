@@ -1,30 +1,23 @@
 #!/usr/bin/env python3
 """Download Hong Kong (HKEX) and China (SSE, STAR, SZSE, ChiNext, BSE, ETFs) ticker directory.
 
-Sources (all public, stdlib-only):
-  - HKEX official ListOfSecurities.xlsx (Equities, ETPs, REITs; excludes warrants/CBBCs/debt).
-  - SSE official query API (Main A, STAR Market 688xxx, B-shares; English + Chinese names).
-  - Sina Finance Market_Center API (SZSE A/ChiNext, SZSE B, BSE, and SH/SZ ETFs).
-
 Writes hk_cn_stocks_list.csv atomically with columns: symbol,name,exchange,currency,etf.
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import io
 import json
-import os
+from pathlib import Path
 import re
 import sys
-import tempfile
-import time
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+
+from py.http_utils import fetch_bytes
+from py.io_utils import write_csv_rows_atomic
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = BASE_DIR / "hk_cn_stocks_list.csv"
@@ -45,23 +38,6 @@ _T_TAG = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t"
 _COL_RE = re.compile(r"^([A-Z]+)")
 
 
-def fetch_bytes(url: str, headers: dict[str, str] | None = None, timeout: int = 20, retries: int = 3) -> bytes:
-  hdrs = {"User-Agent": USER_AGENT}
-  if headers:
-    hdrs.update(headers)
-  last_err: Exception | None = None
-  for attempt in range(1, retries + 1):
-    try:
-      req = urllib.request.Request(url, headers=hdrs)
-      with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
-    except Exception as exc:
-      last_err = exc
-      if attempt < retries:
-        time.sleep(0.5 * attempt)
-  raise RuntimeError(f"Failed fetching {url}: {last_err}") from last_err
-
-
 def clean_text(raw: str, max_len: int = 64) -> str:
   s = str(raw or "").replace("|", " ").replace("\r", " ").replace("\n", " ").strip()
   s = re.sub(r"\s+", " ", s)
@@ -71,8 +47,7 @@ def clean_text(raw: str, max_len: int = 64) -> str:
 
 
 def clean_cn_name(raw: str) -> str:
-  s = re.sub(r"\s+", "", str(raw or "").replace("|", "").replace("\r", "").replace("\n", ""))
-  return s
+  return re.sub(r"\s+", "", str(raw or "").replace("|", "").replace("\r", "").replace("\n", ""))
 
 
 def _col_index(ref: str) -> int:
@@ -86,7 +61,7 @@ def _col_index(ref: str) -> int:
 
 
 def fetch_hkex() -> list[tuple[str, str, str, str, str]]:
-  data = fetch_bytes(HKEX_XLSX_URL, timeout=30)
+  data = fetch_bytes(HKEX_XLSX_URL, timeout=30, retries=3, user_agent=USER_AGENT)
   zf = zipfile.ZipFile(io.BytesIO(data))
   sst: list[str] = []
   if "xl/sharedStrings.xml" in zf.namelist():
@@ -136,7 +111,7 @@ def fetch_hkex() -> list[tuple[str, str, str, str, str]]:
 
 
 def fetch_sse() -> dict[str, tuple[str, str, str, str]]:
-  raw = fetch_bytes(SSE_API_URL, headers={"Referer": "https://www.sse.com.cn/"}, timeout=25)
+  raw = fetch_bytes(SSE_API_URL, headers={"Referer": "https://www.sse.com.cn/"}, timeout=25, retries=3, user_agent=USER_AGENT)
   payload = json.loads(raw.decode("utf-8", "replace"))
   out: dict[str, tuple[str, str, str, str]] = {}
   for rec in payload.get("result") or []:
@@ -165,7 +140,7 @@ def fetch_sse() -> dict[str, tuple[str, str, str, str]]:
 
 
 def fetch_sina_node(node: str, page_size: int = 100) -> list[dict]:
-  cnt_raw = fetch_bytes(SINA_COUNT_URL.format(node=node), timeout=12).decode("utf-8", "replace").strip().strip('"')
+  cnt_raw = fetch_bytes(SINA_COUNT_URL.format(node=node), timeout=12, retries=3, user_agent=USER_AGENT).decode("utf-8", "replace").strip().strip('"')
   if not cnt_raw.isdigit():
     return []
   total = int(cnt_raw)
@@ -175,7 +150,7 @@ def fetch_sina_node(node: str, page_size: int = 100) -> list[dict]:
   results: dict[int, list[dict]] = {}
 
   def get_page(p: int) -> tuple[int, list[dict]]:
-    b = fetch_bytes(SINA_PAGE_URL.format(page=p, num=page_size, node=node), timeout=15)
+    b = fetch_bytes(SINA_PAGE_URL.format(page=p, num=page_size, node=node), timeout=15, retries=3, user_agent=USER_AGENT)
     txt = b.decode("utf-8", "replace").strip()
     if not txt or txt == "null":
       return p, []
@@ -227,22 +202,6 @@ def fetch_sina_cn() -> dict[str, tuple[str, str, str, str]]:
   return out
 
 
-def write_atomic(path: Path, rows: list[tuple[str, str, str, str, str]]) -> None:
-  path.parent.mkdir(parents=True, exist_ok=True)
-  fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
-  try:
-    with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-      w = csv.writer(f)
-      w.writerow(["symbol", "name", "exchange", "currency", "etf"])
-      w.writerows(rows)
-    os.chmod(tmp_name, 0o644)
-    os.replace(tmp_name, path)
-  except BaseException:
-    if os.path.exists(tmp_name):
-      os.unlink(tmp_name)
-    raise
-
-
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p = argparse.ArgumentParser(description="Download HKEX and China (SSE/SZSE/BSE/ETF) stock ticker list.")
   p.add_argument("-o", "--output", type=Path, default=DEFAULT_OUTPUT, help=f"Output CSV path (default: {DEFAULT_OUTPUT})")
@@ -253,15 +212,12 @@ def main(argv: list[str] | None = None) -> int:
   args = parse_args(argv)
   records: dict[str, tuple[str, str, str, str]] = {}
 
-  hk_rows = fetch_hkex()
-  for sym, name, exch, cur, etf in hk_rows:
+  for sym, name, exch, cur, etf in fetch_hkex():
     records[sym] = (name, exch, cur, etf)
 
-  sse_map = fetch_sse()
-  records.update(sse_map)
+  records.update(fetch_sse())
 
-  sina_map = fetch_sina_cn()
-  for sym, rec in sina_map.items():
+  for sym, rec in fetch_sina_cn().items():
     if sym not in records:
       records[sym] = rec
 
@@ -270,7 +226,7 @@ def main(argv: list[str] | None = None) -> int:
     return 1
 
   rows = [(sym, *rec) for sym, rec in sorted(records.items(), key=lambda kv: kv[0])]
-  write_atomic(args.output, rows)
+  write_csv_rows_atomic(args.output, ["symbol", "name", "exchange", "currency", "etf"], rows)
   counts: dict[str, int] = {}
   etfs = 0
   for _s, _n, ex, _c, etf in rows:

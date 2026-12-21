@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""End-to-end headless Chrome verification suite for market_charts.html.
+
+Covers:
+  1. Clean file:// boot & zero JS/console errors
+  2. XSS hardening (#CNBC:<img...>, malicious alert note)
+  3. Lazy catalog boot & fast symbol search across 24k stocks
+  4. Trading History CSV sanitization (C2: short sales, partial sell open P&L,
+     USD leveraged ETF -> SOXX, Fidelity option filtering, excess sell orphan,
+     fractional shares, TF anchoring)
+  5. Bar Replay + Paper Trading (C3/C4: replay non-hijack on visibility/online,
+     blind replay date masking, panel & order workflow)
+  6. Compare Overlay + Smaller/Larger Timeframe into 4H (H9 crash fix)
+  7. Correlation & Volatility modals (open, hover, TF switch, zero errors)
+  8. Candle click popup & Watchlist + Details stats box
+  9. Visual screenshot capture (optional --screenshots-dir)
+"""
+import argparse
+import base64
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HTML_URL = (ROOT / "market_charts.html").resolve().as_uri()
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class CDP:
+    """Minimal stdlib-only Chrome DevTools Protocol WebSocket client."""
+
+    def __init__(self, ws_url):
+        import hashlib
+
+        assert ws_url.startswith("ws://")
+        rest = ws_url[5:]
+        host_port, path = rest.split("/", 1)
+        host, port = host_port.split(":")
+        self.sock = socket.create_connection((host, int(port)), timeout=30)
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = (
+            f"GET /{path} HTTP/1.1\r\n"
+            f"Host: {host_port}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(req.encode())
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            buf += self.sock.recv(4096)
+        assert b"101" in buf.splitlines()[0], f"WS upgrade failed: {buf[:200]}"
+        self._buf = buf.split(b"\r\n\r\n", 1)[1]
+        self._id = 0
+
+    def _send(self, text):
+        data = text.encode("utf-8")
+        mask = os.urandom(4)
+        n = len(data)
+        hdr = bytearray([0x81])
+        if n < 126:
+            hdr.append(0x80 | n)
+        elif n < 65536:
+            hdr.append(0x80 | 126)
+            hdr.extend(struct.pack("!H", n))
+        else:
+            hdr.append(0x80 | 127)
+            hdr.extend(struct.pack("!Q", n))
+        hdr.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+        self.sock.sendall(bytes(hdr) + masked)
+
+    def _recv_exact(self, n):
+        while len(self._buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise EOFError("CDP socket closed")
+            self._buf += chunk
+        out = self._buf[:n]
+        self._buf = self._buf[n:]
+        return out
+
+    def _recv_msg(self):
+        chunks = []
+        while True:
+            b1, b2 = self._recv_exact(2)
+            fin = (b1 & 0x80) != 0
+            opcode = b1 & 0x0F
+            masked = (b2 & 0x80) != 0
+            ln = b2 & 0x7F
+            if ln == 126:
+                ln = struct.unpack("!H", self._recv_exact(2))[0]
+            elif ln == 127:
+                ln = struct.unpack("!Q", self._recv_exact(8))[0]
+            mask = self._recv_exact(4) if masked else None
+            payload = self._recv_exact(ln)
+            if mask:
+                payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                raise EOFError("WS close")
+            if opcode == 0x9:
+                # pong
+                continue
+            chunks.append(payload)
+            if fin:
+                return b"".join(chunks).decode("utf-8", errors="replace")
+
+    def call(self, method, params=None):
+        self._id += 1
+        mid = self._id
+        self._send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+        while True:
+            msg = json.loads(self._recv_msg())
+            if msg.get("id") == mid:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP {method} error: {msg['error']}")
+                return msg.get("result", {})
+
+    def eval(self, expr, await_promise=False):
+        res = self.call(
+            "Runtime.evaluate",
+            {
+                "expression": expr,
+                "returnByValue": True,
+                "awaitPromise": await_promise,
+            },
+        )
+        if "exceptionDetails" in res:
+            raise RuntimeError(f"JS exception: {res['exceptionDetails']}")
+        return res.get("result", {}).get("value")
+
+
+def launch_chrome():
+    chrome = shutil.which("google-chrome") or shutil.which("chromium") or "/usr/bin/google-chrome"
+    port = _free_port()
+    prof = tempfile.mkdtemp(prefix="tv_verify_")
+    proc = subprocess.Popen(
+        [
+            chrome,
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-first-run",
+            "--disable-extensions",
+            "--no-proxy-server",
+            "--disable-dev-shm-usage",
+            f"--remote-debugging-port={port}",
+            f"--user-data-dir={prof}",
+            "--window-size=1440,900",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    ws_url = None
+    for _ in range(60):
+        try:
+            with opener.open(f"http://127.0.0.1:{port}/json/list", timeout=1) as r:
+                tabs = json.loads(r.read().decode())
+                for t in tabs:
+                    if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                        ws_url = t["webSocketDebuggerUrl"]
+                        break
+            if ws_url:
+                break
+        except Exception:
+            pass
+        time.sleep(0.15)
+    if not ws_url:
+        proc.terminate()
+        raise RuntimeError("Failed to connect to headless Chrome CDP")
+    cdp = CDP(ws_url)
+    cdp.call("Page.enable")
+    cdp.call("Runtime.enable")
+    cdp.call(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False},
+    )
+    return proc, prof, cdp
+
+
+def wait_for(cdp, expr, timeout=20.0, desc="condition"):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if cdp.eval(expr):
+                return True
+        except Exception:
+            pass
+        time.sleep(0.12)
+    raise AssertionError(f"Timed out waiting for {desc}")
+
+
+def install_error_hook(cdp):
+    cdp.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {
+            "source": """
+              window.__ERRS = [];
+              window.addEventListener('error', (e) => window.__ERRS.push('err:' + (e.message || e.error)));
+              window.addEventListener('unhandledrejection', (e) => window.__ERRS.push('rej:' + (e.reason && e.reason.message || e.reason)));
+            """
+        },
+    )
+
+
+def save_shot(cdp, path):
+    res = cdp.call("Page.captureScreenshot", {"format": "png"})
+    Path(path).write_bytes(base64.b64decode(res["data"]))
+
+
+def run_all(shots_dir=None):
+    proc, prof, cdp = launch_chrome()
+    results = {}
+    try:
+        install_error_hook(cdp)
+
+        # 1. XSS URL hash rejection test
+        cdp.call("Page.navigate", {"url": HTML_URL + "#CNBC:.<img%20src=x%20onerror=window.__XSS=1>"})
+        wait_for(cdp, "document.getElementById('sym-label') && document.getElementById('sym-label').textContent.length > 0", 15, "xss nav boot")
+        time.sleep(0.8)
+        xss_check = cdp.eval("""(() => ({
+          xss: window.__XSS === undefined,
+          sym: document.getElementById('sym-label').textContent,
+          errs: window.__ERRS
+        }))()""")
+        assert xss_check["xss"], f"URL XSS executed! {xss_check}"
+        assert "<img" not in xss_check["sym"], f"Unsanitized symbol accepted: {xss_check}"
+        assert not xss_check["errs"], f"JS errors on XSS nav: {xss_check['errs']}"
+        results["xss_url_guard"] = "PASS"
+
+        # 2. Clean boot on BTC-USD + Alerts XSS check
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD boot")
+        time.sleep(1.5)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "01_btc_1d.png")
+
+        # Create alert with malicious XSS payload through the real Alerts form
+        cdp.eval("""(() => {
+          document.getElementById('panel-btn')?.click();
+          const alTab = document.getElementById('side-tab-al');
+          if (alTab) { alTab.hidden = false; alTab.click(); }
+          document.getElementById('al-price').value = '999999';
+          document.getElementById('al-note').value = '<img src=x onerror="window.__XSS_ALERT=1">';
+          document.getElementById('al-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        })()""")
+        time.sleep(0.3)
+        al_res = cdp.eval("""(() => ({
+          xss: window.__XSS_ALERT === undefined,
+          hasImgEl: Boolean(document.querySelector('#al-list img')),
+          txt: document.getElementById('al-list')?.textContent || ''
+        }))()""")
+        assert al_res["xss"] and not al_res["hasImgEl"], f"Alert XSS vulnerability! {al_res}"
+        assert "<img src=x" in al_res["txt"], f"Alert note not rendered safely: {al_res}"
+        results["xss_alerts_guard"] = "PASS"
+
+        # Switch back to Watchlist tab & close panel for clean chart tests
+        cdp.eval("document.querySelector('[data-stab=\"wl\"]')?.click();")
+        time.sleep(0.3)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "02_watchlist.png")
+
+        # 3. Fast symbol search check (US, Crypto, HK)
+        cdp.eval("document.getElementById('sym-btn').click()")
+        time.sleep(0.15)
+        search_ok = cdp.eval("""(() => {
+          const inp = document.getElementById('sym-search');
+          const out = {};
+          for (const q of ['AAPL', '0700', 'BTC']) {
+            const t0 = performance.now();
+            inp.value = q;
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            const dt = +(performance.now() - t0).toFixed(2);
+            const first = document.querySelector('#sym-list .sym-id')?.textContent || '';
+            out[q] = { ms: dt, first };
+          }
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+          return out;
+        })()""")
+        assert search_ok["AAPL"]["first"] == "AAPL", f"AAPL search mismatch: {search_ok}"
+        assert "0700" in search_ok["0700"]["first"], f"0700 search mismatch: {search_ok}"
+        assert "BTC" in search_ok["BTC"]["first"], f"BTC search mismatch: {search_ok}"
+        results["symbol_search"] = search_ok
+
+        # 4. Critical C2: Trading History CSV import & sanitization end-to-end
+        sample_csv = "\n".join([
+            "Run Date,Action,Symbol,Description,Type,Quantity,Price ($),Commission ($),Fees ($),Amount ($)",
+            # Short sale lifecycle: sell short 10 @ $200, buy to cover 10 @ $150 => +$500 profit
+            "01/10/2025,YOU SOLD SHORT NVDA,NVDA,NVIDIA CORP,Margin,-10,200.00,0,0,2000.00",
+            "01/15/2025,YOU BOUGHT TO COVER NVDA,NVDA,NVIDIA CORP,Margin,10,150.00,0,0,-1500.00",
+            # Partial sell open long: buy 10 @ $100 ($1000), sell 4 @ $120 ($480) => open remainingQty=6, remainingCost=600
+            "02/01/2025,YOU BOUGHT AAPL,AAPL,APPLE INC,Cash,10,100.00,0,0,-1000.00",
+            "02/05/2025,YOU SOLD AAPL,AAPL,APPLE INC,Cash,-4,120.00,0,0,480.00",
+            # USD leveraged ETF (ProShares Ultra Semiconductors -> must NOT be dropped as money market!)
+            "03/01/2025,YOU BOUGHT USD,USD,PROSHARES ULTRA SEMICONDUCTORS,Cash,5,50.00,0,0,-250.00",
+            "03/04/2025,YOU SOLD USD,USD,PROSHARES ULTRA SEMICONDUCTORS,Cash,-5,60.00,0,0,300.00",
+            # Fidelity option contract (must be skipped!)
+            "03/05/2025,YOU BOUGHT,-NVDA250620C150,NVDA JUN 20 2025 $150 CALL,Cash,1,5.00,0,0,-500.00",
+            # Excess sell beyond long qty (buy 2, sell 5 -> closed 2 + orphan 3)
+            "04/01/2025,YOU BOUGHT MSFT,MSFT,MICROSOFT CORP,Cash,2,400.00,0,0,-800.00",
+            "04/03/2025,YOU SOLD MSFT,MSFT,MICROSOFT CORP,Cash,-5,420.00,0,0,2100.00",
+            # Small fractional share (0.002 shares @ $500000 -> must NOT be dropped!)
+            "05/01/2025,YOU BOUGHT BRK.A,BRK.A,BERKSHIRE HATHAWAY,Cash,0.002,500000.00,0,0,-1000.00",
+            "05/02/2025,YOU SOLD BRK.A,BRK.A,BERKSHIRE HATHAWAY,Cash,-0.002,550000.00,0,0,1100.00",
+            # Money market sweep (must be skipped!)
+            "05/03/2025,YOU BOUGHT SPAXX,SPAXX,FIDELITY GOVERNMENT MONEY MARKET,Cash,100,1.00,0,0,-100.00",
+        ])
+        cdp.eval(f"""(() => {{
+          const inp = document.getElementById('th-file-in');
+          const dt = new DataTransfer();
+          dt.items.add(new File([{json.dumps(sample_csv)}], 'fidelity_test.csv', {{ type: 'text/csv' }}));
+          inp.files = dt.files;
+          inp.dispatchEvent(new Event('change', {{ bubbles: true }}));
+        }})()""")
+        wait_for(cdp, "Boolean(localStorage.getItem('tv.tradeHistory')) && JSON.parse(localStorage.getItem('tv.tradeHistory')).trades.length > 0", 10, "trade history import")
+        th_state = cdp.eval("JSON.parse(localStorage.getItem('tv.tradeHistory'))")
+        trades = th_state["trades"]
+        by_sym = {}
+        for tr in trades:
+            by_sym.setdefault(tr["sym"], []).append(tr)
+        # Verify short sale P&L
+        assert "NVDA" in by_sym and len(by_sym["NVDA"]) == 1, f"NVDA short missing: {by_sym}"
+        nvda_tr = by_sym["NVDA"][0]
+        assert nvda_tr["side"] == "SHORT" and nvda_tr["status"] == "closed", f"Bad NVDA short: {nvda_tr}"
+        assert abs(nvda_tr["pnl"] - 500.0) < 0.01, f"Wrong NVDA short PnL: {nvda_tr}"
+        # Verify partial sell open position
+        aapl_tr = by_sym["AAPL"][0]
+        assert aapl_tr["status"] == "open", f"AAPL should be open: {aapl_tr}"
+        assert abs(aapl_tr["remainingQty"] - 6.0) < 1e-4, f"Wrong remainingQty: {aapl_tr}"
+        assert abs(aapl_tr["remainingCost"] - 600.0) < 0.01, f"Wrong remainingCost: {aapl_tr}"
+        # Verify USD ETF NOT dropped
+        assert "USD" in by_sym and abs(by_sym["USD"][0]["pnl"] - 50.0) < 0.01, f"USD ETF dropped or wrong PnL: {by_sym}"
+        # Verify option contract & SPAXX skipped
+        assert "-NVDA250620C150" not in by_sym, f"Option symbol leaked into trades: {by_sym}"
+        assert "SPAXX" not in by_sym, f"Money market leaked into trades: {by_sym}"
+        # Verify excess sell emitted closed + orphan
+        msft_statuses = sorted(t["status"] for t in by_sym.get("MSFT", []))
+        assert msft_statuses == ["closed", "orphan"], f"MSFT excess sell broken: {by_sym.get('MSFT')}"
+        # Verify fractional 0.002 share NOT dropped
+        assert "BRK.A" in by_sym and abs(by_sym["BRK.A"][0]["pnl"] - 100.0) < 0.01, f"Fractional share dropped: {by_sym}"
+        results["trade_history_c2"] = "PASS"
+
+        # 5. H9: Compare overlay + switch to 4H via Smaller Timeframe (no crash!)
+        cdp.eval("""(() => {
+          document.getElementById('side-close')?.click();
+          document.getElementById('cmp-btn')?.click();
+        })()""")
+        time.sleep(0.2)
+        cdp.eval("""(() => {
+          const inp = document.getElementById('cmp-search');
+          inp.value = 'ETH-USD';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          const first = document.querySelector('#cmp-list .pop-item');
+          if (first) first.click();
+        })()""")
+        time.sleep(0.6)
+        # Switch timeframe to 4H (triggers loadCompareHourly; previously crashed calling missing ensureCompareHourly!)
+        cdp.eval("document.querySelector('[data-tf=\"4H\"]')?.click()")
+        time.sleep(1.2)
+        errs_after_cmp = cdp.eval("window.__ERRS || []")
+        assert not errs_after_cmp, f"Compare + 4H threw errors (H9): {errs_after_cmp}"
+        # Clean up compare overlay & return to 1D
+        cdp.eval("document.querySelector('#cmp-pills .x')?.click(); document.querySelector('[data-tf=\"1D\"]')?.click();")
+        time.sleep(0.5)
+        results["compare_4h_h9"] = "PASS"
+
+        # 6. Critical C4: Bar Replay non-hijack on visibilitychange + online + Paper Trading step
+        cdp.eval("document.getElementById('replay-btn').click()")
+        time.sleep(0.2)
+        rect = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {l: r.left, t: r.top, w: r.width, h: r.height}; })()")
+        # Click midpoint of chart to start replay
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": rect["l"] + rect["w"] * 0.5, "y": rect["t"] + rect["h"] * 0.35, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": rect["l"] + rect["w"] * 0.5, "y": rect["t"] + rect["h"] * 0.35, "button": "left", "clickCount": 1})
+        time.sleep(0.4)
+        rp_before = cdp.eval("document.getElementById('rp-date')?.textContent || ''")
+        assert rp_before and "Click" not in rp_before, f"Replay did not activate: {rp_before}"
+        # Dispatch online + visibilitychange events and verify replay is NOT hijacked
+        cdp.eval("""(() => {
+          window.dispatchEvent(new Event('online'));
+          document.dispatchEvent(new Event('visibilitychange'));
+        })()""")
+        time.sleep(0.5)
+        rp_after = cdp.eval("({ date: document.getElementById('rp-date')?.textContent, live: document.getElementById('live-label')?.textContent })")
+        assert rp_after["date"] == rp_before, f"Replay hijacked after online/visibilitychange: {rp_before} -> {rp_after}"
+        # Step forward + back in replay with Paper Trading open
+        cdp.eval("document.getElementById('rp-paper')?.click();")
+        time.sleep(0.2)
+        cdp.eval("document.getElementById('pt-buy-btn')?.click(); document.getElementById('rp-step')?.click(); document.getElementById('rp-step')?.click(); document.getElementById('rp-back')?.click();")
+        time.sleep(0.3)
+        cdp.eval("document.getElementById('rp-exit')?.click();")
+        time.sleep(0.4)
+        results["replay_c4_and_paper"] = "PASS"
+
+        # 7. Candle click popup test
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": rect["l"] + rect["w"] * 0.72, "y": rect["t"] + rect["h"] * 0.4})
+        time.sleep(0.15)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "03_crosshair_hover.png")
+
+        # 8. Correlation & Volatility modals (open + hover + close)
+        cdp.eval("document.getElementById('corr-btn')?.click()")
+        wait_for(cdp, "!document.getElementById('corr-modal').hidden && document.getElementById('corr-overlay').hidden", 20, "correlation modal ready")
+        time.sleep(0.3)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "04_correlation.png")
+        cdp.eval("document.getElementById('corr-close')?.click()")
+        time.sleep(0.15)
+
+        cdp.eval("document.getElementById('vol-btn')?.click()")
+        wait_for(cdp, "!document.getElementById('vol-modal').hidden && document.getElementById('vol-overlay').hidden", 20, "volatility modal ready")
+        time.sleep(0.3)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "05_volatility.png")
+        cdp.eval("document.getElementById('vol-close')?.click()")
+        time.sleep(0.15)
+        results["modals_corr_vol"] = "PASS"
+
+        # 8b. Primary & alternative volume verification (SSEC, CSI300, SPX alt-vol, VIX no-vol)
+        for tok, lbl, want_vol in (("SH:000001.IDX", "SSEC", True), ("SH:000300.IDX", "CSI300", True), (".SPX", "SPX", True), (".VIX", "VIX", False)):
+            cdp.call("Page.navigate", {"url": "about:blank"})
+            time.sleep(0.1)
+            cdp.call("Page.navigate", {"url": HTML_URL + "#" + tok})
+            wait_for(cdp, f"document.getElementById('sym-label')?.textContent === {json.dumps(lbl)} && document.getElementById('readout')?.innerText.includes('Vol')", 25, f"{lbl} boot")
+            if want_vol:
+                wait_for(cdp, "!document.getElementById('readout')?.innerText.includes('Vol\\n\\u2014') && !document.getElementById('readout')?.innerText.includes('Vol \\u2014')", 15, f"{lbl} volume")
+                time.sleep(1.5)
+            else:
+                time.sleep(1.0)
+            ro_txt = cdp.eval("document.getElementById('readout')?.innerText.replace(/\\s+/g, ' ')")
+            if want_vol:
+                assert "Vol \u2014" not in ro_txt and "Vol —" not in ro_txt, f"Expected volume for {lbl}: {ro_txt}"
+            else:
+                assert "Vol \u2014" in ro_txt or "Vol —" in ro_txt, f"Expected no volume for {lbl}: {ro_txt}"
+            if shots_dir and tok == ".SPX":
+                save_shot(cdp, Path(shots_dir) / "06_spx_altvol.png")
+        results["volume_primary_and_alt"] = "PASS"
+
+        # 9. Final JS error check across the entire session
+        final_errs = cdp.eval("window.__ERRS || []")
+        assert not final_errs, f"Session accumulated JS errors: {final_errs}"
+        results["js_errors"] = []
+        print(json.dumps(results, indent=2))
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        shutil.rmtree(prof, ignore_errors=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--screenshots-dir", default=None)
+    args = ap.parse_args()
+    if args.screenshots_dir:
+        Path(args.screenshots_dir).mkdir(parents=True, exist_ok=True)
+    run_all(args.screenshots_dir)
+
+
+if __name__ == "__main__":
+    main()

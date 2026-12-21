@@ -1,0 +1,353 @@
+  <header>
+    <div class="header-top">
+      <span class="split-title">Multi-Chart View</span>
+      <div class="title hide-split">
+        <div class="sym-wrap" id="sym-wrap">
+          <button type="button" id="sym-btn" class="sym-btn" aria-haspopup="listbox" aria-expanded="false" title="Switch symbol or index (/)">
+            <span id="sym-label">BTC/USD</span>
+            <span class="chev" aria-hidden="true">&#9662;</span>
+          </button>
+          <div id="sym-pop" class="sym-pop" hidden>
+            <div class="sym-search-wrap">
+              <input id="sym-search" class="sym-search" type="text" placeholder="Search crypto, stocks, commodities, indices (BTC, AAPL, Oil, Gold, BCOM, SPX…)" autocomplete="off" spellcheck="false" aria-label="Search crypto, US, HK, or China stocks, forex, commodities, futures, or indices">
+              <div class="sym-tabs" id="sym-tabs" role="tablist" aria-label="Symbol category">
+                <button type="button" class="sym-tab active" data-cat="all" role="tab" aria-selected="true">All</button>
+                <button type="button" class="sym-tab" data-cat="crypto" role="tab" aria-selected="false">Crypto</button>
+                <button type="button" class="sym-tab" data-cat="stock" role="tab" aria-selected="false">US</button>
+                <button type="button" class="sym-tab" data-cat="hk" role="tab" aria-selected="false">HK</button>
+                <button type="button" class="sym-tab" data-cat="cn" role="tab" aria-selected="false">CN</button>
+                <button type="button" class="sym-tab" data-cat="fx" role="tab" aria-selected="false">FX</button>
+                <button type="button" class="sym-tab" data-cat="comm" role="tab" aria-selected="false">Commodities</button>
+                <button type="button" class="sym-tab" data-cat="fut" role="tab" aria-selected="false">Futures</button>
+                <button type="button" class="sym-tab" data-cat="index" role="tab" aria-selected="false">Indices</button>
+              </div>
+            </div>
+            <div id="sym-list" class="sym-list" role="listbox" aria-label="Symbols and indices"></div>
+          </div>
+        </div>
+        <div class="pop-wrap">
+          <button type="button" id="ctype-btn" class="icon-btn" title="Chart style (Hollow Candles)" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 16 16"><path d="M4 2v3m0 6v3M3 5h2v6H3zM12 3v2m0 5v3M11 5h2v5h-2z"/></svg>
+          </button>
+          <div id="ctype-pop" class="pop-menu" hidden>
+            <div class="pop-hdr">Chart Type</div>
+            <button type="button" class="pop-item active" data-ctype="hollow"><span>Hollow Candles</span></button>
+            <button type="button" class="pop-item" data-ctype="candles"><span>Candles</span></button>
+            <button type="button" class="pop-item" data-ctype="ha"><span>Heikin-Ashi</span></button>
+            <button type="button" class="pop-item" data-ctype="bars"><span>Bars (OHLC)</span></button>
+            <button type="button" class="pop-item" data-ctype="line"><span>Line</span></button>
+            <button type="button" class="pop-item" data-ctype="area"><span>Area</span></button>
+            <button type="button" class="pop-item" data-ctype="baseline"><span>Baseline</span></button>
+          </div>
+        </div>
+        <div class="tf-strip" aria-label="Candle timeframes">
+          <div class="btn-group tf-group" role="group" aria-label="Hourly timeframes">
+            <button type="button" data-tf="1H" title="1-hour candles (local time, fetched on demand)">1H</button>
+            <button type="button" data-tf="2H" title="2-hour candles (local time, fetched on demand)">2H</button>
+            <button type="button" data-tf="3H" title="3-hour candles (local time, fetched on demand)">3H</button>
+            <button type="button" data-tf="4H" title="4-hour candles (local time, fetched on demand)">4H</button>
+            <button type="button" data-tf="6H" title="6-hour candles (local time, fetched on demand)">6H</button>
+            <button type="button" data-tf="8H" title="8-hour candles (local time, fetched on demand)">8H</button>
+            <button type="button" data-tf="12H" title="12-hour candles (local time, fetched on demand)">12H</button>
+          </div>
+          <div class="btn-group tf-group" role="group" aria-label="Daily timeframes">
+            <button type="button" data-tf="1D" title="Daily candles (UTC)">1D</button>
+            <button type="button" data-tf="2D" title="2-day candles (UTC, epoch-aligned)">2D</button>
+            <button type="button" data-tf="3D" title="3-day candles (UTC, epoch-aligned)">3D</button>
+            <button type="button" data-tf="4D" title="4-day candles (UTC, epoch-aligned)">4D</button>
+          </div>
+          <div class="btn-group tf-group" role="group" aria-label="Weekly timeframes">
+            <button type="button" data-tf="1W" title="Weekly candles (Mon–Sun UTC)">1W</button>
+            <button type="button" data-tf="2W" title="2-week candles (Monday UTC)">2W</button>
+            <button type="button" data-tf="3W" title="3-week candles (Monday UTC)">3W</button>
+          </div>
+          <div class="btn-group tf-group" role="group" aria-label="Monthly timeframes">
+            <button type="button" data-tf="1M" title="Monthly candles (UTC)">1M</button>
+            <button type="button" data-tf="2M" title="2-month candles (calendar UTC)">2M</button>
+            <button type="button" data-tf="3M" title="3-month candles (calendar UTC)">3M</button>
+            <button type="button" data-tf="4M" title="4-month candles (calendar UTC)">4M</button>
+            <button type="button" data-tf="6M" title="6-month candles (calendar UTC)">6M</button>
+          </div>
+          <div class="btn-group tf-group" role="group" aria-label="Yearly timeframe">
+            <button type="button" data-tf="1Y" title="Yearly candles (UTC)">1Y</button>
+          </div>
+        </div>
+      </div>
+      <div class="controls" id="controls">
+        <div class="ctrl-bar" id="ctrl-bar">
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="proj" id="proj-wrap">
+            <div class="btn-group proj-group" role="group" aria-label="Projected candles">
+              <button type="button" id="proj-btn" class="icon-btn active" aria-pressed="true" title="Projected candles: On (3 · 0%) · Click to hide">
+                <svg viewBox="0 0 16 16"><path d="M3.8 2.8v2.7m0 5v2.7M2.6 5.5h2.4v5H2.6z"/><path d="M8 2.5v11" stroke-dasharray="1.8 2" opacity="0.65"/><rect x="10.8" y="4.2" width="2.6" height="5.8" stroke-dasharray="1.6 1.2"/></svg>
+                <span class="ctrl-lbl">Projected Candles</span>
+              </button>
+              <button type="button" id="proj-cfg-btn" class="ma-cfg-btn" title="Configure projected candles" aria-label="Configure projected candles" aria-haspopup="true" aria-expanded="false">&#9662;</button>
+            </div>
+            <div id="proj-pop" class="pop-menu right" style="width:272px;max-height:calc(100vh - 64px);overflow-y:auto;" hidden>
+              <div class="proj-pop-top">
+                <span class="pop-hdr" id="proj-pop-hdr" style="padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;">Projected Candles</span>
+                <button type="button" id="proj-toggle" class="proj-switch" role="switch" aria-checked="true" aria-label="Show projected candles">
+                  <span class="proj-switch-track"><span class="proj-switch-thumb"></span></span>
+                  <span class="proj-switch-txt" id="proj-toggle-txt">On</span>
+                </button>
+              </div>
+              <div class="pop-pad proj-body" id="proj-body" style="display:flex;flex-direction:column;gap:8px;padding-bottom:6px;">
+                <div class="proj-row">
+                  <span class="proj-lbl">Bars</span>
+                  <div class="proj-ctrl">
+                    <button type="button" class="proj-step" id="proj-dec" aria-label="Decrease projected bars">&minus;</button>
+                    <input type="number" id="proj-count" class="proj-num" min="0" max="400" step="1" value="3" aria-label="Number of projected bars">
+                    <button type="button" class="proj-step" id="proj-inc" aria-label="Increase projected bars">+</button>
+                  </div>
+                </div>
+                <div class="proj-chips" id="proj-count-chips">
+                  <button type="button" class="proj-chip" data-pcount="0">0</button>
+                  <button type="button" class="proj-chip" data-pcount="3">3</button>
+                  <button type="button" class="proj-chip" data-pcount="5">5</button>
+                  <button type="button" class="proj-chip" data-pcount="10">10</button>
+                  <button type="button" class="proj-chip" data-pcount="20">20</button>
+                </div>
+                <div class="pop-sep" style="margin:2px -10px;"></div>
+                <div class="proj-row">
+                  <span class="proj-lbl">Target price</span>
+                  <div class="proj-ctrl">
+                    <input type="number" id="proj-target" class="proj-num wide" style="width:110px;" min="0" step="any" placeholder="Current" aria-label="Target price for projected bars">
+                    <button type="button" class="proj-step" id="proj-target-clr" title="Clear target price (flat 0%)" aria-label="Clear target price">&times;</button>
+                  </div>
+                </div>
+                <div class="pop-sep" style="margin:2px -10px;"></div>
+                <div class="proj-row">
+                  <span class="proj-lbl">Wave form</span>
+                  <span class="proj-unit" id="proj-wave-hint" style="font-size:10.5px;"></span>
+                </div>
+                <div class="proj-chips proj-wave-chips" id="proj-wave-chips" role="group" aria-label="Elliott wave form">
+                  <button type="button" class="proj-chip" data-pwave="line" title="Straight geometric trend (no corrections)">Straight</button>
+                  <button type="button" class="proj-chip" data-pwave="impulse" title="Motive: 5-wave impulse (1-2-3-4-5, Fibonacci ratios)">Impulse 1&ndash;5</button>
+                  <button type="button" class="proj-chip" data-pwave="diag" title="Motive: 5-wave contracting diagonal (overlapping)">Diagonal 1&ndash;5</button>
+                  <button type="button" class="proj-chip" data-pwave="zigzag" title="Correction: 3-wave zigzag (A-B-C, sharp)">Zigzag A&ndash;C</button>
+                  <button type="button" class="proj-chip" data-pwave="flat" title="Correction: 3-wave flat (A-B-C, sideways)">Flat A&ndash;C</button>
+                  <button type="button" class="proj-chip" data-pwave="triangle" title="Correction: 5-wave contracting triangle (A-B-C-D-E)">Triangle A&ndash;E</button>
+                </div>
+                <div id="proj-pts-sec" class="proj-pts-sec" hidden>
+                  <div class="pop-sep" style="margin:2px -10px;"></div>
+                  <div class="proj-pts-hdr">
+                    <span class="proj-lbl">Turning points</span>
+                    <button type="button" class="proj-pts-rst" id="proj-pts-reset" title="Reset turning points to Fibonacci defaults">Reset pts</button>
+                  </div>
+                  <div class="proj-pts-hint" id="proj-pts-hint">Drag handles on chart or edit below</div>
+                  <div class="proj-pts-cols" id="proj-pts-cols">
+                    <span></span><span>Bar</span><span>Price</span>
+                  </div>
+                  <div class="proj-pts-list" id="proj-pts-list"></div>
+                </div>
+              </div>
+              <div class="proj-meta" id="proj-meta" style="padding:0 10px 6px;">3 bars &middot; flat (0%)</div>
+              <div class="pop-sep"></div>
+              <button type="button" class="pop-item" id="proj-reset-btn"><span>Reset to default</span><span class="pop-k">3 &middot; flat</span></button>
+            </div>
+          </div>
+          <button type="button" id="corr-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="corr" title="Correlation chart for any two symbols (Alt+K)">
+            <svg viewBox="0 0 16 16"><path d="M2.5 13.5h11M2.5 13.5v-11"/><path d="M4 11.5L13 3.5" stroke-dasharray="1.8 1.4"/><circle cx="5.2" cy="9.6" r="1.1"/><circle cx="7.8" cy="8.2" r="1.1"/><circle cx="9.6" cy="5.8" r="1.1"/><circle cx="12" cy="4.8" r="1.1"/></svg>
+            <span class="ctrl-lbl">Correlation</span><span class="ctrl-k">Alt+K</span>
+          </button>
+          <button type="button" id="replay-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="replay" title="Bar Replay (click a bar or use Random to practice history)">
+            <svg viewBox="0 0 16 16"><path d="M3 4v8M13 4L7.5 8 13 12V4z"/></svg>
+            <span class="ctrl-lbl">Bar Replay</span>
+          </button>
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="ma" id="ma-wrap">
+            <div class="btn-group ma-group" role="group" aria-label="Indicators">
+              <button type="button" id="ma-btn" aria-pressed="true" title="Toggle MA1–MA5">MA</button>
+              <button type="button" id="ma-cfg-btn" class="ma-cfg-btn" title="Configure MA periods" aria-label="Configure MA periods" aria-haspopup="true" aria-expanded="false">&#9662;</button>
+              <button type="button" id="macd-btn" aria-pressed="true" title="Toggle MACD (12, 26, 9) · M">MACD</button>
+            </div>
+            <div id="ma-pop" class="pop-menu right" style="width:262px;" hidden>
+              <div class="ma-pop-top">
+                <span class="pop-hdr" style="padding:0;">MA Periods</span>
+                <select id="ma-tf-sel" class="ma-tf-sel" aria-label="Timeframe for MA periods"></select>
+              </div>
+              <div class="pop-pad" style="display:flex;flex-direction:column;gap:6px;" id="ma-rows"></div>
+              <div class="pop-pad" style="padding-top:0;">
+                <div class="ma-pop-bar">
+                  <button type="button" class="db-btn" id="ma-apply-grp-btn">Apply to 1D&ndash;4D</button>
+                  <button type="button" class="db-btn" id="ma-reset-tf-btn">Reset 1D</button>
+                </div>
+                <div class="proj-meta" id="ma-meta" style="margin-top:5px;">SMA &middot; 1&ndash;10000</div>
+              </div>
+              <div class="pop-sep" id="ma-reset-all-sep" hidden></div>
+              <button type="button" class="pop-item" id="ma-reset-all-btn" hidden><span>Reset all timeframes</span><span class="pop-k" id="ma-custom-cnt"></span></button>
+            </div>
+          </div>
+          <button type="button" id="trades-panel-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="trades" title="Trading history review (Alt+Y)">
+            <svg viewBox="0 0 16 16"><rect x="2.5" y="2.2" width="11" height="11.6" rx="1.2"/><path d="M5 5.4h6M5 8.2h6M5 11h3.8"/></svg>
+            <span class="ctrl-lbl">Trading History</span><span class="ctrl-k">Alt+Y</span>
+          </button>
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="cmp" id="cmp-wrap">
+            <button type="button" id="cmp-btn" class="icon-btn" title="Compare / overlay symbol (separate scales or %)" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v5.6M5.2 8h5.6"/></svg>
+              <span class="ctrl-lbl">Compare / Overlay</span><span class="ctrl-k">&#9656;</span>
+            </button>
+            <div id="cmp-pop" class="pop-menu right" style="width:260px;" hidden>
+              <div class="cmp-mode-bar" id="cmp-mode-bar" role="group" aria-label="Compare scale mode">
+                <button type="button" class="proj-chip active" data-cmpmode="separate" title="Each symbol uses its own independent price scale (no squeezing)">Separate scales</button>
+                <button type="button" class="proj-chip" data-cmpmode="pct" title="Compare relative % change from the left edge of the chart">Same % scale</button>
+              </div>
+              <div class="pop-pad">
+                <input id="cmp-search" class="pop-input" type="text" placeholder="Add symbol to compare (ETH, SPY, GC1!, DXY…)" autocomplete="off" spellcheck="false">
+              </div>
+              <div id="cmp-list" style="max-height:220px;overflow-y:auto;"></div>
+            </div>
+          </div>
+          <button type="button" id="vol-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="vol" title="Volatility chart across timeframes (Alt+U)">
+            <svg viewBox="0 0 16 16"><path d="M1.8 9.2h2.2l1.6-4.8 2.1 7.6 2-5.4 1.6 2.6h2.9"/></svg>
+            <span class="ctrl-lbl">Volatility Chart</span><span class="ctrl-k">Alt+U</span>
+          </button>
+          <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="fx" id="fx-wrap">
+            <button type="button" id="fx-btn" class="icon-btn" title="Indicators &amp; overlays" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 16 16"><path d="M2 12l3.5-4.5 3 2.5L14 4"/></svg><span class="ctrl-short">Fx</span><span class="ctrl-lbl">Indicators (Fx)</span><span class="ctrl-k">&#9656;</span>
+            </button>
+            <div id="fx-pop" class="pop-menu right" hidden>
+              <div class="pop-hdr">Overlays</div>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="bb">Bollinger Bands</span><span class="pop-k">20, 2</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="ema">EMA Ribbon</span><span class="pop-k">9/21/50/200</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="vwap">VWAP</span><span class="pop-k">Day / YTD</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="st">Supertrend</span><span class="pop-k">10, 3</span></label>
+              <div class="pop-sep"></div>
+              <div class="pop-hdr">Oscillators &amp; Panes</div>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="vol" checked>Volume</span><span class="pop-k">MA(3)</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="rsi">RSI</span><span class="pop-k">14</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="stoch">Stochastic</span><span class="pop-k">14, 3, 3</span></label>
+              <label class="pop-item"><span class="pop-left"><input type="checkbox" data-ind="atr">ATR</span><span class="pop-k">14</span></label>
+              <div class="pop-sep"></div>
+              <button type="button" class="pop-item" id="reset-panes-btn"><span>Reset pane heights</span></button>
+            </div>
+          </div>
+          <button type="button" id="panel-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="panel" title="Watchlist (Alt+W)">
+            <svg viewBox="0 0 16 16"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1"/><path d="M10 2.5v11"/></svg>
+            <span class="ctrl-lbl">Watchlist</span><span class="ctrl-k">Alt+W</span>
+          </button>
+          <button type="button" id="notes-panel-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="notes" title="Note list (Alt+L)">
+            <svg viewBox="0 0 16 16"><path d="M3 3h10a1 1 0 011 1v6.2a1 1 0 01-1 1H9.8L8 13.6l-1.8-2.4H3a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M5 6.2h6M5 8.5h4.2"/></svg>
+            <span class="ctrl-lbl">Notes</span><span class="ctrl-k">Alt+L</span>
+          </button>
+          <select id="sig-select" class="sig-select ctrl-item hide-split" data-ctrl-id="sig" aria-label="Strategy signal markers" title="Strategy signal markers (1D)">
+            <option value="off">Signals: Off</option>
+            <option value="hybrid">Hybrid SAR</option>
+            <option value="r2">R2 Contrarian</option>
+            <option value="s8c">S8c Long-Only</option>
+            <option value="dip">Dip Watch</option>
+          </select>
+          <div class="pop-wrap ctrl-item hide-embed" data-ctrl-id="layout" id="layout-wrap">
+            <button type="button" id="layout-btn" class="icon-btn" title="Multi-chart layout" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 16 16"><rect x="2.2" y="2.5" width="11.6" height="11" rx="1"/><path d="M8 2.5v11"/></svg>
+              <span class="ctrl-lbl">Chart Layout</span><span class="ctrl-k">&#9656;</span>
+            </button>
+            <div id="layout-pop" class="pop-menu right" hidden>
+              <div class="pop-hdr">Chart Layout</div>
+              <button type="button" class="pop-item active" data-layout="1x1"><span>Single (1 &times; 1)</span></button>
+              <button type="button" class="pop-item" data-layout="1x2"><span>Side-by-side (1 &times; 2)</span></button>
+              <button type="button" class="pop-item" data-layout="2x1"><span>Stacked (2 &times; 1)</span></button>
+              <button type="button" class="pop-item" data-layout="2x2"><span>Grid (2 &times; 2)</span></button>
+            </div>
+          </div>
+          <button type="button" id="snap-btn" class="icon-btn ctrl-item hide-split" data-ctrl-id="snap" title="Save chart snapshot (PNG)">
+            <svg viewBox="0 0 16 16"><path d="M2.2 5.2h2.2l1.1-1.7h5l1.1 1.7h2.2v7.6H2.2z"/><circle cx="8" cy="9" r="2.2"/></svg>
+            <span class="ctrl-lbl">Save Snapshot</span>
+          </button>
+          <div class="pop-wrap ctrl-item hide-embed" data-ctrl-id="state" id="state-wrap">
+            <button type="button" id="state-btn" class="icon-btn" title="Data &amp; backup (user_state.json)" aria-haspopup="true" aria-expanded="false" aria-label="Data and backup" style="position:relative;">
+              <svg viewBox="0 0 16 16"><path d="M3 2.5h7.8l2.2 2.2v8.3a.5.5 0 01-.5.5h-9a.5.5 0 01-.5-.5V3a.5.5 0 01.5-.5z"/><path d="M5.5 2.5v3.2h4.2V2.5M5 13.5V9.2h6v4.3"/></svg>
+              <span class="ctrl-lbl">Data &amp; Backup</span><span class="ctrl-k">&#9656;</span>
+              <span class="state-btn-dot" id="state-btn-dot" aria-hidden="true"></span>
+            </button>
+            <div id="state-pop" class="pop-menu right state-pop" hidden>
+              <div class="pop-hdr">Data &amp; Backup (user_state.json)</div>
+              <div class="state-pop-desc">Includes watchlists, notes, drawings, alerts, and chart settings.</div>
+              <div class="wl-pop-sync" id="state-sync-row"><span class="wl-pop-sync-dot" aria-hidden="true"></span><span class="wl-pop-sync-txt">Saved in browser only</span></div>
+              <div id="state-fsa-sec" hidden>
+                <div class="pop-sep"></div>
+                <div class="pop-hdr">Auto-save to local file</div>
+                <div class="wl-pop-io" id="state-fsa-row"></div>
+              </div>
+              <div class="pop-sep"></div>
+              <div class="pop-hdr">Manual backup</div>
+              <div class="wl-pop-io">
+                <button type="button" class="db-btn" id="state-export-btn" title="Download watchlists, notes, drawings, and chart settings as user_state.json">Export&hellip;</button>
+                <button type="button" class="db-btn" id="state-import-btn" title="Load watchlists, notes, drawings, and chart settings from a JSON file">Import&hellip;</button>
+              </div>
+            </div>
+          </div>
+          <button type="button" id="fs-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="fs" title="Toggle fullscreen">
+            <svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg>
+            <span class="ctrl-lbl">Fullscreen</span>
+          </button>
+          <div class="pop-wrap more-wrap" id="more-wrap" hidden>
+            <button type="button" id="more-btn" class="icon-btn more-btn" title="More tools" aria-label="More tools" aria-haspopup="true" aria-expanded="false">
+              <svg viewBox="0 0 16 16"><circle cx="3.2" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="12.8" cy="8" r="1.25" fill="currentColor" stroke="none"/></svg>
+              <span class="more-dot" id="more-dot" aria-hidden="true"></span>
+            </button>
+            <div id="more-pop" class="pop-menu right more-pop" hidden></div>
+          </div>
+        </div>
+        <button type="button" class="live-btn syncing hide-split" id="live-btn" aria-pressed="true" title="Connecting to Coinbase...">
+          <span class="dot" aria-hidden="true"></span>
+          <span id="live-label">Syncing</span>
+        </button>
+      </div>
+    </div>
+    <div class="header-bottom">
+      <div class="readout" id="readout" aria-live="off"></div>
+      <div class="draw-bar" id="draw-bar" role="toolbar" aria-label="Selected drawing options" hidden>
+        <button type="button" class="swatch-btn" data-dcol="#0284c7" style="background:#0284c7" title="Blue"></button>
+        <button type="button" class="swatch-btn" data-dcol="#0f172a" style="background:#0f172a" title="Slate"></button>
+        <button type="button" class="swatch-btn" data-dcol="#089981" style="background:#089981" title="Green"></button>
+        <button type="button" class="swatch-btn" data-dcol="#d92d20" style="background:#d92d20" title="Red"></button>
+        <button type="button" class="swatch-btn" data-dcol="#d97706" style="background:#d97706" title="Amber"></button>
+        <button type="button" class="swatch-btn" data-dcol="#db2777" style="background:#db2777" title="Pink"></button>
+        <span class="db-sep"></span>
+        <span class="db-line-grp" id="db-line-grp">
+          <button type="button" class="db-btn" data-dw="1" title="1px">1px</button>
+          <button type="button" class="db-btn" data-dw="1.5" title="1.5px">1.5</button>
+          <button type="button" class="db-btn" data-dw="2.5" title="2.5px">2.5</button>
+          <span class="db-sep"></span>
+          <button type="button" class="db-btn" data-ds="solid" title="Solid">&mdash;</button>
+          <button type="button" class="db-btn" data-ds="dashed" title="Dashed">---</button>
+          <button type="button" class="db-btn" data-ds="dotted" title="Dotted">&middot;&middot;&middot;</button>
+        </span>
+        <span class="db-note-grp" id="db-note-grp" hidden>
+          <span class="db-fs-grp" role="group" aria-label="Note text size">
+            <button type="button" id="db-fs-dec" title="Decrease text size">&minus;</button>
+            <button type="button" id="db-fs-val" class="db-fs-val" title="Reset text size to 13px">13px</button>
+            <button type="button" id="db-fs-inc" title="Increase text size">+</button>
+          </span>
+          <button type="button" class="db-btn" id="db-note-edit" title="Edit note text">Edit</button>
+        </span>
+        <span class="db-sep"></span>
+        <button type="button" class="db-btn" id="db-ext" title="Extend line right" hidden>Ext</button>
+        <button type="button" class="db-btn" id="db-ext-l" title="Extend lines left" hidden>Ext L</button>
+        <button type="button" class="db-btn" id="db-ext-r" title="Extend lines right" hidden>Ext R</button>
+        <div class="pop-wrap">
+          <button type="button" class="db-btn db-vis-btn" id="db-vis" title="Visible on all timeframes" aria-haspopup="true" aria-expanded="false">All TF</button>
+          <div id="db-vis-pop" class="pop-menu right" style="width:260px;" hidden>
+            <div class="pop-hdr">Visibility on Timeframes</div>
+            <div class="pop-pad" style="display:flex;flex-direction:column;gap:8px;">
+              <div class="proj-chips" id="db-vis-presets">
+                <button type="button" class="proj-chip" data-vp="all">All</button>
+                <button type="button" class="proj-chip" data-vp="only" id="db-vp-only">Only 1D</button>
+                <button type="button" class="proj-chip" data-vp="below" id="db-vp-below">&le; 1D</button>
+                <button type="button" class="proj-chip" data-vp="above" id="db-vp-above">&ge; 1D</button>
+              </div>
+              <div class="pop-sep" style="margin:2px -10px;"></div>
+              <div id="db-vis-groups" style="display:flex;flex-direction:column;gap:6px;"></div>
+              <div class="proj-meta" id="db-vis-meta">Visible on all 20 timeframes</div>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="db-btn" id="db-clone" title="Clone drawing">Clone</button>
+        <button type="button" class="db-btn danger" id="db-del" title="Delete (Del)">Del</button>
+      </div>
+      <div class="hdr-right-info">
+        <span class="rp-badge" id="rp-badge" hidden>REPLAY</span>
+        <div class="hdr-right-info" id="compare-pills"></div>
+      </div>
+    </div>
+  </header>

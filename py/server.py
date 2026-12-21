@@ -1,0 +1,771 @@
+"""Local loopback HTTP server for market_charts.html with atomic user_state.json sync.
+
+Shares PERSISTED_STATE_KEYS / ALLOWED_STATE_KEYS / MERGEABLE_STATE_KEYS directly
+from py/state_schema.py so client and server persisted keys never drift.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import gzip
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+import os
+from pathlib import Path
+import re
+import socket
+import sys
+import threading
+import time
+import urllib.error
+from urllib.parse import parse_qs, quote, urlparse
+import urllib.request
+import webbrowser
+
+from py.io_utils import write_bytes_atomic
+from py.state_schema import (
+    ALLOWED_STATE_KEYS,
+    EXCLUDED_CACHE_KEYS,
+    MERGEABLE_STATE_KEYS,
+)
+
+try:
+  from zoneinfo import ZoneInfo
+except ImportError:
+  ZoneInfo = None
+
+TRADING_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_HTML = TRADING_DIR / "market_charts.html"
+DEFAULT_STATE = TRADING_DIR / "user_state.json"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8765
+MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MiB
+STATE_MARKER = b"<!--__SERVER_STATE__-->"
+
+# Backwards-compatible aliases
+ALLOWED_KEYS = ALLOWED_STATE_KEYS
+MERGEABLE_KEYS = MERGEABLE_STATE_KEYS
+KEY_RE = re.compile(r"^tv\.[A-Za-z0-9_]{1,40}$")
+DIV_SYMBOL_RE = re.compile(r"^[A-Za-z0-9._^=-]{1,20}$")
+DIV_CACHE_TTL_SEC = 6 * 3600
+VOL_CACHE_TTL_SEC = 1800
+DIV_CACHE_MAX_ENTRIES = 5000
+DIV_YAHOO_HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+
+
+def _is_valid_key(key: object) -> bool:
+  return (
+      isinstance(key, str)
+      and key in ALLOWED_STATE_KEYS
+      and key not in EXCLUDED_CACHE_KEYS
+      and bool(KEY_RE.match(key))
+  )
+
+
+def _safe_inline_json(obj: object) -> bytes:
+  text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+  text = text.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+  return text.encode("utf-8")
+
+
+def _extract_state_dict(raw: object) -> dict[str, object]:
+  """Accept either {version, state: {tv.*: val}} or flat {tv.*: val_or_json_str}."""
+  if not isinstance(raw, dict):
+    return {}
+  src = raw.get("state") if isinstance(raw.get("state"), dict) else raw
+  out: dict[str, object] = {}
+  for k, v in src.items():
+    if not _is_valid_key(k):
+      continue
+    if isinstance(v, str):
+      try:
+        v = json.loads(v)
+      except json.JSONDecodeError:
+        pass
+    out[k] = v
+  return out
+
+
+class StateStore:
+  """Thread-safe, crash-safe JSON state store backed by a single file."""
+
+  def __init__(self, path: Path) -> None:
+    self.path = path.resolve()
+    self._lock = threading.Lock()
+    self._state: dict[str, object] = {}
+    self._rev = 0
+    self._exists = False
+    self._mtime_ns = -1
+    self._size = -1
+    self._reload_locked()
+
+  def _reload_locked(self) -> None:
+    try:
+      st = self.path.stat()
+    except FileNotFoundError:
+      if self._exists:
+        self._state = {}
+        self._exists = False
+        self._mtime_ns = -1
+        self._size = -1
+        self._rev += 1
+      return
+    if st.st_mtime_ns == self._mtime_ns and st.st_size == self._size and self._exists:
+      return
+    try:
+      raw = json.loads(self.path.read_text(encoding="utf-8"))
+      parsed = _extract_state_dict(raw)
+    except Exception as exc:
+      backup = self.path.with_name(f"{self.path.stem}.corrupt.{int(time.time())}{self.path.suffix}")
+      try:
+        os.replace(self.path, backup)
+        sys.stderr.write(f"[warn] Corrupt state file moved to {backup}: {exc}\n")
+      except OSError as move_exc:
+        sys.stderr.write(f"[warn] Failed to read state file {self.path}: {exc} (backup failed: {move_exc})\n")
+      self._state = {}
+      self._exists = False
+      self._mtime_ns = -1
+      self._size = -1
+      self._rev += 1
+      return
+    changed = (not self._exists) or (parsed != self._state)
+    self._state = parsed
+    self._exists = True
+    self._mtime_ns = st.st_mtime_ns
+    self._size = st.st_size
+    if changed or self._rev == 0:
+      self._rev += 1
+
+  def _write_locked(self) -> None:
+    payload = {
+        "version": 1,
+        "updatedMs": int(time.time() * 1000),
+        "state": self._state,
+    }
+    data = (json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    write_bytes_atomic(self.path, data, mode=0o600, fsync=True)
+    st = self.path.stat()
+    self._exists = True
+    self._mtime_ns = st.st_mtime_ns
+    self._size = st.st_size
+    self._rev += 1
+
+  def snapshot(self) -> dict[str, object]:
+    with self._lock:
+      self._reload_locked()
+      return {
+          "rev": self._rev,
+          "exists": self._exists,
+          "file": self.path.name,
+          "state": json.loads(json.dumps(self._state)),
+      }
+
+  def apply(self, body: dict[str, object]) -> tuple[int, bool]:
+    with self._lock:
+      self._reload_locked()
+      changed = False
+
+      replace = body.get("replace")
+      if isinstance(replace, dict):
+        next_state = _extract_state_dict(replace)
+        if next_state != self._state or not self._exists:
+          self._state = next_state
+          changed = True
+
+      patch = body.get("patch")
+      if isinstance(patch, dict):
+        for k, v in patch.items():
+          if not _is_valid_key(k):
+            continue
+          if self._state.get(k) != v or k not in self._state:
+            self._state[k] = v
+            changed = True
+
+      merge = body.get("merge")
+      if isinstance(merge, dict):
+        for k, sub in merge.items():
+          if k not in MERGEABLE_STATE_KEYS or not isinstance(sub, dict):
+            continue
+          cur = self._state.get(k)
+          base = dict(cur) if isinstance(cur, dict) else {}
+          sub_changed = False
+          for sk, sv in sub.items():
+            if not isinstance(sk, str):
+              continue
+            if base.get(sk) != sv or sk not in base:
+              base[sk] = sv
+              sub_changed = True
+          if sub_changed or k not in self._state:
+            self._state[k] = base
+            changed = True
+
+      unset = body.get("unset")
+      if isinstance(unset, dict):
+        for k, keys in unset.items():
+          if k not in MERGEABLE_STATE_KEYS or not isinstance(keys, list):
+            continue
+          cur = self._state.get(k)
+          if not isinstance(cur, dict):
+            continue
+          base = dict(cur)
+          sub_changed = False
+          for sk in keys:
+            if isinstance(sk, str) and sk in base:
+              del base[sk]
+              sub_changed = True
+          if sub_changed:
+            self._state[k] = base
+            changed = True
+
+      delete = body.get("delete")
+      if isinstance(delete, list):
+        for k in delete:
+          if _is_valid_key(k) and k in self._state:
+            del self._state[k]
+            changed = True
+
+      if changed:
+        self._write_locked()
+      return self._rev, changed
+
+
+class DividendCache:
+  """Thread-safe in-memory cache of Yahoo Finance dividend history per symbol."""
+
+  def __init__(self, ttl_sec: float = DIV_CACHE_TTL_SEC, max_entries: int = DIV_CACHE_MAX_ENTRIES) -> None:
+    self._ttl = ttl_sec
+    self._max = max_entries
+    self._lock = threading.Lock()
+    self._cache: dict[str, tuple[float, dict[str, object]]] = {}
+    self._inflight: dict[str, list[object]] = {}
+
+  def get(self, symbol: str) -> dict[str, object]:
+    sym = symbol.strip().upper()
+    now = time.monotonic()
+    with self._lock:
+      hit = self._cache.get(sym)
+      if hit is not None and (now - hit[0]) < self._ttl:
+        return hit[1]
+      holder = self._inflight.get(sym)
+      is_owner = holder is None
+      if is_owner:
+        holder = [threading.Event(), None, None]
+        self._inflight[sym] = holder
+
+    if not is_owner:
+      ev = holder[0]
+      assert isinstance(ev, threading.Event)
+      if not ev.wait(timeout=20.0):
+        raise TimeoutError("Timed out waiting for upstream dividend fetch")
+      if holder[2] is not None:
+        raise holder[2]  # type: ignore[misc]
+      if isinstance(holder[1], dict):
+        return holder[1]
+      raise RuntimeError("Upstream dividend fetch failed")
+
+    ev = holder[0]
+    assert isinstance(ev, threading.Event)
+    try:
+      payload = _fetch_yahoo_dividends(sym)
+    except Exception as exc:
+      with self._lock:
+        holder[2] = exc
+        self._inflight.pop(sym, None)
+        ev.set()
+      raise
+
+    with self._lock:
+      if len(self._cache) >= self._max:
+        oldest = sorted(self._cache.items(), key=lambda kv: kv[1][0])[: max(1, self._max // 10)]
+        for k, _ in oldest:
+          self._cache.pop(k, None)
+      self._cache[sym] = (time.monotonic(), payload)
+      holder[1] = payload
+      self._inflight.pop(sym, None)
+      ev.set()
+    return payload
+
+
+def _resolve_tz(tz_name: object, gmtoffset: object) -> datetime.tzinfo:
+  if ZoneInfo is not None and isinstance(tz_name, str) and tz_name:
+    try:
+      return ZoneInfo(tz_name)
+    except Exception:
+      pass
+  try:
+    return datetime.timezone(datetime.timedelta(seconds=int(gmtoffset or 0)))
+  except Exception:
+    return datetime.timezone.utc
+
+
+def _fetch_yahoo_dividends(symbol: str) -> dict[str, object]:
+  end_ts = int(time.time()) + 2 * 86400
+  enc = quote(symbol, safe="")
+  last_err: Exception | None = None
+  data: dict[str, object] | None = None
+  for host in DIV_YAHOO_HOSTS:
+    url = f"https://{host}/v8/finance/chart/{enc}?period1=0&period2={end_ts}&interval=1mo&events=div"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+        },
+    )
+    try:
+      with urllib.request.urlopen(req, timeout=12) as resp:
+        raw = resp.read()
+        if (resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+          raw = gzip.decompress(raw)
+        data = json.loads(raw.decode("utf-8"))
+        break
+    except urllib.error.HTTPError as exc:
+      if exc.code in (400, 404):
+        return {
+            "symbol": symbol,
+            "dividends": [],
+            "notFound": True,
+            "source": "yahoo",
+            "fetchedMs": int(time.time() * 1000),
+        }
+      last_err = exc
+    except Exception as exc:
+      last_err = exc
+
+  if data is None:
+    raise last_err or RuntimeError("Yahoo Finance dividend fetch failed")
+
+  chart = data.get("chart") if isinstance(data, dict) else None
+  if not isinstance(chart, dict):
+    raise RuntimeError("Unexpected Yahoo Finance response")
+  err = chart.get("error")
+  results = chart.get("result")
+  if err or not isinstance(results, list) or not results or not isinstance(results[0], dict):
+    code = err.get("code") if isinstance(err, dict) else ""
+    if code == "Not Found" or not results:
+      return {
+          "symbol": symbol,
+          "dividends": [],
+          "notFound": True,
+          "source": "yahoo",
+          "fetchedMs": int(time.time() * 1000),
+      }
+    raise RuntimeError(f"Yahoo Finance error: {code or err}")
+
+  res = results[0]
+  meta = res.get("meta") if isinstance(res.get("meta"), dict) else {}
+  tz_name = meta.get("exchangeTimezoneName") if isinstance(meta.get("exchangeTimezoneName"), str) else ""
+  tz = _resolve_tz(tz_name, meta.get("gmtoffset"))
+  events = res.get("events") if isinstance(res.get("events"), dict) else {}
+  raw_divs = events.get("dividends") if isinstance(events.get("dividends"), dict) else {}
+  by_date: dict[str, float] = {}
+  for item in raw_divs.values():
+    if not isinstance(item, dict):
+      continue
+    ts = item.get("date")
+    amt = item.get("amount")
+    if ts is None or amt is None:
+      continue
+    try:
+      amt_f = float(amt)
+      dt_str = datetime.datetime.fromtimestamp(float(ts), tz=tz).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OverflowError, OSError):
+      continue
+    if math.isfinite(amt_f) and amt_f > 0:
+      by_date[dt_str] = by_date.get(dt_str, 0.0) + amt_f
+
+  dividends = [[d, round(v, 8)] for d, v in sorted(by_date.items())]
+  return {
+      "symbol": symbol,
+      "currency": meta.get("currency") if isinstance(meta.get("currency"), str) else "",
+      "exchangeTimezoneName": tz_name,
+      "dividends": dividends,
+      "source": "yahoo",
+      "fetchedMs": int(time.time() * 1000),
+  }
+
+
+def _fetch_yahoo_volumes(symbol: str) -> dict[str, object]:
+  """Fetch daily historical volumes from Yahoo Finance for symbols lacking primary volume."""
+  end_ts = int(time.time()) + 2 * 86400
+  enc = quote(symbol, safe="")
+  last_err: Exception | None = None
+  data: dict[str, object] | None = None
+  for host in DIV_YAHOO_HOSTS:
+    url = f"https://{host}/v8/finance/chart/{enc}?period1=0&period2={end_ts}&interval=1d"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+        },
+    )
+    try:
+      with urllib.request.urlopen(req, timeout=12) as resp:
+        raw = resp.read()
+        if (resp.headers.get("Content-Encoding") or "").lower() == "gzip":
+          raw = gzip.decompress(raw)
+        data = json.loads(raw.decode("utf-8"))
+        break
+    except urllib.error.HTTPError as exc:
+      if exc.code in (400, 404):
+        return {
+            "symbol": symbol,
+            "volumes": [],
+            "notFound": True,
+            "source": "yahoo",
+            "fetchedMs": int(time.time() * 1000),
+        }
+      last_err = exc
+    except Exception as exc:
+      last_err = exc
+
+  if data is None:
+    raise last_err or RuntimeError("Yahoo Finance volume fetch failed")
+
+  chart = data.get("chart") if isinstance(data, dict) else None
+  results = chart.get("result") if isinstance(chart, dict) else None
+  if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+    return {
+        "symbol": symbol,
+        "volumes": [],
+        "notFound": True,
+        "source": "yahoo",
+        "fetchedMs": int(time.time() * 1000),
+    }
+
+  res = results[0]
+  meta = res.get("meta") if isinstance(res.get("meta"), dict) else {}
+  tz_name = meta.get("exchangeTimezoneName") if isinstance(meta.get("exchangeTimezoneName"), str) else ""
+  tz = _resolve_tz(tz_name, meta.get("gmtoffset"))
+  timestamps = res.get("timestamp") if isinstance(res.get("timestamp"), list) else []
+  quotes = ((res.get("indicators") or {}).get("quote") or [{}])
+  raw_vols = quotes[0].get("volume") if (isinstance(quotes, list) and quotes and isinstance(quotes[0], dict)) else []
+  by_date: dict[str, float] = {}
+  for ts, vol in zip(timestamps, raw_vols or []):
+    if ts is None or vol is None:
+      continue
+    try:
+      v = float(vol)
+      if not math.isfinite(v) or v <= 0:
+        continue
+      d_str = datetime.datetime.fromtimestamp(float(ts), tz=tz).strftime("%Y-%m-%d")
+      by_date[d_str] = max(by_date.get(d_str, 0.0), v)
+    except (TypeError, ValueError, OverflowError, OSError):
+      continue
+
+  return {
+      "symbol": symbol,
+      "volumes": [[d, int(round(v))] for d, v in sorted(by_date.items())],
+      "source": "yahoo",
+      "fetchedMs": int(time.time() * 1000),
+  }
+
+
+class VolumeCache:
+  """Thread-safe in-memory cache of Yahoo Finance daily volumes per symbol."""
+
+  def __init__(self, ttl_sec: float = VOL_CACHE_TTL_SEC, max_entries: int = 500) -> None:
+    self._ttl = ttl_sec
+    self._max = max_entries
+    self._lock = threading.Lock()
+    self._cache: dict[str, tuple[float, dict[str, object]]] = {}
+    self._inflight: dict[str, list[object]] = {}
+
+  def get(self, symbol: str) -> dict[str, object]:
+    sym = symbol.strip().upper()
+    now = time.monotonic()
+    with self._lock:
+      hit = self._cache.get(sym)
+      if hit is not None and (now - hit[0]) < self._ttl:
+        return hit[1]
+      holder = self._inflight.get(sym)
+      is_owner = holder is None
+      if is_owner:
+        holder = [threading.Event(), None, None]
+        self._inflight[sym] = holder
+
+    if not is_owner:
+      ev = holder[0]
+      assert isinstance(ev, threading.Event)
+      if not ev.wait(timeout=20.0):
+        raise TimeoutError("Timed out waiting for upstream volume fetch")
+      if holder[2] is not None:
+        raise holder[2]  # type: ignore[misc]
+      if isinstance(holder[1], dict):
+        return holder[1]
+      raise RuntimeError("Upstream volume fetch failed")
+
+    ev = holder[0]
+    assert isinstance(ev, threading.Event)
+    try:
+      payload = _fetch_yahoo_volumes(sym)
+    except Exception as exc:
+      with self._lock:
+        holder[2] = exc
+        self._inflight.pop(sym, None)
+        ev.set()
+      raise
+
+    with self._lock:
+      if len(self._cache) >= self._max:
+        oldest = sorted(self._cache.items(), key=lambda kv: kv[1][0])[: max(1, self._max // 10)]
+        for k, _ in oldest:
+          self._cache.pop(k, None)
+      self._cache[sym] = (time.monotonic(), payload)
+      holder[1] = payload
+      self._inflight.pop(sym, None)
+      ev.set()
+    return payload
+
+
+class MarketChartsServer(ThreadingHTTPServer):
+  allow_reuse_address = True
+  daemon_threads = True
+
+  def __init__(self, addr: tuple[str, int], html_path: Path, store: StateStore, verbose: bool) -> None:
+    if ":" in addr[0]:
+      self.address_family = socket.AF_INET6
+    self.html_path = html_path.resolve()
+    self.store = store
+    self.dividends = DividendCache()
+    self.volumes = VolumeCache()
+    self.verbose = verbose
+    super().__init__(addr, MarketChartsHandler)
+    self.bound_port = self.server_address[1]
+    self.allowed_hosts = frozenset({
+        f"127.0.0.1:{self.bound_port}",
+        f"localhost:{self.bound_port}",
+        f"[::1]:{self.bound_port}",
+    })
+    self.allowed_origins = frozenset({
+        f"http://127.0.0.1:{self.bound_port}",
+        f"http://localhost:{self.bound_port}",
+        f"http://[::1]:{self.bound_port}",
+    })
+
+
+class MarketChartsHandler(BaseHTTPRequestHandler):
+  server: MarketChartsServer
+  protocol_version = "HTTP/1.1"
+
+  def log_message(self, fmt: str, *args: object) -> None:
+    if self.server.verbose:
+      super().log_message(fmt, *args)
+
+  def _check_same_origin(self, require_origin: bool = False) -> bool:
+    host = (self.headers.get("Host") or "").strip().lower()
+    if host not in self.server.allowed_hosts:
+      return False
+    origin = (self.headers.get("Origin") or "").strip().lower()
+    if origin:
+      return origin in self.server.allowed_origins
+    if require_origin:
+      sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+      if sfs in ("same-origin", "none"):
+        return True
+      return not sfs
+    return True
+
+  def _send_bytes(self, status: int, content_type: str, data: bytes, cache_control: str = "no-store") -> None:
+    self.send_response(status)
+    self.send_header("Content-Type", content_type)
+    self.send_header("Content-Length", str(len(data)))
+    self.send_header("Cache-Control", cache_control)
+    self.send_header("X-Content-Type-Options", "nosniff")
+    self.end_headers()
+    if self.command != "HEAD":
+      self.wfile.write(data)
+
+  def _send_json(self, status: int, obj: object) -> None:
+    data = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    self._send_bytes(status, "application/json; charset=utf-8", data, "no-store")
+
+  def do_GET(self) -> None:
+    parsed = urlparse(self.path)
+    path = parsed.path
+
+    if path == "/":
+      self.send_response(HTTPStatus.FOUND)
+      self.send_header("Location", "/market_charts.html")
+      self.send_header("Content-Length", "0")
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      return
+
+    if path == "/favicon.ico":
+      self.send_response(HTTPStatus.NO_CONTENT)
+      self.send_header("Content-Length", "0")
+      self.end_headers()
+      return
+
+    if path == "/market_charts.html":
+      if not self._check_same_origin(require_origin=False):
+        self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden")
+        return
+      try:
+        html = self.server.html_path.read_bytes()
+      except FileNotFoundError:
+        msg = f"Missing {self.server.html_path.name}. Run build_market_charts.py first.\n".encode("utf-8")
+        self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", msg)
+        return
+      snap = self.server.store.snapshot()
+      snippet = b"<script>window.__SERVER_STATE__=" + _safe_inline_json(snap) + b";</script>"
+      if STATE_MARKER in html:
+        html = html.replace(STATE_MARKER, snippet, 1)
+      else:
+        html = html.replace(b"<script>", snippet + b"\n<script>", 1)
+      self._send_bytes(HTTPStatus.OK, "text/html; charset=utf-8", html, "no-cache")
+      return
+
+    if path == "/api/state":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      since_raw = qs.get("since", [None])[0]
+      snap = self.server.store.snapshot()
+      if since_raw is not None:
+        try:
+          if int(since_raw) == snap["rev"]:
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        except ValueError:
+          pass
+      self._send_json(HTTPStatus.OK, snap)
+      return
+
+    if path == "/api/dividends":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      sym = (qs.get("symbol", [""])[0] or "").strip().upper()
+      if not DIV_SYMBOL_RE.match(sym):
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid symbol"})
+        return
+      try:
+        payload = self.server.dividends.get(sym)
+      except Exception as exc:
+        if self.server.verbose:
+          sys.stderr.write(f"[warn] Dividend fetch failed for {sym}: {exc}\n")
+        self._send_json(HTTPStatus.BAD_GATEWAY, {"error": "upstream unavailable", "symbol": sym})
+        return
+      self._send_json(HTTPStatus.OK, payload)
+      return
+
+    if path == "/api/volume":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      sym = (qs.get("symbol", [""])[0] or "").strip().upper()
+      if not DIV_SYMBOL_RE.match(sym):
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid symbol"})
+        return
+      try:
+        payload = self.server.volumes.get(sym)
+      except Exception as exc:
+        if self.server.verbose:
+          sys.stderr.write(f"[warn] Volume fetch failed for {sym}: {exc}\n")
+        self._send_json(HTTPStatus.BAD_GATEWAY, {"error": "upstream unavailable", "symbol": sym})
+        return
+      self._send_json(HTTPStatus.OK, payload)
+      return
+
+    self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not found")
+
+  def do_POST(self) -> None:
+    parsed = urlparse(self.path)
+    if parsed.path != "/api/state":
+      self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+      return
+    if not self._check_same_origin(require_origin=True):
+      self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+      return
+    try:
+      length = int(self.headers.get("Content-Length") or "0")
+    except ValueError:
+      self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid content-length"})
+      return
+    if length <= 0 or length > MAX_BODY_BYTES:
+      status = HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > MAX_BODY_BYTES else HTTPStatus.BAD_REQUEST
+      self._send_json(status, {"error": "invalid body size"})
+      return
+    raw = self.rfile.read(length)
+    try:
+      body = json.loads(raw.decode("utf-8"))
+    except Exception:
+      self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid json"})
+      return
+    if not isinstance(body, dict):
+      self._send_json(HTTPStatus.BAD_REQUEST, {"error": "expected json object"})
+      return
+    try:
+      rev, changed = self.server.store.apply(body)
+    except OSError as exc:
+      sys.stderr.write(f"[error] Failed saving {self.server.store.path}: {exc}\n")
+      self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "write failed"})
+      return
+    self._send_json(HTTPStatus.OK, {"ok": True, "rev": rev, "changed": changed})
+
+
+def main(argv: list[str] | None = None) -> int:
+  ap = argparse.ArgumentParser(description="Serve market_charts.html locally with auto-save to user_state.json.")
+  ap.add_argument("--host", default=DEFAULT_HOST, help=f"Bind address (default: {DEFAULT_HOST})")
+  ap.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Bind port (default: {DEFAULT_PORT}, 0 for ephemeral)")
+  ap.add_argument("--html", type=Path, default=DEFAULT_HTML, help=f"Path to market_charts.html (default: {DEFAULT_HTML})")
+  ap.add_argument("--state-file", type=Path, default=DEFAULT_STATE, help=f"Path to JSON state file (default: {DEFAULT_STATE})")
+  ap.add_argument("--import-file", type=Path, default=None, help="Optional exported JSON file to merge into state on startup")
+  ap.add_argument("--no-open", action="store_true", help="Do not launch a browser tab automatically")
+  ap.add_argument("--verbose", action="store_true", help="Log every HTTP request")
+  args = ap.parse_args(argv)
+
+  if args.host not in ("127.0.0.1", "localhost", "::1"):
+    sys.stderr.write(f"[error] Refusing to bind to non-loopback address {args.host!r}\n")
+    return 2
+  if not args.html.exists():
+    sys.stderr.write(f"[error] Missing {args.html}. Run build_market_charts.py first.\n")
+    return 1
+
+  store = StateStore(args.state_file)
+  if args.import_file is not None:
+    try:
+      imp = json.loads(args.import_file.read_text(encoding="utf-8"))
+      extracted = _extract_state_dict(imp)
+      rev, changed = store.apply({"patch": extracted})
+      print(f"Imported {len(extracted)} key(s) from {args.import_file} into {store.path} (rev={rev}, changed={changed})")
+    except Exception as exc:
+      sys.stderr.write(f"[error] Failed to import {args.import_file}: {exc}\n")
+      return 1
+
+  try:
+    srv = MarketChartsServer((args.host, args.port), args.html, store, verbose=args.verbose)
+  except OSError as exc:
+    sys.stderr.write(f"[error] Could not start server on http://{args.host}:{args.port}: {exc}\n")
+    sys.stderr.write("        Another instance may already be running, or pass --port <num>.\n")
+    return 1
+
+  url = f"http://{args.host}:{srv.bound_port}/market_charts.html"
+  print(f"Serving:    {url}")
+  print(f"State file: {store.path}")
+  print("Press Ctrl+C to stop.", flush=True)
+
+  if not args.no_open:
+    webbrowser.open(url)
+
+  try:
+    srv.serve_forever(poll_interval=0.25)
+  except KeyboardInterrupt:
+    print("\nStopped.")
+  finally:
+    srv.server_close()
+  return 0
