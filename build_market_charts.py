@@ -4196,6 +4196,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     cross: "rgba(71, 85, 105, 0.45)",
     crossBull: "#047857",
     crossBear: "#b91c1c",
+    crossCur: "#1d4ed8",
     estBg: "rgba(148, 163, 184, 0.07)",
     estDivider: "rgba(100, 116, 139, 0.35)",
     estBar: "#475569",
@@ -10293,9 +10294,13 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     const crossR = barW >= 2.5 ? 4.2 : barW >= 1.0 ? 3.2 : 2.5;
     const crossHalo = barW >= 2.5 ? 3.8 : barW >= 1.0 ? 3.0 : 2.4;
     const crossStroke = barW >= 2.5 ? 1.75 : barW >= 1.0 ? 1.5 : 1.25;
+    const crossCurR = crossR + 1.3;
+    const crossCurStroke = barW >= 2.5 ? 3.2 : barW >= 1.0 ? 2.6 : 2.1;
+    const crossCurHalo = crossCurStroke + 2.4;
+    const curCrossIdx = REAL_N - 1;
     const crossAlpha = barW < 1.0 ? 0.85 : 1.0;
     const checkCrossHover = !isDragging && mouseX !== null && mouseY !== null;
-    const drawCrossX = (cx, cy, r, haloW, strokeW, bull, alpha) => {
+    const drawCrossX = (cx, cy, r, haloW, strokeW, bull, alpha, isCur = false) => {
       ctx.save();
       ctx.globalAlpha = alpha;
       ctx.lineCap = "round";
@@ -10307,7 +10312,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       ctx.strokeStyle = COLORS.bg;
       ctx.lineWidth = haloW;
       ctx.stroke();
-      ctx.strokeStyle = bull ? COLORS.crossBull : COLORS.crossBear;
+      ctx.strokeStyle = isCur ? COLORS.crossCur : (bull ? COLORS.crossBull : COLORS.crossBear);
       ctx.lineWidth = strokeW;
       ctx.stroke();
       ctx.restore();
@@ -10403,13 +10408,28 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
           }
         }
 
+        const curCrossItems = [];
         for (const item of visibleCrosses) {
           if (item === hoveredCross) continue;
+          if (item.c.idx === curCrossIdx) { curCrossItems.push(item); continue; }
           const alpha = item.c.idx >= REAL_N ? crossAlpha * 0.65 : crossAlpha;
-          drawCrossX(item.cx, item.cy, crossR, crossHalo, crossStroke, item.c.bull, alpha);
+          drawCrossX(item.cx, item.cy, crossR, crossHalo, crossStroke, item.c.bull, alpha, false);
+        }
+        for (const item of curCrossItems) {
+          drawCrossX(item.cx, item.cy, crossCurR, crossCurHalo, crossCurStroke, item.c.bull, 1, true);
         }
         if (hoveredCross) {
-          drawCrossX(hoveredCross.cx, hoveredCross.cy, crossR + 1.4, crossHalo + 1.2, crossStroke + 0.4, hoveredCross.c.bull, 1);
+          const isCur = hoveredCross.c.idx === curCrossIdx;
+          drawCrossX(
+            hoveredCross.cx,
+            hoveredCross.cy,
+            (isCur ? crossCurR : crossR) + 1.4,
+            (isCur ? crossCurHalo : crossHalo) + 1.2,
+            (isCur ? crossCurStroke : crossStroke) + 0.4,
+            hoveredCross.c.bull,
+            1,
+            isCur
+          );
         }
       }
     }
@@ -10928,13 +10948,28 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
               }
             }
           }
+          const curMcItems = [];
           for (const item of visibleMc) {
             if (item === hoveredMacdCross) continue;
+            if (item.c.idx === curCrossIdx) { curMcItems.push(item); continue; }
             const alpha = item.c.idx >= REAL_N ? crossAlpha * 0.65 : crossAlpha;
-            drawCrossX(item.cx, item.cy, crossR, crossHalo, crossStroke, item.c.bull, alpha);
+            drawCrossX(item.cx, item.cy, crossR, crossHalo, crossStroke, item.c.bull, alpha, false);
+          }
+          for (const item of curMcItems) {
+            drawCrossX(item.cx, item.cy, crossCurR, crossCurHalo, crossCurStroke, item.c.bull, 1, true);
           }
           if (hoveredMacdCross) {
-            drawCrossX(hoveredMacdCross.cx, hoveredMacdCross.cy, crossR + 1.4, crossHalo + 1.2, crossStroke + 0.4, hoveredMacdCross.c.bull, 1);
+            const isCur = hoveredMacdCross.c.idx === curCrossIdx;
+            drawCrossX(
+              hoveredMacdCross.cx,
+              hoveredMacdCross.cy,
+              (isCur ? crossCurR : crossR) + 1.4,
+              (isCur ? crossCurHalo : crossHalo) + 1.2,
+              (isCur ? crossCurStroke : crossStroke) + 0.4,
+              hoveredMacdCross.c.bull,
+              1,
+              isCur
+            );
           }
         }
         ctx.restore();
@@ -23566,8 +23601,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       : storedQ;
   }
 
+  function isSelectedChartSym(sym) {
+    return Boolean(!replayBlind && sym && activeSymbol && sym.id === activeSymbol.id);
+  }
+
   function renderWlHoverPop(sym, rowEl) {
-    if (!wlHoverPopEl || !sym || !rowEl || !rowEl.isConnected || !isWatchlistVisible() || wlDrag) {
+    if (!wlHoverPopEl || !sym || !rowEl || !rowEl.isConnected || !isWatchlistVisible() || wlDrag || isSelectedChartSym(sym)) {
       hideWlHoverPop();
       return;
     }
@@ -23641,6 +23680,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   function scheduleWlHoverPop(sym, rowEl) {
     if (!wlHoverPopEl || !sym || !rowEl || wlDrag || (ctxMenu && !ctxMenu.hidden)) return;
+    if (isSelectedChartSym(sym)) { hideWlHoverPop(); return; }
     if (wlHoverSymId === sym.id && wlHoverRowEl === rowEl && !wlHoverPopEl.hidden) return;
     if (wlHoverTimer) { clearTimeout(wlHoverTimer); wlHoverTimer = null; }
     const alreadyOpen = !wlHoverPopEl.hidden;
@@ -23742,6 +23782,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
       row.addEventListener("contextmenu", (e) => { hideWlHoverPop(); openWatchlistRowContextMenu(e, it, idx, items.length); });
       row.addEventListener("click", () => {
         if (wlJustDragged) return;
+        hideWlHoverPop();
         setSymbol(it.sym.id);
       });
       wlListEl.appendChild(row);
