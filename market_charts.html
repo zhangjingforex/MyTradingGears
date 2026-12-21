@@ -4152,8 +4152,10 @@
   const BITSTAMP_WS_URL = "wss://ws.bitstamp.net";
   const BINANCE_US_API = "https://api.binance.us/api/v3";
   const BINANCE_US_WS_URL = "wss://stream.binance.us:9443/ws";
+  const BINANCE_VISION_API = "https://data-api.binance.vision/api/v3";
+  const OKX_API = "https://www.okx.com/api/v5/market";
   const COINGECKO_GLOBAL_API = "https://api.coingecko.com/api/v3/global";
-  const SPOT_SOURCE_LABEL = { coinbase: "Coinbase", kraken: "Kraken", bitstamp: "Bitstamp", binanceus: "Binance.US" };
+  const SPOT_SOURCE_LABEL = { coinbase: "Coinbase", kraken: "Kraken", bitstamp: "Bitstamp", binanceus: "Binance.US", binance: "Binance", okx: "OKX" };
   const CB_STALE_TRADE_MS = 90000;
   const CB_HEALTH_UP_TTL_MS = 20000;
   const CB_HEALTH_DOWN_TTL_MS = 10000;
@@ -4170,6 +4172,8 @@
   const krakenMissing = new Set();
   const bitstampMissing = new Set();
   const binanceUsPairCache = new Map();
+  const binanceVisionPairCache = new Map();
+  const okxPairCache = new Map();
   const BITSTAMP_BACKFILL = {
     "BTC-USD": { pair: "btcusd", startTs: 1313625600, earliestIso: "2011-08-18" },
     "XRP-USD": { pair: "xrpusd", startTs: 1483228800, earliestIso: "2017-01-01" },
@@ -7048,7 +7052,35 @@
     return arr.length % 2 ? arr[mid] : (arr[mid - 1] + arr[mid]) * 0.5;
   }
 
-  function detectBaseAnomalies(rows, sym, isHr) {
+  function isStaleFlatRow(row) {
+    if (!row) return false;
+    const o = row[1], h = row[2], l = row[3], c = row[4], v = row[5];
+    if (!Number.isFinite(c) || c <= 0) return false;
+    if (Number.isFinite(v) && v > 0) return false;
+    const tol = 1e-12 * Math.max(1, Math.abs(c));
+    return Math.abs(h - l) <= tol && Math.abs(o - c) <= tol;
+  }
+
+  function findStaleFlatRuns(rows, isHr) {
+    const runs = [];
+    const n = rows ? rows.length : 0;
+    const minLen = isHr ? 12 : 3;
+    let i = 0;
+    while (i < n) {
+      if (!isStaleFlatRow(rows[i])) { i++; continue; }
+      const px = rows[i][4];
+      const tol = 1e-9 * Math.max(1, Math.abs(px));
+      let j = i + 1;
+      while (j < n && isStaleFlatRow(rows[j]) && Math.abs(rows[j][4] - px) <= tol) j++;
+      if (j - i >= minLen) {
+        runs.push({ start: i, end: j - 1, startKey: rows[i][0], endKey: rows[j - 1][0], px, len: j - i });
+      }
+      i = j;
+    }
+    return runs;
+  }
+
+  function detectBaseAnomalies(rows, sym, isHr, altFixes = null) {
     const byIdx = new Map();
     const n = rows ? rows.length : 0;
     const tailMeta = { medVol: 0, prevVol: 0, prevClose: 0, tailMedClose: 0, hasVol: false, hadTailAnom: false };
@@ -7061,6 +7093,103 @@
     }
     const checkVol = posVolTotal >= 10;
     tailMeta.hasVol = checkVol;
+
+    // 0. Frozen / suspended / halted flat zero-volume run detection & alternative-source repair
+    const staleIdxSet = new Set();
+    if (checkVol && !skipPrice) {
+      const runs = findStaleFlatRuns(rows, isHr);
+      const missingRuns = [];
+      for (const run of runs) {
+        // Check if alternative-source data also shows partial suspension/relisting truncation on boundary bars
+        let effStart = run.start;
+        let effEnd = run.end;
+        if (altFixes && altFixes.size > 0) {
+          if (run.start > 0) {
+            const bPrev = rows[run.start - 1];
+            const altPrev = altFixes.get(bPrev[0]);
+            if (altPrev && (Math.abs(altPrev[3] - bPrev[4]) / Math.max(altPrev[3], 1e-9) > 0.05 || altPrev[2] < bPrev[3] * 0.92 || altPrev[1] > bPrev[2] * 1.08)) {
+              effStart = run.start - 1;
+            }
+          }
+          if (run.end < n - 1) {
+            const bNext = rows[run.end + 1];
+            const altNext = altFixes.get(bNext[0]);
+            if (altNext && (Math.abs(altNext[0] - bNext[1]) / Math.max(altNext[0], 1e-9) > 0.08 || altNext[2] < bNext[3] * 0.90 || altNext[1] > bNext[2] * 1.10)) {
+              effEnd = run.end + 1;
+            }
+          }
+        }
+
+        // Compute surrounding baseline for fallback geometric interpolation if alt source is still loading or unavailable
+        const leftRef = effStart > 0 && Number.isFinite(rows[effStart - 1][4]) && rows[effStart - 1][4] > 0 ? rows[effStart - 1][4] : run.px;
+        const rightRef = effEnd < n - 1 && Number.isFinite(rows[effEnd + 1][4]) && rows[effEnd + 1][4] > 0 ? rows[effEnd + 1][4] : leftRef;
+        const surVols = [];
+        for (let k = Math.max(0, effStart - 15); k < effStart; k++) { if (rows[k][5] > 0) surVols.push(rows[k][5]); }
+        for (let k = effEnd + 1; k <= Math.min(n - 1, effEnd + 15); k++) { if (rows[k][5] > 0) surVols.push(rows[k][5]); }
+        const fallbackVol = surVols.length ? medianOfNums(surVols) : 0;
+
+        let coveredByAlt = 0;
+        let altSrcLabel = "";
+        for (let i = effStart; i <= effEnd; i++) {
+          const alt = altFixes ? altFixes.get(rows[i][0]) : null;
+          if (alt) { coveredByAlt++; if (!altSrcLabel && alt[5]) altSrcLabel = alt[5]; }
+        }
+        const runCount = effEnd - effStart + 1;
+        const needPrevBoundary = run.start > 0 && (!altFixes || !altFixes.has(rows[run.start - 1][0]));
+        const needNextBoundary = run.end < n - 1 && (!altFixes || !altFixes.has(rows[run.end + 1][0]));
+        if (sym && isCoinbaseSymbol(sym) && (coveredByAlt < runCount || needPrevBoundary || needNextBoundary)) {
+          missingRuns.push({
+            startKey: rows[Math.max(0, run.start - 1)][0],
+            endKey: rows[Math.min(n - 1, run.end + 1)][0],
+            len: run.len,
+          });
+        }
+
+        const staleRunMeta = {
+          runId: `stale:${isHr ? "h" : "d"}:${rows[effStart][0]}:${rows[effEnd][0]}`,
+          startKey: rows[effStart][0],
+          endKey: rows[effEnd][0],
+          count: runCount,
+          rawPx: run.px,
+          srcLabel: altSrcLabel || "",
+          pendingAlt: missingRuns.length > 0 && !altSrcLabel,
+        };
+
+        for (let i = effStart; i <= effEnd; i++) {
+          staleIdxSet.add(i);
+          const r = rows[i];
+          const o = r[1], h = r[2], l = r[3], c = r[4], v = r[5];
+          const alt = altFixes ? altFixes.get(r[0]) : null;
+          let fixO, fixH, fixL, fixC, fixV;
+          if (alt) {
+            [fixO, fixH, fixL, fixC, fixV] = alt;
+          } else {
+            const t0 = (i - effStart) / (runCount + 1);
+            const t1 = (i - effStart + 1) / (runCount + 1);
+            fixO = leftRef > 0 && rightRef > 0 ? leftRef * Math.pow(rightRef / leftRef, t0) : run.px;
+            fixC = leftRef > 0 && rightRef > 0 ? leftRef * Math.pow(rightRef / leftRef, t1) : run.px;
+            fixH = Math.max(fixO, fixC);
+            fixL = Math.min(fixO, fixC);
+            fixV = fallbackVol;
+          }
+          byIdx.set(i, {
+            baseIdx: i,
+            isHr,
+            key: r[0],
+            hasPrice: true,
+            hasVol: true,
+            reasons: [alt ? `Frozen/halted flat data \u2192 replaced from ${alt[5] || "alt source"}` : "Frozen/halted flat data"],
+            volRatio: NaN,
+            staleRun: staleRunMeta,
+            raw: [o, h, l, c, v],
+            fixed: [fixO, fixH, fixL, fixC, fixV],
+          });
+        }
+      }
+      if (missingRuns.length && sym && isCoinbaseSymbol(sym) && typeof scheduleStaleRunAltRepair === "function") {
+        scheduleStaleRunAltRepair(sym.id, isHr, missingRuns);
+      }
+    }
 
     // Precompute O(1) sliding log-volume window for fast volume spike candidate filtering
     const W = 15;
@@ -7075,14 +7204,6 @@
 
     const volWinTmp = [];
     for (let i = 0; i < n; i++) {
-      const r = rows[i];
-      const o = r[1], h = r[2], l = r[3], c = r[4], v = r[5];
-      let fixO = o, fixH = h, fixL = l, fixC = c, fixV = v;
-      let hasPrice = false;
-      let hasVol = false;
-      let volRatio = NaN;
-      const reasons = [];
-
       // Slide log-volume window right/left
       if (checkVol && i > 0) {
         const addIdx = i + W;
@@ -7096,6 +7217,15 @@
           if (Number.isFinite(vr) && vr > 0) { logSum -= Math.log(vr); logCnt--; }
         }
       }
+      if (staleIdxSet.has(i)) continue;
+
+      const r = rows[i];
+      const o = r[1], h = r[2], l = r[3], c = r[4], v = r[5];
+      let fixO = o, fixH = h, fixL = l, fixC = c, fixV = v;
+      let hasPrice = false;
+      let hasVol = false;
+      let volRatio = NaN;
+      const reasons = [];
 
       // 1. Volume anomaly detection
       if (checkVol) {
@@ -7142,8 +7272,14 @@
 
       // 2. Price & Wick anomaly detection
       if (!skipPrice) {
-        const prevC = i > 0 && Number.isFinite(rows[i - 1][4]) && rows[i - 1][4] > 0 ? rows[i - 1][4] : NaN;
-        const nextC = i < n - 1 && Number.isFinite(rows[i + 1][4]) && rows[i + 1][4] > 0 ? rows[i + 1][4] : NaN;
+        const effCloseAt = (j) => {
+          if (j < 0 || j >= n) return NaN;
+          const prevRec = byIdx.get(j);
+          const cv = prevRec ? prevRec.fixed[3] : rows[j][4];
+          return Number.isFinite(cv) && cv > 0 ? cv : NaN;
+        };
+        const prevC = effCloseAt(i - 1);
+        const nextC = effCloseAt(i + 1);
         let closeAnom = false;
 
         if (!Number.isFinite(c) || c <= 0) {
@@ -7273,16 +7409,18 @@
   function getBaseAnomalyInfo(isHr) {
     const rows = isHr ? HOURLY : DAILY;
     if (!rows || !rows.length || !activeSymbol) return { byIdx: new Map(), tailMeta: null };
+    const altFixes = activeState ? (isHr ? activeState.hourlyAltFixes : activeState.dailyAltFixes) : null;
     if (activeState) {
       const ver = isHr ? activeState.hourlyVer : activeState.dailyVer;
       const cacheKey = isHr ? "hourlyAnomCache" : "dailyAnomCache";
       const hit = activeState[cacheKey];
-      if (hit && hit.ver === ver && hit.symId === activeSymbol.id) return hit.data;
-      const data = detectBaseAnomalies(rows, activeSymbol, isHr);
-      activeState[cacheKey] = { ver, symId: activeSymbol.id, data };
+      const altSz = altFixes ? altFixes.size : 0;
+      if (hit && hit.ver === ver && hit.symId === activeSymbol.id && hit.altSz === altSz) return hit.data;
+      const data = detectBaseAnomalies(rows, activeSymbol, isHr, altFixes);
+      activeState[cacheKey] = { ver, symId: activeSymbol.id, altSz, data };
       return data;
     }
-    return detectBaseAnomalies(rows, activeSymbol, isHr);
+    return detectBaseAnomalies(rows, activeSymbol, isHr, altFixes);
   }
 
   function tailRowLooksAnomalous(row, tailMeta, sym) {
@@ -7334,6 +7472,7 @@
     bucket.entries.push({ ...rec, isFixed, divFac });
     if (rec.hasPrice) bucket.hasPrice = true;
     if (rec.hasVol) bucket.hasVol = true;
+    if (rec.staleRun) bucket.staleRun = rec.staleRun;
     if (!isFixed) bucket.allFixed = false;
     if (isFixed) bucket.anyFixed = true;
   }
@@ -13370,6 +13509,47 @@
     if (anomTipEl) anomTipEl.hidden = true;
   }
 
+  function groupActiveAnomEvents() {
+    const events = [];
+    const byRun = new Map();
+    for (const bi of activeAnomIndices) {
+      const info = activeAnomMap.get(bi);
+      if (!info) continue;
+      const sr = info.staleRun;
+      if (sr && sr.runId) {
+        let ev = byRun.get(sr.runId);
+        if (!ev) {
+          ev = {
+            isRange: true,
+            runId: sr.runId,
+            staleRun: sr,
+            barIndices: [],
+            entries: [],
+            startIdx: bi,
+            endIdx: bi,
+            midIdx: bi,
+            allFixed: true,
+            anyFixed: false,
+            barIdx: bi,
+          };
+          byRun.set(sr.runId, ev);
+          events.push(ev);
+        }
+        ev.barIndices.push(bi);
+        if (bi < ev.startIdx) ev.startIdx = bi;
+        if (bi > ev.endIdx) ev.endIdx = bi;
+        ev.midIdx = Math.floor((ev.startIdx + ev.endIdx) * 0.5);
+        ev.barIdx = ev.midIdx;
+        if (!info.allFixed) ev.allFixed = false;
+        if (info.anyFixed) ev.anyFixed = true;
+        for (const en of info.entries) ev.entries.push(en);
+      } else {
+        events.push({ isRange: false, barIdx: bi, info, allFixed: info.allFixed, anyFixed: info.anyFixed });
+      }
+    }
+    return events;
+  }
+
   function syncAnomPillUi() {
     if (!anomPillEl) return;
     if (!activeAnomIndices.length || replayLoading || N === 0) {
@@ -13377,22 +13557,30 @@
       hideAnomTip();
       return;
     }
+    const events = groupActiveAnomEvents();
     let fixedCnt = 0;
-    for (const bi of activeAnomIndices) {
-      const info = activeAnomMap.get(bi);
-      if (info && info.allFixed) fixedCnt++;
+    for (const ev of events) {
+      if (ev.allFixed) fixedCnt++;
     }
-    const total = activeAnomIndices.length;
+    const total = events.length;
+    const onlyRange = total === 1 && events[0].isRange ? events[0] : null;
+    const rangeTag = onlyRange
+      ? `${onlyRange.staleRun.count}${onlyRange.entries[0] && onlyRange.entries[0].isHr ? "h" : "d"}`
+      : "";
     anomPillEl.hidden = false;
     if (fixedCnt === total) {
       anomPillEl.className = "anom-pill is-fixed";
       if (anomPillDot) anomPillDot.textContent = "F";
-      if (anomPillLbl) anomPillLbl.textContent = `${total} ${total === 1 ? "anomaly" : "anomalies"} fixed`;
+      if (anomPillLbl) anomPillLbl.textContent = onlyRange
+        ? `1 stale range fixed (${rangeTag})`
+        : `${total} ${total === 1 ? "anomaly" : "anomalies"} fixed`;
       if (anomToggleBtn) anomToggleBtn.title = "Anomaly repair is ON \u2014 click to show raw source data";
     } else if (fixedCnt === 0) {
       anomPillEl.className = "anom-pill is-raw";
       if (anomPillDot) anomPillDot.textContent = "!";
-      if (anomPillLbl) anomPillLbl.textContent = `${total} ${total === 1 ? "anomaly" : "anomalies"} (raw)`;
+      if (anomPillLbl) anomPillLbl.textContent = onlyRange
+        ? `1 stale range (${rangeTag}, raw)`
+        : `${total} ${total === 1 ? "anomaly" : "anomalies"} (raw)`;
       if (anomToggleBtn) anomToggleBtn.title = "Anomaly repair is OFF \u2014 click to fix detected data anomalies";
     } else {
       anomPillEl.className = "anom-pill is-fixed";
@@ -13406,21 +13594,27 @@
   }
 
   function toggleAllAnomalyFixes() {
+    const events = groupActiveAnomEvents();
     let fixedCnt = 0;
-    for (const bi of activeAnomIndices) {
-      const info = activeAnomMap.get(bi);
-      if (info && info.allFixed) fixedCnt++;
+    for (const ev of events) {
+      if (ev.allFixed) fixedCnt++;
     }
-    const allFixed = activeAnomIndices.length > 0 && fixedCnt === activeAnomIndices.length;
+    const allFixed = events.length > 0 && fixedCnt === events.length;
     anomalyFixEnabled = !allFixed;
     anomalyBarOverrides.clear();
     anomalyStateSeq++;
     lsSet("tv.fixAnomalies", anomalyFixEnabled);
     rebuildTimeframe();
     if (hoverAnomHit) {
-      const fresh = activeAnomMap.get(hoverAnomHit.barIdx);
-      if (fresh) { hoverAnomHit = { ...hoverAnomHit, info: fresh }; showAnomTip(hoverAnomHit); }
-      else { hoverAnomHit = null; hideAnomTip(); }
+      if (hoverAnomHit.kind === "range" && hoverAnomHit.runId) {
+        const freshEv = groupActiveAnomEvents().find((e) => e.isRange && e.runId === hoverAnomHit.runId);
+        if (freshEv) { hoverAnomHit = { ...hoverAnomHit, info: freshEv }; showAnomTip(hoverAnomHit); }
+        else { hoverAnomHit = null; hideAnomTip(); }
+      } else {
+        const fresh = activeAnomMap.get(hoverAnomHit.barIdx);
+        if (fresh) { hoverAnomHit = { ...hoverAnomHit, info: fresh }; showAnomTip(hoverAnomHit); }
+        else { hoverAnomHit = null; hideAnomTip(); }
+      }
     }
   }
 
@@ -13428,7 +13622,8 @@
     if (!info || !activeSymbol) return;
     const symId = activeSymbol.id;
     const nextFixed = !info.allFixed;
-    for (const en of info.entries) {
+    const targetEntries = info.entries || [];
+    for (const en of targetEntries) {
       anomalyBarOverrides.set(anomOverrideKey(symId, en.isHr, en.key), nextFixed);
     }
     let allMatch = true;
@@ -13447,28 +13642,35 @@
     }
     anomalyStateSeq++;
     rebuildTimeframe();
-    const fresh = activeAnomMap.get(info.barIdx);
-    if (fresh && hoverAnomHit && hoverAnomHit.barIdx === info.barIdx) {
-      hoverAnomHit = { ...hoverAnomHit, info: fresh };
-      showAnomTip(hoverAnomHit);
+    if (hoverAnomHit) {
+      if (info.isRange && hoverAnomHit.kind === "range" && hoverAnomHit.runId === info.runId) {
+        const freshEv = groupActiveAnomEvents().find((e) => e.isRange && e.runId === info.runId);
+        if (freshEv) { hoverAnomHit = { ...hoverAnomHit, info: freshEv }; showAnomTip(hoverAnomHit); }
+      } else if (hoverAnomHit.barIdx === info.barIdx) {
+        const fresh = activeAnomMap.get(info.barIdx);
+        if (fresh) { hoverAnomHit = { ...hoverAnomHit, info: fresh }; showAnomTip(hoverAnomHit); }
+      }
     }
   }
 
   function jumpToNextAnomaly() {
-    if (!activeAnomIndices.length || N === 0) return;
-    anomJumpCursor = (anomJumpCursor + 1) % activeAnomIndices.length;
-    const idx = activeAnomIndices[anomJumpCursor];
-    const span = Math.max(MIN_BARS, Math.min(maxViewSpan(), viewEnd - viewStart || preferredBarsFor(timeframe)));
+    const events = groupActiveAnomEvents();
+    if (!events.length || N === 0) return;
+    anomJumpCursor = (anomJumpCursor + 1) % events.length;
+    const ev = events[anomJumpCursor];
+    const curSpan = viewEnd - viewStart || preferredBarsFor(timeframe);
+    const minNeeded = ev.isRange ? Math.min(maxViewSpan(), Math.max(curSpan, (ev.endIdx - ev.startIdx + 1) * 1.35)) : curSpan;
+    const span = Math.max(MIN_BARS, Math.min(maxViewSpan(), minNeeded));
     pendingZoomSpan = null;
-    [viewStart, viewEnd] = clampView(idx - span * 0.5, idx + span * 0.5);
+    [viewStart, viewEnd] = clampView(ev.barIdx - span * 0.5, ev.barIdx + span * 0.5);
     scheduleDraw();
   }
 
   function drawAnomMarkers(dc, i0, i1, showVol, volPlotTop, volToY) {
     anomMarkerHits = [];
     if (!dc || !activeAnomIndices.length || REAL_N <= 0) return;
-    const { L, priceToY, idxToX } = dc;
-    const drawBadge = (cx, cy, fixed, isHov, barIdx, kind, info) => {
+    const { L, priceToY, idxToX, barW } = dc;
+    const drawBadge = (cx, cy, fixed, isHov, barIdx, kind, info, runId = "") => {
       const r = 7;
       ctx.save();
       if (isHov) {
@@ -13490,15 +13692,38 @@
       ctx.textBaseline = "middle";
       ctx.fillText(fixed ? "F" : "!", cx, cy + 0.5);
       ctx.restore();
-      anomMarkerHits.push({ x: cx, y: cy, r: r + 4, barIdx, kind, info });
+      anomMarkerHits.push({ x: cx, y: cy, r: r + 4, barIdx, kind, info, runId });
     };
 
+    const events = groupActiveAnomEvents();
     let lastPriceX = -1e9;
     let lastVolX = -1e9;
-    for (let k = 0; k < activeAnomIndices.length; k++) {
-      const bi = activeAnomIndices[k];
+    for (const ev of events) {
+      if (ev.isRange) {
+        if (ev.endIdx < i0 || ev.startIdx > i1 || ev.startIdx >= REAL_N) continue;
+        const halfW = Math.max(2, barW * 0.45);
+        const x1 = Math.max(0, idxToX(Math.max(i0, ev.startIdx)) - halfW);
+        const x2 = Math.min(L.plotW, idxToX(Math.min(i1, ev.endIdx, REAL_N - 1)) + halfW);
+        if (x2 <= x1) continue;
+        const isFixed = ev.allFixed;
+        const isHov = Boolean(hoverAnomHit && hoverAnomHit.kind === "range" && hoverAnomHit.runId === ev.runId);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, L.priceTop, L.plotW, L.priceH);
+        ctx.clip();
+        ctx.fillStyle = isFixed ? "rgba(2, 132, 199, 0.045)" : "rgba(217, 119, 6, 0.065)";
+        ctx.fillRect(x1, L.priceTop, x2 - x1, L.priceH);
+        ctx.fillStyle = isFixed ? "rgba(2, 132, 199, 0.72)" : "rgba(217, 119, 6, 0.85)";
+        ctx.fillRect(x1, L.priceTop + 2, x2 - x1, 2.5);
+        ctx.restore();
+        const bx = Math.max(12, Math.min(L.plotW - 12, (x1 + x2) * 0.5));
+        const by = L.priceTop + 14;
+        drawBadge(bx, by, isFixed, isHov, ev.barIdx, "range", ev, ev.runId);
+        continue;
+      }
+      const bi = ev.barIdx;
       if (bi < i0 || bi > i1 || bi >= REAL_N) continue;
-      const info = activeAnomMap.get(bi);
+      const info = ev.info;
       if (!info) continue;
       const x = idxToX(bi);
       if (x < 8 || x > L.plotW - 8) continue;
@@ -13544,61 +13769,90 @@
     stEl.textContent = isFixed ? "Anomaly fixed" : "Raw anomaly (fix off)";
     const dtEl = document.createElement("span");
     dtEl.className = "anom-tip-dt";
-    dtEl.textContent = formatBarLabel(DATA[hit.barIdx], timeframe, true);
+    if (info.isRange && info.staleRun) {
+      const sLbl = DATA[info.startIdx] ? formatBarLabel(DATA[info.startIdx], timeframe, true) : String(info.staleRun.startKey);
+      const eLbl = DATA[info.endIdx] ? formatBarLabel(DATA[info.endIdx], timeframe, true) : String(info.staleRun.endKey);
+      dtEl.textContent = sLbl === eLbl ? sLbl : `${sLbl} \u2013 ${eLbl}`;
+    } else {
+      dtEl.textContent = formatBarLabel(DATA[hit.barIdx], timeframe, true);
+    }
     hdr.append(stEl, dtEl);
     anomTipEl.appendChild(hdr);
 
-    const shown = info.entries.slice(0, 4);
-    for (const en of shown) {
-      const f = en.divFac || 1;
-      const [ro, rh, rl, rc, rv] = en.raw;
-      const [fo, fh, fl, fc, fv] = en.fixed;
-      if (en.hasVol) {
-        const rowEl = document.createElement("div");
-        rowEl.className = "anom-tip-row";
-        const rTxt = Number.isFinite(en.volRatio) && en.volRatio < 1e6
-          ? ` (${en.volRatio >= 100 ? Math.round(en.volRatio) : en.volRatio.toFixed(1)}\u00d7 usual)`
-          : "";
-        rowEl.textContent = `Vol: ${fmtVol(rv, false)} \u2192 ${fmtVol(fv, false)}${rTxt}`;
-        anomTipEl.appendChild(rowEl);
+    if (info.isRange && info.staleRun) {
+      const sr = info.staleRun;
+      const isHrRun = Boolean(info.entries[0] && info.entries[0].isHr);
+      const r1 = document.createElement("div");
+      r1.className = "anom-tip-row";
+      r1.textContent = `Frozen/halted flat data (${sr.count} ${isHrRun ? "hourly" : "daily"} bars)`;
+      anomTipEl.appendChild(r1);
+      const r2 = document.createElement("div");
+      r2.className = "anom-tip-row";
+      const rawPxDisp = replayBlind ? sr.rawPx * replayPriceScale : sr.rawPx;
+      const srcTxt = sr.srcLabel
+        ? (isFixed
+          ? (replayBlind ? "Replaced via alt source" : `Replaced via ${sr.srcLabel}`)
+          : (replayBlind ? "Alt source ready" : `Fix ready via ${sr.srcLabel}`))
+        : (sr.pendingAlt ? "Fetching alternative source\u2026" : "Interpolated fallback");
+      r2.textContent = `${srcTxt} \u00b7 raw ${fmtPrice(rawPxDisp)}, Vol 0`;
+      anomTipEl.appendChild(r2);
+      const hint = document.createElement("div");
+      hint.className = "anom-tip-hint";
+      hint.textContent = isFixed ? "Click marker to show raw flat data" : "Click marker to apply repaired data";
+      anomTipEl.appendChild(hint);
+    } else {
+      const shown = info.entries.slice(0, 4);
+      for (const en of shown) {
+        const f = en.divFac || 1;
+        const [ro, rh, rl, rc, rv] = en.raw;
+        const [fo, fh, fl, fc, fv] = en.fixed;
+        if (en.hasVol) {
+          const rowEl = document.createElement("div");
+          rowEl.className = "anom-tip-row";
+          const rTxt = Number.isFinite(en.volRatio) && en.volRatio < 1e6
+            ? ` (${en.volRatio >= 100 ? Math.round(en.volRatio) : en.volRatio.toFixed(1)}\u00d7 usual)`
+            : "";
+          rowEl.textContent = `Vol: ${fmtVol(rv, false)} \u2192 ${fmtVol(fv, false)}${rTxt}`;
+          anomTipEl.appendChild(rowEl);
+        }
+        if (en.hasPrice) {
+          if (Math.abs(rc - fc) > 1e-12) {
+            const rowEl = document.createElement("div");
+            rowEl.className = "anom-tip-row";
+            rowEl.textContent = `Close: ${fmtPrice(rc * f)} \u2192 ${fmtPrice(fc * f)}`;
+            anomTipEl.appendChild(rowEl);
+          }
+          if (Math.abs(ro - fo) > 1e-12) {
+            const rowEl = document.createElement("div");
+            rowEl.className = "anom-tip-row";
+            rowEl.textContent = `Open: ${fmtPrice(ro * f)} \u2192 ${fmtPrice(fo * f)}`;
+            anomTipEl.appendChild(rowEl);
+          }
+          if (Math.abs(rl - fl) > 1e-12) {
+            const rowEl = document.createElement("div");
+            rowEl.className = "anom-tip-row";
+            rowEl.textContent = `Low: ${fmtPrice(rl * f)} \u2192 ${fmtPrice(fl * f)}`;
+            anomTipEl.appendChild(rowEl);
+          }
+          if (Math.abs(rh - fh) > 1e-12) {
+            const rowEl = document.createElement("div");
+            rowEl.className = "anom-tip-row";
+            rowEl.textContent = `High: ${fmtPrice(rh * f)} \u2192 ${fmtPrice(fh * f)}`;
+            anomTipEl.appendChild(rowEl);
+          }
+        }
       }
-      if (en.hasPrice) {
-        if (Math.abs(rc - fc) > 1e-12) {
-          const rowEl = document.createElement("div");
-          rowEl.className = "anom-tip-row";
-          rowEl.textContent = `Close: ${fmtPrice(rc * f)} \u2192 ${fmtPrice(fc * f)}`;
-          anomTipEl.appendChild(rowEl);
-        }
-        if (Math.abs(ro - fo) > 1e-12) {
-          const rowEl = document.createElement("div");
-          rowEl.className = "anom-tip-row";
-          rowEl.textContent = `Open: ${fmtPrice(ro * f)} \u2192 ${fmtPrice(fo * f)}`;
-          anomTipEl.appendChild(rowEl);
-        }
-        if (Math.abs(rl - fl) > 1e-12) {
-          const rowEl = document.createElement("div");
-          rowEl.className = "anom-tip-row";
-          rowEl.textContent = `Low: ${fmtPrice(rl * f)} \u2192 ${fmtPrice(fl * f)}`;
-          anomTipEl.appendChild(rowEl);
-        }
-        if (Math.abs(rh - fh) > 1e-12) {
-          const rowEl = document.createElement("div");
-          rowEl.className = "anom-tip-row";
-          rowEl.textContent = `High: ${fmtPrice(rh * f)} \u2192 ${fmtPrice(fh * f)}`;
-          anomTipEl.appendChild(rowEl);
-        }
+      if (info.entries.length > shown.length) {
+        const more = document.createElement("div");
+        more.className = "anom-tip-row";
+        more.textContent = `+${info.entries.length - shown.length} more bar${info.entries.length - shown.length === 1 ? "" : "s"} in bucket`;
+        anomTipEl.appendChild(more);
       }
+      const hint = document.createElement("div");
+      hint.className = "anom-tip-hint";
+      hint.textContent = isFixed ? "Click marker to show raw anomaly" : "Click marker to fix anomaly";
+      anomTipEl.appendChild(hint);
     }
-    if (info.entries.length > shown.length) {
-      const more = document.createElement("div");
-      more.className = "anom-tip-row";
-      more.textContent = `+${info.entries.length - shown.length} more bar${info.entries.length - shown.length === 1 ? "" : "s"} in bucket`;
-      anomTipEl.appendChild(more);
-    }
-    const hint = document.createElement("div");
-    hint.className = "anom-tip-hint";
-    hint.textContent = isFixed ? "Click marker to show raw anomaly" : "Click marker to fix anomaly";
-    anomTipEl.appendChild(hint);
 
     anomTipEl.hidden = false;
     const tw = anomTipEl.offsetWidth || 220;
@@ -14723,7 +14977,14 @@
     let rec = null;
     if (storeName === "daily") {
       if (!st.daily.length) return;
-      rec = { id: symId, rows: st.daily, fullyLoaded: st.dailyFullyLoaded, histVer: DAILY_HIST_VERSION, savedMs: Date.now() };
+      rec = {
+        id: symId,
+        rows: st.daily,
+        altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
+        fullyLoaded: st.dailyFullyLoaded,
+        histVer: DAILY_HIST_VERSION,
+        savedMs: Date.now(),
+      };
     } else {
       if (!st.hourly.length) return;
       const rows = st.hourly.length > IDB_MAX_HOURLY_ROWS ? st.hourly.slice(st.hourly.length - IDB_MAX_HOURLY_ROWS) : st.hourly;
@@ -14731,6 +14992,7 @@
       rec = {
         id: symId,
         rows,
+        altFixes: st.hourlyAltFixes && st.hourlyAltFixes.size ? Array.from(st.hourlyAltFixes.entries()) : undefined,
         earliestTs: trimmed ? rows[0][0] : st.hourlyEarliestTs,
         latestTs: st.hourlyLatestTs,
         exhausted: trimmed ? false : st.hourlyExhausted,
@@ -14766,6 +15028,12 @@
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recFull = Boolean(rec.fullyLoaded) && rec.histVer === DAILY_HIST_VERSION;
+      if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
+        if (!st.dailyAltFixes) st.dailyAltFixes = new Map();
+        for (const [k, v] of rec.altFixes) {
+          if (!st.dailyAltFixes.has(k)) st.dailyAltFixes.set(k, v);
+        }
+      }
       if (isAct) {
         if (DAILY.length === 0 || rec.rows.length > DAILY.length || rec.rows[0][0] < DAILY[0][0] || rec.rows[rec.rows.length - 1][0] > DAILY[DAILY.length - 1][0]) {
           upsertDailyCandles(rec.rows, true, false);
@@ -14798,6 +15066,12 @@
       const recEarliest = Number.isFinite(rec.earliestTs) ? rec.earliestTs : rec.rows[0][0];
       const recLatest = Number.isFinite(rec.latestTs) ? rec.latestTs : rec.rows[rec.rows.length - 1][0];
       const recExh = Boolean(rec.exhausted) && (!isPollSymbol(sym) || rec.histVer === HOURLY_HIST_VERSION);
+      if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
+        if (!st.hourlyAltFixes) st.hourlyAltFixes = new Map();
+        for (const [k, v] of rec.altFixes) {
+          if (!st.hourlyAltFixes.has(k)) st.hourlyAltFixes.set(k, v);
+        }
+      }
       if (isAct) {
         if (HOURLY.length === 0 || rec.rows.length > HOURLY.length || recEarliest < (hourlyEarliestTs === null ? Infinity : hourlyEarliestTs)) {
           hourlyEarliestTs = hourlyEarliestTs === null ? recEarliest : Math.min(hourlyEarliestTs, recEarliest);
@@ -15204,6 +15478,9 @@
       tfCache: new Map(),
       dailyAnomCache: null,
       hourlyAnomCache: null,
+      dailyAltFixes: new Map(),
+      hourlyAltFixes: new Map(),
+      altRepairTried: new Set(),
       dailyFullyLoaded: loaded,
       hourlyEarliestTs: null,
       hourlyLatestTs: null,
@@ -16154,10 +16431,229 @@
     return null;
   }
 
+  async function fetchBinanceVisionCandles(productId, granularity, startTs, endTs, signal) {
+    if (granularity !== DAY_SEC && granularity !== HOUR_SEC) return null;
+    const cached = binanceVisionPairCache.get(productId);
+    if (cached === null) return null;
+    const base = productId.split("-")[0];
+    const candidates = cached ? [cached] : [`${base}USDT`, `${base}FDUSD`, `${base}USD`];
+    const interval = granularity === DAY_SEC ? "1d" : "1h";
+    const endMs = (endTs + granularity - 1) * 1000;
+    let invalidCount = 0;
+    for (const sym of candidates) {
+      try {
+        const rows = [];
+        let curStartMs = startTs * 1000;
+        let okSym = false;
+        for (let page = 0; page < 12 && curStartMs <= endMs; page++) {
+          const resp = await fetchWithTimeout(
+            `${BINANCE_VISION_API}/klines?symbol=${encodeURIComponent(sym)}&interval=${interval}&startTime=${curStartMs}&endTime=${endMs}&limit=1000`,
+            { signal },
+            SPOT_FETCH_TIMEOUT_MS
+          );
+          if (resp.status === 400) {
+            if (!okSym) invalidCount++;
+            break;
+          }
+          if (!resp.ok) return rows.length ? { rows, source: "binance" } : null;
+          const list = await resp.json();
+          if (!Array.isArray(list)) return rows.length ? { rows, source: "binance" } : null;
+          okSym = true;
+          binanceVisionPairCache.set(productId, sym);
+          if (!list.length) break;
+          let lastMs = curStartMs;
+          for (const item of list) {
+            if (!Array.isArray(item) || item.length < 6) continue;
+            const openMs = Number(item[0]);
+            const ts = Math.floor(openMs / 1000);
+            if (!Number.isInteger(ts) || ts < startTs || ts > endTs) continue;
+            rows.push([ts, Number(item[3]), Number(item[2]), Number(item[1]), Number(item[4]), Number(item[5])]);
+            if (openMs > lastMs) lastMs = openMs;
+          }
+          if (list.length < 1000 || lastMs + granularity * 1000 <= curStartMs) break;
+          curStartMs = lastMs + granularity * 1000;
+        }
+        if (okSym) return { rows, source: "binance" };
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+        return null;
+      }
+    }
+    if (!cached && invalidCount === candidates.length) binanceVisionPairCache.set(productId, null);
+    return null;
+  }
+
+  async function fetchOkxCandles(productId, granularity, startTs, endTs, signal) {
+    if (granularity !== DAY_SEC && granularity !== HOUR_SEC) return null;
+    const cached = okxPairCache.get(productId);
+    if (cached === null) return null;
+    const base = productId.split("-")[0];
+    const candidates = cached ? [cached] : [`${base}-USDT`, `${base}-USD`];
+    const bar = granularity === DAY_SEC ? "1Dutc" : "1H";
+    let invalidCount = 0;
+    for (const instId of candidates) {
+      try {
+        const rows = [];
+        let afterMs = (endTs + granularity) * 1000;
+        const startMs = startTs * 1000;
+        let okInst = false;
+        for (let page = 0; page < 15 && afterMs > startMs; page++) {
+          const resp = await fetchWithTimeout(
+            `${OKX_API}/history-candles?instId=${encodeURIComponent(instId)}&bar=${bar}&after=${afterMs}&limit=100`,
+            { signal },
+            SPOT_FETCH_TIMEOUT_MS
+          );
+          if (!resp.ok) return rows.length ? { rows, source: "okx" } : null;
+          const json = await resp.json();
+          if (json && json.code && json.code !== "0") {
+            if (!okInst) invalidCount++;
+            break;
+          }
+          const list = json && Array.isArray(json.data) ? json.data : null;
+          if (!list) break;
+          okInst = true;
+          okxPairCache.set(productId, instId);
+          if (!list.length) break;
+          let minMs = afterMs;
+          for (const item of list) {
+            if (!Array.isArray(item) || item.length < 6) continue;
+            const ms = Number(item[0]);
+            const ts = Math.floor(ms / 1000);
+            if (ms < minMs) minMs = ms;
+            if (!Number.isInteger(ts) || ts < startTs || ts > endTs) continue;
+            rows.push([ts, Number(item[3]), Number(item[2]), Number(item[1]), Number(item[4]), Number(item[5])]);
+          }
+          if (list.length < 100 || minMs >= afterMs || minMs <= startMs) break;
+          afterMs = minMs;
+        }
+        if (okInst) return { rows, source: "okx" };
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+        return null;
+      }
+    }
+    if (!cached && invalidCount === candidates.length) okxPairCache.set(productId, null);
+    return null;
+  }
+
+  async function fetchAltCryptoCandles(productId, granularity, startTs, endTs, signal) {
+    for (const fn of [fetchBinanceVisionCandles, fetchOkxCandles, fetchKrakenCandles, fetchBitstampCandles, fetchBinanceUsCandles]) {
+      if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+      const res = await fn(productId, granularity, startTs, endTs, signal);
+      if (res && res.rows && res.rows.length > 0) return res;
+    }
+    return null;
+  }
+
+  async function healCoinbasePayloadStaleRuns(productId, granularity, payload, signal) {
+    if (!Array.isArray(payload) || payload.length < 3) return payload;
+    const isHr = granularity === HOUR_SEC;
+    const sorted = payload.slice().sort((a, b) => a[0] - b[0]);
+    const norm = sorted.map((r) => [r[0], r[3], r[2], r[1], r[4], r[5]]);
+    let posVol = 0;
+    for (let i = 0; i < norm.length; i++) if (norm[i][5] > 0) posVol++;
+    if (posVol === 0 && norm.length < (isHr ? 12 : 3)) return payload;
+    const runs = findStaleFlatRuns(norm, isHr);
+    if (!runs.length) return payload;
+    const byTs = new Map();
+    for (const r of sorted) byTs.set(r[0], r);
+    for (const run of runs) {
+      const sTs = sorted[Math.max(0, run.start - 1)][0];
+      const eTs = sorted[Math.min(sorted.length - 1, run.end + 1)][0];
+      const alt = await fetchAltCryptoCandles(productId, granularity, sTs, eTs, signal);
+      if (!alt || !alt.rows.length) continue;
+      for (const ar of alt.rows) {
+        const ts = ar[0];
+        const orig = byTs.get(ts);
+        if (!orig || (orig[1] === orig[2] && orig[2] === orig[3] && orig[3] === orig[4] && (!orig[5] || orig[5] <= 0)) || ts === sTs || ts === eTs) {
+          byTs.set(ts, ar);
+        }
+      }
+    }
+    return Array.from(byTs.values());
+  }
+
+  const staleRepairInFlight = new Set();
+  const staleRepairRecheck = new Set();
+  function scheduleStaleRunAltRepair(symId, isHr, missingRuns) {
+    if (!symId || !missingRuns || !missingRuns.length) return;
+    const sym = SYMBOL_BY_ID.get(symId);
+    if (!sym || !isCoinbaseSymbol(sym)) return;
+    const st = getOrCreateSymbolState(sym);
+    const jobKey = `${symId}:${isHr ? "h" : "d"}`;
+    const pending = [];
+    for (const r of missingRuns) {
+      const rk = `${isHr ? "h" : "d"}:${r.startKey}:${r.endKey}`;
+      if (st.altRepairTried.has(rk)) continue;
+      pending.push({ r, rk });
+    }
+    if (!pending.length) return;
+    if (staleRepairInFlight.has(jobKey)) {
+      staleRepairRecheck.add(jobKey);
+      return;
+    }
+    for (const item of pending) st.altRepairTried.add(item.rk);
+    staleRepairInFlight.add(jobKey);
+    setTimeout(async () => {
+      let added = 0;
+      const targetMap = isHr ? st.hourlyAltFixes : st.dailyAltFixes;
+      try {
+        const gran = isHr ? HOUR_SEC : DAY_SEC;
+        for (const { r } of pending) {
+          const sTs = isHr ? Number(r.startKey) : tsFromDateIso(r.startKey);
+          const eTs = isHr ? Number(r.endKey) : tsFromDateIso(r.endKey);
+          if (!Number.isFinite(sTs) || !Number.isFinite(eTs) || eTs < sTs) continue;
+          const res = await fetchAltCryptoCandles(symId, gran, sTs, eTs, null);
+          if (!res || !res.rows || !res.rows.length) continue;
+          const srcLabel = SPOT_SOURCE_LABEL[res.source] || res.source;
+          for (const row of res.rows) {
+            const [ts, lo, hi, op, cl, vol] = row;
+            if (![op, hi, lo, cl].every(Number.isFinite) || op <= 0 || hi <= 0 || lo <= 0 || cl <= 0) continue;
+            const key = isHr ? ts : new Date(ts * 1000).toISOString().slice(0, 10);
+            const o = op, h = Math.max(op, hi, lo, cl), l = Math.min(op, hi, lo, cl), c = cl;
+            const v = Number.isFinite(vol) && vol >= 0 ? vol : 0;
+            targetMap.set(key, [o, h, l, c, v, srcLabel]);
+            added++;
+          }
+        }
+      } catch (_) {
+      } finally {
+        staleRepairInFlight.delete(jobKey);
+        const wantRecheck = staleRepairRecheck.delete(jobKey);
+        if (added > 0) {
+          if (isHr) {
+            st.hourlyAnomCache = null;
+            st.hourlyVer++;
+          } else {
+            st.dailyAnomCache = null;
+            st.dailyVer++;
+          }
+          scheduleIdbSave(isHr ? "hourly" : "daily", symId, 300);
+          if (activeSymbol && activeSymbol.id === symId && isHr === isHourly(timeframe)) {
+            rebuildTimeframe();
+          } else {
+            const rows = (activeSymbol && activeSymbol.id === symId) ? (isHr ? HOURLY : DAILY) : (isHr ? st.hourly : st.daily);
+            if (rows && rows.length) detectBaseAnomalies(rows, sym, isHr, targetMap);
+          }
+        } else if (wantRecheck) {
+          if (isHr) st.hourlyAnomCache = null;
+          else st.dailyAnomCache = null;
+          if (activeSymbol && activeSymbol.id === symId && isHr === isHourly(timeframe)) {
+            rebuildTimeframe();
+          } else {
+            const rows = (activeSymbol && activeSymbol.id === symId) ? (isHr ? HOURLY : DAILY) : (isHr ? st.hourly : st.daily);
+            if (rows && rows.length) detectBaseAnomalies(rows, sym, isHr, targetMap);
+          }
+        }
+      }
+    }, 0);
+  }
+
   async function fetchCoinbaseCandles(productId, granularity, startTs, endTs, signal, opts = null) {
     const nowSec = Math.floor(Date.now() / 1000);
     const isRecent = opts && opts.isTip !== undefined ? opts.isTip : (endTs >= nowSec - 2 * DAY_SEC);
     const forActiveTip = Boolean(opts && opts.forActiveTip);
+    const healStale = Boolean(opts && opts.healStale);
     if (isRecent && cbHealth.state === "unknown") {
       await probeCoinbaseHealth(false);
       if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
@@ -16166,7 +16662,10 @@
     let cbErr = null;
     if (!skipCbPrimary) {
       try {
-        const payload = await fetchCoinbaseCandlesRaw(productId, granularity, startTs, endTs, signal);
+        let payload = await fetchCoinbaseCandlesRaw(productId, granularity, startTs, endTs, signal);
+        if (healStale && payload.length >= 3) {
+          payload = await healCoinbasePayloadStaleRuns(productId, granularity, payload, signal);
+        }
         if (forActiveTip) setActiveSpotSource("coinbase");
         return payload;
       } catch (e) {
@@ -16177,7 +16676,7 @@
     }
 
     let emptyResult = null;
-    for (const fn of [fetchKrakenCandles, fetchBitstampCandles, fetchBinanceUsCandles]) {
+    for (const fn of [fetchKrakenCandles, fetchBinanceVisionCandles, fetchOkxCandles, fetchBitstampCandles, fetchBinanceUsCandles]) {
       if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
       const res = await fn(productId, granularity, startTs, endTs, signal);
       if (!res) continue;
@@ -18232,6 +18731,20 @@
       if (collected.length) {
         collected.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
         upsertDailyCandles(collected, true, false);
+        return true;
+      }
+    } catch (_) {
+    }
+    // Fallback to Binance Vision / OKX when Bitstamp is blocked/unavailable (e.g. CORS/403)
+    try {
+      const alt = await fetchAltCryptoCandles(symId, DAY_SEC, cfg.startTs, cutoffTs - DAY_SEC, signal);
+      if ((signal && signal.aborted) || !activeSymbol || activeSymbol.id !== symId) return false;
+      if (alt && alt.rows && alt.rows.length) {
+        const parsed = parseDailyPayload(alt.rows, cutoffIso).filter((r) => r[0] < cutoffIso);
+        if (parsed.length) {
+          upsertDailyCandles(parsed, true, false);
+          return true;
+        }
       }
       return true;
     } catch (_) {
@@ -21471,7 +21984,7 @@
         const rows = [];
         for (let i = 0; i < 4; i++) {
           const cStart = addDaysIso(cEnd, -(MAX_CANDLES_PER_REQ - 1));
-          const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd));
+          const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd), null, { healStale: true });
           const parsed = parseDailyPayload(payload, today);
           if (!parsed.length) break;
           rows.push(...parsed);
@@ -21517,7 +22030,7 @@
           }).filter(Boolean).sort((a, b) => a[0] - b[0]);
         }
       } else {
-        const payload = await fetchCoinbaseCandles(cmp.sym.id, HOUR_SEC, cur - 299 * HOUR_SEC, cur);
+        const payload = await fetchCoinbaseCandles(cmp.sym.id, HOUR_SEC, cur - 299 * HOUR_SEC, cur, null, { healStale: true });
         cmp.hourly = parseHourlyPayload(payload, cur).sort((a, b) => a[0] - b[0]);
       }
       scheduleDraw();
@@ -26812,19 +27325,26 @@
     } else {
       const today = utcTodayIso();
       let idbRows = [];
+      let idbAltMap = null;
       try {
         const rec = await idbGetRecord("daily", sym.id);
-        if (rec && Array.isArray(rec.rows) && rec.rows.length > 0) idbRows = rec.rows;
+        if (rec && Array.isArray(rec.rows) && rec.rows.length > 0) {
+          idbRows = rec.rows;
+          if (Array.isArray(rec.altFixes) && rec.altFixes.length) idbAltMap = new Map(rec.altFixes);
+        }
       } catch (_) {}
       const byDate = new Map();
-      for (const r of idbRows) byDate.set(r[0], r);
+      for (const r of idbRows) {
+        const af = idbAltMap ? idbAltMap.get(r[0]) : null;
+        byDate.set(r[0], af ? [r[0], af[0], af[1], af[2], af[3], af[4]] : r);
+      }
       const idbLatest = idbRows.length ? idbRows[idbRows.length - 1][0] : "";
       const idbSpanDays = idbRows.length >= 2 ? (tsFromDateIso(idbLatest) - tsFromDateIso(idbRows[0][0])) / DAY_SEC : 0;
       const maxChunks = idbSpanDays >= 1800 && idbLatest >= addDaysIso(today, -3) ? 1 : 8;
       let cEnd = today;
       for (let i = 0; i < maxChunks; i++) {
         const cStart = addDaysIso(cEnd, -(MAX_CANDLES_PER_REQ - 1));
-        const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd));
+        const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd), null, { healStale: true });
         const parsed = parseDailyPayload(payload, today);
         if (!parsed.length) break;
         for (const r of parsed) byDate.set(r[0], r);
@@ -26833,6 +27353,18 @@
         if (i < maxChunks - 1) await sleep(80);
       }
       rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+      const corrStale = findStaleFlatRuns(rows, false);
+      if (corrStale.length) {
+        for (const run of corrStale) {
+          const sTs = tsFromDateIso(rows[Math.max(0, run.start - 1)][0]);
+          const eTs = tsFromDateIso(rows[Math.min(rows.length - 1, run.end + 1)][0]);
+          const alt = await fetchAltCryptoCandles(sym.id, DAY_SEC, sTs, eTs, null);
+          if (alt && alt.rows && alt.rows.length) {
+            for (const ar of parseDailyPayload(alt.rows, today)) byDate.set(ar[0], ar);
+          }
+        }
+        rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+      }
     }
     if (rows.length > 0) corrDailyCache.set(sym.id, rows);
     return rows;
@@ -28036,7 +28568,7 @@
         for (let i = 0; i < maxChunks; i++) {
           const cStart = cEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC;
           try {
-            const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, cStart, cEnd);
+            const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, cStart, cEnd, null, { healStale: true });
             const parsed = parseHourlyPayload(payload, cur);
             if (!parsed.length) break;
             for (const r of parsed) byTs.set(r[0], r);
