@@ -166,5 +166,10 @@
     .scan-pill.bull { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
     .scan-pill.bear { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
     .scan-pill.cur { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+    .scan-chk input[type="checkbox"] { accent-color: #38bdf8; }
+    .scan-more-btn { color: #7dd3fc; }
+    .sync-resume-bar { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+    .sync-mini-pill { background: rgba(56, 189, 248, 0.18) !important; border-color: rgba(56, 189, 248, 0.5) !important; color: #7dd3fc !important; }
+    .sync-mini-pill.paused { background: rgba(245, 158, 11, 0.2) !important; border-color: rgba(245, 158, 11, 0.5) !important; color: #fbbf24 !important; }
     .vol-side-tabs { background: rgba(255, 255, 255, 0.92); }
   }

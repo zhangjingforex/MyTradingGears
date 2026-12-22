@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 import webbrowser
 
+from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH
 from py.io_utils import write_bytes_atomic
 from py.state_schema import (
     ALLOWED_STATE_KEYS,
@@ -539,11 +540,12 @@ class MarketChartsServer(ThreadingHTTPServer):
   allow_reuse_address = True
   daemon_threads = True
 
-  def __init__(self, addr: tuple[str, int], html_path: Path, store: StateStore, verbose: bool) -> None:
+  def __init__(self, addr: tuple[str, int], html_path: Path, store: StateStore, verbose: bool, candle_store: CandleCacheStore | None = None) -> None:
     if ":" in addr[0]:
       self.address_family = socket.AF_INET6
     self.html_path = html_path.resolve()
     self.store = store
+    self.candles = candle_store or CandleCacheStore(store.path.parent / "market_data_cache.sqlite")
     self.dividends = DividendCache()
     self.volumes = VolumeCache()
     self.verbose = verbose
@@ -559,6 +561,13 @@ class MarketChartsServer(ThreadingHTTPServer):
         f"http://localhost:{self.bound_port}",
         f"http://[::1]:{self.bound_port}",
     })
+
+  def server_close(self) -> None:
+    try:
+      self.candles.close()
+    except Exception:
+      pass
+    super().server_close()
 
 
 class MarketChartsHandler(BaseHTTPRequestHandler):
@@ -713,11 +722,35 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.OK, payload)
       return
 
+    if path == "/api/candles/stats":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      self._send_json(HTTPStatus.OK, self.server.candles.stats(include_ids=True))
+      return
+
+    if path == "/api/candles":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      sym_id = (qs.get("id", [""])[0] or "").strip()
+      gran = (qs.get("gran", ["daily"])[0] or "daily").strip().lower()
+      if gran not in ("daily", "hourly") or not CANDLE_ID_RE.match(sym_id):
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid parameters"})
+        return
+      rec = self.server.candles.get(sym_id, gran)
+      if rec is None:
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not cached"})
+        return
+      self._send_json(HTTPStatus.OK, rec)
+      return
+
     self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not found")
 
   def do_POST(self) -> None:
     parsed = urlparse(self.path)
-    if parsed.path != "/api/state":
+    if parsed.path not in ("/api/state", "/api/candles"):
       self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
       return
     if not self._check_same_origin(require_origin=True):
@@ -740,6 +773,28 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       return
     if not isinstance(body, dict):
       self._send_json(HTTPStatus.BAD_REQUEST, {"error": "expected json object"})
+      return
+    if parsed.path == "/api/candles":
+      sym_id = str(body.get("id") or "").strip()
+      gran = str(body.get("gran") or "daily").strip().lower()
+      rows = body.get("rows")
+      if gran not in ("daily", "hourly") or not CANDLE_ID_RE.match(sym_id) or not isinstance(rows, list) or not rows:
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid candle payload"})
+        return
+      try:
+        cnt = self.server.candles.put(
+            sym_id,
+            gran,
+            rows,
+            fully_loaded=bool(body.get("fullyLoaded", True)),
+            exhausted=bool(body.get("exhausted", False)),
+            hist_ver=int(body.get("histVer") or 2),
+            saved_ms=int(body.get("savedMs") or int(time.time() * 1000)),
+        )
+      except Exception as exc:
+        self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        return
+      self._send_json(HTTPStatus.OK, {"ok": True, "count": cnt})
       return
     try:
       rev, changed = self.server.store.apply(body)

@@ -261,6 +261,7 @@
           <span class="corr-badge" id="scan-match-badge" hidden></span>
         </div>
         <div class="corr-hdr-acts">
+          <button type="button" class="db-btn" id="scan-sync-btn" title="Download / sync all timeframe data locally (Alt+D)">Sync Data&hellip;</button>
           <button type="button" class="db-btn primary scan-run-btn" id="scan-run-btn">Scan</button>
           <button type="button" class="db-btn danger" id="scan-stop-btn" hidden>Stop</button>
           <button type="button" class="corr-close" id="scan-close" title="Close (Esc)" aria-label="Close">&times;</button>
@@ -326,6 +327,10 @@
           <div class="corr-grp scan-scope-grp">
             <span class="corr-lbl">Symbols</span>
             <select id="scan-scope-sel" class="scan-sel" aria-label="Symbol universe"></select>
+            <label class="scan-chk" title="Scan only locally synced/cached symbols (instant, no network requests)">
+              <input type="checkbox" id="scan-cache-only">
+              <span>Cached only</span>
+            </label>
           </div>
         </div>
       </div>
@@ -339,6 +344,94 @@
         </div>
       </div>
       <div class="scan-results" id="scan-results"></div>
+    </div>
+  </div>
+  <div class="corr-backdrop" id="sync-modal" hidden>
+    <div class="corr-card scan-card sync-card" role="dialog" aria-modal="true" aria-label="Market Data Sync">
+      <div class="corr-hdr">
+        <div class="corr-hdr-left">
+          <span class="corr-title">Market Data Sync</span>
+          <span class="corr-badge" id="sync-badge" hidden></span>
+        </div>
+        <div class="corr-hdr-acts">
+          <button type="button" class="db-btn" id="sync-retry-btn" hidden>Retry Failed</button>
+          <button type="button" class="db-btn primary scan-run-btn" id="sync-start-btn">Start Sync</button>
+          <button type="button" class="db-btn" id="sync-pause-btn" hidden>Pause</button>
+          <button type="button" class="db-btn danger" id="sync-stop-btn" hidden>Stop</button>
+          <button type="button" class="corr-close" id="sync-close" title="Close (continues in background if running)" aria-label="Close">&times;</button>
+        </div>
+      </div>
+      <div class="sync-stats-grid">
+        <div class="corr-stat">
+          <span class="corr-stat-k">Daily+ Cache (1D&ndash;1Y)</span>
+          <span class="corr-stat-v sync-stat-v" id="sync-stat-daily">&mdash;</span>
+          <span class="corr-stat-sub">Derives 13 timeframes locally</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Hourly Cache (1H&ndash;12H)</span>
+          <span class="corr-stat-v sync-stat-v" id="sync-stat-hourly">&mdash;</span>
+          <span class="corr-stat-sub">Derives 7 intraday timeframes</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Local Storage</span>
+          <span class="corr-stat-v sync-stat-v" id="sync-stat-storage">&mdash;</span>
+          <span class="corr-stat-sub">IndexedDB cache (charts &amp; screener)</span>
+        </div>
+      </div>
+      <div class="scan-ctrl-wrap">
+        <div class="corr-ctrl-bar scan-ctrl-row">
+          <div class="corr-grp">
+            <span class="corr-lbl">Symbols</span>
+            <select id="sync-scope-sel" class="scan-sel sync-scope-sel" aria-label="Sync symbol universe"></select>
+          </div>
+          <div class="corr-grp">
+            <span class="corr-lbl">Timeframes</span>
+            <div class="corr-seg" id="sync-tf-seg">
+              <button type="button" data-synctf="all" class="active" title="Sync both Daily (1D–1Y) and Hourly (1H–12H) for all 20 timeframes">All (1H&ndash;1Y)</button>
+              <button type="button" data-synctf="daily" title="Sync Daily base data (covers 1D, 2D, 3D, 4D, 1W–3W, 1M–6M, 1Y)">Daily+ (1D&ndash;1Y)</button>
+              <button type="button" data-synctf="hourly" title="Sync Hourly base data (covers 1H, 2H, 3H, 4H, 6H, 8H, 12H)">Hourly (1H&ndash;12H)</button>
+            </div>
+          </div>
+        </div>
+        <div class="corr-ctrl-bar scan-ctrl-row">
+          <div class="corr-grp">
+            <span class="corr-lbl">Mode</span>
+            <div class="corr-seg" id="sync-mode-seg">
+              <button type="button" data-syncmode="incremental" class="active" title="Skip fresh cached symbols and delta-update stale ones">Incremental</button>
+              <button type="button" data-syncmode="full" title="Re-download full history for every symbol">Force Full</button>
+            </div>
+          </div>
+          <div class="corr-grp">
+            <span class="corr-lbl">Workers</span>
+            <select id="sync-conc-sel" class="scan-sel mono" aria-label="Sync concurrency">
+              <option value="3">3 (Gentle)</option>
+              <option value="6" selected>6 (Balanced)</option>
+              <option value="10">10 (Fast)</option>
+            </select>
+          </div>
+          <div class="corr-grp sync-io-grp">
+            <button type="button" class="db-btn" id="sync-export-btn" title="Export cached candles as JSON">Export Cache&hellip;</button>
+            <button type="button" class="db-btn" id="sync-import-btn" title="Import previously exported candles JSON">Import Cache&hellip;</button>
+            <button type="button" class="db-btn danger" id="sync-clear-btn" title="Clear cached daily &amp; hourly candles">Clear Cache</button>
+          </div>
+        </div>
+      </div>
+      <div class="sync-resume-bar" id="sync-resume-bar" hidden>
+        <span id="sync-resume-txt"></span>
+        <span class="sync-resume-acts">
+          <button type="button" class="db-btn primary scan-run-btn" id="sync-resume-btn">Resume</button>
+          <button type="button" class="db-btn" id="sync-discard-resume-btn">Discard</button>
+        </span>
+      </div>
+      <div class="scan-status-bar">
+        <div class="scan-prog-track" id="sync-prog-track" hidden>
+          <div class="scan-prog-fill" id="sync-prog-fill"></div>
+        </div>
+        <div class="scan-status-row">
+          <span class="scan-status-txt" id="sync-status-txt">Select a symbol universe and timeframe coverage, then click Start Sync.</span>
+        </div>
+      </div>
+      <div class="scan-results" id="sync-log"></div>
     </div>
   </div>
   <div class="wl-hover-pop" id="wl-hover-pop" role="tooltip" hidden></div>

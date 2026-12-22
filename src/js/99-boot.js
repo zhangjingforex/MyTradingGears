@@ -50,6 +50,7 @@
     if (corrModal && !corrModal.hidden && typeof renderCorrCharts === "function") renderCorrCharts();
     if (volModal && !volModal.hidden && typeof renderVolCharts === "function") renderVolCharts();
     if (typeof syncScreenerLangUi === "function") syncScreenerLangUi();
+    if (typeof syncDataSyncLangUi === "function") syncDataSyncLangUi();
     lastHintText = "";
     if (typeof syncAndroidLangUi === "function") syncAndroidLangUi();
     scheduleHeaderOverflow(true);

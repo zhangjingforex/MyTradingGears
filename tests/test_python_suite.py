@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from py import crypto_feeds, guide_builder, indicators, io_utils, server, state_schema, sync_android_assets
+from py import crypto_feeds, data_sync, guide_builder, indicators, io_utils, server, state_schema, sync_android_assets
 
 
 class TestIoUtils(unittest.TestCase):
@@ -310,6 +310,78 @@ class TestAndroidAssetSync(unittest.TestCase):
             self.assertTrue((dest / "docs" / "user_guide_zh.html").is_file())
             self.assertTrue((dest / "docs" / "guide" / "sample.png").is_file())
             self.assertFalse((dest / "docs" / "guide" / "ignore.txt").exists())
+
+
+class TestDataSyncAndCandleCacheApi(unittest.TestCase):
+    def test_catalog_loader_includes_all_available_symbols(self):
+        all_syms = data_sync.load_all_symbols(ROOT, scope="all", include_live_coinbase=False)
+        ids = {s["id"] for s in all_syms}
+        self.assertGreater(len(all_syms), 20000, f"Expected >20k symbols, got {len(all_syms)}")
+        for expected in ("BTC-USD", "US:AAPL", ".SPX", "HK:0700", "SH:600519", "FUT:GC1!", "FX:EURUSD", ".BCOM"):
+            self.assertIn(expected, ids, f"Missing expected symbol {expected} from catalog")
+
+    def test_candle_cache_store_and_server_endpoints(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            db_path = root / "market_data_cache.sqlite"
+            cs = data_sync.CandleCacheStore(db_path)
+            try:
+                rows_d = [["2026-12-20", 100.0, 105.0, 99.0, 104.0, 1200], ["2026-12-21", 104.0, 108.0, 103.0, 107.0, 1500]]
+                rows_h = [[1797724800, 104.0, 106.0, 103.5, 105.5, 300], [1797728400, 105.5, 108.0, 105.0, 107.0, 420]]
+                self.assertEqual(cs.put("US:AAPL", "daily", rows_d, fully_loaded=True), 2)
+                self.assertEqual(cs.put("US:AAPL", "hourly", rows_h, fully_loaded=True), 2)
+                got_d = cs.get("US:AAPL", "daily")
+                self.assertIsNotNone(got_d)
+                self.assertEqual(len(got_d["rows"]), 2)
+                self.assertTrue(got_d["fullyLoaded"])
+                st = cs.stats(include_ids=True)
+                self.assertEqual(st["countDaily"], 1)
+                self.assertEqual(st["countHourly"], 1)
+                self.assertIn("US:AAPL", st["dailyIds"])
+            finally:
+                cs.close()
+
+            # Test HTTP /api/candles GET, POST, stats
+            state_file = root / "user_state.json"
+            html_file = root / "market_charts.html"
+            html_file.write_text("<html><!--__SERVER_STATE__--></html>", encoding="utf-8")
+            store = server.StateStore(state_file)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_file, store, verbose=False)
+            port = httpd.bound_port
+            th = threading.Thread(target=httpd.serve_forever, daemon=True)
+            th.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            base = f"http://127.0.0.1:{port}"
+            try:
+                with opener.open(f"{base}/api/candles?id=US:AAPL&gran=daily", timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                    rec = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(rec["id"], "US:AAPL")
+                    self.assertEqual(len(rec["rows"]), 2)
+
+                post_body = json.dumps({
+                    "id": "BTC-USD",
+                    "gran": "daily",
+                    "rows": [["2026-12-21", 90000, 92000, 89500, 91500, 5000]],
+                    "fullyLoaded": True,
+                }).encode("utf-8")
+                req = urllib.request.Request(
+                    f"{base}/api/candles",
+                    data=post_body,
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with opener.open(req, timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertTrue(json.loads(r.read().decode("utf-8")).get("ok"))
+
+                with opener.open(f"{base}/api/candles/stats", timeout=5) as r:
+                    st = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(st["countDaily"], 2)
+                    self.assertIn("BTC-USD", st["dailyIds"])
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
 
 
 if __name__ == "__main__":

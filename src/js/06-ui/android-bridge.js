@@ -461,6 +461,10 @@
         closeTvSheet();
         if (typeof openScanModal === "function") openScanModal(false);
       }));
+      list.appendChild(makeSheetListRow("Market Data Sync", "\u203a", false, () => {
+        closeTvSheet();
+        if (typeof openSyncModal === "function") openSyncModal();
+      }));
       list.appendChild(makeSheetListRow("Correlation Chart", "\u203a", false, () => {
         closeTvSheet();
         if (typeof openCorrModal === "function") openCorrModal();
@@ -525,6 +529,7 @@
     ]);
 
     addSection("Data & Backup", [
+      { label: "Download / Sync Market Data", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openSyncModal === "function") openSyncModal(); } },
       { label: "Import Trading History CSV", val: "\u203a", onClick: () => { setAndroidTab("th"); if (thImportBtn) thImportBtn.click(); } },
       { label: "Export Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof exportSettingsJson === "function") exportSettingsJson(); } },
       { label: "Import Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof importSettingsJsonFile === "function") importSettingsJsonFile(); } },
@@ -764,6 +769,7 @@
     if (corrModal && !corrModal.hidden) return false;
     if (volModal && !volModal.hidden) return false;
     if (scanModal && !scanModal.hidden) return false;
+    if (syncModal && !syncModal.hidden) return false;
     if (symPop && !symPop.hidden) return false;
     if (ctxMenu && !ctxMenu.hidden) return false;
     return true;
@@ -877,6 +883,10 @@
       }
       if (scanModal && !scanModal.hidden && typeof closeScanModal === "function") {
         closeScanModal();
+        return true;
+      }
+      if (syncModal && !syncModal.hidden && typeof closeSyncModal === "function") {
+        closeSyncModal();
         return true;
       }
       if (symPop && !symPop.hidden && typeof closeSymbolPicker === "function") {

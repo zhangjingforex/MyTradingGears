@@ -160,6 +160,7 @@
     if (!IS_EMBED) {
       addSep();
       addItem("Signal Screener\u2026", () => { if (typeof openScanModal === "function") openScanModal(false); }, { hint: "Alt+S" });
+      addItem("Download / Sync Market Data\u2026", () => { if (typeof openSyncModal === "function") openSyncModal(); }, { hint: "Alt+D" });
       addItem("User Guide", () => { if (typeof openUserGuide === "function") openUserGuide(); }, { hint: "F1" });
       addItem(isZh() ? "Switch to English" : "\u5207\u6362\u5230\u7b80\u4f53\u4e2d\u6587", () => setUiLang(isZh() ? "en" : "zh", true));
     }

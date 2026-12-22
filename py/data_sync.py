@@ -1,0 +1,876 @@
+"""Bulk & incremental market-data downloader/cache for MyTradingGears (stdlib-only Python 3).
+
+Downloads and incrementally syncs Daily (1D -> derives 1D..1Y) and Hourly (1H -> derives 1H..12H)
+candle datasets across all available ticker symbols (~24,500+) into a crash-safe SQLite WAL cache
+(`market_data_cache.sqlite`), shared seamlessly with `serve_market_charts.py` via `/api/candles`.
+"""
+
+from __future__ import annotations
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import csv
+import datetime
+import json
+import math
+from pathlib import Path
+import re
+import signal
+import sqlite3
+import sys
+import threading
+import time
+from urllib.parse import quote
+
+from py.http_utils import fetch_json
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = BASE_DIR / "market_data_cache.sqlite"
+SYMBOLS_JS_PATH = BASE_DIR / "src" / "js" / "01-catalog" / "symbols-data.js"
+US_STOCKS_CSV = BASE_DIR / "us_stocks_list.csv"
+HKCN_STOCKS_CSV = BASE_DIR / "hk_cn_stocks_list.csv"
+USER_STATE_JSON = BASE_DIR / "user_state.json"
+
+DAILY_HIST_VERSION = 2
+HOURLY_HIST_VERSION = 2
+MAX_HOURLY_ROWS = 60000
+DAY_SEC = 86400
+HOUR_SEC = 3600
+CNBC_DAILY_EARLIEST = "18900101000000"
+CNBC_HOURLY_CHUNK_SEC = 75 * DAY_SEC
+CNBC_BARS_API = "https://ts-api.cnbc.com/harmony/app/bars"
+CB_API = "https://api.exchange.coinbase.com"
+QQ_DAILY_API = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+QQ_HOURLY_API = "https://ifzq.gtimg.cn/appstock/app/kline/mkline"
+FNG_CRYPTO_API = "https://api.alternative.me/fng/?limit=0&format=json"
+DEFILLAMA_TVL_API = "https://api.llama.fi/v2/historicalChainTvl"
+DEFILLAMA_DEX_API = "https://api.llama.fi/overview/dexs?excludeTotalDataChart=false&excludeTotalDataChartBreakdown=true"
+BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+CANDLE_ID_RE = re.compile(r"^[A-Za-z0-9._:!\-@/=]{1,48}$")
+
+
+def _utc_today_iso() -> str:
+  return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def _add_days_iso(iso_date: str, days: int) -> str:
+  dt = datetime.date.fromisoformat(iso_date[:10]) + datetime.timedelta(days=days)
+  return dt.isoformat()
+
+
+def _fmt_cnbc_ts(ts_sec: int) -> str:
+  return datetime.datetime.fromtimestamp(ts_sec, tz=datetime.timezone.utc).strftime("%Y%m%d%H%M%S")
+
+
+def _parse_num(val: object) -> float:
+  if val is None or val == "":
+    return math.nan
+  try:
+    return float(str(val).replace(",", ""))
+  except (TypeError, ValueError):
+    return math.nan
+
+
+def _pad_hk_code(raw: str) -> str:
+  digits = re.sub(r"\D", "", str(raw or ""))
+  if not digits:
+    return ""
+  n = int(digits)
+  if n <= 0:
+    return ""
+  return f"{n:04d}" if n <= 9999 else str(n)
+
+
+def _infer_cn_market(code: str) -> str:
+  if code.startswith(("6", "9", "5")):
+    return "SH"
+  if code.startswith(("8", "4", "92")):
+    return "BJ"
+  return "SZ"
+
+
+class CandleCacheStore:
+  """Thread-safe SQLite WAL cache for daily & hourly candles shared by CLI and local server."""
+
+  def __init__(self, path: Path = DEFAULT_DB_PATH) -> None:
+    self.path = path.resolve()
+    self._lock = threading.Lock()
+    self.path.parent.mkdir(parents=True, exist_ok=True)
+    self._conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=30.0)
+    self._conn.execute("PRAGMA journal_mode=WAL;")
+    self._conn.execute("PRAGMA synchronous=NORMAL;")
+    self._conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS candles (
+          sym_id TEXT NOT NULL,
+          gran TEXT NOT NULL CHECK(gran IN ('daily','hourly')),
+          rows_json TEXT NOT NULL,
+          bar_count INTEGER NOT NULL DEFAULT 0,
+          earliest TEXT NOT NULL DEFAULT '',
+          latest TEXT NOT NULL DEFAULT '',
+          fully_loaded INTEGER NOT NULL DEFAULT 0,
+          exhausted INTEGER NOT NULL DEFAULT 0,
+          hist_ver INTEGER NOT NULL DEFAULT 2,
+          saved_ms INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (sym_id, gran)
+        )
+        """
+    )
+    self._conn.commit()
+
+  def close(self) -> None:
+    with self._lock:
+      try:
+        self._conn.close()
+      except Exception:
+        pass
+
+  def get(self, sym_id: str, gran: str) -> dict[str, object] | None:
+    if gran not in ("daily", "hourly") or not CANDLE_ID_RE.match(sym_id):
+      return None
+    with self._lock:
+      cur = self._conn.execute(
+          "SELECT rows_json, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms "
+          "FROM candles WHERE sym_id=? AND gran=?",
+          (sym_id, gran),
+      )
+      row = cur.fetchone()
+    if not row:
+      return None
+    try:
+      rows = json.loads(row[0])
+    except Exception:
+      return None
+    if not isinstance(rows, list) or not rows:
+      return None
+    rec: dict[str, object] = {
+        "id": sym_id,
+        "rows": rows,
+        "fullyLoaded": bool(row[3]),
+        "exhausted": bool(row[4]),
+        "histVer": int(row[5]),
+        "savedMs": int(row[6]),
+    }
+    if gran == "hourly":
+      try:
+        rec["earliestTs"] = int(row[1]) if row[1] else int(rows[0][0])
+        rec["latestTs"] = int(row[2]) if row[2] else int(rows[-1][0])
+      except (TypeError, ValueError, IndexError):
+        pass
+    return rec
+
+  def get_meta(self, sym_id: str, gran: str) -> dict[str, object] | None:
+    if gran not in ("daily", "hourly"):
+      return None
+    with self._lock:
+      cur = self._conn.execute(
+          "SELECT bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms "
+          "FROM candles WHERE sym_id=? AND gran=?",
+          (sym_id, gran),
+      )
+      row = cur.fetchone()
+    if not row:
+      return None
+    return {
+        "barCount": int(row[0]),
+        "earliest": row[1],
+        "latest": row[2],
+        "fullyLoaded": bool(row[3]),
+        "exhausted": bool(row[4]),
+        "histVer": int(row[5]),
+        "savedMs": int(row[6]),
+    }
+
+  def put(
+      self,
+      sym_id: str,
+      gran: str,
+      rows: list[list],
+      *,
+      fully_loaded: bool = True,
+      exhausted: bool = False,
+      hist_ver: int | None = None,
+      saved_ms: int | None = None,
+      overwrite: bool = False,
+  ) -> int:
+    if gran not in ("daily", "hourly") or not CANDLE_ID_RE.match(sym_id) or not rows:
+      return 0
+    ver = hist_ver if hist_ver is not None else (DAILY_HIST_VERSION if gran == "daily" else HOURLY_HIST_VERSION)
+    now_ms = int(saved_ms if saved_ms is not None else time.time() * 1000)
+    with self._lock:
+      final_rows = rows
+      final_full = bool(fully_loaded)
+      final_exh = bool(exhausted)
+      if not overwrite:
+        cur = self._conn.execute(
+            "SELECT rows_json, fully_loaded, exhausted, hist_ver FROM candles WHERE sym_id=? AND gran=?",
+            (sym_id, gran),
+        )
+        prev = cur.fetchone()
+        if prev and int(prev[3]) == ver:
+          try:
+            old_rows = json.loads(prev[0])
+          except Exception:
+            old_rows = []
+          if isinstance(old_rows, list) and len(old_rows) > len(rows) and not fully_loaded and not exhausted:
+            merged = {r[0]: r for r in old_rows if isinstance(r, list) and len(r) >= 5}
+            for r in rows:
+              if isinstance(r, list) and len(r) >= 5:
+                merged[r[0]] = r
+            final_rows = [merged[k] for k in sorted(merged.keys())]
+            final_full = bool(prev[1]) or final_full
+            final_exh = bool(prev[2]) or final_exh
+      if gran == "hourly" and len(final_rows) > MAX_HOURLY_ROWS:
+        final_rows = final_rows[-MAX_HOURLY_ROWS:]
+      earliest = str(final_rows[0][0])
+      latest = str(final_rows[-1][0])
+      encoded = json.dumps(final_rows, separators=(",", ":"))
+      self._conn.execute(
+          """
+          INSERT INTO candles (sym_id, gran, rows_json, bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(sym_id, gran) DO UPDATE SET
+            rows_json=excluded.rows_json,
+            bar_count=excluded.bar_count,
+            earliest=excluded.earliest,
+            latest=excluded.latest,
+            fully_loaded=excluded.fully_loaded,
+            exhausted=excluded.exhausted,
+            hist_ver=excluded.hist_ver,
+            saved_ms=excluded.saved_ms
+          """,
+          (sym_id, gran, encoded, len(final_rows), earliest, latest, int(final_full), int(final_exh), ver, now_ms),
+      )
+      self._conn.commit()
+    return len(final_rows)
+
+  def stats(self, include_ids: bool = True) -> dict[str, object]:
+    with self._lock:
+      daily_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='daily'")]
+      hourly_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='hourly'")]
+      row = self._conn.execute("SELECT MAX(saved_ms) FROM candles").fetchone()
+    db_size = 0
+    for suffix in ("", "-wal", "-shm"):
+      p = Path(str(self.path) + suffix)
+      if p.is_file():
+        db_size += p.stat().st_size
+    out: dict[str, object] = {
+        "countDaily": len(daily_ids),
+        "countHourly": len(hourly_ids),
+        "dbSizeBytes": db_size,
+        "updatedMs": int(row[0] or 0) if row else 0,
+    }
+    if include_ids:
+      out["dailyIds"] = daily_ids
+      out["hourlyIds"] = hourly_ids
+    return out
+
+  def clear(self, gran: str | None = None) -> None:
+    with self._lock:
+      if gran in ("daily", "hourly"):
+        self._conn.execute("DELETE FROM candles WHERE gran=?", (gran,))
+      else:
+        self._conn.execute("DELETE FROM candles")
+      self._conn.commit()
+      try:
+        self._conn.execute("VACUUM")
+      except Exception:
+        pass
+
+
+def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[str, object]]:
+  """Parse curated built-in symbol definitions directly from symbols-data.js so CLI never drifts."""
+  if not js_path.is_file():
+    return []
+  text = js_path.read_text(encoding="utf-8")
+  syms: list[dict[str, object]] = []
+  seen: set[str] = set()
+
+  def add(item: dict[str, object]) -> None:
+    sid = str(item.get("id") or "")
+    if not sid or sid in seen:
+      return
+    seen.add(sid)
+    syms.append(item)
+
+  # 1. makeSpot("BTC", ...)
+  for m in re.finditer(r'makeSpot\(\s*"([A-Z0-9]+)"', text):
+    base = m.group(1)
+    add({"id": f"{base}-USD", "label": f"{base}/USD", "provider": "coinbase", "group": "crypto", "curated": True})
+
+  # 2. makeFx("EUR/USD", "EUR=", ...)
+  for m in re.finditer(r'makeFx\(\s*"([^"]+)"\s*,\s*"([^"]+)"', text):
+    lbl, cnbc = m.group(1), m.group(2)
+    pair = re.sub(r"[^A-Z0-9]", "", lbl.upper())
+    add({"id": f"FX:{pair}", "label": lbl, "provider": "cnbc", "cnbc_sym": cnbc, "group": "fx", "curated": True})
+
+  # 3. FX_EXTRA_RAW lines: "AUD/CAD|AUDCAD=|..."
+  for m in re.finditer(r'"([A-Z]{3}/[A-Z]{3})\|([A-Z0-9]+=)\|', text):
+    lbl, cnbc = m.group(1), m.group(2)
+    pair = lbl.replace("/", "")
+    add({"id": f"FX:{pair}", "label": lbl, "provider": "cnbc", "cnbc_sym": cnbc, "group": "fx", "curated": True})
+
+  # 4. makeFut("ES1!", "@SP.1", ...)
+  for m in re.finditer(r'makeFut\(\s*"([^"]+)"\s*,\s*"([^"]+)"', text):
+    lbl, cnbc = m.group(1).strip(), m.group(2).strip()
+    add({"id": f"FUT:{lbl}", "label": lbl, "provider": "cnbc", "cnbc_sym": cnbc, "group": "comm_fut", "curated": True})
+
+  # 5. Object literals with provider: "cnbc" | "qq" | "fng"
+  for m in re.finditer(r"\{[^{}]*?\bid:\s*\"([^\"]+)\"[^{}]*?\bprovider:\s*\"(cnbc|qq|fng)\"[^{}]*?\}", text):
+    block = m.group(0)
+    sid = m.group(1)
+    prov = m.group(2)
+    lbl_m = re.search(r'\blabel:\s*"([^"]+)"', block)
+    cnbc_m = re.search(r'\bcnbcSym:\s*"([^"]+)"', block)
+    qq_m = re.search(r'\bqqSym:\s*"([^"]+)"', block)
+    fng_m = re.search(r'\bfngSrc:\s*"([^"]+)"', block)
+    tag_m = re.search(r'\btag:\s*"([^"]+)"', block)
+    no_hr = bool(re.search(r"\bnoHourly:\s*true\b", block))
+    close_only = bool(re.search(r"\bcloseOnly:\s*true\b", block))
+    tag = tag_m.group(1) if tag_m else ""
+    grp = "indices"
+    if tag == "CMDTY IDX":
+      grp = "comm_fut"
+    elif tag in ("CRYPTO IDX", "DEFI", "SENTIMENT"):
+      grp = "crypto"
+    add({
+        "id": sid,
+        "label": lbl_m.group(1) if lbl_m else sid,
+        "provider": prov,
+        "cnbc_sym": cnbc_m.group(1) if cnbc_m else sid,
+        "qq_sym": qq_m.group(1) if qq_m else "",
+        "fng_src": fng_m.group(1) if fng_m else "",
+        "no_hourly": no_hr or prov == "fng",
+        "close_only": close_only,
+        "vol_mult": 100,
+        "group": grp,
+        "curated": True,
+    })
+
+  # 6. Popular stocks / HK / CN
+  for m in re.finditer(r'makeStock\(\s*"([^"]+)"', text):
+    t = m.group(1).upper()
+    add({"id": f"US:{t}", "label": t, "provider": "cnbc", "cnbc_sym": t, "group": "us", "curated": True})
+  for m in re.finditer(r'makeHkStock\(\s*"([^"]+)"', text):
+    code = _pad_hk_code(m.group(1))
+    if code:
+      add({"id": f"HK:{code}", "label": f"{code}.HK", "provider": "cnbc", "cnbc_sym": f"{code}-HK", "group": "hk_cn", "curated": True})
+  for m in re.finditer(r'makeCnStock\(\s*"([^"]+)"', text):
+    raw = m.group(1).upper()
+    code = re.sub(r"\D", "", raw)[:6]
+    if len(code) == 6:
+      mkt = "SH" if ".SS" in raw else ("SZ" if ".SZ" in raw else ("BJ" if ".BJ" in raw else _infer_cn_market(code)))
+      add({"id": f"{mkt}:{code}", "label": raw, "provider": "qq", "qq_sym": f"{mkt.lower()}{code}", "vol_mult": 100, "group": "hk_cn", "curated": True})
+
+  return syms
+
+
+def load_all_symbols(
+    base_dir: Path = BASE_DIR,
+    *,
+    scope: str = "all",
+    include_live_coinbase: bool = False,
+) -> list[dict[str, object]]:
+  """Build deduplicated symbol universe matching market_charts.html."""
+  by_id: dict[str, dict[str, object]] = {}
+
+  def add(item: dict[str, object]) -> None:
+    sid = str(item.get("id") or "")
+    if sid and sid not in by_id:
+      by_id[sid] = item
+
+  for item in _extract_js_catalog_symbols(base_dir / "src" / "js" / "01-catalog" / "symbols-data.js"):
+    add(item)
+
+  if include_live_coinbase and scope in ("all", "crypto"):
+    try:
+      prods = fetch_json(f"{CB_API}/products", timeout=10)
+      if isinstance(prods, list):
+        for p in prods:
+          if not isinstance(p, dict):
+            continue
+          if p.get("quote_currency") != "USD" or p.get("status") != "online" or p.get("trading_disabled"):
+            continue
+          pid = str(p.get("id") or "").upper()
+          base = str(p.get("base_currency") or "").upper()
+          if pid and base:
+            add({"id": pid, "label": f"{base}/USD", "provider": "coinbase", "group": "crypto", "curated": False})
+    except Exception:
+      pass
+
+  us_csv = base_dir / "us_stocks_list.csv"
+  if us_csv.is_file():
+    with us_csv.open("r", encoding="utf-8", newline="") as f:
+      for row in csv.DictReader(f):
+        t = (row.get("symbol") or "").strip().upper()
+        if t:
+          add({"id": f"US:{t}", "label": t, "provider": "cnbc", "cnbc_sym": t, "group": "us", "curated": False})
+
+  hkcn_csv = base_dir / "hk_cn_stocks_list.csv"
+  if hkcn_csv.is_file():
+    with hkcn_csv.open("r", encoding="utf-8", newline="") as f:
+      for row in csv.DictReader(f):
+        sym = (row.get("symbol") or "").strip().upper()
+        ex = (row.get("exchange") or "").strip().upper()
+        if not sym:
+          continue
+        if ex == "HK" or sym.endswith(".HK"):
+          code = _pad_hk_code(sym)
+          if code:
+            add({"id": f"HK:{code}", "label": f"{code}.HK", "provider": "cnbc", "cnbc_sym": f"{code}-HK", "group": "hk_cn", "curated": False})
+        else:
+          code = re.sub(r"\D", "", sym)[:6]
+          if len(code) == 6:
+            mkt = "SH" if sym.endswith(".SS") or ex in ("SH", "STAR") else ("SZ" if sym.endswith(".SZ") or ex == "SZ" else ("BJ" if sym.endswith(".BJ") or ex == "BJ" else _infer_cn_market(code)))
+            add({"id": f"{mkt}:{code}", "label": sym, "provider": "qq", "qq_sym": f"{mkt.lower()}{code}", "vol_mult": 100, "group": "hk_cn", "curated": False})
+
+  wl_ids: list[str] = []
+  state_path = base_dir / "user_state.json"
+  if state_path.is_file():
+    try:
+      st = json.loads(state_path.read_text(encoding="utf-8"))
+      st_map = st.get("state") if isinstance(st, dict) and isinstance(st.get("state"), dict) else st
+      wls = st_map.get("tv.watchlists") if isinstance(st_map, dict) else None
+      if isinstance(wls, dict) and isinstance(wls.get("lists"), list):
+        for wl in wls["lists"]:
+          if isinstance(wl, dict) and isinstance(wl.get("items"), list):
+            for it in wl["items"]:
+              if isinstance(it, str) and it:
+                wl_ids.append(it)
+    except Exception:
+      pass
+
+  if scope == "watchlist":
+    return [by_id[i] for i in dict.fromkeys(wl_ids) if i in by_id]
+  if scope == "curated":
+    return [v for v in by_id.values() if v.get("curated")]
+  if scope in ("us", "hk_cn", "crypto", "indices", "comm_fut", "fx"):
+    return [v for v in by_id.values() if v.get("group") == scope]
+  return list(by_id.values())
+
+
+def _fetch_cnbc_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  today = _utc_today_iso()
+  is_delta = (not force) and bool(existing_rows)
+  start_str = (_add_days_iso(str(existing_rows[-1][0]), -3).replace("-", "") + "000000") if is_delta else CNBC_DAILY_EARLIEST
+  end_str = _add_days_iso(today, 2).replace("-", "") + "000000"
+  cnbc_sym = quote(str(sym.get("cnbc_sym") or sym["id"]), safe="")
+  url = f"{CNBC_BARS_API}/{cnbc_sym}/1D/{start_str}/{end_str}/adjusted/EST5EDT.json"
+  payload = fetch_json(url, timeout=15, retries=3, user_agent=BROWSER_UA)
+  bars = ((payload or {}).get("barData") or {}).get("priceBars") or []
+  flat_only = bool(sym.get("close_only"))
+  parsed: list[list] = []
+  pc = float(existing_rows[-1][4]) if is_delta else None
+  for b in bars:
+    if not isinstance(b, dict):
+      continue
+    tt = str(b.get("tradeTime") or "")
+    if len(tt) < 8:
+      continue
+    c = _parse_num(b.get("close"))
+    if not math.isfinite(c) or c <= 0:
+      continue
+    o_raw = _parse_num(b.get("open"))
+    h_raw = _parse_num(b.get("high"))
+    l_raw = _parse_num(b.get("low"))
+    v_raw = _parse_num(b.get("volume"))
+    o = o_raw if (not flat_only and math.isfinite(o_raw) and o_raw > 0) else (pc if pc is not None else c)
+    h = max(h_raw, o, c) if (not flat_only and math.isfinite(h_raw) and h_raw > 0) else max(o, c)
+    lo = min(l_raw, o, c) if (not flat_only and math.isfinite(l_raw) and l_raw > 0) else min(o, c)
+    v = v_raw if (math.isfinite(v_raw) and v_raw > 0) else 0
+    parsed.append([f"{tt[:4]}-{tt[4:6]}-{tt[6:8]}", o, h, lo, c, v])
+    pc = c
+  if is_delta:
+    by_d = {r[0]: r for r in existing_rows}
+    for r in parsed:
+      by_d[r[0]] = r
+    return [by_d[k] for k in sorted(by_d.keys())]
+  return parsed
+
+
+def _fetch_cnbc_hourly(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  now_hr = (int(time.time()) // HOUR_SEC) * HOUR_SEC
+  by_ts: dict[int, list] = {} if force else {int(r[0]): r for r in existing_rows if isinstance(r, list) and len(r) >= 5}
+  is_delta = (not force) and len(by_ts) >= 150
+  cnbc_sym = quote(str(sym.get("cnbc_sym") or sym["id"]), safe="")
+  if is_delta:
+    latest = max(by_ts.keys())
+    ranges = [(max(latest - 2 * HOUR_SEC, now_hr - CNBC_HOURLY_CHUNK_SEC), now_hr + HOUR_SEC)]
+  else:
+    ranges = [
+        (now_hr - 2 * CNBC_HOURLY_CHUNK_SEC, now_hr - CNBC_HOURLY_CHUNK_SEC),
+        (now_hr - CNBC_HOURLY_CHUNK_SEC, now_hr + HOUR_SEC),
+    ]
+  for s_ts, e_ts in ranges:
+    url = f"{CNBC_BARS_API}/{cnbc_sym}/1H/{_fmt_cnbc_ts(s_ts)}/{_fmt_cnbc_ts(e_ts)}/adjusted/UTC.json"
+    try:
+      payload = fetch_json(url, timeout=15, retries=3, user_agent=BROWSER_UA)
+    except Exception:
+      continue
+    bars = ((payload or {}).get("barData") or {}).get("priceBars") or []
+    for b in bars:
+      if not isinstance(b, dict):
+        continue
+      ms = _parse_num(b.get("tradeTimeinMills"))
+      if not math.isfinite(ms):
+        continue
+      ts = int(ms // (HOUR_SEC * 1000)) * HOUR_SEC
+      if ts > now_hr + HOUR_SEC:
+        continue
+      o = _parse_num(b.get("open"))
+      h = _parse_num(b.get("high"))
+      lo = _parse_num(b.get("low"))
+      c = _parse_num(b.get("close"))
+      v_raw = _parse_num(b.get("volume"))
+      if not all(math.isfinite(x) and x > 0 for x in (o, h, lo, c)):
+        continue
+      hi = max(o, h, lo, c)
+      lw = min(o, h, lo, c)
+      v = v_raw if (math.isfinite(v_raw) and v_raw > 0) else 0
+      prev = by_ts.get(ts)
+      if prev is not None:
+        prev[2] = max(prev[2], hi)
+        prev[3] = min(prev[3], lw)
+        prev[4] = c
+        prev[5] += v
+      else:
+        by_ts[ts] = [ts, o, hi, lw, c, v]
+  return [by_ts[k] for k in sorted(by_ts.keys())]
+
+
+def _fetch_qq_daily_chunk(qq_sym: str, end_date: str, vol_mult: int) -> list[list]:
+  start_part = "1990-01-01" if end_date else ""
+  url = f"{QQ_DAILY_API}?param={quote(qq_sym, safe='')},day,{start_part},{end_date},640,qfq"
+  j = fetch_json(url, timeout=15)
+  sd = (j.get("data") or {}).get(qq_sym) if isinstance(j, dict) else None
+  arr = (sd.get("qfqday") or sd.get("day") or []) if isinstance(sd, dict) else []
+  out: list[list] = []
+  for b in arr:
+    if not isinstance(b, list) or len(b) < 5:
+      continue
+    dk = str(b[0] or "")[:10]
+    if len(dk) != 10:
+      continue
+    o, c, h, lo = _parse_num(b[1]), _parse_num(b[2]), _parse_num(b[3]), _parse_num(b[4])
+    v = _parse_num(b[5]) if len(b) > 5 else 0.0
+    if not math.isfinite(c) or c <= 0:
+      continue
+    op = o if (math.isfinite(o) and o > 0) else c
+    hi = max(h, op, c) if (math.isfinite(h) and h > 0) else max(op, c)
+    lw = min(lo, op, c) if (math.isfinite(lo) and lo > 0) else min(op, c)
+    vol = v * vol_mult if (math.isfinite(v) and v >= 0) else 0
+    out.append([dk, op, hi, lw, c, vol])
+  return out
+
+
+def _fetch_qq_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  qq_sym = str(sym.get("qq_sym") or "")
+  vm = int(sym.get("vol_mult") or 100)
+  first = _fetch_qq_daily_chunk(qq_sym, "", vm)
+  use_delta = (not force) and bool(existing_rows) and bool(first)
+  if use_delta and len(first) >= 2 and len(existing_rows) >= 2:
+    cached_by_d = {r[0]: float(r[4]) for r in existing_rows[-700:]}
+    for r in reversed(first[:-1]):
+      prev_c = cached_by_d.get(r[0])
+      if prev_c and prev_c > 0:
+        if abs(float(r[4]) - prev_c) / prev_c > 0.001:
+          use_delta = False
+        break
+  by_d: dict[str, list] = {r[0]: r for r in existing_rows} if use_delta else {}
+  for r in first:
+    by_d[r[0]] = r
+  if not use_delta and len(first) >= 600:
+    end_date = _add_days_iso(str(first[0][0]), -1)
+    for _ in range(8):
+      chunk = _fetch_qq_daily_chunk(qq_sym, end_date, vm)
+      if not chunk:
+        break
+      added = 0
+      for r in chunk:
+        if r[0] not in by_d:
+          by_d[r[0]] = r
+          added += 1
+      if added == 0 or len(chunk) < 600:
+        break
+      end_date = _add_days_iso(str(chunk[0][0]), -1)
+  return [by_d[k] for k in sorted(by_d.keys())]
+
+
+def _fetch_qq_hourly(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  qq_sym = str(sym.get("qq_sym") or "")
+  vm = int(sym.get("vol_mult") or 100)
+  by_ts: dict[int, list] = {} if force else {int(r[0]): r for r in existing_rows if isinstance(r, list) and len(r) >= 5}
+  url = f"{QQ_HOURLY_API}?param={quote(qq_sym, safe='')},m60,,1000"
+  j = fetch_json(url, timeout=15)
+  sd = (j.get("data") or {}).get(qq_sym) if isinstance(j, dict) else None
+  arr = sd.get("m60") if isinstance(sd, dict) and isinstance(sd.get("m60"), list) else []
+  for b in arr:
+    if not isinstance(b, list) or len(b) < 5:
+      continue
+    s = re.sub(r"\D", "", str(b[0] or ""))
+    if len(s) < 12:
+      continue
+    dt = datetime.datetime(int(s[:4]), int(s[4:6]), int(s[6:8]), int(s[8:10]), int(s[10:12]), tzinfo=datetime.timezone.utc)
+    ts = int(round((dt.timestamp() - 9 * 3600) / HOUR_SEC)) * HOUR_SEC
+    o, c, h, lo = _parse_num(b[1]), _parse_num(b[2]), _parse_num(b[3]), _parse_num(b[4])
+    v = _parse_num(b[5]) if len(b) > 5 else 0.0
+    if not math.isfinite(c) or c <= 0:
+      continue
+    op = o if (math.isfinite(o) and o > 0) else c
+    hi = max(h, op, c) if (math.isfinite(h) and h > 0) else max(op, c)
+    lw = min(lo, op, c) if (math.isfinite(lo) and lo > 0) else min(op, c)
+    vol = v * vm if (math.isfinite(v) and v >= 0) else 0
+    by_ts[ts] = [ts, op, hi, lw, c, vol]
+  return [by_ts[k] for k in sorted(by_ts.keys())]
+
+
+def _fetch_coinbase_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  today = _utc_today_iso()
+  by_d: dict[str, list] = {} if force else {str(r[0]): r for r in existing_rows}
+  is_delta = (not force) and len(by_d) >= 300
+  max_chunks = 1 if is_delta else 8
+  end_d = today
+  for i in range(max_chunks):
+    start_d = _add_days_iso(end_d, -299)
+    url = f"{CB_API}/products/{quote(str(sym['id']), safe='')}/candles?granularity=86400&start={start_d}T00:00:00Z&end={end_d}T00:00:00Z"
+    try:
+      arr = fetch_json(url, timeout=15)
+    except Exception:
+      break
+    if not isinstance(arr, list) or not arr:
+      break
+    for item in arr:
+      if not isinstance(item, list) or len(item) < 6:
+        continue
+      d_iso = datetime.datetime.fromtimestamp(int(item[0]), tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+      if d_iso > today:
+        continue
+      lo, hi, op, cl, vol = float(item[1]), float(item[2]), float(item[3]), float(item[4]), float(item[5])
+      if cl > 0:
+        by_d[d_iso] = [d_iso, op, hi, lo, cl, max(0.0, vol)]
+    end_d = _add_days_iso(start_d, -1)
+    if i < max_chunks - 1:
+      time.sleep(0.08)
+  return [by_d[k] for k in sorted(by_d.keys())]
+
+
+def _fetch_coinbase_hourly(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  now_hr = (int(time.time()) // HOUR_SEC) * HOUR_SEC
+  by_ts: dict[int, list] = {} if force else {int(r[0]): r for r in existing_rows if isinstance(r, list) and len(r) >= 5}
+  max_chunks = 1 if ((not force) and len(by_ts) >= 450) else 3
+  c_end = now_hr
+  for i in range(max_chunks):
+    c_start = c_end - 299 * HOUR_SEC
+    s_iso = datetime.datetime.fromtimestamp(c_start, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    e_iso = datetime.datetime.fromtimestamp(c_end, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    url = f"{CB_API}/products/{quote(str(sym['id']), safe='')}/candles?granularity=3600&start={s_iso}&end={e_iso}"
+    try:
+      arr = fetch_json(url, timeout=15)
+    except Exception:
+      break
+    if not isinstance(arr, list) or not arr:
+      break
+    for item in arr:
+      if not isinstance(item, list) or len(item) < 6:
+        continue
+      ts = int(item[0])
+      lo, hi, op, cl, vol = float(item[1]), float(item[2]), float(item[3]), float(item[4]), float(item[5])
+      if cl > 0:
+        by_ts[ts] = [ts, op, hi, lo, cl, max(0.0, vol)]
+    c_end = c_start - HOUR_SEC
+    if i < max_chunks - 1:
+      time.sleep(0.08)
+  return [by_ts[k] for k in sorted(by_ts.keys())]
+
+
+def _fetch_fng_daily(sym: dict[str, object]) -> list[list]:
+  src = str(sym.get("fng_src") or "")
+  rows: list[list] = []
+  by_d: dict[str, float] = {}
+  if src == "crypto":
+    j = fetch_json(FNG_CRYPTO_API, timeout=15, retries=3, user_agent=BROWSER_UA)
+    for it in (j.get("data") or []) if isinstance(j, dict) else []:
+      ts = _parse_num(it.get("timestamp"))
+      v = _parse_num(it.get("value"))
+      if math.isfinite(ts) and math.isfinite(v):
+        d = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+        by_d[d] = v
+  elif src in ("defi_tvl", "eth_tvl", "sol_tvl"):
+    url = DEFILLAMA_TVL_API if src == "defi_tvl" else f"{DEFILLAMA_TVL_API}/{'Ethereum' if src == 'eth_tvl' else 'Solana'}"
+    arr = fetch_json(url, timeout=15, retries=3, user_agent=BROWSER_UA)
+    if isinstance(arr, list):
+      for it in arr:
+        ts = _parse_num(it.get("date"))
+        v = _parse_num(it.get("tvl"))
+        if math.isfinite(ts) and math.isfinite(v) and v > 0:
+          d = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+          by_d[d] = v
+  elif src == "dex_vol":
+    j = fetch_json(DEFILLAMA_DEX_API, timeout=15, retries=3, user_agent=BROWSER_UA)
+    for it in (j.get("totalDataChart") or []) if isinstance(j, dict) else []:
+      if isinstance(it, list) and len(it) >= 2:
+        ts, v = _parse_num(it[0]), _parse_num(it[1])
+        if math.isfinite(ts) and math.isfinite(v) and v > 0:
+          d = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+          by_d[d] = v
+  prev: float | None = None
+  for d in sorted(by_d.keys()):
+    c = by_d[d]
+    o = prev if prev is not None else c
+    rows.append([d, o, max(o, c), min(o, c), c, 0])
+    prev = c
+  return rows
+
+
+def sync_symbol_to_store(
+    store: CandleCacheStore,
+    sym: dict[str, object],
+    *,
+    tf_mode: str = "all",
+    force: bool = False,
+    daily_ttl_sec: int = 12 * 3600,
+    hourly_ttl_sec: int = 3600,
+) -> tuple[str, str]:
+  """Sync daily and/or hourly series for one symbol into SQLite store."""
+  sid = str(sym["id"])
+  prov = str(sym.get("provider") or "cnbc")
+  want_daily = tf_mode in ("all", "daily")
+  want_hourly = tf_mode in ("all", "hourly") and not bool(sym.get("no_hourly")) and prov != "fng"
+  now_ms = int(time.time() * 1000)
+
+  d_fresh = False
+  h_fresh = False
+  d_cnt = 0
+  h_cnt = 0
+  err = ""
+
+  if want_daily:
+    meta = store.get_meta(sid, "daily")
+    if (not force) and meta and meta["fullyLoaded"] and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
+      d_fresh = True
+      d_cnt = int(meta["barCount"])
+    else:
+      existing = (store.get(sid, "daily") or {}).get("rows") or []
+      try:
+        if prov == "cnbc":
+          rows = _fetch_cnbc_daily(sym, existing, force)
+        elif prov == "qq":
+          rows = _fetch_qq_daily(sym, existing, force)
+        elif prov == "coinbase":
+          rows = _fetch_coinbase_daily(sym, existing, force)
+        elif prov == "fng":
+          rows = _fetch_fng_daily(sym)
+        else:
+          rows = []
+        if rows:
+          d_cnt = store.put(sid, "daily", rows, fully_loaded=True, overwrite=force)
+      except Exception as exc:
+        err = str(exc)
+
+  if want_hourly:
+    meta = store.get_meta(sid, "hourly")
+    if (not force) and meta and int(meta["barCount"]) >= 120 and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
+      h_fresh = True
+      h_cnt = int(meta["barCount"])
+    else:
+      existing = (store.get(sid, "hourly") or {}).get("rows") or []
+      try:
+        if prov == "cnbc":
+          rows = _fetch_cnbc_hourly(sym, existing, force)
+        elif prov == "qq":
+          rows = _fetch_qq_hourly(sym, existing, force)
+        elif prov == "coinbase":
+          rows = _fetch_coinbase_hourly(sym, existing, force)
+        else:
+          rows = []
+        if rows:
+          h_cnt = store.put(sid, "hourly", rows, fully_loaded=True, exhausted=(prov == "qq"), overwrite=force)
+      except Exception as exc:
+        if not err:
+          err = str(exc)
+
+  ok = (d_cnt > 0 if want_daily else False) or (h_cnt > 0 if want_hourly else False)
+  all_fresh = ok and (not want_daily or d_fresh) and (not want_hourly or h_fresh)
+  detail = f"1D:{d_cnt}" + (f" 1H:{h_cnt}" if want_hourly else "")
+  if not ok and err:
+    detail += f" ({err[:60]})"
+  return ("fresh" if all_fresh else ("ok" if ok else "fail"), detail)
+
+
+def main(argv: list[str] | None = None) -> int:
+  ap = argparse.ArgumentParser(description="Download/sync all timeframe data (1D + 1H -> 1H..1Y) for all available symbols into local SQLite cache.")
+  ap.add_argument("--scope", choices=("all", "curated", "watchlist", "us", "hk_cn", "crypto", "indices", "comm_fut", "fx"), default="all", help="Symbol universe to sync (default: all)")
+  ap.add_argument("--tf", dest="tf_mode", choices=("all", "daily", "hourly"), default="all", help="Timeframe base data to sync: all (1D+1H), daily (1D..1Y), or hourly (1H..12H)")
+  ap.add_argument("--workers", type=int, default=8, help="Concurrent worker threads (default: 8)")
+  ap.add_argument("--force", action="store_true", help="Force full re-download instead of incremental skip/delta")
+  ap.add_argument("--limit", type=int, default=0, help="Optional max symbols to process (0 = unlimited)")
+  ap.add_argument("--symbols", default="", help="Optional comma-separated explicit symbol IDs (e.g. BTC-USD,US:AAPL,.SPX)")
+  ap.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help=f"SQLite cache path (default: {DEFAULT_DB_PATH})")
+  ap.add_argument("--stats", action="store_true", help="Show cache stats and exit")
+  args = ap.parse_args(argv)
+
+  store = CandleCacheStore(args.db)
+  if args.stats:
+    st = store.stats(include_ids=False)
+    print(f"Cache: {store.path}")
+    print(f"  Daily (1D-1Y):   {st['countDaily']:,} symbols")
+    print(f"  Hourly (1H-12H): {st['countHourly']:,} symbols")
+    print(f"  Disk size:       {st['dbSizeBytes'] / (1024 * 1024):.2f} MB")
+    store.close()
+    return 0
+
+  syms = load_all_symbols(BASE_DIR, scope=args.scope, include_live_coinbase=(args.scope in ("all", "crypto") and not args.symbols))
+  if args.symbols:
+    wanted = {s.strip().upper() for s in args.symbols.split(",") if s.strip()}
+    by_id = {str(s["id"]).upper(): s for s in syms}
+    syms = [by_id[w] for w in wanted if w in by_id]
+  if args.limit > 0:
+    syms = syms[: args.limit]
+
+  total = len(syms)
+  print(f"Syncing {total:,} symbol(s) [scope={args.scope}, tf={args.tf_mode}, workers={args.workers}] -> {store.path}")
+  if total == 0:
+    store.close()
+    return 0
+
+  stop_ev = threading.Event()
+
+  def _on_sigint(_sig, _frame):
+    stop_ev.set()
+    print("\nStopping after in-flight requests finish (progress already saved to SQLite)…", flush=True)
+
+  signal.signal(signal.SIGINT, _on_sigint)
+
+  done = synced = fresh = failed = 0
+  t0 = time.monotonic()
+
+  def _work(sym: dict[str, object]) -> tuple[str, str, str]:
+    if stop_ev.is_set():
+      return (str(sym["id"]), "skip", "")
+    status, det = sync_symbol_to_store(store, sym, tf_mode=args.tf_mode, force=args.force)
+    return (str(sym["id"]), status, det)
+
+  with ThreadPoolExecutor(max_workers=max(1, min(16, args.workers))) as pool:
+    futs = [pool.submit(_work, s) for s in syms]
+    for fut in as_completed(futs):
+      sid, status, det = fut.result()
+      if status == "skip":
+        continue
+      done += 1
+      if status == "ok":
+        synced += 1
+      elif status == "fresh":
+        fresh += 1
+      else:
+        failed += 1
+      if done % 25 == 0 or done == total or done <= 5:
+        dt = max(0.01, time.monotonic() - t0)
+        rate = done / dt
+        eta = (total - done) / rate if rate > 0.05 else 0
+        print(f"  [{done:,}/{total:,} {done*100/total:5.1f}%] synced={synced} fresh={fresh} failed={failed} ({rate:.1f}/s, ETA {eta:.0f}s) last={sid} {det}", flush=True)
+
+  st = store.stats(include_ids=False)
+  print(f"Done in {time.monotonic() - t0:.1f}s: synced={synced}, fresh={fresh}, failed={failed} | Cache: {st['countDaily']:,} daily, {st['countHourly']:,} hourly ({st['dbSizeBytes']/(1024*1024):.2f} MB)")
+  store.close()
+  return 0

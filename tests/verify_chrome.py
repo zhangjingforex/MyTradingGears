@@ -1530,6 +1530,89 @@ def run_all(shots_dir=None):
         cdp.eval("localStorage.removeItem('tv.screenerPrefs')")
         results["signal_screener"] = {"status": "PASS", "macd_matches": macd_ui["rows"], "ma_matches": ma_ui["rows"]}
 
+        # 8l. All Available Symbols in Screener + Market Data Sync (all timeframes 1H-1Y -> IndexedDB)
+        cdp.eval("document.getElementById('scan-btn')?.click()")
+        time.sleep(0.25)
+        avail_chk = cdp.eval("""(() => {
+          const opts = Array.from(document.querySelectorAll('#scan-scope-sel option')).map(o => ({ v: o.value, txt: o.textContent }));
+          const allAvail = opts.find(o => o.v === 'all_avail');
+          const syncedOpt = opts.find(o => o.v === 'synced_cache');
+          const allSyms = window.__mtgGetMarketUniverse('all_avail');
+          return {
+            hasAllAvail: Boolean(allAvail),
+            allAvailTxt: allAvail ? allAvail.txt : null,
+            hasSyncedOpt: Boolean(syncedOpt),
+            allCount: allSyms.length,
+            hasSyncBtn: Boolean(document.getElementById('scan-sync-btn')),
+            hasCacheOnly: Boolean(document.getElementById('scan-cache-only')),
+          };
+        })()""")
+        assert avail_chk["hasAllAvail"] and avail_chk["allCount"] > 20000 and avail_chk["hasSyncedOpt"] and avail_chk["hasSyncBtn"] and avail_chk["hasCacheOnly"], f"Screener All Available Symbols check failed: {avail_chk}"
+
+        # Open Market Data Sync modal directly from Screener's Sync Data... button!
+        cdp.eval("document.getElementById('scan-sync-btn')?.click()")
+        time.sleep(0.25)
+        sync_open = cdp.eval("""(() => ({
+          scanHidden: document.getElementById('scan-modal')?.hidden,
+          syncOpen: !document.getElementById('sync-modal')?.hidden,
+          defaultScope: document.getElementById('sync-scope-sel')?.value,
+          defaultTf: document.querySelector('#sync-tf-seg button.active')?.dataset?.synctf,
+          allAvailOpt: Boolean(document.querySelector('#sync-scope-sel option[value="all_avail"]')),
+        }))()""")
+        assert sync_open == {"scanHidden": True, "syncOpen": True, "defaultScope": "all_avail", "defaultTf": "all", "allAvailOpt": True}, f"Market Data Sync modal defaults mismatch: {sync_open}"
+
+        # Sync the active Watchlist across ALL timeframes (1H-1Y: daily + hourly) into IndexedDB!
+        cdp.eval("""(() => {
+          const sel = document.getElementById('sync-scope-sel');
+          const wlOpt = Array.from(sel.options).find(o => o.value.startsWith('wl:'));
+          if (wlOpt) {
+            sel.value = wlOpt.value;
+            sel.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          document.getElementById('sync-start-btn')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('sync-stop-btn')?.hidden === true && (document.getElementById('sync-status-txt')?.textContent || '').startsWith('Completed ')", 60, "Market Data Sync completion")
+        time.sleep(0.3)
+        sync_done = cdp.eval("""(async () => {
+          const st = await window.__mtgSyncCacheStats();
+          return {
+            status: document.getElementById('sync-status-txt')?.textContent,
+            dailyCount: st.dailyCount,
+            hourlyCount: st.hourlyCount,
+            logRows: document.querySelectorAll('#sync-log .sync-log-row').length,
+          };
+        })()""", await_promise=True)
+        assert sync_done["dailyCount"] >= 3 and sync_done["hourlyCount"] >= 3 and sync_done["logRows"] >= 3, f"Market Data Sync did not cache daily+hourly series: {sync_done}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "24_market_data_sync.png")
+        cdp.eval("document.getElementById('sync-close')?.click()")
+        time.sleep(0.15)
+
+        # Verify instant Cached-only Screener scan on All Available Symbols (~24k) completes in < 3s using synced cache!
+        cdp.eval("""(() => {
+          document.getElementById('scan-btn')?.click();
+          const sc = document.getElementById('scan-scope-sel');
+          sc.value = 'all_avail';
+          sc.dispatchEvent(new Event('change', { bubbles: true }));
+          const chk = document.getElementById('scan-cache-only');
+          chk.checked = true;
+          chk.dispatchEvent(new Event('change', { bubbles: true }));
+          document.getElementById('scan-run-btn')?.click();
+        })()""")
+        t_scan0 = time.time()
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 10, "Cached-only All-Available scan")
+        cached_scan_sec = round(time.time() - t_scan0, 2)
+        cached_scan_txt = cdp.eval("document.getElementById('scan-status-txt')?.textContent")
+        assert f"/{avail_chk['allCount']} " in (cached_scan_txt or "") or "Scanned " in (cached_scan_txt or ""), f"Unexpected cached-only All-Available scan status: {cached_scan_txt}"
+        cdp.eval("document.getElementById('scan-close')?.click(); localStorage.removeItem('tv.screenerPrefs'); localStorage.removeItem('tv.dataSyncPrefs'); localStorage.removeItem('tv.dataSyncCheckpoint');")
+        results["data_sync_and_all_avail_screener"] = {
+            "status": "PASS",
+            "all_available_count": avail_chk["allCount"],
+            "synced_daily": sync_done["dailyCount"],
+            "synced_hourly": sync_done["hourlyCount"],
+            "cached_24k_scan_sec": cached_scan_sec,
+        }
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

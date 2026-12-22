@@ -3,6 +3,7 @@
   const scanBtn = document.getElementById("scan-btn");
   const scanModal = document.getElementById("scan-modal");
   const scanCloseBtn = document.getElementById("scan-close");
+  const scanSyncBtn = document.getElementById("scan-sync-btn");
   const scanRunBtn = document.getElementById("scan-run-btn");
   const scanStopBtn = document.getElementById("scan-stop-btn");
   const scanMatchBadge = document.getElementById("scan-match-badge");
@@ -19,6 +20,7 @@
   const scanTfSel = document.getElementById("scan-tf-sel");
   const scanWinSeg = document.getElementById("scan-win-seg");
   const scanScopeSel = document.getElementById("scan-scope-sel");
+  const scanCacheOnlyChk = document.getElementById("scan-cache-only");
   const scanProgTrack = document.getElementById("scan-prog-track");
   const scanProgFill = document.getElementById("scan-prog-fill");
   const scanStatusTxt = document.getElementById("scan-status-txt");
@@ -26,7 +28,9 @@
   const scanResultsEl = document.getElementById("scan-results");
 
   const SCAN_PREFS_KEY = "tv.screenerPrefs";
-  const SCAN_CONCURRENCY = 5;
+  const SCAN_NET_CONCURRENCY = 6;
+  const SCAN_WORKER_COUNT = 8;
+  const SCAN_RENDER_PAGE = 200;
   const SCAN_MA_PAIRS = [
     ["any", "Any Chart MA Cross"],
     ["0_1", "MA1 \u00d7 MA2"],
@@ -50,6 +54,7 @@
       tf: "1W",
       barWin: 0,            // 0 = current bar, 1 = last 2 bars, etc.
       scope: "all_wl",
+      cacheOnly: false,
     };
     try {
       const raw = window.localStorage.getItem(SCAN_PREFS_KEY);
@@ -65,6 +70,7 @@
           if (typeof p.tf === "string" && TF_META[p.tf]) def.tf = p.tf;
           if ([0, 1, 2, 4].includes(Number(p.barWin))) def.barWin = Number(p.barWin);
           if (typeof p.scope === "string" && p.scope) def.scope = p.scope;
+          if (typeof p.cacheOnly === "boolean") def.cacheOnly = p.cacheOnly;
         }
       }
     } catch (_) {}
@@ -79,8 +85,12 @@
 
   let scanGen = 0;
   let scanRunning = false;
+  let scanAbortCtrl = null;
   let scanMatches = [];
-  let scanLastSummary = null; // { done, total, tf, skipped, cancelled }
+  let scanMatchesVer = 0;
+  let scanRenderedVer = -1;
+  let scanRenderLimit = SCAN_RENDER_PAGE;
+  let scanLastSummary = null; // { done, total, tf, skipped, cancelled, startMs }
 
   function populateScanTfSelect() {
     if (!scanTfSel) return;
@@ -113,50 +123,8 @@
     scanMaPairSel.value = scanState.maPair;
   }
 
-  function collectUniqueSyms(list) {
-    const out = [];
-    const seen = new Set();
-    for (let i = 0; i < list.length; i++) {
-      const item = list[i];
-      const sym = typeof item === "string" ? resolveInitialSymbol(item) : item;
-      if (!sym || !sym.id || seen.has(sym.id)) continue;
-      seen.add(sym.id);
-      out.push(sym);
-    }
-    return out;
-  }
-
   function getScannerUniverse(scope) {
-    if (scope === "all_wl") {
-      const ids = [];
-      for (const wl of (watchlists || [])) {
-        if (wl && Array.isArray(wl.items)) ids.push(...wl.items);
-      }
-      return collectUniqueSyms(ids);
-    }
-    if (scope && scope.startsWith("wl:")) {
-      const wid = scope.slice(3);
-      const wl = (watchlists || []).find((w) => w && w.id === wid);
-      return wl ? collectUniqueSyms(wl.items || []) : [];
-    }
-    if (scope === "us_stocks") return collectUniqueSyms(POPULAR_STOCKS);
-    if (scope === "crypto") return collectUniqueSyms([...POPULAR_COINS, ...INDEX_DEFS, ...CRYPTO_BENCH_DEFS]);
-    if (scope === "indices") {
-      return collectUniqueSyms([
-        ...US_INDEX_DEFS, ...CN_INDEX_DEFS, ...HK_INDEX_DEFS,
-        ...KR_INDEX_DEFS, ...JP_INDEX_DEFS, ...DE_INDEX_DEFS, ...GLOBAL_INDEX_DEFS,
-      ]);
-    }
-    if (scope === "hk_cn") return collectUniqueSyms([...POPULAR_HK_STOCKS, ...POPULAR_CN_STOCKS]);
-    if (scope === "comm_fut") return collectUniqueSyms([...COMMODITY_INDEX_DEFS, ...FUT_DEFS]);
-    if (scope === "fx") return collectUniqueSyms(FX_POPULAR);
-    // "all_curated"
-    return collectUniqueSyms([
-      ...POPULAR_COINS, ...POPULAR_STOCKS, ...POPULAR_HK_STOCKS, ...POPULAR_CN_STOCKS,
-      ...US_INDEX_DEFS, ...CN_INDEX_DEFS, ...HK_INDEX_DEFS, ...KR_INDEX_DEFS,
-      ...JP_INDEX_DEFS, ...DE_INDEX_DEFS, ...GLOBAL_INDEX_DEFS,
-      ...COMMODITY_INDEX_DEFS, ...FUT_DEFS, ...FX_POPULAR, ...INDEX_DEFS,
-    ]);
+    return getMarketUniverse(scope, { hourlyOnly: isHourly(scanState.tf) });
   }
 
   function populateScanScopes() {
@@ -168,28 +136,40 @@
       o.textContent = text;
       scanScopeSel.appendChild(o);
     };
-    const allWlCnt = getScannerUniverse("all_wl").length;
-    addOpt("all_wl", `${t("All Watchlists")} (${allWlCnt})`);
+    const hrOnly = isHourly(scanState.tf);
+    const allWlCnt = getMarketUniverseCount("all_wl");
+    addOpt("all_wl", `${t("All Watchlists")} (${allWlCnt.toLocaleString()})`);
     for (const wl of (watchlists || [])) {
       if (!wl || !wl.id) continue;
       const cnt = Array.isArray(wl.items) ? wl.items.length : 0;
       addOpt(`wl:${wl.id}`, `${t(wl.name)} (${cnt})`);
     }
     const groups = [
+      ["all_avail", "All Available Symbols"],
+      ["synced_cache", "Synced Local Cache"],
       ["all_curated", "All Curated Symbols"],
-      ["us_stocks", "US Stocks & ETFs"],
+      ["us_all", "All US Stocks & ETFs"],
+      ["us_stocks", "Popular US Stocks & ETFs"],
+      ["hk_cn_all", "All HK & China Stocks"],
+      ["hk_cn", "Popular HK & China Stocks"],
+      ["crypto_all", "All Crypto & Indices"],
       ["crypto", "Crypto & Indices"],
       ["indices", "Global Stock Indices"],
-      ["hk_cn", "HK & China Stocks"],
       ["comm_fut", "Commodities & Futures"],
-      ["fx", "Forex"],
+      ["fx_all", "All Forex Pairs"],
+      ["fx", "Major Forex & Metals"],
     ];
     for (const [k, lbl] of groups) {
-      addOpt(k, `${t(lbl)} (${getScannerUniverse(k).length})`);
+      const cnt = getMarketUniverseCount(k, { hourlyOnly: hrOnly });
+      addOpt(k, `${t(lbl)} (${cnt.toLocaleString()})`);
     }
     const valid = Array.from(scanScopeSel.options).some((o) => o.value === scanState.scope);
     if (!valid) scanState.scope = "all_wl";
     scanScopeSel.value = scanState.scope;
+  }
+
+  function syncScreenerCacheCounts() {
+    if (scanModal && !scanModal.hidden) populateScanScopes();
   }
 
   function syncScanControlsUi() {
@@ -221,6 +201,7 @@
         b.classList.toggle("active", Number(b.dataset.swin) === scanState.barWin);
       });
     }
+    if (scanCacheOnlyChk) scanCacheOnlyChk.checked = Boolean(scanState.cacheOnly);
     if (scanRunBtn) scanRunBtn.hidden = scanRunning;
     if (scanStopBtn) scanStopBtn.hidden = !scanRunning;
     if (scanProgTrack) scanProgTrack.hidden = !scanRunning;
@@ -381,16 +362,16 @@
     return hits;
   }
 
-  async function fetchScanBarsForSymbol(sym, tf) {
+  async function fetchScanBarsForSymbol(sym, tf, opts = null) {
     if (!sym) return [];
     const hr = isHourly(tf);
     if (hr) {
       if (!hasHourlyData(sym)) return [];
-      const raw = await fetchVolHourlyRows(sym);
+      const raw = await fetchVolHourlyRows(sym, opts);
       if (!raw || !raw.length) return [];
       return resampleHourly(raw, tf);
     }
-    const raw = await fetchCorrDailyRows(sym);
+    const raw = await fetchCorrDailyRows(sym, opts);
     if (!raw || !raw.length) return [];
     // Patch today's close with live watchlist/active quote if fresher so current bar matches live price
     let src = raw;
@@ -460,7 +441,8 @@
 
     const frag = document.createDocumentFragment();
     const showAvatar = typeof isAndroidApp === "function" && isAndroidApp();
-    for (let i = 0; i < filtered.length; i++) {
+    const showLim = Math.min(filtered.length, scanRenderLimit);
+    for (let i = 0; i < showLim; i++) {
       const m = filtered[i];
       const row = document.createElement("button");
       row.type = "button";
@@ -533,13 +515,37 @@
       row.addEventListener("click", () => jumpToScanMatch(m));
       frag.appendChild(row);
     }
+    if (filtered.length > showLim) {
+      const moreBtn = document.createElement("button");
+      moreBtn.type = "button";
+      moreBtn.className = "scan-more-btn";
+      const rem = filtered.length - showLim;
+      moreBtn.textContent = isZh()
+        ? `显示更多匹配（剩余 ${rem.toLocaleString()} 个）`
+        : `Show more matches (${rem.toLocaleString()} remaining)`;
+      moreBtn.addEventListener("click", () => {
+        scanRenderLimit += SCAN_RENDER_PAGE;
+        scanRenderedVer = -1;
+        renderScanResults();
+      });
+      frag.appendChild(moreBtn);
+    }
     scanResultsEl.appendChild(frag);
+    scanRenderedVer = scanMatchesVer;
   }
 
-  function updateScanStatusLine(done, total, tf, skipped, cancelled) {
+  function updateScanStatusLine(done, total, tf, skipped, cancelled, startMs = 0) {
     if (!scanStatusTxt) return;
     if (scanRunning) {
-      scanStatusTxt.textContent = t(`Scanning ${done}/${total} (${tf}) \u00b7 ${scanMatches.length} match${scanMatches.length === 1 ? "" : "es"}\u2026`);
+      let etaPart = "";
+      if (startMs > 0 && done >= 5 && total > done) {
+        const rate = done / Math.max(0.1, (Date.now() - startMs) / 1000);
+        if (rate > 0.05) {
+          const eta = fmtDurationShort((total - done) / rate);
+          etaPart = isZh() ? ` · 预计剩余 ${eta}` : ` \u00b7 ETA ${eta}`;
+        }
+      }
+      scanStatusTxt.textContent = t(`Scanning ${done}/${total} (${tf}) \u00b7 ${scanMatches.length} match${scanMatches.length === 1 ? "" : "es"}\u2026`) + etaPart;
       if (scanProgFill) scanProgFill.style.width = `${total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0}%`;
     } else {
       const tailParts = [];
@@ -567,17 +573,34 @@
     }
     saveScanPrefs();
 
-    const syms = getScannerUniverse(cfg.scope);
+    scanAbortCtrl = new AbortController();
     scanMatches = [];
+    scanMatchesVer++;
+    scanRenderedVer = -1;
+    scanRenderLimit = SCAN_RENDER_PAGE;
     scanLastSummary = null;
     scanRunning = true;
     if (scanFilterIn) scanFilterIn.value = "";
     syncScanControlsUi();
+    if (scanStatusTxt) scanStatusTxt.textContent = t("Preparing scan\u2026");
+    if (scanProgFill) scanProgFill.style.width = "0%";
     renderScanResults();
+
+    if ((cfg.scope === "all_avail" || cfg.scope === "crypto_all") && productsFetchState === "idle" && typeof loadCoinbaseProducts === "function") {
+      try { await loadCoinbaseProducts(); } catch (_) {}
+      if (myGen !== scanGen) return;
+    }
+    const storeStats = await refreshSyncCacheStats();
+    if (myGen !== scanGen) return;
+
+    const hrTf = isHourly(cfg.tf);
+    const cachedKeySet = hrTf ? storeStats.hourlyKeys : storeStats.dailyKeys;
+    const syms = getMarketUniverse(cfg.scope, { hourlyOnly: hrTf });
 
     const total = syms.length;
     if (!total) {
       scanRunning = false;
+      scanAbortCtrl = null;
       scanLastSummary = { done: 0, total: 0, tf: cfg.tf, skipped: 0, cancelled: false };
       syncScanControlsUi();
       updateScanStatusLine(0, 0, cfg.tf, 0, false);
@@ -585,11 +608,27 @@
       return;
     }
 
+    const startMs = Date.now();
     let nextIdx = 0;
     let done = 0;
     let skipped = 0;
     let lastRenderMs = 0;
-    updateScanStatusLine(0, total, cfg.tf, 0, false);
+    updateScanStatusLine(0, total, cfg.tf, 0, false, startMs);
+
+    // Semaphore caps live network fetches while allowing locally cached IDB reads to fly at full speed
+    let netInFlight = 0;
+    const netQueue = [];
+    const acquireNet = () => {
+      if (netInFlight < SCAN_NET_CONCURRENCY) {
+        netInFlight++;
+        return Promise.resolve();
+      }
+      return new Promise((resolve) => netQueue.push(resolve));
+    };
+    const releaseNet = () => {
+      if (netQueue.length > 0) netQueue.shift()();
+      else netInFlight = Math.max(0, netInFlight - 1);
+    };
 
     const insertMatch = (m) => {
       scanMatches.push(m);
@@ -598,6 +637,23 @@
         if (a.bull !== b.bull) return a.bull ? -1 : 1;
         return a.sym.label.localeCompare(b.sym.label);
       });
+      scanMatchesVer++;
+    };
+
+    const isLocallyCachedSym = (sym) => {
+      if (!hrTf && sym.provider === "index") return true;
+      if (activeSymbol && sym.id === activeSymbol.id && (hrTf ? HOURLY.length >= 200 : (DAILY.length > 0 && dailyFullyLoaded))) return true;
+      const st = symbolCache.get(sym.id);
+      if (st && (hrTf ? (st.hourly && st.hourly.length >= 200) : (st.daily && st.daily.length > 0 && st.dailyFullyLoaded))) return true;
+      return cachedKeySet.has(sym.id);
+    };
+
+    const effectiveCacheOnly = Boolean(cfg.cacheOnly || cfg.scope === "synced_cache");
+    const fetchOpts = {
+      cacheOnly: effectiveCacheOnly,
+      saveToIdb: true,
+      maxAgeMs: hrTf ? 60 * 60 * 1000 : 12 * 3600 * 1000,
+      signal: scanAbortCtrl.signal,
     };
 
     const worker = async () => {
@@ -605,68 +661,93 @@
         const idx = nextIdx++;
         if (idx >= total) return;
         const sym = syms[idx];
-        try {
-          const bars = await fetchScanBarsForSymbol(sym, cfg.tf);
-          if (myGen !== scanGen) return;
-          if (!bars || bars.length < 4) {
-            skipped++;
-          } else {
-            const hits = cfg.type === "macd"
-              ? scanEvalMacd(bars, cfg.macdPair, cfg.dir, cfg.barWin)
-              : scanEvalMa(bars, sym, cfg.tf, cfg.maPair, cfg.maFast, cfg.maSlow, cfg.dir, cfg.barWin);
-            if (hits.length) {
-              const lastBar = bars[bars.length - 1];
-              const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
-              const chgPct = prevBar[4] > 0 ? ((lastBar[4] - prevBar[4]) / prevBar[4]) * 100 : NaN;
-              const best = hits[0];
-              insertMatch({
-                sym,
-                tf: cfg.tf,
-                kind: best.kind,
-                pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
-                bull: best.bull,
-                barsAgo: best.barsAgo,
-                barLabel: best.barLabel,
-                detail: best.detail,
-                price: lastBar[4],
-                chgPct,
-              });
-            }
-          }
-        } catch (_) {
-          if (myGen !== scanGen) return;
+        const hasLocal = isLocallyCachedSym(sym);
+        if (effectiveCacheOnly && !hasLocal) {
           skipped++;
+          done++;
+        } else if (hrTf && !hasHourlyData(sym)) {
+          skipped++;
+          done++;
+        } else {
+          let heldNet = false;
+          try {
+            if (!effectiveCacheOnly && !hasLocal) {
+              await acquireNet();
+              heldNet = true;
+              if (myGen !== scanGen) { releaseNet(); heldNet = false; return; }
+            }
+            const bars = await fetchScanBarsForSymbol(sym, cfg.tf, fetchOpts);
+            if (heldNet) { releaseNet(); heldNet = false; }
+            if (myGen !== scanGen) return;
+            if (!bars || bars.length < 4) {
+              skipped++;
+            } else {
+              const hits = cfg.type === "macd"
+                ? scanEvalMacd(bars, cfg.macdPair, cfg.dir, cfg.barWin)
+                : scanEvalMa(bars, sym, cfg.tf, cfg.maPair, cfg.maFast, cfg.maSlow, cfg.dir, cfg.barWin);
+              if (hits.length) {
+                const lastBar = bars[bars.length - 1];
+                const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
+                const chgPct = prevBar[4] > 0 ? ((lastBar[4] - prevBar[4]) / prevBar[4]) * 100 : NaN;
+                const best = hits[0];
+                insertMatch({
+                  sym,
+                  tf: cfg.tf,
+                  kind: best.kind,
+                  pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
+                  bull: best.bull,
+                  barsAgo: best.barsAgo,
+                  barLabel: best.barLabel,
+                  detail: best.detail,
+                  price: lastBar[4],
+                  chgPct,
+                });
+              }
+            }
+          } catch (_) {
+            if (heldNet) { releaseNet(); heldNet = false; }
+            if (myGen !== scanGen) return;
+            skipped++;
+          }
+          done++;
         }
-        done++;
         const now = performance.now();
-        if (done === total || now - lastRenderMs > 120) {
+        if (done === total || now - lastRenderMs > 150) {
           lastRenderMs = now;
-          updateScanStatusLine(done, total, cfg.tf, skipped, false);
-          renderScanResults();
+          updateScanStatusLine(done, total, cfg.tf, skipped, false, startMs);
+          if (scanRenderedVer !== scanMatchesVer) renderScanResults();
         }
       }
     };
 
     const workers = [];
-    const nWorkers = Math.min(SCAN_CONCURRENCY, total);
+    const nWorkers = Math.min(SCAN_WORKER_COUNT, total);
     for (let w = 0; w < nWorkers; w++) workers.push(worker());
     await Promise.all(workers);
 
     if (myGen !== scanGen) return;
     scanRunning = false;
+    scanAbortCtrl = null;
     scanLastSummary = { done, total, tf: cfg.tf, skipped, cancelled: false };
     syncScanControlsUi();
-    updateScanStatusLine(done, total, cfg.tf, skipped, false);
+    updateScanStatusLine(done, total, cfg.tf, skipped, false, startMs);
+    scanRenderedVer = -1;
     renderScanResults();
+    refreshSyncCacheStats();
   }
 
   function stopSignalScan() {
     if (!scanRunning) return;
     scanGen++;
     scanRunning = false;
+    if (scanAbortCtrl) {
+      try { scanAbortCtrl.abort(); } catch (_) {}
+      scanAbortCtrl = null;
+    }
     scanLastSummary = { done: 0, total: 0, tf: scanState.tf, skipped: 0, cancelled: true };
     syncScanControlsUi();
     if (scanStatusTxt) scanStatusTxt.textContent = t("Scan cancelled.");
+    scanRenderedVer = -1;
     renderScanResults();
   }
 
@@ -675,9 +756,13 @@
     closeAllPopovers();
     populateScanTfSelect();
     populateScanScopes();
+    ensureCoinbaseProductsForUniverse(() => {
+      if (scanModal && !scanModal.hidden) populateScanScopes();
+    });
     syncScanControlsUi();
     scanModal.hidden = false;
     if (scanBtn) scanBtn.classList.add("active");
+    refreshSyncCacheStats();
     if (autoScan && !scanRunning) runSignalScan();
     else renderScanResults();
   }
@@ -708,6 +793,13 @@
 
   if (scanBtn) scanBtn.addEventListener("click", (e) => { e.stopPropagation(); openScanModal(false); });
   if (scanCloseBtn) scanCloseBtn.addEventListener("click", closeScanModal);
+  if (scanSyncBtn) {
+    scanSyncBtn.addEventListener("click", () => {
+      const targetScope = scanState.scope === "synced_cache" ? "all_avail" : scanState.scope;
+      closeScanModal();
+      openSyncModal(targetScope);
+    });
+  }
   if (scanRunBtn) scanRunBtn.addEventListener("click", () => runSignalScan());
   if (scanStopBtn) scanStopBtn.addEventListener("click", stopSignalScan);
   if (scanModal) {
@@ -766,16 +858,20 @@
     scanTfSeg.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-stf]");
       if (!b || !TF_META[b.dataset.stf]) return;
+      const wasHr = isHourly(scanState.tf);
       scanState.tf = b.dataset.stf;
       saveScanPrefs();
+      if (wasHr !== isHourly(scanState.tf)) populateScanScopes();
       syncScanControlsUi();
     });
   }
   if (scanTfSel) {
     scanTfSel.addEventListener("change", () => {
       if (!TF_META[scanTfSel.value]) return;
+      const wasHr = isHourly(scanState.tf);
       scanState.tf = scanTfSel.value;
       saveScanPrefs();
+      if (wasHr !== isHourly(scanState.tf)) populateScanScopes();
       syncScanControlsUi();
     });
   }
@@ -794,6 +890,15 @@
       saveScanPrefs();
     });
   }
+  if (scanCacheOnlyChk) {
+    scanCacheOnlyChk.addEventListener("change", () => {
+      scanState.cacheOnly = Boolean(scanCacheOnlyChk.checked);
+      saveScanPrefs();
+    });
+  }
   if (scanFilterIn) {
-    scanFilterIn.addEventListener("input", renderScanResults);
+    scanFilterIn.addEventListener("input", () => {
+      scanRenderLimit = SCAN_RENDER_PAGE;
+      renderScanResults();
+    });
   }

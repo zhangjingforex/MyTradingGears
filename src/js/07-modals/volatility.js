@@ -128,62 +128,101 @@
     return Array.isArray(rawRows) ? rawRows : [];
   }
 
-  async function fetchVolHourlyRows(sym) {
+  function isHourlyCacheRecordFresh(rec, maxAgeMs = 60 * 60 * 1000) {
+    if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+    const age = Date.now() - (Number(rec.savedMs) || 0);
+    return age >= 0 && age <= maxAgeMs;
+  }
+
+  async function fetchVolHourlyRows(sym, opts = null) {
     if (!sym || !hasHourlyData(sym)) return [];
-    if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length >= 200) {
-      return volApplyCleanHourlyRows(sym, HOURLY);
-    }
-    const cachedSt = symbolCache.get(sym.id);
-    if (cachedSt && cachedSt.hourly && cachedSt.hourly.length >= 200) {
-      return volApplyCleanHourlyRows(sym, cachedSt.hourly);
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const cacheOnly = Boolean(cfg.cacheOnly);
+    const forceRefresh = Boolean(cfg.forceRefresh);
+    const saveToIdb = cfg.saveToIdb !== false;
+    const signal = cfg.signal;
+    const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 60 * 60 * 1000;
+
+    if (!forceRefresh) {
+      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length >= 200) {
+        return volApplyCleanHourlyRows(sym, HOURLY);
+      }
+      const cachedSt = symbolCache.get(sym.id);
+      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length >= 200) {
+        return volApplyCleanHourlyRows(sym, cachedSt.hourly);
+      }
     }
     const cacheKey = `${sym.id}|${utcTodayIso()}`;
-    if (volHourlyCache.has(cacheKey)) {
+    if (!forceRefresh && volHourlyCache.has(cacheKey)) {
       const hit = volHourlyCache.get(cacheKey);
       volHourlyCache.delete(cacheKey);
       volHourlyCache.set(cacheKey, hit);
       return volApplyCleanHourlyRows(sym, hit);
     }
+
+    // Check persistent IndexedDB (and optional local server cache) for ALL hourly-capable providers
+    let idbRec = null;
+    try {
+      idbRec = await idbGetRecord("hourly", sym.id);
+      if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
+        const srvRec = await serverGetCandleRecord("hourly", sym.id, signal);
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+          idbRec = srvRec;
+          if (saveToIdb) idbPutRawRecord("hourly", srvRec);
+        }
+      }
+    } catch (_) {}
+
+    const idbRows = (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) ? idbRec.rows : [];
+    if (cacheOnly) {
+      return idbRows.length > 0 ? volApplyCleanHourlyRows(sym, idbRows) : [];
+    }
+    if (!forceRefresh && idbRows.length >= 120 && isHourlyCacheRecordFresh(idbRec, maxAgeMs)) {
+      volHourlyCache.set(cacheKey, idbRows);
+      if (volHourlyCache.size > VOL_CACHE_MAX) {
+        const oldest = volHourlyCache.keys().next().value;
+        volHourlyCache.delete(oldest);
+      }
+      if (cfg.metaOut) cfg.metaOut.fromCache = true;
+      return volApplyCleanHourlyRows(sym, idbRows);
+    }
+
     let rows = [];
     const cur = nowHourTs();
+    const byTs = new Map();
+    if (!forceRefresh) {
+      for (const r of idbRows) {
+        if (r && Number.isFinite(r[0]) && Number.isFinite(r[4]) && r[4] > 0) byTs.set(r[0], r);
+      }
+    }
+    const existingLatest = byTs.size > 0 ? idbRows[idbRows.length - 1][0] : null;
+
     if (sym.provider === "cnbc") {
-      const byTs = new Map();
-      const flatOnly = Boolean(sym.closeOnly);
-      // Fetch 2 chunks (~150 calendar days) for rich 1H & 4H history
-      const ranges = [
-        [cur - 2 * CNBC_HOURLY_CHUNK_SEC, cur - CNBC_HOURLY_CHUNK_SEC],
-        [cur - CNBC_HOURLY_CHUNK_SEC, cur + HOUR_SEC],
-      ];
+      const isDelta = !forceRefresh && byTs.size >= 150 && existingLatest !== null;
+      const chunkSec = cnbcHourlyChunkSec(sym);
+      const ranges = isDelta
+        ? [[Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), cur + HOUR_SEC]]
+        : [
+            [cur - 2 * chunkSec, cur - chunkSec],
+            [cur - chunkSec, cur + HOUR_SEC],
+          ];
       for (const [sTs, eTs] of ranges) {
         try {
-          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(eTs, true), "UTC");
-          let pc = null;
-          for (const b of bars) {
-            const ms = Number(b && b.tradeTimeinMills);
-            if (!Number.isFinite(ms)) continue;
-            const ts = Math.round(ms / (HOUR_SEC * 1000)) * HOUR_SEC;
-            const c = parseCnbcNum(b.close);
-            if (!Number.isFinite(c) || c <= 0) continue;
-            const oRaw = parseCnbcNum(b.open);
-            const hRaw = parseCnbcNum(b.high);
-            const lRaw = parseCnbcNum(b.low);
-            const o = !flatOnly && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (pc !== null ? pc : c);
-            const h = !flatOnly && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
-            const l = !flatOnly && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
-            byTs.set(ts, [ts, o, h, l, c, 0]);
-            pc = c;
-          }
-        } catch (_) {}
+          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(eTs, true), "UTC", signal);
+          const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+          for (const r of parsed) byTs.set(r[0], r);
+        } catch (e) {
+          if (signal && signal.aborted) throw e;
+        }
       }
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
-      const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store" });
+      const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store", signal });
       if (resp.ok) {
         const j = await resp.json();
         const sd = j && j.data && typeof j.data === "object" ? j.data[sym.qqSym] : null;
         const arr = sd && typeof sd === "object" && Array.isArray(sd.m60) ? sd.m60 : [];
-        const byTs = new Map();
         for (let i = 0; i < arr.length; i++) {
           const b = arr[i];
           if (!Array.isArray(b) || b.length < 5) continue;
@@ -198,38 +237,48 @@
           byTs.set(ts, [ts, op, hi, lo, c, Number.isFinite(v) && v >= 0 ? v * vm : 0]);
         }
         rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+      } else {
+        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
       }
     } else {
-      const byTs = new Map();
-      try {
-        const rec = await idbGetRecord("hourly", sym.id);
-        if (rec && Array.isArray(rec.rows)) {
-          for (const r of rec.rows) {
-            if (r && Number.isFinite(r[0]) && Number.isFinite(r[4]) && r[4] > 0) {
-              byTs.set(r[0], r);
-            }
-          }
-        }
-      } catch (_) {}
-      const needMore = byTs.size < 450 || (byTs.size > 0 && Math.max(...byTs.keys()) < cur - 6 * HOUR_SEC);
+      const needMore = forceRefresh || byTs.size < 450 || (existingLatest !== null && existingLatest < cur - 2 * HOUR_SEC);
       if (needMore) {
         let cEnd = cur;
-        const maxChunks = byTs.size >= 450 ? 1 : 3; // ~900 1H bars (~37d, ~225 4H bars)
+        const maxChunks = (!forceRefresh && byTs.size >= 450) ? 1 : 3; // ~900 1H bars (~37d, ~225 4H bars)
         for (let i = 0; i < maxChunks; i++) {
           const cStart = cEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC;
           try {
-            const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, cStart, cEnd, null, { healStale: true });
+            const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, cStart, cEnd, signal || null, { healStale: true });
             const parsed = parseHourlyPayload(payload, cur);
             if (!parsed.length) break;
             for (const r of parsed) byTs.set(r[0], r);
             cEnd = cStart - HOUR_SEC;
-            if (i < maxChunks - 1) await sleep(80);
-          } catch (_) { break; }
+            if (i < maxChunks - 1) await sleep(60);
+          } catch (e) {
+            if (signal && signal.aborted) throw e;
+            break;
+          }
         }
       }
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     }
+
     if (rows.length > 0) {
+      if (rows.length > IDB_MAX_HOURLY_ROWS) rows = rows.slice(rows.length - IDB_MAX_HOURLY_ROWS);
+      if (saveToIdb && isSpotSymbol(sym)) {
+        const rec = {
+          id: sym.id,
+          rows,
+          altFixes: idbRec && Array.isArray(idbRec.altFixes) ? idbRec.altFixes : undefined,
+          earliestTs: rows[0][0],
+          latestTs: rows[rows.length - 1][0],
+          exhausted: Boolean(sym.provider === "qq" || (idbRec && idbRec.exhausted)),
+          histVer: HOURLY_HIST_VERSION,
+          savedMs: Date.now(),
+        };
+        await idbPutRawRecord("hourly", rec, forceRefresh);
+        if (serverSyncEnabled) serverPutCandleRecord("hourly", rec);
+      }
       volHourlyCache.set(cacheKey, rows);
       if (volHourlyCache.size > VOL_CACHE_MAX) {
         const oldest = volHourlyCache.keys().next().value;

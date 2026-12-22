@@ -7,8 +7,11 @@ __pycache__/
 *.zip
 *.log
 
-# Local user state (personal watchlists, drawings, notes, preferences)
+# Local user state & local synced market-data cache
 /user_state.json
+/market_data_cache.sqlite
+/market_data_cache.sqlite-wal
+/market_data_cache.sqlite-shm
 
 # Accidental ImageMagick desktop screenshots (not project artifacts)
 /logging

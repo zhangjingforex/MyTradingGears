@@ -151,31 +151,92 @@
     return out;
   }
 
-  async function fetchCorrDailyRows(sym) {
+  function isDailyCacheRecordFresh(rec, maxAgeMs = 12 * 3600 * 1000) {
+    if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+    const age = Date.now() - (Number(rec.savedMs) || 0);
+    if (age >= 0 && age <= maxAgeMs) return true;
+    return false;
+  }
+
+  async function fetchCorrDailyRows(sym, opts = null) {
     if (!sym) return [];
-    if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
-      return corrApplyCleanDailyRows(sym, DAILY);
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const cacheOnly = Boolean(cfg.cacheOnly);
+    const forceRefresh = Boolean(cfg.forceRefresh);
+    const saveToIdb = cfg.saveToIdb !== false;
+    const signal = cfg.signal;
+    const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 12 * 3600 * 1000;
+
+    if (sym.provider === "index") {
+      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id));
     }
-    const cachedSt = symbolCache.get(sym.id);
-    if (cachedSt && cachedSt.daily.length > 0 && cachedSt.dailyFullyLoaded) {
-      return corrApplyCleanDailyRows(sym, cachedSt.daily);
+    if (!forceRefresh) {
+      if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
+        return corrApplyCleanDailyRows(sym, DAILY);
+      }
+      const cachedSt = symbolCache.get(sym.id);
+      if (cachedSt && cachedSt.daily.length > 0 && cachedSt.dailyFullyLoaded) {
+        return corrApplyCleanDailyRows(sym, cachedSt.daily);
+      }
     }
-    const cacheKey = `${sym.id}|${utcTodayIso()}`;
-    if (corrDailyCache.has(cacheKey)) {
+    const today = utcTodayIso();
+    const cacheKey = `${sym.id}|${today}`;
+    if (!forceRefresh && corrDailyCache.has(cacheKey)) {
       const hit = corrDailyCache.get(cacheKey);
       corrDailyCache.delete(cacheKey);
       corrDailyCache.set(cacheKey, hit);
       return corrApplyCleanDailyRows(sym, hit);
     }
+
+    // Check persistent IndexedDB (and optional local server cache) for ALL providers
+    let idbRec = null;
+    try {
+      idbRec = await idbGetRecord("daily", sym.id);
+      if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
+        const srvRec = await serverGetCandleRecord("daily", sym.id, signal);
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+          idbRec = srvRec;
+          if (saveToIdb) idbPutRawRecord("daily", srvRec);
+        }
+      }
+    } catch (_) {}
+
+    let idbRows = (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) ? idbRec.rows : [];
+    const idbAltMap = (idbRec && Array.isArray(idbRec.altFixes) && idbRec.altFixes.length) ? new Map(idbRec.altFixes) : null;
+    if (idbRows.length > 0 && idbAltMap) {
+      idbRows = idbRows.map((r) => {
+        const af = idbAltMap.get(r[0]);
+        return af ? [r[0], af[0], af[1], af[2], af[3], af[4]] : r;
+      });
+    }
+    const idbFull = Boolean(idbRec && (idbRec.fullyLoaded || sym.provider === "fng") && idbRows.length > 0);
+    if (cacheOnly) {
+      return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows) : [];
+    }
+    if (!forceRefresh && idbFull && isDailyCacheRecordFresh(idbRec, maxAgeMs)) {
+      corrDailyCache.set(cacheKey, idbRows);
+      if (corrDailyCache.size > CORR_CACHE_MAX) {
+        const oldest = corrDailyCache.keys().next().value;
+        corrDailyCache.delete(oldest);
+      }
+      if (cfg.metaOut) cfg.metaOut.fromCache = true;
+      return corrApplyCleanDailyRows(sym, idbRows);
+    }
+
     let rows = [];
-    if (sym.provider === "index") {
-      rows = buildIndexRows(sym.id);
-    } else if (sym.provider === "fng") {
+    let didFull = false;
+    if (sym.provider === "fng") {
       rows = await fetchFngRows(sym);
+      didFull = rows.length > 0;
     } else if (sym.provider === "cnbc") {
-      const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
-      const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", CNBC_DAILY_EARLIEST, endIso, "EST5EDT");
-      let pc = null;
+      const isDelta = !forceRefresh && idbFull && idbRows.length > 0;
+      const startStr = isDelta
+        ? addDaysIso(idbRows[idbRows.length - 1][0], -3).replace(/-/g, "") + "000000"
+        : CNBC_DAILY_EARLIEST;
+      const endIso = addDaysIso(today, 2).replace(/-/g, "") + "000000";
+      const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", signal);
+      const parsed = [];
+      let pc = isDelta && idbRows.length > 0 ? idbRows[idbRows.length - 1][4] : null;
       const flatOnly = Boolean(sym.closeOnly);
       for (const b of bars) {
         const tt = String(b && b.tradeTime || "");
@@ -185,56 +246,82 @@
         const oRaw = parseCnbcNum(b.open);
         const hRaw = parseCnbcNum(b.high);
         const lRaw = parseCnbcNum(b.low);
+        const vRaw = parseCnbcNum(b.volume);
         const o = !flatOnly && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (pc !== null ? pc : c);
         const h = !flatOnly && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
         const l = !flatOnly && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
-        rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, 0]);
+        const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+        parsed.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, v]);
         pc = c;
+      }
+      if (isDelta) {
+        const byDate = new Map();
+        for (const r of idbRows) byDate.set(r[0], r);
+        for (const r of parsed) byDate.set(r[0], r);
+        rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+        didFull = true;
+      } else {
+        rows = parsed;
+        didFull = rows.length > 0;
       }
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
-      const byDate = new Map();
-      let endDate = "";
-      for (let step = 0; step < 3; step++) {
-        const chunk = await fetchQqDailyChunk(sym.qqSym, endDate, vm);
-        if (!chunk.length) break;
-        let added = 0;
-        for (const r of chunk) {
-          if (!byDate.has(r[0])) { byDate.set(r[0], r); added++; }
+      const firstChunk = await fetchQqDailyChunk(sym.qqSym, "", vm, signal);
+      let useDelta = !forceRefresh && idbFull && idbRows.length > 0 && firstChunk.length > 0;
+      // Check qfq forward-adjustment shift on overlapping bar
+      if (useDelta && firstChunk.length >= 2 && idbRows.length >= 2) {
+        const cachedByD = new Map();
+        for (let k = Math.max(0, idbRows.length - 700); k < idbRows.length; k++) cachedByD.set(idbRows[k][0], idbRows[k][4]);
+        for (let k = firstChunk.length - 2; k >= 0; k--) {
+          const prevC = cachedByD.get(firstChunk[k][0]);
+          if (prevC !== undefined && prevC > 0) {
+            if (Math.abs(firstChunk[k][4] - prevC) / prevC > 0.001) useDelta = false;
+            break;
+          }
         }
-        if (added === 0 || chunk.length < 600) break;
-        endDate = addDaysIso(chunk[0][0], -1);
       }
-      rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+      const byDate = new Map();
+      if (useDelta) {
+        for (const r of idbRows) byDate.set(r[0], r);
+        for (const r of firstChunk) byDate.set(r[0], r);
+        rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+        didFull = true;
+      } else {
+        for (const r of firstChunk) byDate.set(r[0], r);
+        let endDate = firstChunk.length >= 600 ? addDaysIso(firstChunk[0][0], -1) : "";
+        const maxSteps = cfg.deepHistory ? 15 : 3;
+        for (let step = 1; step < maxSteps && endDate; step++) {
+          const chunk = await fetchQqDailyChunk(sym.qqSym, endDate, vm, signal);
+          if (!chunk.length) break;
+          let added = 0;
+          for (const r of chunk) {
+            if (!byDate.has(r[0])) { byDate.set(r[0], r); added++; }
+          }
+          if (added === 0 || chunk.length < 600) break;
+          endDate = addDaysIso(chunk[0][0], -1);
+        }
+        rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+        didFull = rows.length > 0;
+      }
     } else {
-      const today = utcTodayIso();
-      let idbRows = [];
-      let idbAltMap = null;
-      try {
-        const rec = await idbGetRecord("daily", sym.id);
-        if (rec && Array.isArray(rec.rows) && rec.rows.length > 0) {
-          idbRows = rec.rows;
-          if (Array.isArray(rec.altFixes) && rec.altFixes.length) idbAltMap = new Map(rec.altFixes);
-        }
-      } catch (_) {}
       const byDate = new Map();
-      for (const r of idbRows) {
-        const af = idbAltMap ? idbAltMap.get(r[0]) : null;
-        byDate.set(r[0], af ? [r[0], af[0], af[1], af[2], af[3], af[4]] : r);
+      if (!forceRefresh) {
+        for (const r of idbRows) byDate.set(r[0], r);
       }
-      const idbLatest = idbRows.length ? idbRows[idbRows.length - 1][0] : "";
-      const idbSpanDays = idbRows.length >= 2 ? (tsFromDateIso(idbLatest) - tsFromDateIso(idbRows[0][0])) / DAY_SEC : 0;
-      const maxChunks = idbSpanDays >= 1800 && idbLatest >= addDaysIso(today, -3) ? 1 : 8;
+      const idbLatest = !forceRefresh && idbRows.length ? idbRows[idbRows.length - 1][0] : "";
+      const idbSpanDays = !forceRefresh && idbRows.length >= 2 ? (tsFromDateIso(idbLatest) - tsFromDateIso(idbRows[0][0])) / DAY_SEC : 0;
+      const isDelta = !forceRefresh && (idbFull || idbSpanDays >= 1800) && idbLatest >= addDaysIso(today, -30);
+      const maxChunks = isDelta ? 1 : (cfg.deepHistory ? 16 : 8);
       let cEnd = today;
       for (let i = 0; i < maxChunks; i++) {
         const cStart = addDaysIso(cEnd, -(MAX_CANDLES_PER_REQ - 1));
-        const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd), null, { healStale: true });
+        const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd), signal || null, { healStale: true });
         const parsed = parseDailyPayload(payload, today);
         if (!parsed.length) break;
         for (const r of parsed) byDate.set(r[0], r);
         cEnd = addDaysIso(cStart, -1);
-        if (idbSpanDays >= 1800 && cEnd <= idbLatest) break;
-        if (i < maxChunks - 1) await sleep(80);
+        if (isDelta && cEnd <= idbLatest) break;
+        if (i < maxChunks - 1) await sleep(60);
       }
       rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
       const corrStale = findStaleFlatRuns(rows, false);
@@ -242,15 +329,29 @@
         for (const run of corrStale) {
           const sTs = tsFromDateIso(rows[Math.max(0, run.start - 1)][0]);
           const eTs = tsFromDateIso(rows[Math.min(rows.length - 1, run.end + 1)][0]);
-          const alt = await fetchAltCryptoCandles(sym.id, DAY_SEC, sTs, eTs, null);
+          const alt = await fetchAltCryptoCandles(sym.id, DAY_SEC, sTs, eTs, signal || null);
           if (alt && alt.rows && alt.rows.length) {
             for (const ar of parseDailyPayload(alt.rows, today)) byDate.set(ar[0], ar);
           }
         }
         rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
       }
+      didFull = rows.length > 0 && (isDelta || rows.length < maxChunks * MAX_CANDLES_PER_REQ || Boolean(cfg.deepHistory));
     }
+
     if (rows.length > 0) {
+      if (saveToIdb && isSpotSymbol(sym)) {
+        const rec = {
+          id: sym.id,
+          rows,
+          altFixes: idbRec && Array.isArray(idbRec.altFixes) ? idbRec.altFixes : undefined,
+          fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)),
+          histVer: DAILY_HIST_VERSION,
+          savedMs: Date.now(),
+        };
+        await idbPutRawRecord("daily", rec, forceRefresh);
+        if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
+      }
       corrDailyCache.set(cacheKey, rows);
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;

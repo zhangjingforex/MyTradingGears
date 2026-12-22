@@ -1007,6 +1007,17 @@
       if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
       return;
     }
+    const syncModEl = document.getElementById("sync-modal");
+    if (syncModEl && !syncModEl.hidden) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof closeSyncModal === "function") closeSyncModal();
+        return;
+      }
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
+      return;
+    }
     if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -1025,6 +1036,7 @@
       if (k === "k" && !IS_EMBED) { e.preventDefault(); if (typeof openCorrModal === "function") openCorrModal(); return; }
       if (k === "u" && !IS_EMBED) { e.preventDefault(); if (typeof openVolModal === "function") openVolModal(); return; }
       if (k === "s" && !IS_EMBED) { e.preventDefault(); if (typeof openScanModal === "function") openScanModal(false); return; }
+      if (k === "d" && !IS_EMBED) { e.preventDefault(); if (typeof openSyncModal === "function") openSyncModal(); return; }
       if (k === "y" && !IS_EMBED) { e.preventDefault(); openSidePanel("th", true); return; }
       return;
     }

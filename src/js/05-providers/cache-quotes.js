@@ -107,7 +107,7 @@
   const DAILY_HIST_VERSION = 2;
   const HOURLY_HIST_VERSION = 2;
   const IDB_MAX_HOURLY_ROWS = 60000;
-  const IDB_MAX_SYMBOLS = 80;
+  const IDB_MAX_SYMBOLS = 35000;
   const DIV_IDB_NAME = "tv_dividends_v1";
   const DIV_CACHE_VERSION = 2;
   const DIV_CACHE_TTL_MS = 24 * 3600 * 1000;
@@ -182,6 +182,15 @@
 
   async function idbPruneStore(db, storeName) {
     try {
+      const cnt = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(storeName, "readonly");
+          const req = tx.objectStore(storeName).count();
+          req.onsuccess = () => resolve(Number(req.result) || 0);
+          req.onerror = () => resolve(0);
+        } catch (_) { resolve(0); }
+      });
+      if (cnt <= IDB_MAX_SYMBOLS) return;
       const entries = await new Promise((resolve) => {
         const out = [];
         const tx = db.transaction(storeName, "readonly");
@@ -200,6 +209,188 @@
       const st = tx.objectStore(storeName);
       for (const [k] of drop) st.delete(k);
     } catch (_) {}
+  }
+
+  async function idbGetAllKeys(storeName) {
+    const db = await openCandleDb();
+    if (!db) return [];
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readonly");
+        const st = tx.objectStore(storeName);
+        if (typeof st.getAllKeys === "function") {
+          const req = st.getAllKeys();
+          req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result.map(String) : []);
+          req.onerror = () => resolve([]);
+        } else {
+          const out = [];
+          const cur = st.openKeyCursor ? st.openKeyCursor() : st.openCursor();
+          cur.onsuccess = () => {
+            const c = cur.result;
+            if (c) { out.push(String(c.key)); c.continue(); }
+            else resolve(out);
+          };
+          cur.onerror = () => resolve([]);
+        }
+      } catch (_) {
+        resolve([]);
+      }
+    });
+  }
+
+  async function idbPutRawRecord(storeName, rec, overwrite = false) {
+    if (!rec || !rec.id || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+    const db = await openCandleDb();
+    if (!db) return false;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readwrite");
+        const store = tx.objectStore(storeName);
+        if (overwrite) {
+          store.put(rec);
+        } else {
+          const getReq = store.get(rec.id);
+          getReq.onsuccess = () => {
+            const existing = getReq.result;
+            let finalRec = rec;
+            if (existing && Array.isArray(existing.rows) && existing.rows.length) {
+              if (existing.histVer === rec.histVer && existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+                const merged = new Map();
+                for (const r of existing.rows) merged.set(r[0], r);
+                for (const r of rec.rows) merged.set(r[0], r);
+                const rowsOut = Array.from(merged.values()).sort(
+                  storeName === "daily"
+                    ? (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)
+                    : (a, b) => a[0] - b[0]
+                );
+                finalRec = {
+                  ...existing,
+                  ...rec,
+                  rows: storeName === "hourly" && rowsOut.length > IDB_MAX_HOURLY_ROWS ? rowsOut.slice(rowsOut.length - IDB_MAX_HOURLY_ROWS) : rowsOut,
+                  fullyLoaded: Boolean(existing.fullyLoaded || rec.fullyLoaded),
+                  exhausted: Boolean(existing.exhausted || rec.exhausted),
+                };
+              }
+              if (Array.isArray(existing.altFixes) && existing.altFixes.length) {
+                const afMap = new Map(existing.altFixes);
+                if (Array.isArray(finalRec.altFixes)) for (const [k, v] of finalRec.altFixes) afMap.set(k, v);
+                finalRec.altFixes = Array.from(afMap.entries());
+              }
+            }
+            try { store.put(finalRec); } catch (_) {}
+          };
+          getReq.onerror = () => { try { store.put(rec); } catch (_) {} };
+        }
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+        tx.onabort = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  async function idbClearCandleStore(which = "both") {
+    const db = await openCandleDb();
+    const targets = which === "daily" ? ["daily"] : which === "hourly" ? ["hourly"] : ["daily", "hourly"];
+    if (db) {
+      await Promise.all(targets.map((name) => new Promise((resolve) => {
+        try {
+          const tx = db.transaction(name, "readwrite");
+          tx.objectStore(name).clear();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (_) { resolve(false); }
+      })));
+    }
+    for (const st of symbolCache.values()) {
+      if (targets.includes("daily")) st.idbDailyPromise = null;
+      if (targets.includes("hourly")) st.idbHourlyPromise = null;
+    }
+  }
+
+  async function serverGetCandleRecord(storeName, id, signal = undefined) {
+    if (!serverSyncEnabled || !id) return null;
+    try {
+      const resp = await fetch(`/api/candles?id=${encodeURIComponent(id)}&gran=${encodeURIComponent(storeName)}`, { cache: "no-store", signal });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (!data || !Array.isArray(data.rows) || !data.rows.length) return null;
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function serverPutCandleRecord(storeName, rec) {
+    if (!serverSyncEnabled || !rec || !rec.id || !Array.isArray(rec.rows) || !rec.rows.length) return;
+    try {
+      const body = JSON.stringify({
+        id: rec.id,
+        gran: storeName,
+        rows: rec.rows,
+        fullyLoaded: Boolean(rec.fullyLoaded),
+        exhausted: Boolean(rec.exhausted),
+        earliestTs: rec.earliestTs,
+        latestTs: rec.latestTs,
+        histVer: rec.histVer,
+        savedMs: rec.savedMs || Date.now(),
+      });
+      if (body.length > 9 * 1024 * 1024) return;
+      fetch("/api/candles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        cache: "no-store",
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  async function serverGetCandleStats() {
+    if (!serverSyncEnabled) return null;
+    try {
+      const resp = await fetch("/api/candles/stats", { cache: "no-store" });
+      if (!resp.ok) return null;
+      return await resp.json();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function idbGetStoreStats() {
+    const [dailyArr, hourlyArr, srvStats] = await Promise.all([
+      idbGetAllKeys("daily"),
+      idbGetAllKeys("hourly"),
+      serverGetCandleStats(),
+    ]);
+    const dailyKeys = new Set(dailyArr);
+    const hourlyKeys = new Set(hourlyArr);
+    if (srvStats && Array.isArray(srvStats.dailyIds)) {
+      for (const k of srvStats.dailyIds) dailyKeys.add(String(k));
+    }
+    if (srvStats && Array.isArray(srvStats.hourlyIds)) {
+      for (const k of srvStats.hourlyIds) hourlyKeys.add(String(k));
+    }
+    let storageUsageBytes = null;
+    let storageQuotaBytes = null;
+    try {
+      if (navigator.storage && typeof navigator.storage.estimate === "function") {
+        const est = await navigator.storage.estimate();
+        if (est && Number.isFinite(est.usage)) storageUsageBytes = est.usage;
+        if (est && Number.isFinite(est.quota)) storageQuotaBytes = est.quota;
+      }
+    } catch (_) {}
+    return {
+      dailyCount: dailyKeys.size,
+      hourlyCount: hourlyKeys.size,
+      idbDailyCount: dailyArr.length,
+      idbHourlyCount: hourlyArr.length,
+      dailyKeys,
+      hourlyKeys,
+      storageUsageBytes,
+      storageQuotaBytes,
+      serverStats: srvStats,
+    };
   }
 
   function flushIdbSave(storeName, symId) {
@@ -272,13 +463,14 @@
         getReq.onerror = () => { try { store.put(rec); } catch (_) {} };
         if (storeName === "daily") {
           idbDailyWriteCount++;
-          if (idbDailyWriteCount % 12 === 0) idbPruneStore(db, storeName);
+          if (idbDailyWriteCount % 250 === 0) idbPruneStore(db, storeName);
         } else {
           idbHourlyWriteCount++;
-          if (idbHourlyWriteCount % 12 === 0) idbPruneStore(db, storeName);
+          if (idbHourlyWriteCount % 250 === 0) idbPruneStore(db, storeName);
         }
       } catch (_) {}
     });
+    if (serverSyncEnabled) serverPutCandleRecord(storeName, rec);
   }
 
   function scheduleIdbSave(storeName, symId, delayMs = 700) {
@@ -294,7 +486,14 @@
     const st = getOrCreateSymbolState(sym);
     if (st.idbDailyPromise) return st.idbDailyPromise;
     st.idbDailyPromise = (async () => {
-      const rec = await idbGetRecord("daily", symId);
+      let rec = await idbGetRecord("daily", symId);
+      if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
+        const srvRec = await serverGetCandleRecord("daily", symId);
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+          rec = srvRec;
+          idbPutRawRecord("daily", srvRec);
+        }
+      }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recFull = Boolean(rec.fullyLoaded) && rec.histVer === DAILY_HIST_VERSION;
@@ -336,7 +535,14 @@
     const st = getOrCreateSymbolState(sym);
     if (st.idbHourlyPromise) return st.idbHourlyPromise;
     st.idbHourlyPromise = (async () => {
-      const rec = await idbGetRecord("hourly", symId);
+      let rec = await idbGetRecord("hourly", symId);
+      if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
+        const srvRec = await serverGetCandleRecord("hourly", symId);
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+          rec = srvRec;
+          idbPutRawRecord("hourly", srvRec);
+        }
+      }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recEarliest = Number.isFinite(rec.earliestTs) ? rec.earliestTs : rec.rows[0][0];
