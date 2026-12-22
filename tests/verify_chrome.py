@@ -1315,19 +1315,62 @@ def run_all(shots_dir=None):
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "20_android_tv_chart.png")
 
-            # 3) Test TradingView bottom sheets: Timeframe sheet (1D -> 1W -> 1D), Drawing sheet + banner, Indicators sheet
+            # 3) Test two-finger pinch-to-zoom persists ACTUAL visible bar count across timeframes (1D -> 1W) and symbols (AAPL -> BTC/USD -> NVDA)
+            bars_before_pinch = cdp.eval("window.__mtgVisibleBars()")
+            pinch_chk = cdp.eval("""(() => {
+              const cv = document.getElementById('chart');
+              // Pinch OUT fingers (spread 120px -> 280px) to zoom IN cleanly (~2.3x fewer visible bars)
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 120, clientY: 360 }));
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 12, pointerType: 'touch', isPrimary: false, clientX: 240, clientY: 360 }));
+              cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 40, clientY: 360 }));
+              cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 12, pointerType: 'touch', isPrimary: false, clientX: 320, clientY: 360 }));
+              cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 11, pointerType: 'touch', isPrimary: true, clientX: 40, clientY: 360 }));
+              cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 12, pointerType: 'touch', isPrimary: false, clientX: 320, clientY: 360 }));
+              return { bars: window.__mtgVisibleBars(), savedZoom: Number(localStorage.getItem('tv.androidZoomBars') || '0') };
+            })()""")
+            assert pinch_chk["bars"] < bars_before_pinch * 0.65 and abs(pinch_chk["savedZoom"] - pinch_chk["bars"]) < 2.0, f"Pinch zoom failed: before={bars_before_pinch}, after={pinch_chk}"
+            target_bars = pinch_chk["bars"]
+
+            # Switch timeframe 1D -> 1W via Timeframe sheet -> actual visible bar count stays preserved!
             cdp.eval("document.getElementById('tv-cb-tf')?.click()")
             time.sleep(0.2)
             assert cdp.eval("!document.getElementById('tv-sheet-backdrop')?.hidden && document.getElementById('tv-sheet-title')?.textContent === 'Timeframe'"), "Timeframe bottom sheet failed to open"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "21_android_tv_tf_sheet.png")
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim() === '1W')?.click()")
-            time.sleep(0.2)
+            time.sleep(0.25)
+            bars_1w = cdp.eval("window.__mtgVisibleBars()")
             assert cdp.eval("document.getElementById('tv-cb-tf')?.textContent?.trim() === '1W' && document.getElementById('tv-sheet-backdrop')?.hidden"), "Selecting 1W in Timeframe sheet failed"
+            assert abs(bars_1w - target_bars) <= 2.5, f"1W timeframe did not keep zoomed bar count: target={target_bars}, got={bars_1w}"
+
+            # Switch symbol AAPL -> BTC/USD -> NVDA (async CNBC load!) -> actual visible bar count stays preserved across symbols!
+            cdp.eval("document.getElementById('tv-nav-wl')?.click()")
+            time.sleep(0.2)
+            cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'BTC/USD')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BTC/USD' && document.getElementById('side-panel')?.hidden === true", 15, "Switch to BTC/USD keeping zoom")
+            time.sleep(0.25)
+            bars_btc = cdp.eval("window.__mtgVisibleBars()")
+            assert abs(bars_btc - target_bars) <= 2.5, f"BTC/USD did not keep zoomed bar count: target={target_bars}, got={bars_btc}"
+
+            cdp.eval("document.getElementById('tv-nav-wl')?.click()")
+            time.sleep(0.2)
+            cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'NVDA')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'NVDA' && document.getElementById('side-panel')?.hidden === true && document.getElementById('readout')?.innerText.includes('Vol')", 20, "Switch to async NVDA keeping zoom")
+            time.sleep(0.3)
+            bars_nvda = cdp.eval("window.__mtgVisibleBars()")
+            assert abs(bars_nvda - target_bars) <= 2.5, f"Async-loaded NVDA did not keep zoomed bar count: target={target_bars}, got={bars_nvda}"
+
+            # Switch back to AAPL 1D cleanly and clear saved Android zoom key
             cdp.eval("document.getElementById('tv-cb-tf')?.click()")
             time.sleep(0.15)
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim() === '1D')?.click()")
             time.sleep(0.15)
+            cdp.eval("document.getElementById('tv-nav-wl')?.click()")
+            time.sleep(0.15)
+            cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('side-panel')?.hidden === true", 15, "Return to AAPL 1D")
+            time.sleep(0.2)
+            cdp.eval("localStorage.removeItem('tv.androidZoomBars')")
 
             # Drawing sheet -> Trendline -> top drawing banner -> Done
             cdp.eval("document.getElementById('tv-cb-draw')?.click()")

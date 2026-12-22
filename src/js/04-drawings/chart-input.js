@@ -446,13 +446,36 @@
         const d1 = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
         const midX1 = (pts[0].x + pts[1].x) * 0.5;
         const origSpan = pinchState.origEnd - pinchState.origStart;
-        const newSpan = Math.max(MIN_BARS, Math.min(maxViewSpan(), origSpan * (pinchState.d0 / d1)));
+        const loadedMax = maxViewSpan();
+        const tfHours = TF_META[timeframe].hours;
+        const totalBars = isHourly(timeframe)
+          ? Math.max(N, Math.ceil((nowHourTs() - hourlyEarliestBound()) / (tfHours * HOUR_SEC)) + 1 + activeProjCount())
+          : N;
+        const maxPossible = totalBars + Math.max(0.5, totalBars * 0.015);
+        const wanted = Math.max(MIN_BARS, Math.min(maxPossible, origSpan * (pinchState.d0 / d1)));
+        const newSpan = Math.min(loadedMax, wanted);
         const anchor0 = Math.max(0, Math.min(1, (pinchState.midX0 - pinchState.rectLeft) / pinchState.plotW));
         const anchor1 = Math.max(0, Math.min(1, (midX1 - pinchState.rectLeft) / pinchState.plotW));
         const pivotIdx = pinchState.origStart + anchor0 * origSpan;
-        pendingZoomSpan = null;
         [viewStart, viewEnd] = clampView(pivotIdx - anchor1 * newSpan, pivotIdx + (1 - anchor1) * newSpan);
-        maybeBackfillHourlyLeft();
+        if (
+          isHourly(timeframe) &&
+          !hourlyExhausted &&
+          wanted > loadedMax &&
+          (hourlyEarliestTs === null || hourlyEarliestTs > hourlyEarliestBound())
+        ) {
+          const barsPerChunk = Math.ceil(MAX_CANDLES_PER_REQ / tfHours);
+          const stepCap = N + Math.max(barsPerChunk * 2, Math.ceil(N * 1.5));
+          pendingZoomSpan = Math.min(wanted, stepCap);
+          userZoomBars = Math.max(1, pendingZoomSpan - Math.max(0.5, (pendingZoomSpan * 0.015) / 1.015));
+          hourlyError = "";
+          ensureHourlyRange(hourlyTargetTsForBars(pendingZoomSpan));
+        } else {
+          pendingZoomSpan = null;
+          userZoomBars = barsFromView();
+          maybeBackfillHourlyLeft();
+        }
+        if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(userZoomBars);
         scheduleDraw(true);
         return;
       }
@@ -810,6 +833,7 @@
       const nextSpan = viewEnd - viewStart;
       if (Math.abs(nextSpan - span) > 1e-6 || userZoomBars === null) {
         userZoomBars = barsFromView();
+        if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(userZoomBars);
       }
       return;
     }
@@ -835,12 +859,14 @@
       const stepCap = N + Math.max(barsPerChunk * 2, Math.ceil(N * 1.5));
       pendingZoomSpan = Math.min(wanted, stepCap);
       userZoomBars = Math.max(1, pendingZoomSpan - Math.max(0.5, (pendingZoomSpan * 0.015) / 1.015));
+      if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(userZoomBars);
       hourlyError = "";
       ensureHourlyRange(hourlyTargetTsForBars(pendingZoomSpan));
     } else {
       const nextSpan = viewEnd - viewStart;
       if (Math.abs(nextSpan - span) > 1e-6 || userZoomBars === null) {
         userZoomBars = barsFromView();
+        if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(userZoomBars);
       }
       if (isHourly(timeframe)) maybeBackfillHourlyLeft();
     }
@@ -915,12 +941,14 @@
     if (isHourly(timeframe)) {
       cancelHourlyFetch();
       userZoomBars = null;
+      if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(null);
       showLastBars(TF_META[timeframe].defaultBars);
       return;
     }
     const span = viewEnd - viewStart;
     if (span >= maxViewSpan() - 1) {
       userZoomBars = null;
+      if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(null);
       showLastBars(TF_META[timeframe].defaultBars);
     } else {
       viewStart = 0;

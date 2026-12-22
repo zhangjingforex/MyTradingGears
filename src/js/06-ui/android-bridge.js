@@ -628,12 +628,40 @@
   if (wlTvAddBtn) wlTvAddBtn.addEventListener("click", () => openSymbolPicker());
   if (symCloseBtn) symCloseBtn.addEventListener("click", () => closeSymbolPicker());
 
+  const ANDROID_ZOOM_KEY = "tv.androidZoomBars";
+  function loadAndroidZoomBars() {
+    if (!isAndroidApp()) return null;
+    try {
+      const raw = window.localStorage.getItem(ANDROID_ZOOM_KEY);
+      if (raw === null || raw === "") return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n >= 5 && n <= 20000 ? n : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  function saveAndroidZoomBars(bars) {
+    if (!isAndroidApp()) return;
+    try {
+      if (bars === null || !Number.isFinite(Number(bars)) || Number(bars) < 5) {
+        window.localStorage.removeItem(ANDROID_ZOOM_KEY);
+      } else {
+        window.localStorage.setItem(ANDROID_ZOOM_KEY, String(Math.round(Number(bars) * 100) / 100));
+      }
+    } catch (_) {}
+  }
+
   function initAndroidAppUi() {
     if (!isAndroidApp()) return;
     androidUiReady = true;
     RIGHT_AXIS_W = 48;
     CMP_AXIS_W = 43;
     document.body.classList.add("android-app");
+    const savedZoom = loadAndroidZoomBars();
+    if (savedZoom !== null) {
+      userZoomBars = savedZoom;
+      if (N > 0) showLastBars(savedZoom);
+    }
     if (!IS_EMBED && sidePanel) {
       if (Array.isArray(watchlists) && watchlists.length > 0 && activeWlId !== watchlists[0].id) {
         switchWatchlist(watchlists[0].id);
@@ -780,6 +808,7 @@
 
   window.__mtgSyncAndroidAlerts = syncAndroidNoteAlerts;
   window.__mtgInitAndroidUi = initAndroidAppUi;
+  window.__mtgVisibleBars = () => (typeof barsFromView === "function" ? barsFromView() : null);
 
   window.__mtgOpenNote = (symId, noteId, tf) => {
     try {

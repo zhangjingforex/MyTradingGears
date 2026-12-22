@@ -156,7 +156,7 @@
       addSep();
     }
     addItem("Reset price scale (Auto)", () => { autoScale = true; syncButtons(); scheduleDraw(); });
-    addItem("Reset chart view", () => { userZoomBars = null; autoScale = true; syncButtons(); showLastBars(TF_META[timeframe].defaultBars); });
+    addItem("Reset chart view", () => { userZoomBars = null; if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(null); autoScale = true; syncButtons(); showLastBars(TF_META[timeframe].defaultBars); });
     if (!IS_EMBED) {
       addSep();
       addItem("User Guide", () => { if (typeof openUserGuide === "function") openUserGuide(); }, { hint: "F1" });
