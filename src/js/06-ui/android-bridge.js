@@ -631,6 +631,8 @@
   function initAndroidAppUi() {
     if (!isAndroidApp()) return;
     androidUiReady = true;
+    RIGHT_AXIS_W = 48;
+    CMP_AXIS_W = 43;
     document.body.classList.add("android-app");
     if (!IS_EMBED && sidePanel) {
       if (Array.isArray(watchlists) && watchlists.length > 0 && activeWlId !== watchlists[0].id) {
@@ -718,7 +720,7 @@
   }
 
   // Right-edge swipe-left gesture to return from bar charts back to the Watchlist panel
-  const ANDROID_EDGE_SWIPE_ZONE_PX = 56;
+  const ANDROID_EDGE_SWIPE_ZONE_PX = 48;
   const ANDROID_EDGE_SWIPE_TRIGGER_PX = 42;
   let androidEdgeSwipe = null;
 

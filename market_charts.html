@@ -29526,8 +29526,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   let REAL_N = 0;
   let N = 0;
   let MIN_BARS = 1;
-  const RIGHT_AXIS_W = 96;
-  const CMP_AXIS_W = 86;
+  let RIGHT_AXIS_W = 96;
+  let CMP_AXIS_W = 86;
   const CB_API = "https://api.exchange.coinbase.com";
   const WS_URL = "wss://ws-feed.exchange.coinbase.com";
   const KRAKEN_API = "https://api.kraken.com/0/public";
@@ -35779,7 +35779,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     targetCtx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
     targetCtx.fillStyle = fg;
     targetCtx.textBaseline = "middle";
-    targetCtx.fillText(text, Math.round(x + w / 2), Math.round(y + h / 2) + 0.5);
+    targetCtx.fillText(text, Math.round(x + w / 2), Math.round(y + h / 2) + 0.5, Math.max(12, Math.round(w) - 4));
   }
 
   function activeLoadState() {
@@ -36294,7 +36294,12 @@ ZYN|PTL LTD (Class A)|Q</script>
       ctx.restore();
     }
 
-    ctx.font = `11px ${COLORS.mono}`;
+    const compactAxis = RIGHT_AXIS_W <= 56;
+    const axisFont = compactAxis ? `9.5px ${COLORS.mono}` : `11px ${COLORS.mono}`;
+    const axisLabelMaxW = Math.max(20, RIGHT_AXIS_W - (compactAxis ? 5 : 10));
+    const fmtCompactAxisLbl = (s) => (compactAxis && typeof s === "string" && /^[$¥€£]/.test(s)) ? s.slice(1) : s;
+
+    ctx.font = axisFont;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ctx.lineWidth = 1;
@@ -36304,7 +36309,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const lastY = priceToY(last[4]);
     const showLastBadge = lastY >= L.priceTop && lastY <= L.priceBottom;
 
-    const primaryAxisRight = L.axisX + RIGHT_AXIS_W - 8;
+    const primaryAxisRight = L.axisX + RIGHT_AXIS_W - (compactAxis ? 3 : 8);
     // Batch all regular horizontal price grid lines into 1 stroke call
     ctx.strokeStyle = COLORS.grid;
     ctx.beginPath();
@@ -36327,7 +36332,8 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
       const py = Math.floor(y) + 0.5;
       if (showLastBadge && Math.abs(py - lastY) < 15) continue;
-      ctx.fillText(isPct ? fmtPctTick(t) : fmtPriceAxis(t, priceSpan), primaryAxisRight, py);
+      const lbl = isPct ? fmtPctTick(t) : fmtCompactAxisLbl(fmtPriceAxis(t, priceSpan));
+      ctx.fillText(lbl, primaryAxisRight, py, axisLabelMaxW);
     }
 
     // Volume axis label & midpoint line
@@ -36344,8 +36350,8 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       ctx.fillStyle = COLORS.muted;
       ctx.textAlign = "right";
-      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY);
-      ctx.fillText("Vol", primaryAxisRight, L.volBottom - 8);
+      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY, axisLabelMaxW);
+      ctx.fillText("Vol", primaryAxisRight, L.volBottom - 8, axisLabelMaxW);
     }
 
     // Time ticks (vertical grid + bottom labels)
@@ -37273,15 +37279,16 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (_drawUnderCross) _drawUnderCross(L, priceToY, idxToX);
 
     if (showLastBadge) {
-      ctx.font = `11px ${COLORS.mono}`;
+      ctx.font = compactAxis ? `600 9.5px ${COLORS.mono}` : `11px ${COLORS.mono}`;
       ctx.textAlign = "center";
-      const pillY = Math.max(L.priceTop, Math.min(L.priceBottom - 18, lastY - 9));
-      const badgeTxt = isPct ? fmtPctTick((last[4] / pctBase - 1) * 100) : fmtPriceFull(last[4]);
+      const pillH = compactAxis ? 17 : 18;
+      const pillY = Math.max(L.priceTop, Math.min(L.priceBottom - pillH, lastY - pillH / 2));
+      const badgeTxt = isPct ? fmtPctTick((last[4] / pctBase - 1) * 100) : fmtCompactAxisLbl(fmtPriceFull(last[4]));
       drawPill(
-        L.axisX + 2,
+        L.axisX + (compactAxis ? 1 : 2),
         pillY,
-        RIGHT_AXIS_W - 4,
-        18,
+        RIGHT_AXIS_W - (compactAxis ? 2 : 4),
+        pillH,
         badgeTxt,
         lastUp ? COLORS.up : COLORS.down,
         "#ffffff"
@@ -37310,7 +37317,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       while (hdrLbl.length > 3 && ctx.measureText(hdrLbl).width > L.cmpAxisW - 8) hdrLbl = hdrLbl.slice(0, -1);
       ctx.fillText(hdrLbl, L.cmpAxisX + L.cmpAxisW / 2, L.priceTop + 6);
 
-      ctx.font = `10.5px ${COLORS.mono}`;
+      ctx.font = compactAxis ? `9px ${COLORS.mono}` : `10.5px ${COLORS.mono}`;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.globalAlpha = 0.88;
@@ -37318,15 +37325,15 @@ ZYN|PTL LTD (Class A)|Q</script>
         const y = ac.toY(t);
         if (y < L.priceTop + 17 || y > L.priceBottom - 4) continue;
         if (showCmpLast && Math.abs(y - cLastY) < 15) continue;
-        ctx.fillText(fmtSymAxis(ac.cmp.sym, t, cSpan), width - 7, Math.floor(y) + 0.5);
+        ctx.fillText(fmtCompactAxisLbl(fmtSymAxis(ac.cmp.sym, t, cSpan)), width - (compactAxis ? 3 : 7), Math.floor(y) + 0.5, Math.max(18, L.cmpAxisW - 5));
       }
       ctx.restore();
 
       if (showCmpLast) {
-        ctx.font = `10.5px ${COLORS.mono}`;
+        ctx.font = compactAxis ? `600 9px ${COLORS.mono}` : `10.5px ${COLORS.mono}`;
         ctx.textAlign = "center";
         const py = Math.max(L.priceTop + 14, Math.min(L.priceBottom - 18, cLastY - 9));
-        drawPill(L.cmpAxisX + 2, py, L.cmpAxisW - 4, 18, fmtSymFull(ac.cmp.sym, ac.lastVal), ac.cmp.color, "#ffffff");
+        drawPill(L.cmpAxisX + 1, py, L.cmpAxisW - 2, 18, fmtCompactAxisLbl(fmtSymFull(ac.cmp.sym, ac.lastVal)), ac.cmp.color, "#ffffff");
       }
     } else if (!dualCompareMode) {
       // Shared % mode right-axis pills
@@ -37401,8 +37408,9 @@ ZYN|PTL LTD (Class A)|Q</script>
           ctx.lineTo(L.plotW, py);
           ctx.stroke();
           if (lastTY - py >= 16) {
+            ctx.font = axisFont;
             ctx.fillStyle = COLORS.muted;
-            ctx.fillText(fmtMacd(t, mSpan), primaryAxisRight, py);
+            ctx.fillText(fmtMacd(t, mSpan), primaryAxisRight, py, axisLabelMaxW);
             lastTY = py;
           }
         }
@@ -37589,8 +37597,9 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (bands && (t === bands[0] || t === bands[1] || t === 50)) ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(L.plotW, py); ctx.stroke();
         ctx.restore();
+        ctx.font = axisFont;
         ctx.fillStyle = COLORS.muted;
-        ctx.fillText(fmtFn(t), primaryAxisRight, py);
+        ctx.fillText(fmtFn(t), primaryAxisRight, py, axisLabelMaxW);
       }
       if (_drawBehindPaneNotes) _drawBehindPaneNotes(lastDrawCtx, paneId);
       ctx.save();
@@ -61278,6 +61287,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   function initAndroidAppUi() {
     if (!isAndroidApp()) return;
     androidUiReady = true;
+    RIGHT_AXIS_W = 48;
+    CMP_AXIS_W = 43;
     document.body.classList.add("android-app");
     if (!IS_EMBED && sidePanel) {
       if (Array.isArray(watchlists) && watchlists.length > 0 && activeWlId !== watchlists[0].id) {
@@ -61365,7 +61376,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   // Right-edge swipe-left gesture to return from bar charts back to the Watchlist panel
-  const ANDROID_EDGE_SWIPE_ZONE_PX = 56;
+  const ANDROID_EDGE_SWIPE_ZONE_PX = 48;
   const ANDROID_EDGE_SWIPE_TRIGGER_PX = 42;
   let androidEdgeSwipe = null;
 

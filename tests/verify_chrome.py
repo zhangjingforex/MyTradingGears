@@ -1291,6 +1291,27 @@ def run_all(shots_dir=None):
             }))()""")
             assert chart_ui["cbVisible"] and chart_ui["cbSym"] == "AAPL" and chart_ui["cbTf"] == "1D" and chart_ui["activeNav"] == "chart", f"Android TV chart bar mismatch: {chart_ui}"
             assert chart_ui["railHidden"] and chart_ui["chartW"] >= 400, f"Expected full-width chart without desktop rail: {chart_ui}"
+            # Verify right price scale is half desktop width (48px vs 96px) by locating the vertical axis divider line
+            axis_w_chk = cdp.eval("""(() => {
+              const c = document.getElementById('chart');
+              const r = c.getBoundingClientRect();
+              const ctx = c.getContext('2d');
+              const dpr = c.width / r.width;
+              const ySample = Math.round(r.height * 0.5 * dpr);
+              // Scan from right edge leftward for the vertical axis border line (darker than white bg)
+              for (let dx = 30; dx <= 110; dx++) {
+                const x = Math.round((r.width - dx) * dpr);
+                const p = ctx.getImageData(x, ySample, 1, 1).data;
+                if (p[0] < 240 && p[1] < 245 && p[2] < 248 && Math.abs(p[0] - p[1]) < 15) {
+                  // Verify vertical continuity 20px above and below (axis line, not a grid/candle)
+                  const pUp = ctx.getImageData(x, ySample - Math.round(20 * dpr), 1, 1).data;
+                  const pDn = ctx.getImageData(x, ySample + Math.round(20 * dpr), 1, 1).data;
+                  if (pUp[0] < 240 && pDn[0] < 240) return dx;
+                }
+              }
+              return -1;
+            })()""")
+            assert 44 <= axis_w_chk <= 52, f"Expected Android right price scale ~48px (half of 96px), detected {axis_w_chk}px"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "20_android_tv_chart.png")
 

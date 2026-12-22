@@ -232,8 +232,8 @@
   let REAL_N = 0;
   let N = 0;
   let MIN_BARS = 1;
-  const RIGHT_AXIS_W = 96;
-  const CMP_AXIS_W = 86;
+  let RIGHT_AXIS_W = 96;
+  let CMP_AXIS_W = 86;
   const CB_API = "https://api.exchange.coinbase.com";
   const WS_URL = "wss://ws-feed.exchange.coinbase.com";
   const KRAKEN_API = "https://api.kraken.com/0/public";

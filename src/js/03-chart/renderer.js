@@ -415,7 +415,12 @@
       ctx.restore();
     }
 
-    ctx.font = `11px ${COLORS.mono}`;
+    const compactAxis = RIGHT_AXIS_W <= 56;
+    const axisFont = compactAxis ? `9.5px ${COLORS.mono}` : `11px ${COLORS.mono}`;
+    const axisLabelMaxW = Math.max(20, RIGHT_AXIS_W - (compactAxis ? 5 : 10));
+    const fmtCompactAxisLbl = (s) => (compactAxis && typeof s === "string" && /^[$¥€£]/.test(s)) ? s.slice(1) : s;
+
+    ctx.font = axisFont;
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
     ctx.lineWidth = 1;
@@ -425,7 +430,7 @@
     const lastY = priceToY(last[4]);
     const showLastBadge = lastY >= L.priceTop && lastY <= L.priceBottom;
 
-    const primaryAxisRight = L.axisX + RIGHT_AXIS_W - 8;
+    const primaryAxisRight = L.axisX + RIGHT_AXIS_W - (compactAxis ? 3 : 8);
     // Batch all regular horizontal price grid lines into 1 stroke call
     ctx.strokeStyle = COLORS.grid;
     ctx.beginPath();
@@ -448,7 +453,8 @@
       if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
       const py = Math.floor(y) + 0.5;
       if (showLastBadge && Math.abs(py - lastY) < 15) continue;
-      ctx.fillText(isPct ? fmtPctTick(t) : fmtPriceAxis(t, priceSpan), primaryAxisRight, py);
+      const lbl = isPct ? fmtPctTick(t) : fmtCompactAxisLbl(fmtPriceAxis(t, priceSpan));
+      ctx.fillText(lbl, primaryAxisRight, py, axisLabelMaxW);
     }
 
     // Volume axis label & midpoint line
@@ -465,8 +471,8 @@
       }
       ctx.fillStyle = COLORS.muted;
       ctx.textAlign = "right";
-      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY);
-      ctx.fillText("Vol", primaryAxisRight, L.volBottom - 8);
+      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY, axisLabelMaxW);
+      ctx.fillText("Vol", primaryAxisRight, L.volBottom - 8, axisLabelMaxW);
     }
 
     // Time ticks (vertical grid + bottom labels)
@@ -1394,15 +1400,16 @@
     if (_drawUnderCross) _drawUnderCross(L, priceToY, idxToX);
 
     if (showLastBadge) {
-      ctx.font = `11px ${COLORS.mono}`;
+      ctx.font = compactAxis ? `600 9.5px ${COLORS.mono}` : `11px ${COLORS.mono}`;
       ctx.textAlign = "center";
-      const pillY = Math.max(L.priceTop, Math.min(L.priceBottom - 18, lastY - 9));
-      const badgeTxt = isPct ? fmtPctTick((last[4] / pctBase - 1) * 100) : fmtPriceFull(last[4]);
+      const pillH = compactAxis ? 17 : 18;
+      const pillY = Math.max(L.priceTop, Math.min(L.priceBottom - pillH, lastY - pillH / 2));
+      const badgeTxt = isPct ? fmtPctTick((last[4] / pctBase - 1) * 100) : fmtCompactAxisLbl(fmtPriceFull(last[4]));
       drawPill(
-        L.axisX + 2,
+        L.axisX + (compactAxis ? 1 : 2),
         pillY,
-        RIGHT_AXIS_W - 4,
-        18,
+        RIGHT_AXIS_W - (compactAxis ? 2 : 4),
+        pillH,
         badgeTxt,
         lastUp ? COLORS.up : COLORS.down,
         "#ffffff"
@@ -1431,7 +1438,7 @@
       while (hdrLbl.length > 3 && ctx.measureText(hdrLbl).width > L.cmpAxisW - 8) hdrLbl = hdrLbl.slice(0, -1);
       ctx.fillText(hdrLbl, L.cmpAxisX + L.cmpAxisW / 2, L.priceTop + 6);
 
-      ctx.font = `10.5px ${COLORS.mono}`;
+      ctx.font = compactAxis ? `9px ${COLORS.mono}` : `10.5px ${COLORS.mono}`;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.globalAlpha = 0.88;
@@ -1439,15 +1446,15 @@
         const y = ac.toY(t);
         if (y < L.priceTop + 17 || y > L.priceBottom - 4) continue;
         if (showCmpLast && Math.abs(y - cLastY) < 15) continue;
-        ctx.fillText(fmtSymAxis(ac.cmp.sym, t, cSpan), width - 7, Math.floor(y) + 0.5);
+        ctx.fillText(fmtCompactAxisLbl(fmtSymAxis(ac.cmp.sym, t, cSpan)), width - (compactAxis ? 3 : 7), Math.floor(y) + 0.5, Math.max(18, L.cmpAxisW - 5));
       }
       ctx.restore();
 
       if (showCmpLast) {
-        ctx.font = `10.5px ${COLORS.mono}`;
+        ctx.font = compactAxis ? `600 9px ${COLORS.mono}` : `10.5px ${COLORS.mono}`;
         ctx.textAlign = "center";
         const py = Math.max(L.priceTop + 14, Math.min(L.priceBottom - 18, cLastY - 9));
-        drawPill(L.cmpAxisX + 2, py, L.cmpAxisW - 4, 18, fmtSymFull(ac.cmp.sym, ac.lastVal), ac.cmp.color, "#ffffff");
+        drawPill(L.cmpAxisX + 1, py, L.cmpAxisW - 2, 18, fmtCompactAxisLbl(fmtSymFull(ac.cmp.sym, ac.lastVal)), ac.cmp.color, "#ffffff");
       }
     } else if (!dualCompareMode) {
       // Shared % mode right-axis pills
@@ -1522,8 +1529,9 @@
           ctx.lineTo(L.plotW, py);
           ctx.stroke();
           if (lastTY - py >= 16) {
+            ctx.font = axisFont;
             ctx.fillStyle = COLORS.muted;
-            ctx.fillText(fmtMacd(t, mSpan), primaryAxisRight, py);
+            ctx.fillText(fmtMacd(t, mSpan), primaryAxisRight, py, axisLabelMaxW);
             lastTY = py;
           }
         }
@@ -1710,8 +1718,9 @@
         if (bands && (t === bands[0] || t === bands[1] || t === 50)) ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(0, py); ctx.lineTo(L.plotW, py); ctx.stroke();
         ctx.restore();
+        ctx.font = axisFont;
         ctx.fillStyle = COLORS.muted;
-        ctx.fillText(fmtFn(t), primaryAxisRight, py);
+        ctx.fillText(fmtFn(t), primaryAxisRight, py, axisLabelMaxW);
       }
       if (_drawBehindPaneNotes) _drawBehindPaneNotes(lastDrawCtx, paneId);
       ctx.save();

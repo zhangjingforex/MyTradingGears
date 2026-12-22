@@ -699,7 +699,7 @@
     targetCtx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
     targetCtx.fillStyle = fg;
     targetCtx.textBaseline = "middle";
-    targetCtx.fillText(text, Math.round(x + w / 2), Math.round(y + h / 2) + 0.5);
+    targetCtx.fillText(text, Math.round(x + w / 2), Math.round(y + h / 2) + 0.5, Math.max(12, Math.round(w) - 4));
   }
 
   function activeLoadState() {
