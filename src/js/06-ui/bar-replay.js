@@ -531,11 +531,17 @@
       sctx.font = `600 12px ${COLORS.mono}`;
       sctx.fillStyle = "rgba(15, 23, 42, 0.45)";
       sctx.fillText(wm, 12, 18);
-      const a = document.createElement("a");
-      a.href = off.toDataURL("image/png");
-      a.download = replayBlind
+      const fname = replayBlind
         ? `blind-replay_${timeframe}.png`
         : `${activeSymbol.label.replace(/[^A-Z0-9._-]/gi, "-")}_${timeframe}_${utcTodayIso()}.png`;
+      const dataUrl = off.toDataURL("image/png");
+      if (typeof androidSaveDataUrl === "function" && androidSaveDataUrl(fname, dataUrl)) {
+        showToast(`Saved ${fname}`);
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = fname;
       a.click();
       showToast(`Saved ${a.download}`);
     } catch (_) {
@@ -547,6 +553,7 @@
   function openUserGuide() {
     closeAllPopovers();
     const rel = isZh() ? "docs/user_guide_zh.html" : "docs/user_guide.html";
+    if (typeof androidOpenUserGuide === "function" && androidOpenUserGuide(rel)) return;
     let url = rel;
     try {
       url = new URL(rel, window.location.href).href;

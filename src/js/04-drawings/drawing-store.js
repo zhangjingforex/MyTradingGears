@@ -203,6 +203,7 @@
       queueServerMerge("tv.drawings", { [symId]: list });
     }
     if (_onNotesChanged) _onNotesChanged();
+    if (typeof syncAndroidNoteAlerts === "function") syncAndroidNoteAlerts();
   }
 
   function pushUndo() {

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle grid lines -->
+    <path
+        android:pathData="M24,42 L84,42 M24,58 L84,58 M24,74 L84,74"
+        android:strokeColor="#1E293B"
+        android:strokeWidth="1.2" />
+
+    <!-- Candle 1 (emerald bullish) -->
+    <path
+        android:pathData="M34,50 L34,76"
+        android:strokeColor="#10B981"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M30,55 L38,55 L38,70 L30,70 Z" />
+
+    <!-- Candle 2 (red pullback) -->
+    <path
+        android:pathData="M48,46 L48,70"
+        android:strokeColor="#F43F5E"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#F43F5E"
+        android:pathData="M44,51 L52,51 L52,63 L44,63 Z" />
+
+    <!-- Candle 3 (emerald breakout) -->
+    <path
+        android:pathData="M62,34 L62,64"
+        android:strokeColor="#10B981"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M58,40 L66,40 L66,57 L58,57 Z" />
+
+    <!-- Candle 4 (sky-blue projected/target bar) -->
+    <path
+        android:pathData="M76,26 L76,52"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#0284C7"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="1.6"
+        android:pathData="M72,31 L80,31 L80,46 L72,46 Z" />
+
+    <!-- Smooth moving-average curve -->
+    <path
+        android:pathData="M24,72 C36,68 46,60 56,51 C65,43 72,36 84,29"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
+</vector>

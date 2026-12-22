@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from py import crypto_feeds, guide_builder, indicators, io_utils, server, state_schema
+from py import crypto_feeds, guide_builder, indicators, io_utils, server, state_schema, sync_android_assets
 
 
 class TestIoUtils(unittest.TestCase):
@@ -289,6 +289,27 @@ class TestUserGuideAndDocsServing(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+
+class TestAndroidAssetSync(unittest.TestCase):
+    def test_sync_android_assets_copies_html_and_guides(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "market_charts.html").write_text("<html>ok</html>", encoding="utf-8")
+            (root / "docs" / "guide").mkdir(parents=True)
+            (root / "docs" / "user_guide.html").write_text("<html>en</html>", encoding="utf-8")
+            (root / "docs" / "user_guide_zh.html").write_text("<html>zh</html>", encoding="utf-8")
+            (root / "docs" / "guide" / "sample.png").write_bytes(b"\x89PNG\r\n")
+            (root / "docs" / "guide" / "ignore.txt").write_text("skip", encoding="utf-8")
+            dest = root / "android_assets"
+            stats = sync_android_assets.sync_android_assets(dest=dest, root=root)
+            self.assertEqual(stats["files"], 4)
+            self.assertEqual(stats["guide_media"], 1)
+            self.assertTrue((dest / "market_charts.html").is_file())
+            self.assertTrue((dest / "docs" / "user_guide.html").is_file())
+            self.assertTrue((dest / "docs" / "user_guide_zh.html").is_file())
+            self.assertTrue((dest / "docs" / "guide" / "sample.png").is_file())
+            self.assertFalse((dest / "docs" / "guide" / "ignore.txt").exists())
 
 
 if __name__ == "__main__":

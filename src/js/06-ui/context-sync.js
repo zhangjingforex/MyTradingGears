@@ -409,7 +409,12 @@
 
   function exportSettingsJson() {
     const { payload, count } = buildPersistedStatePayload();
-    const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
+    const text = JSON.stringify(payload, null, 2) + "\n";
+    if (typeof androidSaveTextFile === "function" && androidSaveTextFile("user_state.json", "application/json", text)) {
+      showToast(`Exported ${count} setting${count === 1 ? "" : "s"} to user_state.json`);
+      return;
+    }
+    const blob = new Blob([text], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;

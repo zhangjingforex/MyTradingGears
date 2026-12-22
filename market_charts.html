@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="color-scheme" content="light dark">
 <title>Market Charts</title>
 <style>
@@ -3193,6 +3194,57 @@
     .draw-rail { padding: 4px 0; gap: 1px; }
     .tool-btn { height: 32px; }
     .tool-sep { margin: 2px 0; }
+  }
+
+  /* Mobile / Tablet & Android WebView responsive enhancements */
+  html, body { overscroll-behavior: none; }
+  header, .statusbar {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+  @media (max-width: 820px) {
+    header { padding-top: 5px; padding-bottom: 5px; gap: 3px; }
+    .header-top { gap: 4px; flex-wrap: nowrap; }
+    .tf-strip {
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      max-width: 100%;
+    }
+    .tf-strip::-webkit-scrollbar { display: none; }
+    .draw-rail { width: 34px; overflow-y: auto; scrollbar-width: none; }
+    .draw-rail::-webkit-scrollbar { display: none; }
+    .tool-btn { width: 28px; height: 28px; }
+    .side-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: min(330px, 88vw);
+      z-index: 48;
+      box-shadow: -8px 0 28px rgba(15, 23, 42, 0.24);
+    }
+    .sym-pop {
+      width: min(440px, calc(100vw - 16px));
+      max-width: calc(100vw - 16px);
+    }
+    .corr-card {
+      width: calc(100vw - 12px);
+      height: calc(100vh - 16px);
+      border-radius: 8px;
+    }
+    .candle-pop, .th-pop {
+      max-width: calc(100vw - 16px);
+    }
+    .wl-hover-pop, .nl-hover-pop { display: none !important; }
+  }
+  @media (max-width: 640px) {
+    .statusbar .hint { display: none; }
+    .header-sub { font-size: 11px; }
+  }
+  @media (pointer: coarse) {
+    .wl-hover-pop, .nl-hover-pop { display: none !important; }
   }
 
 </style>
@@ -37293,6 +37345,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       queueServerMerge("tv.drawings", { [symId]: list });
     }
     if (_onNotesChanged) _onNotesChanged();
+    if (typeof syncAndroidNoteAlerts === "function") syncAndroidNoteAlerts();
   }
 
   function pushUndo() {
@@ -40087,7 +40140,63 @@ ZYN|PTL LTD (Class A)|Q</script>
   if (anomJumpBtn) anomJumpBtn.addEventListener("click", (e) => { e.stopPropagation(); jumpToNextAnomaly(); });
 
 // === 04-drawings/chart-input.js ===
+  const touchPts = new Map();
+  let pinchState = null;
+  let touchLpTimer = null;
+  let touchLpStart = null;
+  function clearTouchLongPress() {
+    if (touchLpTimer) { clearTimeout(touchLpTimer); touchLpTimer = null; }
+    touchLpStart = null;
+  }
+  function scheduleTouchLongPress(e) {
+    clearTouchLongPress();
+    if (e.pointerType !== "touch" || touchPts.size !== 1) return;
+    const cx = e.clientX, cy = e.clientY, pid = e.pointerId;
+    touchLpStart = { id: pid, x: cx, y: cy };
+    touchLpTimer = setTimeout(() => {
+      touchLpTimer = null;
+      if (!touchLpStart || touchLpStart.id !== pid || touchPts.size !== 1) return;
+      touchLpStart = null;
+      isDragging = false;
+      dragMode = null;
+      panClickCand = null;
+      noteClickCand = null;
+      dragDrawOrig = null;
+      dragUndoPushed = false;
+      canvas.classList.remove("dragging");
+      try { canvas.releasePointerCapture(pid); } catch (_) {}
+      canvas.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: cx, clientY: cy }));
+    }, 520);
+  }
+
   canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch") {
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchPts.size >= 2 && N > 0 && lastDrawCtx) {
+        clearTouchLongPress();
+        panClickCand = null;
+        noteClickCand = null;
+        dragDrawOrig = null;
+        dragUndoPushed = false;
+        const pts = Array.from(touchPts.values());
+        const d0 = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX0 = (pts[0].x + pts[1].x) * 0.5;
+        const r = getCanvasRect();
+        pinchState = {
+          d0,
+          midX0,
+          origStart: viewStart,
+          origEnd: viewEnd,
+          plotW: Math.max(40, lastDrawCtx.L.plotW),
+          rectLeft: r.left,
+        };
+        dragMode = "pinch";
+        isDragging = true;
+        canvas.classList.add("dragging");
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        return;
+      }
+    }
     hideDrawLabelPop();
     hideAnomTip();
     if (_closeAllPopovers) _closeAllPopovers();
@@ -40370,6 +40479,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     dragOrigHi = manualHi;
     canvas.classList.add("dragging");
     canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType === "touch") scheduleTouchLongPress(e);
     scheduleDraw();
   });
 
@@ -40441,6 +40551,27 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch" && touchPts.has(e.pointerId)) {
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touchLpStart && touchLpStart.id === e.pointerId && Math.hypot(e.clientX - touchLpStart.x, e.clientY - touchLpStart.y) > 8) {
+        clearTouchLongPress();
+      }
+      if (dragMode === "pinch" && pinchState && touchPts.size >= 2) {
+        const pts = Array.from(touchPts.values());
+        const d1 = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
+        const midX1 = (pts[0].x + pts[1].x) * 0.5;
+        const origSpan = pinchState.origEnd - pinchState.origStart;
+        const newSpan = Math.max(MIN_BARS, Math.min(maxViewSpan(), origSpan * (pinchState.d0 / d1)));
+        const anchor0 = Math.max(0, Math.min(1, (pinchState.midX0 - pinchState.rectLeft) / pinchState.plotW));
+        const anchor1 = Math.max(0, Math.min(1, (midX1 - pinchState.rectLeft) / pinchState.plotW));
+        const pivotIdx = pinchState.origStart + anchor0 * origSpan;
+        pendingZoomSpan = null;
+        [viewStart, viewEnd] = clampView(pivotIdx - anchor1 * newSpan, pivotIdx + (1 - anchor1) * newSpan);
+        maybeBackfillHourlyLeft();
+        scheduleDraw(true);
+        return;
+      }
+    }
     if (!isDragging) {
       _pendingHoverEv = { x: e.clientX, y: e.clientY };
       if (!_hoverRafId) {
@@ -40672,6 +40803,21 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   function endDrag(e) {
+    if (e.pointerType === "touch") {
+      touchPts.delete(e.pointerId);
+      if (touchLpStart && touchLpStart.id === e.pointerId) clearTouchLongPress();
+      if (dragMode === "pinch") {
+        try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
+        if (touchPts.size < 2) {
+          pinchState = null;
+          isDragging = false;
+          dragMode = null;
+          canvas.classList.remove("dragging");
+          scheduleDraw(true);
+        }
+        return;
+      }
+    }
     if (!isDragging) return;
     const mode = dragMode;
     isDragging = false;
@@ -49779,11 +49925,17 @@ ZYN|PTL LTD (Class A)|Q</script>
       sctx.font = `600 12px ${COLORS.mono}`;
       sctx.fillStyle = "rgba(15, 23, 42, 0.45)";
       sctx.fillText(wm, 12, 18);
-      const a = document.createElement("a");
-      a.href = off.toDataURL("image/png");
-      a.download = replayBlind
+      const fname = replayBlind
         ? `blind-replay_${timeframe}.png`
         : `${activeSymbol.label.replace(/[^A-Z0-9._-]/gi, "-")}_${timeframe}_${utcTodayIso()}.png`;
+      const dataUrl = off.toDataURL("image/png");
+      if (typeof androidSaveDataUrl === "function" && androidSaveDataUrl(fname, dataUrl)) {
+        showToast(`Saved ${fname}`);
+        return;
+      }
+      const a = document.createElement("a");
+      a.href = dataUrl;
+      a.download = fname;
       a.click();
       showToast(`Saved ${a.download}`);
     } catch (_) {
@@ -49795,6 +49947,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   function openUserGuide() {
     closeAllPopovers();
     const rel = isZh() ? "docs/user_guide_zh.html" : "docs/user_guide.html";
+    if (typeof androidOpenUserGuide === "function" && androidOpenUserGuide(rel)) return;
     let url = rel;
     try {
       url = new URL(rel, window.location.href).href;
@@ -54292,7 +54445,12 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function exportSettingsJson() {
     const { payload, count } = buildPersistedStatePayload();
-    const blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], { type: "application/json" });
+    const text = JSON.stringify(payload, null, 2) + "\n";
+    if (typeof androidSaveTextFile === "function" && androidSaveTextFile("user_state.json", "application/json", text)) {
+      showToast(`Exported ${count} setting${count === 1 ? "" : "s"} to user_state.json`);
+      return;
+    }
+    const blob = new Blob([text], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -55748,9 +55906,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     ctx.stroke();
 
     const clean = (s) => s.replace(/[^A-Za-z0-9._-]+/g, "_");
+    const fname = `correlation_${clean(corrSymA.label)}_vs_${clean(corrSymB.label)}_${corrTf}.png`;
+    const dataUrl = out.toDataURL("image/png");
+    if (typeof androidSaveDataUrl === "function" && androidSaveDataUrl(fname, dataUrl)) {
+      showToast(`Exported ${fname}`);
+      return;
+    }
     const a = document.createElement("a");
-    a.download = `correlation_${clean(corrSymA.label)}_vs_${clean(corrSymB.label)}_${corrTf}.png`;
-    a.href = out.toDataURL("image/png");
+    a.download = fname;
+    a.href = dataUrl;
     a.click();
     showToast(`Exported ${a.download}`);
   }
@@ -57382,9 +57546,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     ctx.stroke();
 
     const clean = (s) => s.replace(/[^A-Za-z0-9._-]+/g, "_");
+    const fname = `volatility_${clean(volSym.label)}_${volTf}_${volMetric}.png`;
+    const dataUrl = out.toDataURL("image/png");
+    if (typeof androidSaveDataUrl === "function" && androidSaveDataUrl(fname, dataUrl)) {
+      showToast(`Exported ${fname}`);
+      return;
+    }
     const a = document.createElement("a");
-    a.download = `volatility_${clean(volSym.label)}_${volTf}_${volMetric}.png`;
-    a.href = out.toDataURL("image/png");
+    a.download = fname;
+    a.href = dataUrl;
     a.click();
     showToast(`Exported ${a.download}`);
   }
@@ -59366,6 +59536,181 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
   loadTradeHistoryFromStorage();
 
+// === 06-ui/android-bridge.js ===
+
+  // --- Optional Android WebView native bridge (no-op on desktop browsers) ---
+  function getAndroidBridge() {
+    try {
+      return window.MyTradingGearsAndroid && typeof window.MyTradingGearsAndroid === "object"
+        ? window.MyTradingGearsAndroid
+        : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function syncAndroidNoteAlerts() {
+    const br = getAndroidBridge();
+    if (!br || typeof br.syncNoteAlerts !== "function") return;
+    try {
+      const now = Date.now();
+      const src = drawingsBySym && typeof drawingsBySym === "object" ? drawingsBySym : {};
+      const out = [];
+      for (const [symId, list] of Object.entries(src)) {
+        if (!Array.isArray(list)) continue;
+        const sym = SYMBOL_BY_ID.get(symId) || resolveInitialSymbol(symId);
+        const label = sym ? sym.label : symId;
+        for (let i = 0; i < list.length; i++) {
+          const d = list[i];
+          if (!d || d.type !== "note") continue;
+          const txt = String(d.text || "").trim();
+          if (!txt) continue;
+          const alerts = getNoteAlerts(d);
+          const tf = noteTimeframe(d);
+          for (let k = 0; k < alerts.length; k++) {
+            const a = alerts[k];
+            const atMs = Number(a.atMs);
+            if (!Number.isFinite(atMs) || atMs <= 0) continue;
+            if (a.dismissed) continue;
+            // Sync upcoming alerts (and recently triggered undismissed alerts within 1 min)
+            if (atMs < now - 60000 && a.triggered) continue;
+            out.push({
+              id: String(a.id || `${d.id}_${atMs}`),
+              symId,
+              label,
+              tf,
+              noteId: String(d.id || ""),
+              text: txt.replace(/\s+/g, " ").slice(0, 180),
+              atMs,
+            });
+          }
+        }
+      }
+      br.syncNoteAlerts(JSON.stringify(out));
+    } catch (_) {}
+  }
+
+  function androidSaveTextFile(filename, mimeType, text) {
+    const br = getAndroidBridge();
+    if (!br || typeof br.saveFile !== "function") return false;
+    try {
+      br.saveFile(String(filename || "export.txt"), String(mimeType || "application/octet-stream"), String(text || ""), false);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function androidSaveDataUrl(filename, dataUrl) {
+    const br = getAndroidBridge();
+    if (!br || typeof br.saveFile !== "function") return false;
+    try {
+      const m = String(dataUrl || "").match(/^data:([^;]+);base64,(.+)$/);
+      if (!m) return false;
+      br.saveFile(String(filename || "chart.png"), m[1], m[2], true);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function androidOpenUserGuide(relPath) {
+    const br = getAndroidBridge();
+    if (!br || typeof br.openGuide !== "function") return false;
+    try {
+      br.openGuide(String(relPath || "docs/user_guide.html"));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  window.__mtgSyncAndroidAlerts = syncAndroidNoteAlerts;
+
+  window.__mtgOpenNote = (symId, noteId, tf) => {
+    try {
+      const sid = String(symId || "");
+      const nid = String(noteId || "");
+      if (!sid) return false;
+      const list = Array.isArray(drawingsBySym[sid]) ? drawingsBySym[sid] : [];
+      const d = nid ? list.find((x) => x && x.type === "note" && x.id === nid) : null;
+      if (d && typeof jumpToNote === "function") {
+        const sym = SYMBOL_BY_ID.get(sid) || resolveInitialSymbol(sid);
+        jumpToNote({
+          symId: sid,
+          label: sym ? sym.label : sid,
+          d,
+          tf: tf && TF_META[tf] ? tf : noteTimeframe(d),
+          pane: d.pane || "price",
+        });
+        return true;
+      }
+      setSymbol(sid, false);
+      if (tf && TF_META[tf]) setTimeframe(tf);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  window.__mtgHandleBack = () => {
+    try {
+      if (nlConfirmModal && !nlConfirmModal.hidden) {
+        if (typeof closeNoteDeleteConfirm === "function") closeNoteDeleteConfirm(false);
+        return true;
+      }
+      if (ctxMenu && !ctxMenu.hidden) {
+        if (typeof closeCtxMenu === "function") closeCtxMenu();
+        else ctxMenu.hidden = true;
+        return true;
+      }
+      if (corrPickPop && !corrPickPop.hidden && typeof closeCorrPicker === "function") {
+        closeCorrPicker();
+        return true;
+      }
+      if (corrModal && !corrModal.hidden && typeof closeCorrModal === "function") {
+        closeCorrModal();
+        return true;
+      }
+      if (volModal && !volModal.hidden && typeof closeVolModal === "function") {
+        closeVolModal();
+        return true;
+      }
+      if (symPop && !symPop.hidden && typeof closeSymPop === "function") {
+        closeSymPop();
+        return true;
+      }
+      if (candlePopEl && !candlePopEl.hidden && typeof hideCandlePopup === "function") {
+        hideCandlePopup();
+        return true;
+      }
+      if (thPopEl && !thPopEl.hidden && typeof closeTradeDetailPopup === "function") {
+        closeTradeDetailPopup();
+        return true;
+      }
+      if (notePop && !notePop.hidden) {
+        closeNotePopover(true);
+        return true;
+      }
+      const openPop = document.querySelector(".pop-menu:not([hidden]), .ind-pop:not([hidden])");
+      if (openPop) {
+        closeAllPopovers();
+        return true;
+      }
+      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+        closeSidePanel(false);
+        return true;
+      }
+      if (activeTool && activeTool !== "select") {
+        setActiveTool("select");
+        return true;
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  };
+
 // === 99-boot.js ===
 
   initMaLegend();
@@ -59428,6 +59773,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) _checkNoteAlerts();
     });
+  }
+  if (!IS_EMBED && typeof syncAndroidNoteAlerts === "function") {
+    syncAndroidNoteAlerts();
   }
   syncServerStatusUi();
   initLinkedFileOnBoot();

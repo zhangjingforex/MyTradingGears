@@ -39,5 +39,6 @@
   "07-modals/volatility.js",
   "06-ui/candle-popup.js",
   "06-ui/trade-history.js",
+  "06-ui/android-bridge.js",
   "99-boot.js"
 ]

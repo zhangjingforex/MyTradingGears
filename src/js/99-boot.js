@@ -60,6 +60,9 @@
       if (!document.hidden) _checkNoteAlerts();
     });
   }
+  if (!IS_EMBED && typeof syncAndroidNoteAlerts === "function") {
+    syncAndroidNoteAlerts();
+  }
   syncServerStatusUi();
   initLinkedFileOnBoot();
   snapshotLsKeys();

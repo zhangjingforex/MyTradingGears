@@ -1,0 +1,383 @@
+package com.mytradinggears.app
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Message
+import android.util.Base64
+import android.view.ViewGroup
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.WebViewAssetLoader
+import org.json.JSONObject
+import java.util.concurrent.Executors
+
+class MainActivity : AppCompatActivity() {
+
+    companion object {
+        private const val ASSET_HOST = "appassets.androidplatform.net"
+        private const val START_URL = "https://$ASSET_HOST/assets/market_charts.html"
+    }
+
+    private data class PendingSave(
+        val filename: String,
+        val mimeType: String,
+        val content: String,
+        val isBase64: Boolean
+    )
+
+    private data class NoteTarget(
+        val symId: String,
+        val noteId: String,
+        val tf: String
+    )
+
+    private lateinit var webView: WebView
+    private var filePathCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingSave: PendingSave? = null
+    private var pendingNoteTarget: NoteTarget? = null
+    private var pageLoaded = false
+    private var notifPermissionPrompted = false
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private val openFileLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val cb = filePathCallback
+        filePathCallback = null
+        if (cb == null) return@registerForActivityResult
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            cb.onReceiveValue(null)
+            return@registerForActivityResult
+        }
+        val data = result.data!!
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip ->
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            data.data?.let { uris.add(it) }
+        }
+        cb.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+    }
+
+    private val createFileLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val item = pendingSave
+        pendingSave = null
+        val uri = result.data?.data
+        if (item == null || result.resultCode != Activity.RESULT_OK || uri == null) return@registerForActivityResult
+        ioExecutor.execute {
+            val ok = try {
+                val bytes = if (item.isBase64) {
+                    Base64.decode(item.content, Base64.DEFAULT)
+                } else {
+                    item.content.toByteArray(Charsets.UTF_8)
+                }
+                contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+            runOnUiThread {
+                val msg = if (ok) "Saved ${item.filename}" else "Could not save ${item.filename}"
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val requestNotifPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Permission result handled gracefully by NoteAlertReceiver */ }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+
+        NoteAlertScheduler.ensureChannel(this)
+        extractNoteTarget(intent)?.let { pendingNoteTarget = it }
+
+        val root = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
+            )
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            overScrollMode = WebView.OVER_SCROLL_NEVER
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                allowFileAccess = false
+                allowContentAccess = true
+                mediaPlaybackRequiresUserGesture = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+                useWideViewPort = true
+                loadWithOverviewMode = false
+                setSupportMultipleWindows(true)
+                userAgentString = userAgentString.replace("; wv)", ")")
+            }
+            addJavascriptInterface(AndroidJsBridge(), "MyTradingGearsAndroid")
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? {
+                    return assetLoader.shouldInterceptRequest(request.url)
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): Boolean {
+                    val uri = request.url
+                    if (uri.host == ASSET_HOST) {
+                        val path = uri.path.orEmpty()
+                        if (path.contains("/docs/user_guide")) {
+                            val rel = path.substringAfter("/assets/", "docs/user_guide.html")
+                            openGuideActivity(rel)
+                            return true
+                        }
+                        return false
+                    }
+                    if (uri.scheme == "http" || uri.scheme == "https") {
+                        openExternalUri(uri)
+                        return true
+                    }
+                    return false
+                }
+
+                override fun onPageFinished(view: WebView, url: String) {
+                    super.onPageFinished(view, url)
+                    pageLoaded = true
+                    val target = pendingNoteTarget
+                    if (target != null) {
+                        pendingNoteTarget = null
+                        view.postDelayed({ dispatchOpenNote(target) }, 650L)
+                    }
+                }
+            }
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams
+                ): Boolean {
+                    this@MainActivity.filePathCallback?.onReceiveValue(null)
+                    this@MainActivity.filePathCallback = filePathCallback
+                    val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(
+                            Intent.EXTRA_MIME_TYPES,
+                            arrayOf("text/csv", "text/comma-separated-values", "application/json", "text/plain", "*/*")
+                        )
+                    }
+                    return try {
+                        openFileLauncher.launch(pickIntent)
+                        true
+                    } catch (_: Exception) {
+                        this@MainActivity.filePathCallback = null
+                        false
+                    }
+                }
+
+                override fun onCreateWindow(
+                    view: WebView,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    val hr = view.hitTestResult
+                    val extra = hr.extra
+                    if (!extra.isNullOrBlank()) {
+                        val uri = Uri.parse(extra)
+                        if (uri.host == ASSET_HOST && uri.path.orEmpty().contains("/docs/user_guide")) {
+                            openGuideActivity(uri.path.orEmpty().substringAfter("/assets/", "docs/user_guide.html"))
+                        } else {
+                            openExternalUri(uri)
+                        }
+                    }
+                    return false
+                }
+            }
+        }
+
+        root.addView(webView)
+        setContentView(root)
+        webView.loadUrl(START_URL)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!pageLoaded) {
+                    finish()
+                    return
+                }
+                webView.evaluateJavascript(
+                    "(function(){ return (typeof window.__mtgHandleBack === 'function' && window.__mtgHandleBack()) ? '1' : '0'; })()"
+                ) { raw ->
+                    val handled = raw != null && raw.contains("1")
+                    if (!handled) {
+                        finish()
+                    }
+                }
+            }
+        })
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val target = extractNoteTarget(intent) ?: return
+        if (pageLoaded) {
+            dispatchOpenNote(target)
+        } else {
+            pendingNoteTarget = target
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView.onResume()
+    }
+
+    override fun onPause() {
+        webView.onPause()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        filePathCallback?.onReceiveValue(null)
+        filePathCallback = null
+        ioExecutor.shutdown()
+        webView.destroy()
+        super.onDestroy()
+    }
+
+    private fun extractNoteTarget(intent: Intent?): NoteTarget? {
+        if (intent == null) return null
+        val symId = intent.getStringExtra(NoteAlertScheduler.EXTRA_SYM_ID).orEmpty()
+        val noteId = intent.getStringExtra(NoteAlertScheduler.EXTRA_NOTE_ID).orEmpty()
+        val tf = intent.getStringExtra(NoteAlertScheduler.EXTRA_TF).orEmpty()
+        if (symId.isBlank()) return null
+        return NoteTarget(symId, noteId, tf)
+    }
+
+    private fun dispatchOpenNote(target: NoteTarget) {
+        val js = "window.__mtgOpenNote && window.__mtgOpenNote(" +
+            "${JSONObject.quote(target.symId)}, " +
+            "${JSONObject.quote(target.noteId)}, " +
+            "${JSONObject.quote(target.tf)});"
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun openGuideActivity(relPath: String) {
+        val intent = Intent(this, GuideActivity::class.java).apply {
+            putExtra(GuideActivity.EXTRA_GUIDE_PATH, relPath)
+        }
+        startActivity(intent)
+    }
+
+    private fun openExternalUri(uri: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun maybeRequestNotificationPermission() {
+        if (notifPermissionPrompted || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            notifPermissionPrompted = true
+            requestNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    inner class AndroidJsBridge {
+        @JavascriptInterface
+        fun syncNoteAlerts(json: String) {
+            val scheduled = NoteAlertScheduler.syncFromJson(applicationContext, json)
+            if (scheduled > 0) {
+                runOnUiThread { maybeRequestNotificationPermission() }
+            }
+        }
+
+        @JavascriptInterface
+        fun saveFile(filename: String, mimeType: String, content: String, isBase64: Boolean) {
+            val safeName = filename.ifBlank { "export.dat" }
+            val safeMime = mimeType.ifBlank { "application/octet-stream" }
+            runOnUiThread {
+                pendingSave = PendingSave(safeName, safeMime, content, isBase64)
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = safeMime
+                    putExtra(Intent.EXTRA_TITLE, safeName)
+                }
+                try {
+                    createFileLauncher.launch(intent)
+                } catch (_: Exception) {
+                    pendingSave = null
+                    Toast.makeText(this@MainActivity, "Could not open file saver", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openGuide(relPath: String) {
+            runOnUiThread { openGuideActivity(relPath) }
+        }
+    }
+}

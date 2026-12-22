@@ -204,3 +204,54 @@
     .tool-btn { height: 32px; }
     .tool-sep { margin: 2px 0; }
   }
+
+  /* Mobile / Tablet & Android WebView responsive enhancements */
+  html, body { overscroll-behavior: none; }
+  header, .statusbar {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+  @media (max-width: 820px) {
+    header { padding-top: 5px; padding-bottom: 5px; gap: 3px; }
+    .header-top { gap: 4px; flex-wrap: nowrap; }
+    .tf-strip {
+      overflow-x: auto;
+      overflow-y: hidden;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+      max-width: 100%;
+    }
+    .tf-strip::-webkit-scrollbar { display: none; }
+    .draw-rail { width: 34px; overflow-y: auto; scrollbar-width: none; }
+    .draw-rail::-webkit-scrollbar { display: none; }
+    .tool-btn { width: 28px; height: 28px; }
+    .side-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: min(330px, 88vw);
+      z-index: 48;
+      box-shadow: -8px 0 28px rgba(15, 23, 42, 0.24);
+    }
+    .sym-pop {
+      width: min(440px, calc(100vw - 16px));
+      max-width: calc(100vw - 16px);
+    }
+    .corr-card {
+      width: calc(100vw - 12px);
+      height: calc(100vh - 16px);
+      border-radius: 8px;
+    }
+    .candle-pop, .th-pop {
+      max-width: calc(100vw - 16px);
+    }
+    .wl-hover-pop, .nl-hover-pop { display: none !important; }
+  }
+  @media (max-width: 640px) {
+    .statusbar .hint { display: none; }
+    .header-sub { font-size: 11px; }
+  }
+  @media (pointer: coarse) {
+    .wl-hover-pop, .nl-hover-pop { display: none !important; }
+  }

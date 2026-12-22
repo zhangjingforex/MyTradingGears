@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MyTradingGears</string>
+    <string name="guide_title">User Guide</string>
+    <string name="guide_title_zh">使用指南</string>
+    <string name="notif_channel_name">Note Alerts</string>
+    <string name="notif_channel_desc">Scheduled chart note reminders</string>
+</resources>

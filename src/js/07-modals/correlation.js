@@ -1110,9 +1110,15 @@
     ctx.stroke();
 
     const clean = (s) => s.replace(/[^A-Za-z0-9._-]+/g, "_");
+    const fname = `correlation_${clean(corrSymA.label)}_vs_${clean(corrSymB.label)}_${corrTf}.png`;
+    const dataUrl = out.toDataURL("image/png");
+    if (typeof androidSaveDataUrl === "function" && androidSaveDataUrl(fname, dataUrl)) {
+      showToast(`Exported ${fname}`);
+      return;
+    }
     const a = document.createElement("a");
-    a.download = `correlation_${clean(corrSymA.label)}_vs_${clean(corrSymB.label)}_${corrTf}.png`;
-    a.href = out.toDataURL("image/png");
+    a.download = fname;
+    a.href = dataUrl;
     a.click();
     showToast(`Exported ${a.download}`);
   }

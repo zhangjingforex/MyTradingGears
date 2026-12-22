@@ -1225,6 +1225,59 @@ def run_all(shots_dir=None):
         })()""")
         results["note_alerts"] = "PASS"
 
+        # 8j. Android native bridge & mobile responsive viewport verification
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for Android bridge test")
+        time.sleep(0.4)
+        bridge_res = cdp.eval("""(() => {
+          const calls = { alerts: [], guides: [], saves: [] };
+          window.MyTradingGearsAndroid = {
+            syncNoteAlerts: (j) => calls.alerts.push(JSON.parse(j)),
+            openGuide: (p) => calls.guides.push(p),
+            saveFile: (fn, mime, content, isB64) => calls.saves.push({ fn, mime, isB64, len: (content || '').length }),
+          };
+          window.__mtgSyncAndroidAlerts();
+          document.getElementById('guide-btn')?.click();
+          document.getElementById('snap-btn')?.click();
+          document.getElementById('panel-btn')?.click();
+          const back1 = window.__mtgHandleBack();
+          const panelHiddenAfterBack = document.getElementById('side-panel')?.hidden === true;
+          const back2 = window.__mtgHandleBack();
+          delete window.MyTradingGearsAndroid;
+          return { calls, back1, panelHiddenAfterBack, back2 };
+        })()""")
+        assert len(bridge_res["calls"]["alerts"]) >= 1, f"syncNoteAlerts bridge not called: {bridge_res}"
+        assert bridge_res["calls"]["guides"] == ["docs/user_guide.html"], f"openGuide bridge mismatch: {bridge_res}"
+        assert len(bridge_res["calls"]["saves"]) == 1 and bridge_res["calls"]["saves"][0]["isB64"] is True and bridge_res["calls"]["saves"][0]["len"] > 1000, f"saveFile bridge mismatch: {bridge_res}"
+        assert bridge_res["back1"] is True and bridge_res["panelHiddenAfterBack"] is True and bridge_res["back2"] is False, f"Android Back handler mismatch: {bridge_res}"
+
+        # Emulate Android phone portrait viewport (412x915) and verify overlay side panel + chart width
+        cdp.call("Emulation.setDeviceMetricsOverride", {
+            "width": 412, "height": 915, "deviceScaleFactor": 2, "mobile": True
+        })
+        time.sleep(0.4)
+        cdp.eval("document.getElementById('panel-btn')?.click()")
+        time.sleep(0.25)
+        mob_chk = cdp.eval("""(() => {
+          const sp = document.getElementById('side-panel');
+          const cv = document.getElementById('chart');
+          return {
+            spPos: getComputedStyle(sp).position,
+            chartW: cv.getBoundingClientRect().width,
+          };
+        })()""")
+        assert mob_chk["spPos"] == "fixed" and mob_chk["chartW"] >= 340, f"Mobile overlay panel or chart width failed: {mob_chk}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "19_mobile_android_view.png")
+        cdp.eval("document.getElementById('side-close')?.click()")
+        cdp.call("Emulation.setDeviceMetricsOverride", {
+            "width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False
+        })
+        time.sleep(0.25)
+        results["android_bridge_and_mobile"] = "PASS"
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"
