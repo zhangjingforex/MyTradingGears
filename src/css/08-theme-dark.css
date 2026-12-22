@@ -163,5 +163,8 @@
     .corr-badge.med-neg { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
     .corr-badge.weak-pos { background: rgba(16, 185, 129, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #a7f3d0; }
     .corr-badge.weak-neg { background: rgba(239, 68, 68, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #fecaca; }
+    .scan-pill.bull { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+    .scan-pill.bear { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
+    .scan-pill.cur { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
     .vol-side-tabs { background: rgba(255, 255, 255, 0.92); }
   }

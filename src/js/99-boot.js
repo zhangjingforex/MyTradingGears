@@ -49,6 +49,7 @@
     if (openD && !editingNoteDraw) syncNotePopoverStyle(openD);
     if (corrModal && !corrModal.hidden && typeof renderCorrCharts === "function") renderCorrCharts();
     if (volModal && !volModal.hidden && typeof renderVolCharts === "function") renderVolCharts();
+    if (typeof syncScreenerLangUi === "function") syncScreenerLangUi();
     lastHintText = "";
     if (typeof syncAndroidLangUi === "function") syncAndroidLangUi();
     scheduleHeaderOverflow(true);

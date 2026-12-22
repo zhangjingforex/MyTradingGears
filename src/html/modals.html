@@ -253,6 +253,94 @@
     </div>
     <div id="corr-pick-list" class="corr-pick-list"></div>
   </div>
+  <div class="corr-backdrop" id="scan-modal" hidden>
+    <div class="corr-card scan-card" role="dialog" aria-modal="true" aria-label="Signal Screener">
+      <div class="corr-hdr">
+        <div class="corr-hdr-left">
+          <span class="corr-title">Signal Screener</span>
+          <span class="corr-badge" id="scan-match-badge" hidden></span>
+        </div>
+        <div class="corr-hdr-acts">
+          <button type="button" class="db-btn primary scan-run-btn" id="scan-run-btn">Scan</button>
+          <button type="button" class="db-btn danger" id="scan-stop-btn" hidden>Stop</button>
+          <button type="button" class="corr-close" id="scan-close" title="Close (Esc)" aria-label="Close">&times;</button>
+        </div>
+      </div>
+      <div class="scan-ctrl-wrap">
+        <div class="corr-ctrl-bar scan-ctrl-row">
+          <div class="corr-grp">
+            <span class="corr-lbl">Criteria</span>
+            <div class="corr-seg" id="scan-type-seg">
+              <button type="button" data-stype="macd" class="active">MACD Intersection</button>
+              <button type="button" data-stype="ma">MA Intersection</button>
+            </div>
+          </div>
+          <div class="corr-grp" id="scan-macd-grp">
+            <span class="corr-lbl">Cross</span>
+            <select id="scan-macd-pair" class="scan-sel" aria-label="MACD intersection pair">
+              <option value="macd_zero">MACD &times; Zero (0)</option>
+              <option value="macd_sig">MACD &times; Signal</option>
+              <option value="sig_zero">Signal &times; Zero (0)</option>
+              <option value="any">Any MACD Cross</option>
+            </select>
+          </div>
+          <div class="corr-grp" id="scan-ma-grp" hidden>
+            <span class="corr-lbl">MA Pair</span>
+            <select id="scan-ma-pair" class="scan-sel" aria-label="MA intersection pair"></select>
+            <span class="scan-ma-custom" id="scan-ma-custom" hidden>
+              <input type="number" id="scan-ma-fast" class="corr-win-in" min="2" max="500" step="1" value="20" aria-label="Fast MA period">
+              <span class="corr-vs">&times;</span>
+              <input type="number" id="scan-ma-slow" class="corr-win-in" min="3" max="1000" step="1" value="50" aria-label="Slow MA period">
+            </span>
+          </div>
+          <div class="corr-grp">
+            <span class="corr-lbl">Direction</span>
+            <div class="corr-seg" id="scan-dir-seg">
+              <button type="button" data-sdir="both" class="active">Both</button>
+              <button type="button" data-sdir="bull">Bull &uarr;</button>
+              <button type="button" data-sdir="bear">Bear &darr;</button>
+            </div>
+          </div>
+        </div>
+        <div class="corr-ctrl-bar scan-ctrl-row">
+          <div class="corr-grp">
+            <span class="corr-lbl">TF</span>
+            <div class="corr-seg" id="scan-tf-seg">
+              <button type="button" data-stf="1H">1H</button>
+              <button type="button" data-stf="4H">4H</button>
+              <button type="button" data-stf="1D">1D</button>
+              <button type="button" data-stf="1W" class="active">1W</button>
+              <button type="button" data-stf="1M">1M</button>
+            </div>
+            <select id="scan-tf-sel" class="scan-sel mono" aria-label="Scan timeframe"></select>
+          </div>
+          <div class="corr-grp">
+            <span class="corr-lbl">Bar</span>
+            <div class="corr-seg" id="scan-win-seg">
+              <button type="button" data-swin="0" class="active">Current bar</button>
+              <button type="button" data-swin="1">&le; 2 bars</button>
+              <button type="button" data-swin="2">&le; 3 bars</button>
+              <button type="button" data-swin="4">&le; 5 bars</button>
+            </div>
+          </div>
+          <div class="corr-grp scan-scope-grp">
+            <span class="corr-lbl">Symbols</span>
+            <select id="scan-scope-sel" class="scan-sel" aria-label="Symbol universe"></select>
+          </div>
+        </div>
+      </div>
+      <div class="scan-status-bar" id="scan-status-bar">
+        <div class="scan-prog-track" id="scan-prog-track" hidden>
+          <div class="scan-prog-fill" id="scan-prog-fill"></div>
+        </div>
+        <div class="scan-status-row">
+          <span class="scan-status-txt" id="scan-status-txt">Choose criteria and click Scan to find matching ticker symbols.</span>
+          <input type="text" id="scan-filter-in" class="scan-filter-in" placeholder="Filter matches…" autocomplete="off" spellcheck="false" hidden>
+        </div>
+      </div>
+      <div class="scan-results" id="scan-results"></div>
+    </div>
+  </div>
   <div class="wl-hover-pop" id="wl-hover-pop" role="tooltip" hidden></div>
   <div class="nl-hover-pop" id="nl-hover-pop" role="tooltip" hidden></div>
   <div class="nl-confirm-backdrop" id="nl-confirm-modal" hidden>

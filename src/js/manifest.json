@@ -37,6 +37,7 @@
   "06-ui/context-sync.js",
   "07-modals/correlation.js",
   "07-modals/volatility.js",
+  "07-modals/screener.js",
   "06-ui/candle-popup.js",
   "06-ui/trade-history.js",
   "06-ui/android-bridge.js",

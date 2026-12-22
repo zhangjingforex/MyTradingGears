@@ -1438,6 +1438,98 @@ def run_all(shots_dir=None):
             })
         results["android_bridge_and_mobile"] = "PASS"
 
+        # 8k. Signal Screener: MA & MACD intersection scanner across timeframes
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for Screener test")
+        time.sleep(0.4)
+
+        # Deterministic evaluator tests: exact current-bar MACD x 0 cross AND exact current-bar MA(5) x MA(10) cross
+        math_chk = cdp.eval("""(() => {
+          // 1) Synthetic series that trends down then rallies sharply on the last bar so MACD crosses 0 upward on current bar
+          const mkBars = (closes) => closes.map((c, i) => [`2025-01-${String((i % 28) + 1).padStart(2, '0')}`, c, c, c, c, 100]);
+          let macdCrossBars = null;
+          // Build a downtrend for 35 bars then steadily ramp up until the exact bar where MACD line crosses > 0
+          const seq = [];
+          for (let i = 0; i < 35; i++) seq.push(100 - i * 0.6);
+          for (let k = 1; k <= 40; k++) {
+            seq.push(seq[seq.length - 1] + 2.5);
+            const h = window.__mtgScanEvalMacd(mkBars(seq), 'macd_zero', 'bull', 0);
+            if (h.length > 0) { macdCrossBars = mkBars(seq); break; }
+          }
+          const macdBull = macdCrossBars ? window.__mtgScanEvalMacd(macdCrossBars, 'macd_zero', 'bull', 0) : [];
+          const macdBear = macdCrossBars ? window.__mtgScanEvalMacd(macdCrossBars, 'macd_zero', 'bear', 0) : [];
+
+          // 2) Synthetic series where MA(5) crosses above MA(10) strictly on the final bar
+          const maSeq = [100, 100, 100, 100, 100, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 140];
+          const maBars = mkBars(maSeq);
+          const maBull = window.__mtgScanEvalMa(maBars, null, '1D', 'custom', 5, 10, 'bull', 0);
+          const maBear = window.__mtgScanEvalMa(maBars, null, '1D', 'custom', 5, 10, 'bear', 0);
+          return {
+            macdFound: macdBull.length === 1 && macdBull[0].barsAgo === 0 && macdBull[0].bull === true && macdBull[0].pair === 1,
+            macdNoBear: macdBear.length === 0,
+            maFound: maBull.length === 1 && maBull[0].barsAgo === 0 && maBull[0].bull === true && maBull[0].fastP === 5 && maBull[0].slowP === 10,
+            maNoBear: maBear.length === 0,
+          };
+        })()""")
+        assert all(math_chk.values()), f"Screener math evaluator failed: {math_chk}"
+
+        # UI test: open Screener via #scan-btn, verify default MACD x Zero + 1W + Current bar, scan Crypto & Indices
+        cdp.eval("document.getElementById('scan-btn')?.click()")
+        time.sleep(0.2)
+        def_scan = cdp.eval("""(() => ({
+          open: !document.getElementById('scan-modal')?.hidden,
+          type: document.querySelector('#scan-type-seg button.active')?.dataset?.stype,
+          macdPair: document.getElementById('scan-macd-pair')?.value,
+          tf: document.getElementById('scan-tf-sel')?.value,
+          win: document.querySelector('#scan-win-seg button.active')?.dataset?.swin,
+        }))()""")
+        assert def_scan == {"open": True, "type": "macd", "macdPair": "macd_zero", "tf": "1W", "win": "0"}, f"Default screener criteria mismatch: {def_scan}"
+
+        # Scan embedded/cached "Crypto & Indices" on 1W (<= 5 bars so we get real matches quickly for visual + click-to-jump check!)
+        cdp.eval("""(() => {
+          const sc = document.getElementById('scan-scope-sel');
+          sc.value = 'crypto';
+          sc.dispatchEvent(new Event('change', { bubbles: true }));
+          document.querySelector('#scan-win-seg button[data-swin="4"]')?.click();
+          document.getElementById('scan-macd-pair').value = 'any';
+          document.getElementById('scan-macd-pair').dispatchEvent(new Event('change', { bubbles: true }));
+          document.getElementById('scan-run-btn')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 35, "Screener MACD scan completion")
+        time.sleep(0.2)
+        macd_ui = cdp.eval("""(() => ({
+          status: document.getElementById('scan-status-txt')?.textContent,
+          rows: document.querySelectorAll('#scan-results .scan-row').length,
+          firstSym: document.querySelector('#scan-results .scan-row .scan-sym')?.textContent?.trim() || null,
+        }))()""")
+        assert "in 1W" in (macd_ui["status"] or ""), f"Unexpected MACD scan status: {macd_ui}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "23_signal_screener.png")
+
+        # Also run MA Intersection scan on 1W (instant from cache!)
+        cdp.eval("""(() => {
+          document.querySelector('#scan-type-seg button[data-stype="ma"]')?.click();
+          document.getElementById('scan-run-btn')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 20, "Screener MA scan completion")
+        ma_ui = cdp.eval("""(() => ({
+          status: document.getElementById('scan-status-txt')?.textContent,
+          rows: document.querySelectorAll('#scan-results .scan-row').length,
+          firstSym: document.querySelector('#scan-results .scan-row .scan-sym')?.textContent?.trim() || null,
+        }))()""")
+        assert "in 1W" in (ma_ui["status"] or ""), f"Unexpected MA scan status: {ma_ui}"
+        if ma_ui["rows"] > 0:
+            cdp.eval("document.querySelector('#scan-results .scan-row')?.click()")
+            time.sleep(0.35)
+            jumped = cdp.eval("({ modalHidden: document.getElementById('scan-modal')?.hidden, sym: document.getElementById('sym-label')?.textContent, tf: document.querySelector('.tf-strip button.active')?.dataset?.tf })")
+            assert jumped["modalHidden"] and jumped["sym"] == ma_ui["firstSym"] and jumped["tf"] == "1W", f"Clicking screener match did not jump to chart: {jumped}"
+        else:
+            cdp.eval("document.getElementById('scan-close')?.click()")
+        cdp.eval("localStorage.removeItem('tv.screenerPrefs')")
+        results["signal_screener"] = {"status": "PASS", "macd_matches": macd_ui["rows"], "ma_matches": ma_ui["rows"]}
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

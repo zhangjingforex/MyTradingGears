@@ -457,6 +457,10 @@
         closeTvSheet();
         if (replayBtn) replayBtn.click();
       }));
+      list.appendChild(makeSheetListRow("Signal Screener", "\u203a", false, () => {
+        closeTvSheet();
+        if (typeof openScanModal === "function") openScanModal(false);
+      }));
       list.appendChild(makeSheetListRow("Correlation Chart", "\u203a", false, () => {
         closeTvSheet();
         if (typeof openCorrModal === "function") openCorrModal();
@@ -505,6 +509,7 @@
     };
 
     addSection("Analysis & Tools", [
+      { label: "Signal Screener", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openScanModal === "function") openScanModal(false); } },
       { label: "Correlation Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openCorrModal === "function") openCorrModal(); } },
       { label: "Volatility Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openVolModal === "function") openVolModal(); } },
       { label: "Bar Replay & Paper Trading", val: replayActive ? "ON" : "\u203a", on: replayActive, onClick: () => { setAndroidTab("chart"); if (replayBtn) replayBtn.click(); } },
@@ -758,6 +763,7 @@
     if (nlConfirmModal && !nlConfirmModal.hidden) return false;
     if (corrModal && !corrModal.hidden) return false;
     if (volModal && !volModal.hidden) return false;
+    if (scanModal && !scanModal.hidden) return false;
     if (symPop && !symPop.hidden) return false;
     if (ctxMenu && !ctxMenu.hidden) return false;
     return true;
@@ -867,6 +873,10 @@
       }
       if (volModal && !volModal.hidden && typeof closeVolModal === "function") {
         closeVolModal();
+        return true;
+      }
+      if (scanModal && !scanModal.hidden && typeof closeScanModal === "function") {
+        closeScanModal();
         return true;
       }
       if (symPop && !symPop.hidden && typeof closeSymbolPicker === "function") {

@@ -2985,6 +2985,9 @@
     .corr-badge.med-neg { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
     .corr-badge.weak-pos { background: rgba(16, 185, 129, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #a7f3d0; }
     .corr-badge.weak-neg { background: rgba(239, 68, 68, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #fecaca; }
+    .scan-pill.bull { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+    .scan-pill.bear { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
+    .scan-pill.cur { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
     .vol-side-tabs { background: rgba(255, 255, 255, 0.92); }
   }
 
@@ -3252,6 +3255,190 @@
   @keyframes mtgPanelSlideIn {
     from { transform: translateX(10%); opacity: 0.94; }
     to { transform: translateX(0); opacity: 1; }
+  }
+
+  /* Signal Screener Modal (MA & MACD Intersection Scanner) */
+  .scan-card {
+    width: min(980px, calc(100vw - 24px));
+    height: min(740px, calc(100vh - 28px));
+  }
+  .scan-run-btn {
+    background: #0284c7 !important;
+    border-color: #0284c7 !important;
+    color: #ffffff !important;
+    font-weight: 600;
+    padding: 3px 12px !important;
+  }
+  .scan-run-btn:hover { background: #0369a1 !important; border-color: #0369a1 !important; }
+  .scan-ctrl-wrap { display: flex; flex-direction: column; flex-shrink: 0; }
+  .scan-ctrl-row { gap: 8px 12px; }
+  .scan-sel {
+    height: 25px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 0 6px;
+    max-width: 220px;
+  }
+  .scan-sel.mono { font-family: var(--mono); }
+  .scan-sel:focus { outline: none; border-color: #0284c7; }
+  .scan-ma-custom { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+  .scan-ma-custom[hidden], .corr-grp[hidden] { display: none !important; }
+  .scan-status-bar {
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .scan-prog-track {
+    height: 3px;
+    width: 100%;
+    background: var(--grid);
+    overflow: hidden;
+  }
+  .scan-prog-track[hidden] { display: none; }
+  .scan-prog-fill {
+    height: 100%;
+    width: 0%;
+    background: #0284c7;
+    transition: width 120ms ease-out;
+  }
+  .scan-status-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 12px;
+    min-height: 32px;
+  }
+  .scan-status-txt {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .scan-filter-in {
+    width: 168px;
+    height: 24px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 0 7px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+  .scan-filter-in:focus { outline: none; border-color: #0284c7; }
+  .scan-filter-in[hidden] { display: none; }
+  .scan-results {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--bg);
+  }
+  .scan-empty {
+    padding: 40px 20px;
+    text-align: center;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .scan-row {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-bottom: 1px solid var(--grid);
+    background: transparent;
+    color: var(--text);
+    padding: 9px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .scan-row:hover { background: var(--btn-hover); }
+  .scan-row-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .scan-sym-block {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .scan-sym-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .scan-sym {
+    font-family: var(--mono);
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .scan-desc {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .scan-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .scan-pill.bull { background: #ecfdf5; border-color: #6ee7b7; color: #047857; }
+  .scan-pill.bear { background: #fef2f2; border-color: #fca5a5; color: #b91c1c; }
+  .scan-pill.cur { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+  .scan-pill.kind { background: var(--surface); border-color: var(--border); color: var(--text); font-weight: 600; }
+  .scan-row-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    flex-shrink: 0;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .scan-px-line {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+  }
+  .scan-px { font-size: 13px; font-weight: 700; color: var(--text); }
+  .scan-chg { font-size: 11.5px; font-weight: 600; color: var(--muted); }
+  .scan-chg.up { color: var(--up); }
+  .scan-chg.down { color: var(--down); }
+  .scan-detail { font-size: 10.5px; color: var(--muted); }
+  @media (max-width: 720px) {
+    .scan-card { width: calc(100vw - 10px); height: calc(100vh - 14px); }
+    .scan-row { padding: 10px 10px; gap: 8px; }
+    .scan-filter-in { width: 118px; }
   }
 
 /* === 10-android-tv.css === */
@@ -4331,6 +4518,10 @@
             <svg viewBox="0 0 16 16"><path d="M1.8 9.2h2.2l1.6-4.8 2.1 7.6 2-5.4 1.6 2.6h2.9"/></svg>
             <span class="ctrl-lbl">Volatility Chart</span><span class="ctrl-k">Alt+U</span>
           </button>
+          <button type="button" id="scan-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="scan" title="Signal Screener: find symbols by MA or MACD intersection (Alt+S)">
+            <svg viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.8"/><path d="M10.9 10.9l3 3M5.2 7.8l1.4-1.8 1.5 1.3 1.4-1.9"/></svg>
+            <span class="ctrl-lbl">Signal Screener</span><span class="ctrl-k">Alt+S</span>
+          </button>
           <div class="pop-wrap ctrl-item hide-split" data-ctrl-id="fx" id="fx-wrap">
             <button type="button" id="fx-btn" class="icon-btn" title="Indicators &amp; overlays" aria-haspopup="true" aria-expanded="false">
               <svg viewBox="0 0 16 16"><path d="M2 12l3.5-4.5 3 2.5L14 4"/></svg><span class="ctrl-short">Fx</span><span class="ctrl-lbl">Indicators (Fx)</span><span class="ctrl-k">&#9656;</span>
@@ -5210,6 +5401,94 @@
       <input id="corr-pick-search" class="pop-input" type="text" placeholder="Search any ticker (BTC, SPX, AAPL, GC1!, HSI…)" autocomplete="off" spellcheck="false">
     </div>
     <div id="corr-pick-list" class="corr-pick-list"></div>
+  </div>
+  <div class="corr-backdrop" id="scan-modal" hidden>
+    <div class="corr-card scan-card" role="dialog" aria-modal="true" aria-label="Signal Screener">
+      <div class="corr-hdr">
+        <div class="corr-hdr-left">
+          <span class="corr-title">Signal Screener</span>
+          <span class="corr-badge" id="scan-match-badge" hidden></span>
+        </div>
+        <div class="corr-hdr-acts">
+          <button type="button" class="db-btn primary scan-run-btn" id="scan-run-btn">Scan</button>
+          <button type="button" class="db-btn danger" id="scan-stop-btn" hidden>Stop</button>
+          <button type="button" class="corr-close" id="scan-close" title="Close (Esc)" aria-label="Close">&times;</button>
+        </div>
+      </div>
+      <div class="scan-ctrl-wrap">
+        <div class="corr-ctrl-bar scan-ctrl-row">
+          <div class="corr-grp">
+            <span class="corr-lbl">Criteria</span>
+            <div class="corr-seg" id="scan-type-seg">
+              <button type="button" data-stype="macd" class="active">MACD Intersection</button>
+              <button type="button" data-stype="ma">MA Intersection</button>
+            </div>
+          </div>
+          <div class="corr-grp" id="scan-macd-grp">
+            <span class="corr-lbl">Cross</span>
+            <select id="scan-macd-pair" class="scan-sel" aria-label="MACD intersection pair">
+              <option value="macd_zero">MACD &times; Zero (0)</option>
+              <option value="macd_sig">MACD &times; Signal</option>
+              <option value="sig_zero">Signal &times; Zero (0)</option>
+              <option value="any">Any MACD Cross</option>
+            </select>
+          </div>
+          <div class="corr-grp" id="scan-ma-grp" hidden>
+            <span class="corr-lbl">MA Pair</span>
+            <select id="scan-ma-pair" class="scan-sel" aria-label="MA intersection pair"></select>
+            <span class="scan-ma-custom" id="scan-ma-custom" hidden>
+              <input type="number" id="scan-ma-fast" class="corr-win-in" min="2" max="500" step="1" value="20" aria-label="Fast MA period">
+              <span class="corr-vs">&times;</span>
+              <input type="number" id="scan-ma-slow" class="corr-win-in" min="3" max="1000" step="1" value="50" aria-label="Slow MA period">
+            </span>
+          </div>
+          <div class="corr-grp">
+            <span class="corr-lbl">Direction</span>
+            <div class="corr-seg" id="scan-dir-seg">
+              <button type="button" data-sdir="both" class="active">Both</button>
+              <button type="button" data-sdir="bull">Bull &uarr;</button>
+              <button type="button" data-sdir="bear">Bear &darr;</button>
+            </div>
+          </div>
+        </div>
+        <div class="corr-ctrl-bar scan-ctrl-row">
+          <div class="corr-grp">
+            <span class="corr-lbl">TF</span>
+            <div class="corr-seg" id="scan-tf-seg">
+              <button type="button" data-stf="1H">1H</button>
+              <button type="button" data-stf="4H">4H</button>
+              <button type="button" data-stf="1D">1D</button>
+              <button type="button" data-stf="1W" class="active">1W</button>
+              <button type="button" data-stf="1M">1M</button>
+            </div>
+            <select id="scan-tf-sel" class="scan-sel mono" aria-label="Scan timeframe"></select>
+          </div>
+          <div class="corr-grp">
+            <span class="corr-lbl">Bar</span>
+            <div class="corr-seg" id="scan-win-seg">
+              <button type="button" data-swin="0" class="active">Current bar</button>
+              <button type="button" data-swin="1">&le; 2 bars</button>
+              <button type="button" data-swin="2">&le; 3 bars</button>
+              <button type="button" data-swin="4">&le; 5 bars</button>
+            </div>
+          </div>
+          <div class="corr-grp scan-scope-grp">
+            <span class="corr-lbl">Symbols</span>
+            <select id="scan-scope-sel" class="scan-sel" aria-label="Symbol universe"></select>
+          </div>
+        </div>
+      </div>
+      <div class="scan-status-bar" id="scan-status-bar">
+        <div class="scan-prog-track" id="scan-prog-track" hidden>
+          <div class="scan-prog-fill" id="scan-prog-fill"></div>
+        </div>
+        <div class="scan-status-row">
+          <span class="scan-status-txt" id="scan-status-txt">Choose criteria and click Scan to find matching ticker symbols.</span>
+          <input type="text" id="scan-filter-in" class="scan-filter-in" placeholder="Filter matches…" autocomplete="off" spellcheck="false" hidden>
+        </div>
+      </div>
+      <div class="scan-results" id="scan-results"></div>
+    </div>
   </div>
   <div class="wl-hover-pop" id="wl-hover-pop" role="tooltip" hidden></div>
   <div class="nl-hover-pop" id="nl-hover-pop" role="tooltip" hidden></div>
@@ -30630,6 +30909,46 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Area": "面积",
     "ON": "开",
     "OFF": "关",
+    "Signal Screener": "信号筛选器",
+    "Signal Screener\u2026": "信号筛选器…",
+    "Scan": "开始筛选",
+    "Stop": "停止",
+    "Criteria": "条件",
+    "MACD Intersection": "MACD 交叉",
+    "MA Intersection": "均线交叉",
+    "Cross": "交叉类型",
+    "MACD \u00d7 Zero (0)": "MACD 穿零轴 (0)",
+    "MACD \u00d7 Signal": "MACD × 信号线",
+    "Signal \u00d7 Zero (0)": "信号线穿零轴 (0)",
+    "Any MACD Cross": "任意 MACD 交叉",
+    "MA Pair": "均线组合",
+    "Any Chart MA Cross": "任意图表均线交叉",
+    "Custom MA pair\u2026": "自定义均线组合…",
+    "Direction": "方向",
+    "Both": "双向",
+    "Bull \u2191": "看涨 ↑",
+    "Bear \u2193": "看跌 ↓",
+    "Bar": "K 线范围",
+    "Current bar": "当前 K 线",
+    "\u2264 2 bars": "近 2 根",
+    "\u2264 3 bars": "近 3 根",
+    "\u2264 5 bars": "近 5 根",
+    "Symbols": "标的池",
+    "All Watchlists": "全部自选列表",
+    "All Curated Symbols": "全部内置标的",
+    "US Stocks & ETFs": "美股与 ETF",
+    "Crypto & Indices": "加密货币与指数",
+    "Global Stock Indices": "全球股指",
+    "HK & China Stocks": "港股与 A 股",
+    "Commodities & Futures": "大宗商品与期货",
+    "Forex": "外汇",
+    "Cross Above": "上穿",
+    "Cross Below": "下穿",
+    "Filter matches\u2026": "过滤匹配标的…",
+    "Choose criteria and click Scan to find matching ticker symbols.": "选择筛选条件后点击「开始筛选」，查找符合条件的标的。",
+    "No symbols matched the selected criteria.": "未找到符合当前筛选条件的标的。",
+    "Scan cancelled.": "筛选已停止。",
+    "1 bar ago": "前 1 根",
     "Ext": "延伸",
     "Ext L": "左延",
     "Ext R": "右延",
@@ -30978,6 +31297,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     [/^Pending Orders \((\d+)\)$/, (_, n) => `当前挂单 (${n})`],
     [/^Trade History \((\d+)\)$/, (_, n) => `模拟成交记录 (${n})`],
     [/^Rolling r \((\d+)\)$/, (_, w) => `滚动相关系数 r (${w})`],
+    [/^(\d+) bars ago$/, (_, n) => `前 ${n} 根`],
+    [/^(\d+) match(?:es)?$/, (_, n) => `${n} 个匹配`],
+    [/^Scanning (\d+)\/(\d+) \(([^)]+)\) \u00b7 (\d+) match(?:es)?\u2026$/, (_, a, b, tf, m) => `正在筛选 ${a}/${b} (${tf}) · ${m} 个匹配…`],
+    [/^Scanned (\d+)\/(\d+) in ([^·]+) \u00b7 (\d+) match(?:es)?(.*)$/, (_, a, b, tf, m, tail) => `已筛选 ${a}/${b} (${tf.trim()}) · ${m} 个匹配${tail}`],
     [/^Current (HV|Parkinson|ATR%) \((\d+)\)$/, (_, m, w) => `当前 ${m} (${w})`],
     [/^Price Target \u00b7 (\d)\/4: Click "(.+)"$/, (_, step, name) => `目标价位 · ${step}/4：点击“${name}”`],
     [/^Remove this note from (.+) \((.+)\)\?$/, (_, sym, meta) => `确认移除 ${sym} (${meta}) 的这条笔记？`],
@@ -31048,6 +31371,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-layer-lbl", "db-lock-lbl",
     "db-fs-val", "note-pop-meta", "note-fs-val", "note-pop-lock-lbl", "note-pop-alert-lbl", "note-al-title",
     "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-draw-banner-txt", "tv-sheet-title",
+    "scan-match-badge", "scan-status-txt",
     "rp-date", "rp-play", "rp-badge", "wl-sel-name", "wl-add-btn", "stats-title",
     "nl-count", "nl-sort-btn", "nl-tab-cnt", "th-tab-cnt", "th-count", "th-san-bar",
     "th-sum-pnl", "th-sum-wr", "th-sum-cnt", "th-sum-pf", "pt-eq", "pt-eq-pct",
@@ -42167,6 +42491,17 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
       return;
     }
+    const scanModEl = document.getElementById("scan-modal");
+    if (scanModEl && !scanModEl.hidden) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof closeScanModal === "function") closeScanModal();
+        return;
+      }
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
+      return;
+    }
     if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
@@ -42184,6 +42519,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (k === "a" && !IS_EMBED) { e.preventDefault(); openSidePanel("al", true); return; }
       if (k === "k" && !IS_EMBED) { e.preventDefault(); if (typeof openCorrModal === "function") openCorrModal(); return; }
       if (k === "u" && !IS_EMBED) { e.preventDefault(); if (typeof openVolModal === "function") openVolModal(); return; }
+      if (k === "s" && !IS_EMBED) { e.preventDefault(); if (typeof openScanModal === "function") openScanModal(false); return; }
       if (k === "y" && !IS_EMBED) { e.preventDefault(); openSidePanel("th", true); return; }
       return;
     }
@@ -55336,6 +55672,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     addItem("Reset chart view", () => { userZoomBars = null; if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(null); autoScale = true; syncButtons(); showLastBars(TF_META[timeframe].defaultBars); });
     if (!IS_EMBED) {
       addSep();
+      addItem("Signal Screener\u2026", () => { if (typeof openScanModal === "function") openScanModal(false); }, { hint: "Alt+S" });
       addItem("User Guide", () => { if (typeof openUserGuide === "function") openUserGuide(); }, { hint: "F1" });
       addItem(isZh() ? "Switch to English" : "\u5207\u6362\u5230\u7b80\u4f53\u4e2d\u6587", () => setUiLang(isZh() ? "en" : "zh", true));
     }
@@ -58832,6 +59169,807 @@ ZYN|PTL LTD (Class A)|Q</script>
   const volBodyEl = document.getElementById("vol-body");
   if (volBodyEl) new ResizeObserver(() => { if (volModal && !volModal.hidden) scheduleVolDraw(false); }).observe(volBodyEl);
 
+// === 07-modals/screener.js ===
+
+  // --- Signal Screener: scan ticker symbols for MA or MACD intersections on any timeframe ---
+  const scanBtn = document.getElementById("scan-btn");
+  const scanModal = document.getElementById("scan-modal");
+  const scanCloseBtn = document.getElementById("scan-close");
+  const scanRunBtn = document.getElementById("scan-run-btn");
+  const scanStopBtn = document.getElementById("scan-stop-btn");
+  const scanMatchBadge = document.getElementById("scan-match-badge");
+  const scanTypeSeg = document.getElementById("scan-type-seg");
+  const scanMacdGrp = document.getElementById("scan-macd-grp");
+  const scanMacdPairSel = document.getElementById("scan-macd-pair");
+  const scanMaGrp = document.getElementById("scan-ma-grp");
+  const scanMaPairSel = document.getElementById("scan-ma-pair");
+  const scanMaCustomWrap = document.getElementById("scan-ma-custom");
+  const scanMaFastIn = document.getElementById("scan-ma-fast");
+  const scanMaSlowIn = document.getElementById("scan-ma-slow");
+  const scanDirSeg = document.getElementById("scan-dir-seg");
+  const scanTfSeg = document.getElementById("scan-tf-seg");
+  const scanTfSel = document.getElementById("scan-tf-sel");
+  const scanWinSeg = document.getElementById("scan-win-seg");
+  const scanScopeSel = document.getElementById("scan-scope-sel");
+  const scanProgTrack = document.getElementById("scan-prog-track");
+  const scanProgFill = document.getElementById("scan-prog-fill");
+  const scanStatusTxt = document.getElementById("scan-status-txt");
+  const scanFilterIn = document.getElementById("scan-filter-in");
+  const scanResultsEl = document.getElementById("scan-results");
+
+  const SCAN_PREFS_KEY = "tv.screenerPrefs";
+  const SCAN_CONCURRENCY = 5;
+  const SCAN_MA_PAIRS = [
+    ["any", "Any Chart MA Cross"],
+    ["0_1", "MA1 \u00d7 MA2"],
+    ["0_2", "MA1 \u00d7 MA3"],
+    ["1_2", "MA2 \u00d7 MA3"],
+    ["1_3", "MA2 \u00d7 MA4"],
+    ["2_3", "MA3 \u00d7 MA4"],
+    ["2_4", "MA3 \u00d7 MA5"],
+    ["3_4", "MA4 \u00d7 MA5"],
+    ["custom", "Custom MA pair\u2026"],
+  ];
+
+  let scanState = (() => {
+    const def = {
+      type: "macd",         // "macd" | "ma"
+      macdPair: "macd_zero",// "macd_zero" | "macd_sig" | "sig_zero" | "any"
+      maPair: "any",        // "any" | "0_1" | ... | "custom"
+      maFast: 20,
+      maSlow: 50,
+      dir: "both",          // "both" | "bull" | "bear"
+      tf: "1W",
+      barWin: 0,            // 0 = current bar, 1 = last 2 bars, etc.
+      scope: "all_wl",
+    };
+    try {
+      const raw = window.localStorage.getItem(SCAN_PREFS_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          if (p.type === "macd" || p.type === "ma") def.type = p.type;
+          if (["macd_zero", "macd_sig", "sig_zero", "any"].includes(p.macdPair)) def.macdPair = p.macdPair;
+          if (typeof p.maPair === "string" && SCAN_MA_PAIRS.some((x) => x[0] === p.maPair)) def.maPair = p.maPair;
+          if (Number.isFinite(Number(p.maFast)) && Number(p.maFast) >= 2) def.maFast = Math.min(500, Math.round(Number(p.maFast)));
+          if (Number.isFinite(Number(p.maSlow)) && Number(p.maSlow) >= 3) def.maSlow = Math.min(1000, Math.round(Number(p.maSlow)));
+          if (["both", "bull", "bear"].includes(p.dir)) def.dir = p.dir;
+          if (typeof p.tf === "string" && TF_META[p.tf]) def.tf = p.tf;
+          if ([0, 1, 2, 4].includes(Number(p.barWin))) def.barWin = Number(p.barWin);
+          if (typeof p.scope === "string" && p.scope) def.scope = p.scope;
+        }
+      }
+    } catch (_) {}
+    return def;
+  })();
+
+  function saveScanPrefs() {
+    try {
+      window.localStorage.setItem(SCAN_PREFS_KEY, JSON.stringify(scanState));
+    } catch (_) {}
+  }
+
+  let scanGen = 0;
+  let scanRunning = false;
+  let scanMatches = [];
+  let scanLastSummary = null; // { done, total, tf, skipped, cancelled }
+
+  function populateScanTfSelect() {
+    if (!scanTfSel) return;
+    scanTfSel.textContent = "";
+    for (const tf of ALL_TFS) {
+      const o = document.createElement("option");
+      o.value = tf;
+      o.textContent = tf;
+      scanTfSel.appendChild(o);
+    }
+    scanTfSel.value = scanState.tf;
+  }
+
+  function populateScanMaPairs() {
+    if (!scanMaPairSel) return;
+    const refPeriods = getMaPeriods(scanState.tf, activeSymbol);
+    scanMaPairSel.textContent = "";
+    for (const [val, baseLbl] of SCAN_MA_PAIRS) {
+      const o = document.createElement("option");
+      o.value = val;
+      if (refPeriods && /^\d_\d$/.test(val)) {
+        const [a, b] = val.split("_").map(Number);
+        const pa = refPeriods[a], pb = refPeriods[b];
+        o.textContent = (pa && pb) ? `MA${a + 1}(${pa}) \u00d7 MA${b + 1}(${pb})` : t(baseLbl);
+      } else {
+        o.textContent = t(baseLbl);
+      }
+      scanMaPairSel.appendChild(o);
+    }
+    scanMaPairSel.value = scanState.maPair;
+  }
+
+  function collectUniqueSyms(list) {
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      const sym = typeof item === "string" ? resolveInitialSymbol(item) : item;
+      if (!sym || !sym.id || seen.has(sym.id)) continue;
+      seen.add(sym.id);
+      out.push(sym);
+    }
+    return out;
+  }
+
+  function getScannerUniverse(scope) {
+    if (scope === "all_wl") {
+      const ids = [];
+      for (const wl of (watchlists || [])) {
+        if (wl && Array.isArray(wl.items)) ids.push(...wl.items);
+      }
+      return collectUniqueSyms(ids);
+    }
+    if (scope && scope.startsWith("wl:")) {
+      const wid = scope.slice(3);
+      const wl = (watchlists || []).find((w) => w && w.id === wid);
+      return wl ? collectUniqueSyms(wl.items || []) : [];
+    }
+    if (scope === "us_stocks") return collectUniqueSyms(POPULAR_STOCKS);
+    if (scope === "crypto") return collectUniqueSyms([...POPULAR_COINS, ...INDEX_DEFS, ...CRYPTO_BENCH_DEFS]);
+    if (scope === "indices") {
+      return collectUniqueSyms([
+        ...US_INDEX_DEFS, ...CN_INDEX_DEFS, ...HK_INDEX_DEFS,
+        ...KR_INDEX_DEFS, ...JP_INDEX_DEFS, ...DE_INDEX_DEFS, ...GLOBAL_INDEX_DEFS,
+      ]);
+    }
+    if (scope === "hk_cn") return collectUniqueSyms([...POPULAR_HK_STOCKS, ...POPULAR_CN_STOCKS]);
+    if (scope === "comm_fut") return collectUniqueSyms([...COMMODITY_INDEX_DEFS, ...FUT_DEFS]);
+    if (scope === "fx") return collectUniqueSyms(FX_POPULAR);
+    // "all_curated"
+    return collectUniqueSyms([
+      ...POPULAR_COINS, ...POPULAR_STOCKS, ...POPULAR_HK_STOCKS, ...POPULAR_CN_STOCKS,
+      ...US_INDEX_DEFS, ...CN_INDEX_DEFS, ...HK_INDEX_DEFS, ...KR_INDEX_DEFS,
+      ...JP_INDEX_DEFS, ...DE_INDEX_DEFS, ...GLOBAL_INDEX_DEFS,
+      ...COMMODITY_INDEX_DEFS, ...FUT_DEFS, ...FX_POPULAR, ...INDEX_DEFS,
+    ]);
+  }
+
+  function populateScanScopes() {
+    if (!scanScopeSel) return;
+    scanScopeSel.textContent = "";
+    const addOpt = (val, text) => {
+      const o = document.createElement("option");
+      o.value = val;
+      o.textContent = text;
+      scanScopeSel.appendChild(o);
+    };
+    const allWlCnt = getScannerUniverse("all_wl").length;
+    addOpt("all_wl", `${t("All Watchlists")} (${allWlCnt})`);
+    for (const wl of (watchlists || [])) {
+      if (!wl || !wl.id) continue;
+      const cnt = Array.isArray(wl.items) ? wl.items.length : 0;
+      addOpt(`wl:${wl.id}`, `${t(wl.name)} (${cnt})`);
+    }
+    const groups = [
+      ["all_curated", "All Curated Symbols"],
+      ["us_stocks", "US Stocks & ETFs"],
+      ["crypto", "Crypto & Indices"],
+      ["indices", "Global Stock Indices"],
+      ["hk_cn", "HK & China Stocks"],
+      ["comm_fut", "Commodities & Futures"],
+      ["fx", "Forex"],
+    ];
+    for (const [k, lbl] of groups) {
+      addOpt(k, `${t(lbl)} (${getScannerUniverse(k).length})`);
+    }
+    const valid = Array.from(scanScopeSel.options).some((o) => o.value === scanState.scope);
+    if (!valid) scanState.scope = "all_wl";
+    scanScopeSel.value = scanState.scope;
+  }
+
+  function syncScanControlsUi() {
+    if (scanTypeSeg) {
+      scanTypeSeg.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.stype === scanState.type);
+      });
+    }
+    if (scanMacdGrp) scanMacdGrp.hidden = scanState.type !== "macd";
+    if (scanMaGrp) scanMaGrp.hidden = scanState.type !== "ma";
+    if (scanMacdPairSel) scanMacdPairSel.value = scanState.macdPair;
+    populateScanMaPairs();
+    if (scanMaCustomWrap) scanMaCustomWrap.hidden = scanState.type !== "ma" || scanState.maPair !== "custom";
+    if (scanMaFastIn) scanMaFastIn.value = String(scanState.maFast);
+    if (scanMaSlowIn) scanMaSlowIn.value = String(scanState.maSlow);
+    if (scanDirSeg) {
+      scanDirSeg.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.sdir === scanState.dir);
+      });
+    }
+    if (scanTfSeg) {
+      scanTfSeg.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.stf === scanState.tf);
+      });
+    }
+    if (scanTfSel) scanTfSel.value = scanState.tf;
+    if (scanWinSeg) {
+      scanWinSeg.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.swin) === scanState.barWin);
+      });
+    }
+    if (scanRunBtn) scanRunBtn.hidden = scanRunning;
+    if (scanStopBtn) scanStopBtn.hidden = !scanRunning;
+    if (scanProgTrack) scanProgTrack.hidden = !scanRunning;
+  }
+
+  // Pure evaluation functions (100% consistent with recomputeMacdCrosses / recomputeMaCrosses)
+  function scanEvalMacd(bars, pairMode, dirMode, maxBarsAgo) {
+    const n = bars.length;
+    if (n < MACD_SLOW + 2) return [];
+    const closes = new Array(n);
+    for (let i = 0; i < n; i++) closes[i] = bars[i][4];
+    const { line, sig } = computeMacdArrays(closes, MACD_FAST, MACD_SLOW, MACD_SIGNAL);
+    const sigStart = MACD_SLOW + MACD_SIGNAL - 2;
+    const starts = [sigStart, MACD_SLOW - 1, sigStart];
+    const pairLabels = ["MACD \u00d7 Signal", "MACD \u00d7 0", "Signal \u00d7 0"];
+    const pairs = pairMode === "macd_zero"
+      ? [1]
+      : pairMode === "macd_sig"
+        ? [0]
+        : pairMode === "sig_zero"
+          ? [2]
+          : [1, 0, 2];
+
+    const hits = [];
+    for (const pair of pairs) {
+      let prevSign = 0;
+      let prevDiff = null;
+      const va = pair === 2 ? sig : line;
+      const vb = pair === 0 ? sig : null;
+      let bestHit = null;
+      for (let i = starts[pair]; i < n; i++) {
+        const fa = va[i];
+        const fb = vb ? vb[i] : 0;
+        if (fa === null || fb === null) continue;
+        const d = fa - fb;
+        const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
+        if (sign !== 0 && prevSign !== 0 && sign !== prevSign) {
+          const barsAgo = (n - 1) - i;
+          if (barsAgo <= maxBarsAgo) {
+            const bull = sign > 0;
+            if (dirMode === "both" || (dirMode === "bull" && bull) || (dirMode === "bear" && !bull)) {
+              const spanRef = Math.max(Math.abs(fa), Math.abs(fb), Math.abs(prevDiff || 0), 1e-6);
+              const detail = pair === 0
+                ? `MACD ${fmtMacd(fa, spanRef)} / Sig ${fmtMacd(fb, spanRef)}`
+                : `${pair === 2 ? "Sig" : "MACD"} ${fmtMacd(fa, spanRef)} (prev ${fmtMacd(prevDiff !== null ? prevDiff : 0, spanRef)})`;
+              bestHit = {
+                kind: "macd",
+                pair,
+                pairLabel: pairLabels[pair],
+                bull,
+                barsAgo,
+                barIdx: i,
+                barLabel: bars[i][0],
+                detail,
+              };
+            }
+          }
+        }
+        if (sign !== 0) {
+          prevSign = sign;
+          prevDiff = d;
+        }
+      }
+      if (bestHit) hits.push(bestHit);
+    }
+    hits.sort((a, b) => a.barsAgo - b.barsAgo);
+    return hits;
+  }
+
+  function scanEvalMa(bars, sym, tf, maPairMode, customFast, customSlow, dirMode, maxBarsAgo) {
+    const n = bars.length;
+    if (n < 4) return [];
+    const pairs = [];
+    if (maPairMode === "custom") {
+      const f = Math.max(2, Math.min(500, Math.round(Number(customFast) || 20)));
+      const s = Math.max(2, Math.min(1000, Math.round(Number(customSlow) || 50)));
+      if (f === s) return [];
+      const fastP = Math.min(f, s), slowP = Math.max(f, s);
+      pairs.push([fastP, slowP, `MA(${fastP}) \u00d7 MA(${slowP})`]);
+    } else {
+      const periods = getMaPeriods(tf, sym);
+      if (!periods || !periods.length) return [];
+      if (maPairMode === "any") {
+        const enabledIdxs = [];
+        for (let k = 0; k < periods.length; k++) {
+          if (MAS[k] && MAS[k].enabled) enabledIdxs.push(k);
+        }
+        const useIdxs = enabledIdxs.length >= 2 ? enabledIdxs : periods.map((_, idx) => idx);
+        for (let a = 0; a < useIdxs.length; a++) {
+          for (let b = a + 1; b < useIdxs.length; b++) {
+            const pa = periods[useIdxs[a]], pb = periods[useIdxs[b]];
+            if (!pa || !pb || pa === pb) continue;
+            const fp = Math.min(pa, pb), sp = Math.max(pa, pb);
+            pairs.push([fp, sp, `MA(${fp}) \u00d7 MA(${sp})`]);
+          }
+        }
+      } else if (/^\d_\d$/.test(maPairMode)) {
+        const [ia, ib] = maPairMode.split("_").map(Number);
+        const pa = periods[ia], pb = periods[ib];
+        if (!pa || !pb || pa === pb) return [];
+        const fp = Math.min(pa, pb), sp = Math.max(pa, pb);
+        pairs.push([fp, sp, `MA(${fp}) \u00d7 MA(${sp})`]);
+      }
+    }
+    if (!pairs.length) return [];
+
+    // Compute prefix sums once for O(N) SMA per needed period
+    const prefix = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + bars[i][4];
+    const smaCache = new Map();
+    const getSma = (p) => {
+      if (smaCache.has(p)) return smaCache.get(p);
+      const arr = new Array(n).fill(null);
+      if (n >= p) {
+        for (let i = p - 1; i < n; i++) arr[i] = (prefix[i + 1] - prefix[i + 1 - p]) / p;
+      }
+      smaCache.set(p, arr);
+      return arr;
+    };
+
+    const hits = [];
+    for (const [fastP, slowP, pairLabel] of pairs) {
+      if (n <= slowP) continue;
+      const vf = getSma(fastP);
+      const vs = getSma(slowP);
+      let prevSign = 0;
+      let bestHit = null;
+      for (let i = slowP - 1; i < n; i++) {
+        const fa = vf[i], fb = vs[i];
+        if (fa === null || fb === null) continue;
+        const d = fa - fb;
+        const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
+        if (sign !== 0 && prevSign !== 0 && sign !== prevSign) {
+          const barsAgo = (n - 1) - i;
+          if (barsAgo <= maxBarsAgo) {
+            const bull = sign > 0;
+            if (dirMode === "both" || (dirMode === "bull" && bull) || (dirMode === "bear" && !bull)) {
+              const detail = `MA${fastP} ${fmtSymFull(sym, fa)} / MA${slowP} ${fmtSymFull(sym, fb)}`;
+              bestHit = {
+                kind: "ma",
+                fastP,
+                slowP,
+                pairLabel,
+                bull,
+                barsAgo,
+                barIdx: i,
+                barLabel: bars[i][0],
+                detail,
+              };
+            }
+          }
+        }
+        if (sign !== 0) prevSign = sign;
+      }
+      if (bestHit) hits.push(bestHit);
+    }
+    hits.sort((a, b) => a.barsAgo - b.barsAgo);
+    return hits;
+  }
+
+  async function fetchScanBarsForSymbol(sym, tf) {
+    if (!sym) return [];
+    const hr = isHourly(tf);
+    if (hr) {
+      if (!hasHourlyData(sym)) return [];
+      const raw = await fetchVolHourlyRows(sym);
+      if (!raw || !raw.length) return [];
+      return resampleHourly(raw, tf);
+    }
+    const raw = await fetchCorrDailyRows(sym);
+    if (!raw || !raw.length) return [];
+    // Patch today's close with live watchlist/active quote if fresher so current bar matches live price
+    let src = raw;
+    const liveQ = (activeSymbol && sym.id === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === sym.id)
+      ? { px: displayedActiveQuote.price }
+      : wlQuotes.get(sym.id);
+    if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0 && src.length > 0) {
+      const last = src[src.length - 1];
+      const todayIso = utcTodayIso();
+      if (last[0] >= addDaysIso(todayIso, -1) && Math.abs(last[4] - liveQ.px) / Math.max(1e-9, last[4]) < 0.35) {
+        src = src.slice();
+        src[src.length - 1] = [last[0], last[1], Math.max(last[2], liveQ.px), Math.min(last[3], liveQ.px), liveQ.px, last[5]];
+      }
+    }
+    return resampleDaily(src, tf);
+  }
+
+  function jumpToScanMatch(m) {
+    if (!m || !m.sym) return;
+    closeScanModal();
+    if (replayActive || replayPicking) exitReplay();
+    if (m.kind === "macd" && !showMacd) toggleMacd();
+    if (m.kind === "ma" && !showMa) toggleMa();
+    if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+      setAndroidTab("chart");
+    }
+    setSymbol(m.sym.id, false);
+    if (timeframe !== m.tf && TF_META[m.tf]) {
+      setTimeframe(m.tf);
+    }
+    showToast(`${m.sym.label} (${m.tf}) \u00b7 ${m.pairLabel}`);
+  }
+
+  function renderScanResults() {
+    if (!scanResultsEl) return;
+    const q = scanFilterIn ? scanFilterIn.value.trim().toLowerCase() : "";
+    const filtered = q
+      ? scanMatches.filter((m) =>
+          m.sym.label.toLowerCase().includes(q) ||
+          (m.sym.desc && m.sym.desc.toLowerCase().includes(q)) ||
+          m.pairLabel.toLowerCase().includes(q))
+      : scanMatches;
+
+    if (scanMatchBadge) {
+      if (scanMatches.length > 0) {
+        scanMatchBadge.hidden = false;
+        scanMatchBadge.className = "corr-badge med-pos";
+        scanMatchBadge.textContent = t(`${scanMatches.length} match${scanMatches.length === 1 ? "" : "es"}`);
+      } else {
+        scanMatchBadge.hidden = true;
+      }
+    }
+    if (scanFilterIn) scanFilterIn.hidden = scanMatches.length === 0;
+
+    scanResultsEl.textContent = "";
+    if (!filtered.length) {
+      const emp = document.createElement("div");
+      emp.className = "scan-empty";
+      emp.textContent = scanRunning
+        ? t("Scanning… matching symbols will appear here as soon as they are found.")
+        : (scanLastSummary
+            ? t("No symbols matched the selected criteria.")
+            : t("Choose criteria and click Scan to find matching ticker symbols."));
+      scanResultsEl.appendChild(emp);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    const showAvatar = typeof isAndroidApp === "function" && isAndroidApp();
+    for (let i = 0; i < filtered.length; i++) {
+      const m = filtered[i];
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "scan-row";
+      row.dataset.scanSym = m.sym.id;
+
+      const left = document.createElement("span");
+      left.className = "scan-row-left";
+      if (showAvatar && typeof tvSymbolAvatar === "function") {
+        const av = tvSymbolAvatar(m.sym);
+        const avEl = document.createElement("span");
+        avEl.className = "wl-avatar";
+        avEl.style.background = av.bg;
+        avEl.textContent = av.txt;
+        left.appendChild(avEl);
+      }
+
+      const symBlock = document.createElement("span");
+      symBlock.className = "scan-sym-block";
+      const symLine = document.createElement("span");
+      symLine.className = "scan-sym-line";
+
+      const symSpan = document.createElement("span");
+      symSpan.className = "scan-sym";
+      symSpan.textContent = m.sym.label;
+
+      const dirPill = document.createElement("span");
+      dirPill.className = "scan-pill " + (m.bull ? "bull" : "bear");
+      dirPill.textContent = (m.bull ? "\u2191 " : "\u2193 ") + t(m.bull ? "Cross Above" : "Cross Below");
+
+      const kindPill = document.createElement("span");
+      kindPill.className = "scan-pill kind";
+      kindPill.textContent = m.pairLabel;
+
+      const barPill = document.createElement("span");
+      barPill.className = "scan-pill" + (m.barsAgo === 0 ? " cur" : "");
+      barPill.textContent = m.barsAgo === 0
+        ? t("Current bar")
+        : (m.barsAgo === 1 ? t("1 bar ago") : t(`${m.barsAgo} bars ago`));
+
+      symLine.append(symSpan, dirPill, kindPill, barPill);
+      symBlock.appendChild(symLine);
+
+      const descTxt = m.sym.desc && m.sym.desc !== m.sym.label ? m.sym.desc : (m.sym.exchange || "");
+      const sub = document.createElement("span");
+      sub.className = "scan-desc";
+      sub.textContent = descTxt ? `${descTxt} \u00b7 ${m.barLabel}` : m.barLabel;
+      symBlock.appendChild(sub);
+      left.appendChild(symBlock);
+
+      const right = document.createElement("span");
+      right.className = "scan-row-right";
+      const pxLine = document.createElement("span");
+      pxLine.className = "scan-px-line";
+      const pxEl = document.createElement("span");
+      pxEl.className = "scan-px";
+      pxEl.textContent = fmtWlPrice(m.sym, m.price);
+      const chgEl = document.createElement("span");
+      const chgCls = pctChangeClass(m.chgPct);
+      chgEl.className = chgCls ? `scan-chg ${chgCls}` : "scan-chg";
+      chgEl.textContent = fmtPctChange(m.chgPct);
+      pxLine.append(pxEl, chgEl);
+
+      const det = document.createElement("span");
+      det.className = "scan-detail";
+      det.textContent = m.detail;
+
+      right.append(pxLine, det);
+      row.append(left, right);
+      row.addEventListener("click", () => jumpToScanMatch(m));
+      frag.appendChild(row);
+    }
+    scanResultsEl.appendChild(frag);
+  }
+
+  function updateScanStatusLine(done, total, tf, skipped, cancelled) {
+    if (!scanStatusTxt) return;
+    if (scanRunning) {
+      scanStatusTxt.textContent = t(`Scanning ${done}/${total} (${tf}) \u00b7 ${scanMatches.length} match${scanMatches.length === 1 ? "" : "es"}\u2026`);
+      if (scanProgFill) scanProgFill.style.width = `${total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0}%`;
+    } else {
+      const tailParts = [];
+      if (skipped > 0) tailParts.push(isZh() ? `跳过 ${skipped}` : `${skipped} skipped`);
+      if (cancelled) tailParts.push(isZh() ? "已停止" : "stopped");
+      const tail = tailParts.length ? ` (${tailParts.join(", ")})` : "";
+      scanStatusTxt.textContent = t(`Scanned ${done}/${total} in ${tf} \u00b7 ${scanMatches.length} match${scanMatches.length === 1 ? "" : "es"}${tail}`);
+    }
+  }
+
+  async function runSignalScan() {
+    const myGen = ++scanGen;
+    const cfg = { ...scanState };
+    if (cfg.type === "ma" && cfg.maPair === "custom") {
+      const f = Math.max(2, Math.min(500, Math.round(Number(scanMaFastIn ? scanMaFastIn.value : cfg.maFast) || 20)));
+      const s = Math.max(2, Math.min(1000, Math.round(Number(scanMaSlowIn ? scanMaSlowIn.value : cfg.maSlow) || 50)));
+      if (f === s) {
+        showToast("Fast and Slow MA periods must be different");
+        return;
+      }
+      cfg.maFast = Math.min(f, s);
+      cfg.maSlow = Math.max(f, s);
+      scanState.maFast = cfg.maFast;
+      scanState.maSlow = cfg.maSlow;
+    }
+    saveScanPrefs();
+
+    const syms = getScannerUniverse(cfg.scope);
+    scanMatches = [];
+    scanLastSummary = null;
+    scanRunning = true;
+    if (scanFilterIn) scanFilterIn.value = "";
+    syncScanControlsUi();
+    renderScanResults();
+
+    const total = syms.length;
+    if (!total) {
+      scanRunning = false;
+      scanLastSummary = { done: 0, total: 0, tf: cfg.tf, skipped: 0, cancelled: false };
+      syncScanControlsUi();
+      updateScanStatusLine(0, 0, cfg.tf, 0, false);
+      renderScanResults();
+      return;
+    }
+
+    let nextIdx = 0;
+    let done = 0;
+    let skipped = 0;
+    let lastRenderMs = 0;
+    updateScanStatusLine(0, total, cfg.tf, 0, false);
+
+    const insertMatch = (m) => {
+      scanMatches.push(m);
+      scanMatches.sort((a, b) => {
+        if (a.barsAgo !== b.barsAgo) return a.barsAgo - b.barsAgo;
+        if (a.bull !== b.bull) return a.bull ? -1 : 1;
+        return a.sym.label.localeCompare(b.sym.label);
+      });
+    };
+
+    const worker = async () => {
+      while (myGen === scanGen) {
+        const idx = nextIdx++;
+        if (idx >= total) return;
+        const sym = syms[idx];
+        try {
+          const bars = await fetchScanBarsForSymbol(sym, cfg.tf);
+          if (myGen !== scanGen) return;
+          if (!bars || bars.length < 4) {
+            skipped++;
+          } else {
+            const hits = cfg.type === "macd"
+              ? scanEvalMacd(bars, cfg.macdPair, cfg.dir, cfg.barWin)
+              : scanEvalMa(bars, sym, cfg.tf, cfg.maPair, cfg.maFast, cfg.maSlow, cfg.dir, cfg.barWin);
+            if (hits.length) {
+              const lastBar = bars[bars.length - 1];
+              const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
+              const chgPct = prevBar[4] > 0 ? ((lastBar[4] - prevBar[4]) / prevBar[4]) * 100 : NaN;
+              const best = hits[0];
+              insertMatch({
+                sym,
+                tf: cfg.tf,
+                kind: best.kind,
+                pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
+                bull: best.bull,
+                barsAgo: best.barsAgo,
+                barLabel: best.barLabel,
+                detail: best.detail,
+                price: lastBar[4],
+                chgPct,
+              });
+            }
+          }
+        } catch (_) {
+          if (myGen !== scanGen) return;
+          skipped++;
+        }
+        done++;
+        const now = performance.now();
+        if (done === total || now - lastRenderMs > 120) {
+          lastRenderMs = now;
+          updateScanStatusLine(done, total, cfg.tf, skipped, false);
+          renderScanResults();
+        }
+      }
+    };
+
+    const workers = [];
+    const nWorkers = Math.min(SCAN_CONCURRENCY, total);
+    for (let w = 0; w < nWorkers; w++) workers.push(worker());
+    await Promise.all(workers);
+
+    if (myGen !== scanGen) return;
+    scanRunning = false;
+    scanLastSummary = { done, total, tf: cfg.tf, skipped, cancelled: false };
+    syncScanControlsUi();
+    updateScanStatusLine(done, total, cfg.tf, skipped, false);
+    renderScanResults();
+  }
+
+  function stopSignalScan() {
+    if (!scanRunning) return;
+    scanGen++;
+    scanRunning = false;
+    scanLastSummary = { done: 0, total: 0, tf: scanState.tf, skipped: 0, cancelled: true };
+    syncScanControlsUi();
+    if (scanStatusTxt) scanStatusTxt.textContent = t("Scan cancelled.");
+    renderScanResults();
+  }
+
+  function openScanModal(autoScan = false) {
+    if (!scanModal || IS_EMBED) return;
+    closeAllPopovers();
+    populateScanTfSelect();
+    populateScanScopes();
+    syncScanControlsUi();
+    scanModal.hidden = false;
+    if (scanBtn) scanBtn.classList.add("active");
+    if (autoScan && !scanRunning) runSignalScan();
+    else renderScanResults();
+  }
+
+  function closeScanModal() {
+    if (!scanModal || scanModal.hidden) return;
+    if (scanRunning) stopSignalScan();
+    scanModal.hidden = true;
+    if (scanBtn) scanBtn.classList.remove("active");
+  }
+
+  function syncScreenerLangUi() {
+    if (!scanModal) return;
+    populateScanScopes();
+    populateScanMaPairs();
+    if (!scanModal.hidden) {
+      if (scanLastSummary) {
+        updateScanStatusLine(scanLastSummary.done, scanLastSummary.total, scanLastSummary.tf, scanLastSummary.skipped, scanLastSummary.cancelled);
+      }
+      renderScanResults();
+    }
+  }
+
+  // Expose pure evaluators for automated testing / verification
+  window.__mtgScanEvalMacd = scanEvalMacd;
+  window.__mtgScanEvalMa = scanEvalMa;
+  window.__mtgOpenScreener = openScanModal;
+
+  if (scanBtn) scanBtn.addEventListener("click", (e) => { e.stopPropagation(); openScanModal(false); });
+  if (scanCloseBtn) scanCloseBtn.addEventListener("click", closeScanModal);
+  if (scanRunBtn) scanRunBtn.addEventListener("click", () => runSignalScan());
+  if (scanStopBtn) scanStopBtn.addEventListener("click", stopSignalScan);
+  if (scanModal) {
+    scanModal.addEventListener("click", (e) => {
+      if (e.target === scanModal) closeScanModal();
+    });
+  }
+  if (scanTypeSeg) {
+    scanTypeSeg.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-stype]");
+      if (!b) return;
+      scanState.type = b.dataset.stype;
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanMacdPairSel) {
+    scanMacdPairSel.addEventListener("change", () => {
+      scanState.macdPair = scanMacdPairSel.value;
+      saveScanPrefs();
+    });
+  }
+  if (scanMaPairSel) {
+    scanMaPairSel.addEventListener("change", () => {
+      scanState.maPair = scanMaPairSel.value;
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanMaFastIn) {
+    scanMaFastIn.addEventListener("change", () => {
+      const v = Math.max(2, Math.min(500, Math.round(Number(scanMaFastIn.value) || 20)));
+      scanState.maFast = v;
+      scanMaFastIn.value = String(v);
+      saveScanPrefs();
+    });
+  }
+  if (scanMaSlowIn) {
+    scanMaSlowIn.addEventListener("change", () => {
+      const v = Math.max(3, Math.min(1000, Math.round(Number(scanMaSlowIn.value) || 50)));
+      scanState.maSlow = v;
+      scanMaSlowIn.value = String(v);
+      saveScanPrefs();
+    });
+  }
+  if (scanDirSeg) {
+    scanDirSeg.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-sdir]");
+      if (!b) return;
+      scanState.dir = b.dataset.sdir;
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanTfSeg) {
+    scanTfSeg.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-stf]");
+      if (!b || !TF_META[b.dataset.stf]) return;
+      scanState.tf = b.dataset.stf;
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanTfSel) {
+    scanTfSel.addEventListener("change", () => {
+      if (!TF_META[scanTfSel.value]) return;
+      scanState.tf = scanTfSel.value;
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanWinSeg) {
+    scanWinSeg.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-swin]");
+      if (!b) return;
+      scanState.barWin = Number(b.dataset.swin);
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanScopeSel) {
+    scanScopeSel.addEventListener("change", () => {
+      scanState.scope = scanScopeSel.value;
+      saveScanPrefs();
+    });
+  }
+  if (scanFilterIn) {
+    scanFilterIn.addEventListener("input", renderScanResults);
+  }
+
 // === 06-ui/candle-popup.js ===
   const candlePopEl = document.getElementById("candle-pop");
   const cpDtEl = document.getElementById("cp-dt");
@@ -61141,6 +62279,10 @@ ZYN|PTL LTD (Class A)|Q</script>
         closeTvSheet();
         if (replayBtn) replayBtn.click();
       }));
+      list.appendChild(makeSheetListRow("Signal Screener", "\u203a", false, () => {
+        closeTvSheet();
+        if (typeof openScanModal === "function") openScanModal(false);
+      }));
       list.appendChild(makeSheetListRow("Correlation Chart", "\u203a", false, () => {
         closeTvSheet();
         if (typeof openCorrModal === "function") openCorrModal();
@@ -61189,6 +62331,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
 
     addSection("Analysis & Tools", [
+      { label: "Signal Screener", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openScanModal === "function") openScanModal(false); } },
       { label: "Correlation Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openCorrModal === "function") openCorrModal(); } },
       { label: "Volatility Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openVolModal === "function") openVolModal(); } },
       { label: "Bar Replay & Paper Trading", val: replayActive ? "ON" : "\u203a", on: replayActive, onClick: () => { setAndroidTab("chart"); if (replayBtn) replayBtn.click(); } },
@@ -61442,6 +62585,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (nlConfirmModal && !nlConfirmModal.hidden) return false;
     if (corrModal && !corrModal.hidden) return false;
     if (volModal && !volModal.hidden) return false;
+    if (scanModal && !scanModal.hidden) return false;
     if (symPop && !symPop.hidden) return false;
     if (ctxMenu && !ctxMenu.hidden) return false;
     return true;
@@ -61553,6 +62697,10 @@ ZYN|PTL LTD (Class A)|Q</script>
         closeVolModal();
         return true;
       }
+      if (scanModal && !scanModal.hidden && typeof closeScanModal === "function") {
+        closeScanModal();
+        return true;
+      }
       if (symPop && !symPop.hidden && typeof closeSymbolPicker === "function") {
         closeSymbolPicker();
         return true;
@@ -61648,6 +62796,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (openD && !editingNoteDraw) syncNotePopoverStyle(openD);
     if (corrModal && !corrModal.hidden && typeof renderCorrCharts === "function") renderCorrCharts();
     if (volModal && !volModal.hidden && typeof renderVolCharts === "function") renderVolCharts();
+    if (typeof syncScreenerLangUi === "function") syncScreenerLangUi();
     lastHintText = "";
     if (typeof syncAndroidLangUi === "function") syncAndroidLangUi();
     scheduleHeaderOverflow(true);
