@@ -53,6 +53,7 @@
     if (t !== "measure" && measureState && measureState.dragging) measureState = null;
     for (const b of toolBtns) b.classList.toggle("active", b.dataset.tool === t);
     canvas.style.cursor = t === "select" ? "crosshair" : (t === "text" || t === "note") ? "text" : "crosshair";
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     scheduleDraw();
   }
 

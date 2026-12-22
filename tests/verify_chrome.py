@@ -1247,57 +1247,109 @@ def run_all(shots_dir=None):
             wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol') && document.querySelectorAll('#wl-list .wl-row').length > 0", 25, "Android mode Watchlist-first boot")
             time.sleep(0.5)
 
-            # 1) On launch in Android mode: body.android-app is set, first watchlist panel is open full-screen
+            # 1) On launch in Android mode: TradingView mobile Watchlist home with 5-tab bottom nav & circular ticker avatars
             launch_chk = cdp.eval("""(() => {
               const sp = document.getElementById('side-panel');
+              const nav = document.getElementById('tv-nav');
+              const cb = document.getElementById('tv-chart-bar');
               const r = sp.getBoundingClientRect();
-              const activeTab = document.querySelector('.side-tab.active')?.dataset?.stab;
+              const activeNav = document.querySelector('#tv-nav .tv-nav-btn.active')?.dataset?.tvtab;
               const wlName = document.getElementById('wl-sel-name')?.textContent?.trim();
               const firstWlName = (JSON.parse(localStorage.getItem('tv.watchlists') || '{}').lists || [])[0]?.name || 'Watchlist';
+              const avatars = document.querySelectorAll('#wl-list .wl-avatar').length;
               return {
                 hasClass: document.body.classList.contains('android-app'),
                 panelVisible: !sp.hidden,
-                activeTab,
+                navVisible: Boolean(nav && !nav.hidden),
+                chartBarHidden: Boolean(cb && cb.hidden),
+                activeNav,
                 wlName,
                 firstWlName,
                 fullWidth: r.width >= 400,
+                avatars,
                 alertsSynced: window.__ANDROID_CALLS.alerts.length,
               };
             })()""")
-            assert launch_chk["hasClass"] and launch_chk["panelVisible"] and launch_chk["activeTab"] == "wl" and launch_chk["fullWidth"], f"Android Watchlist-first launch failed: {launch_chk}"
+            assert launch_chk["hasClass"] and launch_chk["panelVisible"] and launch_chk["navVisible"] and launch_chk["chartBarHidden"], f"Android TV Watchlist launch failed: {launch_chk}"
+            assert launch_chk["activeNav"] == "wl" and launch_chk["fullWidth"] and launch_chk["avatars"] >= 5, f"Android TV Watchlist layout mismatch: {launch_chk}"
             assert launch_chk["wlName"] == launch_chk["firstWlName"], f"Expected first watchlist '{launch_chk['firstWlName']}', got '{launch_chk['wlName']}'"
             assert launch_chk["alertsSynced"] >= 1, f"Expected syncNoteAlerts on boot: {launch_chk}"
             if shots_dir:
-                save_shot(cdp, Path(shots_dir) / "19_android_watchlist_home.png")
+                save_shot(cdp, Path(shots_dir) / "19_android_tv_watchlist.png")
 
-            # 2) Press/click a Watchlist item (AAPL) -> jumps straight to bar chart and hides Watchlist panel
+            # 2) Tap Watchlist item (AAPL) -> jumps to full-width TradingView Mobile Chart with bottom action strip
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
             wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('side-panel')?.hidden === true && document.getElementById('readout')?.innerText.includes('Vol')", 20, "Watchlist item click jumps to AAPL chart")
-            time.sleep(0.4)
+            time.sleep(0.45)
+            chart_ui = cdp.eval("""(() => ({
+              cbVisible: !document.getElementById('tv-chart-bar')?.hidden,
+              cbSym: document.getElementById('tv-cb-sym-lbl')?.textContent?.trim(),
+              cbTf: document.getElementById('tv-cb-tf')?.textContent?.trim(),
+              activeNav: document.querySelector('#tv-nav .tv-nav-btn.active')?.dataset?.tvtab,
+              chartW: document.getElementById('chart')?.getBoundingClientRect()?.width || 0,
+              railHidden: getComputedStyle(document.getElementById('draw-rail')).display === 'none',
+            }))()""")
+            assert chart_ui["cbVisible"] and chart_ui["cbSym"] == "AAPL" and chart_ui["cbTf"] == "1D" and chart_ui["activeNav"] == "chart", f"Android TV chart bar mismatch: {chart_ui}"
+            assert chart_ui["railHidden"] and chart_ui["chartW"] >= 400, f"Expected full-width chart without desktop rail: {chart_ui}"
             if shots_dir:
-                save_shot(cdp, Path(shots_dir) / "20_android_chart_view.png")
+                save_shot(cdp, Path(shots_dir) / "20_android_tv_chart.png")
 
-            # Verify guide & snapshot bridge calls from chart view
-            cdp.eval("document.getElementById('guide-btn')?.click(); document.getElementById('snap-btn')?.click();")
+            # 3) Test TradingView bottom sheets: Timeframe sheet (1D -> 1W -> 1D), Drawing sheet + banner, Indicators sheet
+            cdp.eval("document.getElementById('tv-cb-tf')?.click()")
             time.sleep(0.2)
+            assert cdp.eval("!document.getElementById('tv-sheet-backdrop')?.hidden && document.getElementById('tv-sheet-title')?.textContent === 'Timeframe'"), "Timeframe bottom sheet failed to open"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "21_android_tv_tf_sheet.png")
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim() === '1W')?.click()")
+            time.sleep(0.2)
+            assert cdp.eval("document.getElementById('tv-cb-tf')?.textContent?.trim() === '1W' && document.getElementById('tv-sheet-backdrop')?.hidden"), "Selecting 1W in Timeframe sheet failed"
+            cdp.eval("document.getElementById('tv-cb-tf')?.click()")
+            time.sleep(0.15)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim() === '1D')?.click()")
+            time.sleep(0.15)
+
+            # Drawing sheet -> Trendline -> top drawing banner -> Done
+            cdp.eval("document.getElementById('tv-cb-draw')?.click()")
+            time.sleep(0.2)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim() === 'Trendline')?.click()")
+            time.sleep(0.2)
+            assert cdp.eval("!document.getElementById('tv-draw-banner')?.hidden && document.getElementById('tv-cb-draw')?.classList.contains('active')"), "Drawing mode banner did not activate"
+            cdp.eval("document.getElementById('tv-draw-banner-done')?.click()")
+            time.sleep(0.15)
+            assert cdp.eval("document.getElementById('tv-draw-banner')?.hidden === true"), "Drawing mode banner did not dismiss"
+
+            # 4) Menu tab -> screenshot + verify User Guide & Snapshot native bridge calls
+            cdp.eval("document.getElementById('tv-nav-menu')?.click()")
+            time.sleep(0.25)
+            menu_chk = cdp.eval("""(() => ({
+              menuVisible: !document.getElementById('tv-menu-view')?.hidden,
+              sections: document.querySelectorAll('#tv-menu-scroll .tv-menu-sec').length,
+              activeNav: document.querySelector('#tv-nav .tv-nav-btn.active')?.dataset?.tvtab,
+            }))()""")
+            assert menu_chk["menuVisible"] and menu_chk["sections"] == 4 and menu_chk["activeNav"] == "menu", f"Menu tab check failed: {menu_chk}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "22_android_tv_menu.png")
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('User Guide'))?.click()")
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('Save Snapshot'))?.click()")
+            time.sleep(0.25)
             br_calls = cdp.eval("window.__ANDROID_CALLS")
             assert br_calls["guides"] == ["docs/user_guide.html"], f"openGuide bridge mismatch: {br_calls}"
             assert len(br_calls["saves"]) == 1 and br_calls["saves"][0]["isB64"] is True and br_calls["saves"][0]["len"] > 1000, f"saveFile bridge mismatch: {br_calls}"
 
-            # 3) Press Android Back key from bar chart -> returns to Watchlist panel (returns true)
-            back_to_wl = cdp.eval("({ handled: window.__mtgHandleBack(), panelVisible: !document.getElementById('side-panel')?.hidden, tab: document.querySelector('.side-tab.active')?.dataset?.stab })")
-            assert back_to_wl["handled"] is True and back_to_wl["panelVisible"] is True and back_to_wl["tab"] == "wl", f"Back from chart should open Watchlist: {back_to_wl}"
+            # 5) Press Android Back key from bar chart -> returns to Watchlist tab (returns true)
+            back_to_wl = cdp.eval("({ handled: window.__mtgHandleBack(), panelVisible: !document.getElementById('side-panel')?.hidden, nav: document.querySelector('#tv-nav .tv-nav-btn.active')?.dataset?.tvtab })")
+            assert back_to_wl["handled"] is True and back_to_wl["panelVisible"] is True and back_to_wl["nav"] == "wl", f"Back from chart should open Watchlist: {back_to_wl}"
 
-            # 4) Press Android Back key AGAIN on Watchlist panel -> returns false (lets Android exit/minimize)
+            # 6) Press Android Back key AGAIN on Watchlist tab -> returns false (lets Android exit/minimize)
             back_exit = cdp.eval("window.__mtgHandleBack()")
             assert back_exit is False, f"Back on Watchlist home should return false to exit, got {back_exit}"
 
-            # 5) Click already-selected symbol (AAPL) -> jumps to bar chart again, then sweep left from right edge -> returns to Watchlist!
+            # 7) Click already-selected symbol (AAPL) -> jumps to bar chart, then sweep left from right edge -> returns to Watchlist!
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
             time.sleep(0.25)
-            assert cdp.eval("document.getElementById('side-panel')?.hidden === true"), "Clicking already-selected watchlist item should still jump to bar chart"
+            assert cdp.eval("document.getElementById('side-panel')?.hidden === true && !document.getElementById('tv-chart-bar')?.hidden"), "Clicking already-selected watchlist item should jump to chart"
 
-            # Simulate touch swipe left from right edge (x: 404 -> 320, y: 420) across the chart's right price axis
+            # Simulate touch swipe left from right edge (x: 404 -> 330, y: 420) across the chart's right price axis
             swipe_res = cdp.eval("""(() => {
               const cv = document.getElementById('chart');
               const down = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: 404, clientY: 420 });
@@ -1310,11 +1362,11 @@ def run_all(shots_dir=None):
               cv.dispatchEvent(up);
               return {
                 panelVisible: !document.getElementById('side-panel')?.hidden,
-                tab: document.querySelector('.side-tab.active')?.dataset?.stab,
+                nav: document.querySelector('#tv-nav .tv-nav-btn.active')?.dataset?.tvtab,
                 autoBtnActive: document.getElementById('auto-btn')?.classList.contains('active'),
               };
             })()""")
-            assert swipe_res["panelVisible"] is True and swipe_res["tab"] == "wl" and swipe_res["autoBtnActive"] is True, f"Right-edge swipe-left should open Watchlist without disabling Auto scale: {swipe_res}"
+            assert swipe_res["panelVisible"] is True and swipe_res["nav"] == "wl" and swipe_res["autoBtnActive"] is True, f"Right-edge swipe-left should open Watchlist without disabling Auto scale: {swipe_res}"
         finally:
             cdp.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": bridge_init_id})
             cdp.call("Emulation.setDeviceMetricsOverride", {

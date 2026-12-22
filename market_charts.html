@@ -3249,49 +3249,876 @@
     .wl-hover-pop, .nl-hover-pop { display: none !important; }
   }
 
-  /* Android App mode: Watchlist-first full-screen panel with smooth right-edge reveal */
   @keyframes mtgPanelSlideIn {
-    from { transform: translateX(14%); opacity: 0.92; }
+    from { transform: translateX(10%); opacity: 0.94; }
     to { transform: translateX(0); opacity: 1; }
   }
+
+/* === 10-android-tv.css === */
+  /* === TradingView-inspired Android Mobile UI (scoped strictly to body.android-app) === */
+  .sym-search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sym-search-row .sym-search {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .sym-close-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #0284c7;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 6px 4px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .sym-close-btn[hidden],
+  .wl-tv-add-btn[hidden],
+  .tv-chart-bar[hidden],
+  .tv-nav[hidden],
+  .tv-menu-view[hidden],
+  .tv-sheet-backdrop[hidden],
+  .tv-draw-banner[hidden],
+  body.android-app .sym-pop[hidden],
+  body.android-app .side-panel[hidden],
+  body.android-app .ind-pop[hidden],
+  body.android-app .pop-menu[hidden] {
+    display: none !important;
+  }
+
+  /* Android App Layout Overrides */
+  body.android-app {
+    --tv-nav-h: 54px;
+    --tv-cbar-h: 46px;
+  }
+  body.android-app .app {
+    padding-bottom: calc(var(--tv-nav-h) + var(--tv-cbar-h));
+  }
+  body.android-app header {
+    padding: 4px 10px 4px;
+    gap: 0;
+    border-bottom: 1px solid var(--grid);
+    background: var(--bg);
+  }
+  /* Collapse desktop top toolbar visually without display:none on ancestors of popovers (#sym-pop, #ma-pop, #proj-pop, #cmp-pop) */
+  body.android-app .header-top {
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+  body.android-app .header-top .split-title,
+  body.android-app .header-top .tf-strip,
+  body.android-app .header-top #sym-btn,
+  body.android-app .header-top #ctype-btn,
+  body.android-app .header-top .live-btn,
+  body.android-app .header-top .ctrl-item,
+  body.android-app .header-top .more-wrap,
+  body.android-app .header-top .ma-group > button,
+  body.android-app .header-top .proj-group > button,
+  body.android-app .header-top .btn-group > button {
+    display: none !important;
+  }
+  body.android-app .header-top .pop-menu,
+  body.android-app .header-top .ind-pop,
+  body.android-app .header-top .sym-pop {
+    pointer-events: auto;
+  }
+  body.android-app .header-bottom {
+    min-height: 28px;
+    padding: 2px 0;
+    gap: 4px 8px;
+    align-items: center;
+  }
+  body.android-app .readout {
+    font-size: 11.5px;
+    line-height: 1.3;
+    flex: 1 1 100%;
+  }
+  /* Hide desktop left vertical drawing rail & desktop status bar to maximize TradingView mobile chart canvas */
+  body.android-app .draw-rail,
+  body.android-app .statusbar {
+    display: none !important;
+  }
+  /* Selected drawing floating toolbar styled cleanly on Android */
+  body.android-app .draw-bar {
+    position: fixed;
+    top: 44px;
+    left: 8px;
+    right: 8px;
+    z-index: 44;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 5px 8px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+  body.android-app .draw-bar::-webkit-scrollbar { display: none; }
+
+  /* Full-screen Symbol Search (TradingView mobile style) */
+  body.android-app .sym-pop {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    z-index: 82 !important;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  body.android-app .sym-close-btn {
+    display: inline-flex !important;
+    align-items: center;
+  }
+  body.android-app .sym-search-wrap {
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  body.android-app .sym-search {
+    height: 38px;
+    font-size: 14px;
+    border-radius: 10px;
+    padding: 0 12px;
+  }
+  body.android-app .sym-tabs {
+    margin-top: 8px;
+    gap: 6px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  body.android-app .sym-tabs::-webkit-scrollbar { display: none; }
+  body.android-app .sym-tab {
+    flex-shrink: 0;
+    padding: 5px 11px;
+    font-size: 12.5px;
+    border-radius: 14px;
+  }
+  body.android-app .sym-list {
+    flex: 1 1 auto;
+    max-height: none !important;
+  }
+  body.android-app .sym-item {
+    min-height: 52px;
+    padding: 8px 14px;
+  }
+
+  /* Popovers triggered from Bottom Sheets (MA config, Projected bars, Compare) appear as clean bottom cards */
+  body.android-app .header-top .ind-pop,
+  body.android-app .header-top .pop-menu {
+    position: fixed !important;
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(var(--tv-nav-h) + 10px) !important;
+    top: auto !important;
+    width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+    max-height: 70vh !important;
+    overflow-y: auto !important;
+    border-radius: 14px !important;
+    z-index: 78 !important;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.26) !important;
+  }
+
+  /* Side panel (Watchlist / Notes / Trades) fills screen above the persistent 5-tab Bottom Nav */
   body.android-app .side-panel {
     position: fixed;
-    inset: 0;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--tv-nav-h);
     width: 100% !important;
     max-width: 100vw;
     z-index: 48;
     border-left: 0;
     box-shadow: none;
-    animation: mtgPanelSlideIn 160ms ease-out;
+    animation: mtgPanelSlideIn 140ms ease-out;
   }
   body.android-app .side-hdr {
-    min-height: 44px;
-    padding: 0 10px;
+    min-height: 50px;
+    padding: 0 14px;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  /* Bottom nav replaces the top Watchlist / Notes / Trades / Close tabs inside side-panel */
+  body.android-app .side-hdr > #side-tab-nl,
+  body.android-app .side-hdr > #side-tab-th,
+  body.android-app .side-hdr > #side-tab-al,
+  body.android-app .side-hdr > #side-close {
+    display: none !important;
+  }
+  body.android-app.tv-tab-nl .side-hdr .wl-menu-wrap,
+  body.android-app.tv-tab-th .side-hdr .wl-menu-wrap,
+  body.android-app.tv-tab-nl .wl-tv-add-btn,
+  body.android-app.tv-tab-th .wl-tv-add-btn {
+    display: none !important;
+  }
+  body.android-app.tv-tab-nl .side-hdr > #side-tab-nl,
+  body.android-app.tv-tab-th .side-hdr > #side-tab-th {
+    display: inline-flex !important;
+    font-size: 19px;
+    font-weight: 700;
+    border: 0;
+    padding: 4px 0;
+    color: var(--text);
+    background: transparent;
+    pointer-events: none;
+  }
+  body.android-app .wl-menu-wrap {
+    flex: 0 1 auto;
+  }
+  body.android-app .wl-sel-btn {
+    font-size: 20px;
+    font-weight: 700;
+    padding: 4px 2px;
     gap: 6px;
+    width: auto;
+    border: 0 !important;
+    background: transparent !important;
+    color: var(--text) !important;
   }
-  body.android-app .side-tab {
-    font-size: 14px;
-    padding: 8px 10px;
-  }
-  body.android-app .side-close {
+  body.android-app .wl-tv-add-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
     width: 36px;
     height: 36px;
-    font-size: 22px;
+    border: 0;
+    border-radius: 18px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 1;
+    cursor: pointer;
+  }
+  body.android-app .wl-tv-add-btn:active {
+    background: var(--btn-hover);
+  }
+  body.android-app .wl-pop {
+    position: fixed !important;
+    top: 52px !important;
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-height: 70vh !important;
+    border-radius: 12px !important;
+    z-index: 80 !important;
+  }
+
+  /* TradingView-style clean Watchlist Rows */
+  body.android-app .wl-cols {
+    display: none !important;
+  }
+  body.android-app .side-bar {
+    padding: 6px 14px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--grid);
   }
   body.android-app .wl-row {
-    min-height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 60px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--grid);
+  }
+  body.android-app .wl-row-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  body.android-app .wl-grip {
+    display: none;
+  }
+  .wl-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    user-select: none;
+  }
+  .wl-title-stack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .wl-title-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  body.android-app .wl-sym {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.2;
+  }
+  .wl-desc-sub {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
+  }
+  .wl-right-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    flex-shrink: 0;
+    gap: 2px;
+  }
+  body.android-app .wl-px {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  body.android-app .wl-chg {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  body.android-app .wl-ext-val {
+    font-size: 11px;
+    opacity: 0.88;
+  }
+
+  /* TradingView Chart Bottom Action Strip (above Bottom Nav) */
+  .tv-chart-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--tv-nav-h, 54px);
+    height: var(--tv-cbar-h, 46px);
+    z-index: 45;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    user-select: none;
+  }
+  .tv-cb-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .tv-cb-pill {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface);
+    color: var(--text);
+    height: 34px;
+    padding: 0 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--sans);
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: none;
+    white-space: nowrap;
+  }
+  .tv-cb-pill.sym {
+    padding-left: 5px;
+    max-width: 170px;
+  }
+  .tv-cb-sym-lbl {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tv-cb-av {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 8.5px;
+    font-weight: 700;
+    color: #ffffff;
+    background: #0284c7;
+    flex-shrink: 0;
+  }
+  .tv-cb-pill.tf {
+    font-family: var(--mono);
+    font-size: 13px;
+    min-width: 44px;
+    justify-content: center;
+  }
+  .tv-cb-pill:active {
+    background: var(--btn-hover);
+  }
+  .tv-cb-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .tv-cb-ico {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    width: 38px;
+    height: 36px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tv-cb-ico svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-cb-ico.active {
+    background: #e0f2fe;
+    color: #0284c7;
+  }
+  .tv-cb-ico:disabled {
+    opacity: 0.32;
+    pointer-events: none;
+  }
+  .tv-cb-ico:active {
+    background: var(--btn-hover);
+  }
+
+  /* TradingView Persistent 5-Tab Bottom Navigation Bar */
+  .tv-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--tv-nav-h, 54px);
+    z-index: 55;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+    padding: 0 2px;
+    user-select: none;
+  }
+  .tv-nav-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-family: var(--sans);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 0;
+  }
+  .tv-nav-btn svg {
+    width: 21px;
+    height: 21px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-nav-btn.active {
+    color: #0284c7;
+    font-weight: 700;
+  }
+  .tv-nav-ico-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tv-nav-badge {
+    position: absolute;
+    top: -4px;
+    right: -10px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: #0284c7;
+    color: #ffffff;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+  }
+  .tv-nav-badge.due {
+    background: #d97706;
+  }
+
+  /* Active Drawing Mode Top Banner (TradingView mobile style) */
+  .tv-draw-banner {
+    position: fixed;
+    top: 8px;
+    left: 12px;
+    right: 12px;
+    z-index: 60;
+    background: #0f172a;
+    color: #f8fafc;
+    border-radius: 10px;
     padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.32);
+    font-size: 13px;
+    font-weight: 500;
   }
-  body.android-app .wl-cols {
-    padding: 6px 12px;
+  .tv-draw-banner-done {
+    appearance: none;
+    border: 0;
+    border-radius: 6px;
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    cursor: pointer;
+    flex-shrink: 0;
   }
-  body.android-app .nl-item,
-  body.android-app .th-item {
-    padding: 10px 12px;
+
+  /* TradingView Menu Tab View */
+  .tv-menu-view {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--tv-nav-h, 54px);
+    z-index: 50;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
   }
-  body.android-app .wl-hover-pop,
-  body.android-app .nl-hover-pop {
-    display: none !important;
+  .tv-menu-hdr {
+    min-height: 52px;
+    padding: 0 16px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .tv-menu-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .tv-menu-sub {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .tv-menu-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .tv-menu-sec {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .tv-menu-sec-hdr {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 10px 14px 4px;
+  }
+  .tv-menu-row {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-top: 1px solid var(--grid);
+    background: transparent;
+    color: var(--text);
+    min-height: 48px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tv-menu-row:first-of-type { border-top: 0; }
+  .tv-menu-row:active { background: var(--btn-hover); }
+  .tv-menu-val {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .tv-menu-val.on {
+    color: #0284c7;
+    font-weight: 700;
+  }
+
+  /* Reusable TradingView Mobile Bottom Sheet */
+  .tv-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 74;
+    background: rgba(15, 23, 42, 0.42);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .tv-sheet {
+    width: 100%;
+    max-width: 560px;
+    max-height: 78vh;
+    background: var(--bg);
+    color: var(--text);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -10px 36px rgba(15, 23, 42, 0.24);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: tvSheetUp 160ms ease-out;
+  }
+  @keyframes tvSheetUp {
+    from { transform: translateY(28px); opacity: 0.9; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  .tv-sheet-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+    margin: 8px auto 2px;
+    flex-shrink: 0;
+  }
+  .tv-sheet-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 16px 10px;
+    border-bottom: 1px solid var(--grid);
+    flex-shrink: 0;
+  }
+  .tv-sheet-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .tv-sheet-close {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 24px;
+    line-height: 1;
+    width: 32px;
+    height: 32px;
+    cursor: pointer;
+  }
+  .tv-sheet-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tv-sh-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .tv-sh-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .tv-sh-grid.cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tv-sh-grid.cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tv-sh-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    min-height: 42px;
+    padding: 7px 8px;
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    text-align: center;
+  }
+  .tv-sh-btn.mono { font-family: var(--mono); }
+  .tv-sh-btn.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0369a1;
+  }
+  .tv-sh-btn.danger {
+    color: var(--down);
+    border-color: rgba(242, 54, 69, 0.35);
+  }
+  .tv-sh-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+  .tv-sh-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .tv-sh-row {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-top: 1px solid var(--grid);
+    background: var(--bg);
+    color: var(--text);
+    min-height: 46px;
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+  }
+  .tv-sh-row:first-child { border-top: 0; }
+  .tv-sh-row:active { background: var(--btn-hover); }
+  .tv-sh-pill {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .tv-sh-pill.on {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+  }
+
+  /* Landscape phone mode: maximize chart height just like TradingView Android */
+  @media (orientation: landscape) and (max-height: 520px) {
+    body.android-app.tv-tab-chart .tv-nav {
+      display: none !important;
+    }
+    body.android-app.tv-tab-chart .tv-chart-bar {
+      bottom: 0;
+      height: 40px;
+    }
+    body.android-app.tv-tab-chart .app {
+      padding-bottom: 40px;
+    }
+  }
+
+  /* Dark mode for TradingView Android components */
+  @media (prefers-color-scheme: dark) {
+    body.android-app .tv-nav-btn.active,
+    body.android-app .tv-menu-val.on,
+    body.android-app .sym-close-btn {
+      color: #38bdf8;
+    }
+    body.android-app .tv-cb-ico.active,
+    body.android-app .tv-sh-btn.active,
+    body.android-app .tv-sh-pill.on {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #7dd3fc;
+    }
+    body.android-app .tv-draw-banner {
+      background: #1e293b;
+      border: 1px solid #334155;
+    }
+    body.android-app .tv-sheet {
+      box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.58);
+    }
   }
 
 </style>
@@ -3309,7 +4136,10 @@
           </button>
           <div id="sym-pop" class="sym-pop" hidden>
             <div class="sym-search-wrap">
-              <input id="sym-search" class="sym-search" type="text" placeholder="Search crypto, stocks, commodities, indices (BTC, AAPL, Oil, Gold, BCOM, SPX…)" autocomplete="off" spellcheck="false" aria-label="Search crypto, US, HK, or China stocks, forex, commodities, futures, or indices">
+              <div class="sym-search-row">
+                <input id="sym-search" class="sym-search" type="text" placeholder="Search crypto, stocks, commodities, indices (BTC, AAPL, Oil, Gold, BCOM, SPX…)" autocomplete="off" spellcheck="false" aria-label="Search crypto, US, HK, or China stocks, forex, commodities, futures, or indices">
+                <button type="button" class="sym-close-btn" id="sym-close-btn" hidden>Close</button>
+              </div>
               <div class="sym-tabs" id="sym-tabs" role="tablist" aria-label="Symbol category">
                 <button type="button" class="sym-tab active" data-cat="all" role="tab" aria-selected="true">All</button>
                 <button type="button" class="sym-tab" data-cat="crypto" role="tab" aria-selected="false">Crypto</button>
@@ -3863,6 +4693,7 @@
         <button type="button" class="side-tab" id="side-tab-th" data-stab="th" title="Trading history review (Alt+Y)">Trades<span class="nl-tab-cnt" id="th-tab-cnt" hidden></span></button>
         <button type="button" class="side-tab" id="side-tab-pt" data-stab="pt" title="Replay Paper Trading" hidden>Paper</button>
         <button type="button" class="side-tab" id="side-tab-al" data-stab="al" hidden>Alerts</button>
+        <button type="button" class="wl-tv-add-btn" id="wl-tv-add-btn" title="Search symbols" aria-label="Search symbols" hidden>+</button>
         <button type="button" class="side-close" id="side-close" title="Close panel">&times;</button>
       </div>
       <div class="side-body" id="stab-wl">
@@ -4391,6 +5222,79 @@
         <button type="button" class="db-btn" id="nl-confirm-cancel">Cancel</button>
         <button type="button" class="db-btn nl-confirm-del" id="nl-confirm-ok">Delete</button>
       </div>
+    </div>
+  </div>
+  <!-- TradingView-style Android Mobile UI (hidden on desktop browsers) -->
+  <div class="tv-draw-banner" id="tv-draw-banner" hidden>
+    <span class="tv-draw-banner-txt" id="tv-draw-banner-txt">Tap chart to place drawing</span>
+    <button type="button" class="tv-draw-banner-done" id="tv-draw-banner-done">Done</button>
+  </div>
+  <div class="tv-menu-view" id="tv-menu-view" hidden aria-label="Menu">
+    <div class="tv-menu-hdr">
+      <span class="tv-menu-title" id="tv-menu-title">Menu</span>
+      <span class="tv-menu-sub" id="tv-menu-sub">MyTradingGears</span>
+    </div>
+    <div class="tv-menu-scroll" id="tv-menu-scroll"></div>
+  </div>
+  <div class="tv-chart-bar" id="tv-chart-bar" hidden role="toolbar" aria-label="Chart controls">
+    <div class="tv-cb-left">
+      <button type="button" class="tv-cb-pill sym" id="tv-cb-sym" title="Switch symbol (swipe up/down for next/prev in watchlist)">
+        <span class="tv-cb-av" id="tv-cb-av">BTC</span>
+        <span class="tv-cb-sym-lbl" id="tv-cb-sym-lbl">BTC/USD</span>
+      </button>
+      <button type="button" class="tv-cb-pill tf" id="tv-cb-tf" title="Change timeframe (swipe up/down to step)">1D</button>
+    </div>
+    <div class="tv-cb-acts">
+      <button type="button" class="tv-cb-ico" id="tv-cb-draw" title="Drawing Tools" aria-label="Drawing Tools">
+        <svg viewBox="0 0 20 20"><path d="M13.8 3.2a1.8 1.8 0 0 1 2.55 2.55L7.6 14.5l-3.6.9.9-3.6 8.9-8.6Z"/><path d="M12.2 4.8l2.5 2.5"/></svg>
+      </button>
+      <button type="button" class="tv-cb-ico" id="tv-cb-ind" title="Indicators" aria-label="Indicators">
+        <svg viewBox="0 0 20 20"><path d="M3 14.5 7.5 9.5 11.2 12.2 17 5.5"/><path d="M13.8 5.5H17v3.2"/></svg>
+      </button>
+      <button type="button" class="tv-cb-ico" id="tv-cb-undo" title="Undo" aria-label="Undo" disabled>
+        <svg viewBox="0 0 20 20"><path d="M7.5 6 3.5 9.8l4 3.8"/><path d="M4 9.8h7.5a4.5 4.5 0 1 1 0 9H9"/></svg>
+      </button>
+      <button type="button" class="tv-cb-ico" id="tv-cb-more" title="Chart Actions" aria-label="Chart Actions">
+        <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.4" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.4" fill="currentColor" stroke="none"/></svg>
+      </button>
+    </div>
+  </div>
+  <nav class="tv-nav" id="tv-nav" hidden aria-label="Main navigation">
+    <button type="button" class="tv-nav-btn active" data-tvtab="wl" id="tv-nav-wl">
+      <svg viewBox="0 0 22 22"><path d="M4 5.5h14M4 11h14M4 16.5h9.5"/><circle cx="17" cy="16.5" r="2.2"/></svg>
+      <span>Watchlist</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="chart" id="tv-nav-chart">
+      <svg viewBox="0 0 22 22"><path d="M7 4v3m0 8v3M5.5 7h3v8h-3zM15 5v2.5m0 6.5v3M13.5 7.5h3V14h-3z"/></svg>
+      <span>Chart</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="nl" id="tv-nav-nl">
+      <span class="tv-nav-ico-wrap">
+        <svg viewBox="0 0 22 22"><path d="M4.5 5.5A2 2 0 0 1 6.5 3.5h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-3.8 3v-3H6.5a2 2 0 0 1-2-2v-8Z"/><path d="M8 8h6M8 11.5h4.5"/></svg>
+        <span class="tv-nav-badge" id="tv-nav-nl-badge" hidden></span>
+      </span>
+      <span>Notes</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="th" id="tv-nav-th">
+      <span class="tv-nav-ico-wrap">
+        <svg viewBox="0 0 22 22"><path d="M5 3.5h12v15l-2.5-1.6L12 18.5l-2.5-1.6L7 18.5 5 17V3.5Z"/><path d="M8 8h6M8 11.5h6M8 15h3.5"/></svg>
+        <span class="tv-nav-badge" id="tv-nav-th-badge" hidden></span>
+      </span>
+      <span>Trades</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="menu" id="tv-nav-menu">
+      <svg viewBox="0 0 22 22"><path d="M4 6h14M4 11h14M4 16h14"/></svg>
+      <span>Menu</span>
+    </button>
+  </nav>
+  <div class="tv-sheet-backdrop" id="tv-sheet-backdrop" hidden>
+    <div class="tv-sheet" id="tv-sheet" role="dialog" aria-modal="true" aria-labelledby="tv-sheet-title">
+      <div class="tv-sheet-handle" aria-hidden="true"></div>
+      <div class="tv-sheet-hdr">
+        <span class="tv-sheet-title" id="tv-sheet-title">Options</span>
+        <button type="button" class="tv-sheet-close" id="tv-sheet-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="tv-sheet-body" id="tv-sheet-body"></div>
     </div>
   </div>
 </div>
@@ -29661,6 +30565,71 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Note alert removed": "已移除笔记提醒",
     "Note alert dismissed": "已确认笔记提醒",
     "Note is locked \u2014 unlock to change alerts": "笔记已锁定 — 请先解锁后再修改提醒",
+    "Chart": "图表",
+    "Menu": "菜单",
+    "Close": "关闭",
+    "Timeframe": "周期",
+    "Hours": "小时",
+    "Days": "日线",
+    "Weeks": "周线",
+    "Months / Year": "月线 / 年线",
+    "Drawing Tools": "画图工具",
+    "Tools": "工具",
+    "Drawing Controls": "画图控制",
+    "Chart Actions": "图表操作",
+    "Price Scale": "坐标刻度",
+    "Analysis & Tools": "分析与工具",
+    "Chart Display": "图表显示",
+    "Data & Backup": "数据与备份",
+    "Preferences & Help": "偏好设置与帮助",
+    "Language": "语言",
+    "Cursor": "指针",
+    "Trendline": "趋势线",
+    "Ray": "射线",
+    "Channel": "通道",
+    "Horiz. Line": "水平线",
+    "Horiz. Ray": "水平射线",
+    "Vert. Line": "垂直线",
+    "Price Range": "价格区间",
+    "Price Target": "目标测算",
+    "Text": "文字",
+    "Note Marker": "笔记标记",
+    "Measure": "测量",
+    "Magnet: Off": "磁铁：关",
+    "Magnet: Strong": "磁铁：强",
+    "Magnet: Weak": "磁铁：弱",
+    "Lock All": "全部锁定",
+    "Locked All": "已全部锁定",
+    "Hide All": "隐藏全部",
+    "Hidden": "已隐藏",
+    "Undo": "撤销",
+    "Redo": "重做",
+    "Clear All": "清空全部",
+    "Moving Averages (MA)": "移动平均线 (MA)",
+    "Configure MA Periods\u2026": "配置 MA 周期…",
+    "RSI (14)": "RSI (14)",
+    "Stochastic": "随机指标 (Stoch)",
+    "Anomaly Fix": "异常修复",
+    "Configure Projected Candles\u2026": "配置预测 K 线…",
+    "Compare / Overlay Symbol\u2026": "对比 / 叠加标的…",
+    "Compare / Overlay Symbol": "对比 / 叠加标的",
+    "Chart Type & Scale": "图表类型与刻度",
+    "Bar Replay & Paper Trading": "随机回放与模拟交易",
+    "Import Trading History CSV": "导入交易记录 CSV",
+    "Export Settings (user_state.json)": "导出设置 (user_state.json)",
+    "Import Settings (user_state.json)": "导入设置 (user_state.json)",
+    "Save Snapshot (PNG)": "保存图表快照 (PNG)",
+    "Add Note Marker": "添加笔记标记",
+    "Add to Watchlist": "加入自选列表",
+    "Remove from Watchlist": "移出自选列表",
+    "Hollow": "空心",
+    "Candles": "实心",
+    "Heikin-Ashi": "平均 K 线",
+    "Bars": "美国线",
+    "Line": "折线",
+    "Area": "面积",
+    "ON": "开",
+    "OFF": "关",
     "Ext": "延伸",
     "Ext L": "左延",
     "Ext R": "右延",
@@ -30078,6 +31047,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     "sym-label", "live-label", "readout", "hint", "tz-meta", "sb-clock",
     "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-layer-lbl", "db-lock-lbl",
     "db-fs-val", "note-pop-meta", "note-fs-val", "note-pop-lock-lbl", "note-pop-alert-lbl", "note-al-title",
+    "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-draw-banner-txt", "tv-sheet-title",
     "rp-date", "rp-play", "rp-badge", "wl-sel-name", "wl-add-btn", "stats-title",
     "nl-count", "nl-sort-btn", "nl-tab-cnt", "th-tab-cnt", "th-count", "th-san-bar",
     "th-sum-pnl", "th-sum-wr", "th-sum-cnt", "th-sum-pf", "pt-eq", "pt-eq-pct",
@@ -34378,6 +35348,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         : (b.dataset.baseTitle || b.title);
     }
     for (const b of scaleBtns) b.classList.toggle("active", b.dataset.scale === scaleMode);
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     const periods = getMaPeriods(timeframe);
     const maAvail = Boolean(periods);
     const maActive = maAvail && showMa && MAS.some((m) => m.enabled);
@@ -37411,6 +38382,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const r = redoStacks.get(id);
     if (undoBtn) undoBtn.disabled = !u || !u.length;
     if (redoBtn) redoBtn.disabled = !r || !r.length;
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
   }
 
   function undoDrawing() {
@@ -37508,6 +38480,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (t !== "measure" && measureState && measureState.dragging) measureState = null;
     for (const b of toolBtns) b.classList.toggle("active", b.dataset.tool === t);
     canvas.style.cursor = t === "select" ? "crosshair" : (t === "text" || t === "note") ? "text" : "crosshair";
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     scheduleDraw();
   }
 
@@ -48192,8 +49165,14 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function setSymbol(rawId, initial = false) {
     const sym = initial ? resolveInitialSymbol(rawId) : resolveSymbol(rawId);
+    const wasPickerOpen = pickerOpen;
     closeSymbolPicker();
-    if (symbolInitialized && activeSymbol && activeSymbol.id === sym.id) return;
+    if (symbolInitialized && activeSymbol && activeSymbol.id === sym.id) {
+      if (wasPickerOpen && typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+        setAndroidTab("chart");
+      }
+      return;
+    }
 
     cancelDailyFetch();
     cancelHourlyFetch();
@@ -48311,6 +49290,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       suspendLiveForIndex();
     }
     refreshTitle(true);
+    if (wasPickerOpen && typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+      setAndroidTab("chart");
+    }
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     scheduleDraw();
   }
 
@@ -51636,15 +52619,47 @@ ZYN|PTL LTD (Class A)|Q</script>
         extChgHtml = `<span class="wl-ext-val ${eCls}" title="${tipEsc}">${escHtml(ePctTxt)}</span>`;
       }
       const pxTxt = it.q ? fmtWlPrice(it.sym, it.q.px) : "\u2014";
-      row.innerHTML =
-        `<span class="wl-sym-col"><span class="wl-lead"><span class="wl-grip" aria-hidden="true" title="Drag to reorder">\u22ee\u22ee</span><span class="wl-sym">${escHtml(it.sym.label)}</span></span>${extTagHtml}</span>` +
-        `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
-        `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>`;
+      const isAndroidRow = typeof isAndroidApp === "function" && isAndroidApp();
+      if (isAndroidRow) {
+        const av = typeof tvSymbolAvatar === "function" ? tvSymbolAvatar(it.sym) : { txt: it.sym.label.slice(0, 3), bg: "#0284c7" };
+        const desc = it.sym.desc && it.sym.desc !== it.sym.label ? it.sym.desc : (it.sym.exchange || "");
+        const descHtml = desc ? `<span class="wl-desc-sub">${escHtml(desc)}</span>` : "";
+        row.innerHTML =
+          `<span class="wl-row-left">` +
+            `<span class="wl-avatar" style="background:${escHtml(av.bg)}">${escHtml(av.txt)}</span>` +
+            `<span class="wl-title-stack"><span class="wl-title-line"><span class="wl-sym">${escHtml(it.sym.label)}</span>${extTagHtml}</span>${descHtml}</span>` +
+          `</span>` +
+          `<span class="wl-right-stack">` +
+            `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
+            `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>` +
+          `</span>`;
+      } else {
+        row.innerHTML =
+          `<span class="wl-sym-col"><span class="wl-lead"><span class="wl-grip" aria-hidden="true" title="Drag to reorder">\u22ee\u22ee</span><span class="wl-sym">${escHtml(it.sym.label)}</span></span>${extTagHtml}</span>` +
+          `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
+          `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>`;
+      }
       row.addEventListener("pointerenter", () => scheduleWlHoverPop(it.sym, row));
       row.addEventListener("pointermove", () => { if (wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
+      let wlLpTimer = null;
+      let wlLpFired = false;
+      let wlLpStart = null;
+      const clearWlLp = () => { if (wlLpTimer) { clearTimeout(wlLpTimer); wlLpTimer = null; } wlLpStart = null; };
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
-        if (e.pointerType === "touch" && !e.target.closest(".wl-grip")) return;
+        wlLpFired = false;
+        if (e.pointerType === "touch") {
+          if (isAndroidRow) {
+            const cx = e.clientX, cy = e.clientY;
+            wlLpStart = { x: cx, y: cy };
+            wlLpTimer = setTimeout(() => {
+              wlLpTimer = null;
+              wlLpFired = true;
+              openWatchlistRowContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: cx, clientY: cy }, it, idx, items.length);
+            }, 480);
+          }
+          if (!e.target.closest(".wl-grip")) return;
+        }
         wlDrag = {
           fromIdx: idx,
           targetIdx: idx,
@@ -51655,13 +52670,20 @@ ZYN|PTL LTD (Class A)|Q</script>
           pointerId: e.pointerId,
         };
       });
+      if (isAndroidRow) {
+        row.addEventListener("pointermove", (e) => {
+          if (wlLpStart && Math.hypot(e.clientX - wlLpStart.x, e.clientY - wlLpStart.y) > 8) clearWlLp();
+        });
+        row.addEventListener("pointerup", clearWlLp);
+        row.addEventListener("pointercancel", clearWlLp);
+      }
       row.addEventListener("contextmenu", (e) => { hideWlHoverPop(); openWatchlistRowContextMenu(e, it, idx, items.length); });
       row.addEventListener("click", () => {
-        if (wlJustDragged) return;
+        if (wlJustDragged || wlLpFired) { wlLpFired = false; return; }
         hideWlHoverPop();
         setSymbol(it.sym.id);
-        if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden) {
-          closeSidePanel(false);
+        if (isAndroidRow && typeof setAndroidTab === "function") {
+          setAndroidTab("chart");
         }
       });
       wlListEl.appendChild(row);
@@ -52351,6 +53373,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (notesPanelBtn) {
       notesPanelBtn.classList.toggle("has-note-alert", dueCnt > 0);
     }
+    if (typeof syncAndroidNavBadges === "function") syncAndroidNavBadges(cnt, dueCnt);
   }
   function focusPendingNote() {
     const pf = pendingFocusNote;
@@ -52389,8 +53412,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
   function jumpToNote(item) {
     if (!item || !item.d) return;
-    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-      closeSidePanel(false);
+    if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+      setAndroidTab("chart");
     }
     const targetSymId = item.symId;
     const targetTf = item.tf;
@@ -58859,6 +59882,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const n = tradeHistoryState.trades.length;
     thTabCntEl.textContent = String(n);
     thTabCntEl.hidden = n === 0;
+    if (typeof syncAndroidNavBadges === "function") syncAndroidNavBadges();
   }
 
   function isTradeHistoryVisible() {
@@ -59185,8 +60209,8 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function jumpToTradeReview(trade, keepRawToggle = false) {
     if (!trade) return;
-    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-      closeSidePanel(false);
+    if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+      setAndroidTab("chart");
     }
     if (replayActive || replayPicking) exitReplay();
     if (!keepRawToggle) thViewRawEtf = false;
@@ -59622,7 +60646,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
 // === 06-ui/android-bridge.js ===
 
-  // --- Optional Android WebView native bridge (no-op on desktop browsers) ---
+  // --- Optional Android WebView native bridge & TradingView-style mobile UI (no-op on desktop browsers) ---
   function getAndroidBridge() {
     try {
       return window.MyTradingGearsAndroid && typeof window.MyTradingGearsAndroid === "object"
@@ -59637,14 +60661,631 @@ ZYN|PTL LTD (Class A)|Q</script>
     return Boolean(getAndroidBridge());
   }
 
+  const TV_AVATAR_PALETTE = [
+    "#0284c7", "#089981", "#0f766e", "#d97706",
+    "#2563eb", "#dc2626", "#334155", "#0369a1",
+  ];
+  const TV_AVATAR_OVERRIDES = {
+    "BTC-USD": { txt: "BTC", bg: "#f59e0b" },
+    "ETH-USD": { txt: "ETH", bg: "#0284c7" },
+    "SOL-USD": { txt: "SOL", bg: "#0f766e" },
+    "XRP-USD": { txt: "XRP", bg: "#334155" },
+    "DOGE-USD": { txt: "DOGE", bg: "#d97706" },
+    ".SPX": { txt: "500", bg: "#dc2626" },
+    ".IXIC": { txt: "NDQ", bg: "#0284c7" },
+    ".NDX": { txt: "100", bg: "#0284c7" },
+    "QQQ": { txt: "100", bg: "#0284c7" },
+    "SPY": { txt: "500", bg: "#dc2626" },
+    ".DJI": { txt: "30", bg: "#1d4ed8" },
+    ".VIX": { txt: "VIX", bg: "#d97706" },
+    ".DXY": { txt: "$", bg: "#059669" },
+    "@GC.1": { txt: "Au", bg: "#ca8a04" },
+    "@SI.1": { txt: "Ag", bg: "#64748b" },
+    "@CL.1": { txt: "OIL", bg: "#0f172a" },
+    "@NG.1": { txt: "NG", bg: "#0284c7" },
+  };
+
+  function tvSymbolAvatar(sym) {
+    if (!sym) return { txt: "?", bg: "#0284c7" };
+    const ov = TV_AVATAR_OVERRIDES[sym.id] || TV_AVATAR_OVERRIDES[sym.label];
+    if (ov) return ov;
+    const raw = String(sym.label || sym.id || "?")
+      .replace(/\/USD$/i, "")
+      .replace(/\.(HK|SS|SZ|IDX)$/i, "")
+      .replace(/^[@.]/, "")
+      .replace(/1!$/, "");
+    let txt = raw.slice(0, 4).toUpperCase();
+    if (/^TOTAL/i.test(raw)) txt = "CAP";
+    let h = 0;
+    for (let i = 0; i < raw.length; i++) h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+    const bg = sym.kind === "crypto" || sym.kind === "index"
+      ? TV_AVATAR_PALETTE[h % TV_AVATAR_PALETTE.length]
+      : TV_AVATAR_PALETTE[(h + 2) % TV_AVATAR_PALETTE.length];
+    return { txt: txt || "?", bg };
+  }
+
+  const tvNavEl = document.getElementById("tv-nav");
+  const tvChartBarEl = document.getElementById("tv-chart-bar");
+  const tvCbSymBtn = document.getElementById("tv-cb-sym");
+  const tvCbAvEl = document.getElementById("tv-cb-av");
+  const tvCbSymLbl = document.getElementById("tv-cb-sym-lbl");
+  const tvCbTfBtn = document.getElementById("tv-cb-tf");
+  const tvCbDrawBtn = document.getElementById("tv-cb-draw");
+  const tvCbIndBtn = document.getElementById("tv-cb-ind");
+  const tvCbUndoBtn = document.getElementById("tv-cb-undo");
+  const tvCbMoreBtn = document.getElementById("tv-cb-more");
+  const tvDrawBannerEl = document.getElementById("tv-draw-banner");
+  const tvDrawBannerTxt = document.getElementById("tv-draw-banner-txt");
+  const tvDrawBannerDone = document.getElementById("tv-draw-banner-done");
+  const tvMenuViewEl = document.getElementById("tv-menu-view");
+  const tvMenuTitleEl = document.getElementById("tv-menu-title");
+  const tvMenuScrollEl = document.getElementById("tv-menu-scroll");
+  const tvSheetBackdropEl = document.getElementById("tv-sheet-backdrop");
+  const tvSheetTitleEl = document.getElementById("tv-sheet-title");
+  const tvSheetCloseBtn = document.getElementById("tv-sheet-close");
+  const tvSheetBodyEl = document.getElementById("tv-sheet-body");
+  const tvNavNlBadge = document.getElementById("tv-nav-nl-badge");
+  const tvNavThBadge = document.getElementById("tv-nav-th-badge");
+  const wlTvAddBtn = document.getElementById("wl-tv-add-btn");
+  const symCloseBtn = document.getElementById("sym-close-btn");
+
+  const TV_TOOL_NAMES = {
+    select: "Cursor",
+    trend: "Trendline",
+    ray: "Ray",
+    channel: "Channel",
+    hline: "Horiz. Line",
+    hray: "Horiz. Ray",
+    vline: "Vert. Line",
+    prange: "Price Range",
+    ptarget: "Price Target",
+    text: "Text",
+    note: "Note Marker",
+    measure: "Measure",
+  };
+
+  var androidUiReady = false;
+  let androidActiveTab = "wl"; // "wl" | "chart" | "nl" | "th" | "menu"
+  let tvActiveSheet = null; // null | "tf" | "draw" | "ind" | "more"
+
+  function syncAndroidNavState(tab) {
+    if (!androidUiReady || !isAndroidApp()) return;
+    androidActiveTab = tab;
+    document.body.classList.remove("tv-tab-wl", "tv-tab-chart", "tv-tab-nl", "tv-tab-th", "tv-tab-menu");
+    document.body.classList.add(`tv-tab-${tab}`);
+    if (tvNavEl) {
+      tvNavEl.hidden = false;
+      tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tvtab === tab);
+      });
+    }
+    if (tvChartBarEl) tvChartBarEl.hidden = tab !== "chart";
+    if (tvMenuViewEl) tvMenuViewEl.hidden = tab !== "menu";
+    syncAndroidChartBar();
+  }
+
+  function setAndroidTab(tab) {
+    if (!isAndroidApp() || IS_EMBED) return;
+    closeTvSheet();
+    closeAllPopovers();
+    if (tab === "wl" || tab === "nl" || tab === "th") {
+      if (tvMenuViewEl) tvMenuViewEl.hidden = true;
+      openSidePanel(tab, false, false);
+      syncAndroidNavState(tab);
+    } else if (tab === "menu") {
+      if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
+      syncAndroidNavState("menu");
+      renderTvMenuView();
+    } else {
+      if (tvMenuViewEl) tvMenuViewEl.hidden = true;
+      if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
+      syncAndroidNavState("chart");
+      resize();
+    }
+  }
+
+  function syncAndroidChartBar() {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (activeSymbol) {
+      const lbl = replayBlind ? t("HIDDEN") : activeSymbol.label;
+      if (tvCbSymLbl) tvCbSymLbl.textContent = lbl;
+      if (tvCbAvEl) {
+        const av = replayBlind ? { txt: "?", bg: "#64748b" } : tvSymbolAvatar(activeSymbol);
+        tvCbAvEl.textContent = av.txt;
+        tvCbAvEl.style.background = av.bg;
+      }
+    }
+    if (tvCbTfBtn) tvCbTfBtn.textContent = timeframe;
+    const isDrawing = Boolean(activeTool && activeTool !== "select");
+    if (tvCbDrawBtn) tvCbDrawBtn.classList.toggle("active", isDrawing);
+    if (tvCbUndoBtn && undoBtn) tvCbUndoBtn.disabled = undoBtn.disabled;
+    if (tvDrawBannerEl) {
+      const showBanner = androidActiveTab === "chart" && isDrawing;
+      tvDrawBannerEl.hidden = !showBanner;
+      if (showBanner && tvDrawBannerTxt) {
+        const nm = t(TV_TOOL_NAMES[activeTool] || activeTool);
+        tvDrawBannerTxt.textContent = isZh() ? `点击图表放置：${nm}` : `Tap chart to place: ${nm}`;
+      }
+      if (tvDrawBannerDone) tvDrawBannerDone.textContent = t("Done");
+    }
+    if (tvActiveSheet && tvSheetBackdropEl && !tvSheetBackdropEl.hidden) {
+      renderTvSheet(tvActiveSheet);
+    }
+    if (androidActiveTab === "menu" && tvMenuViewEl && !tvMenuViewEl.hidden) {
+      renderTvMenuView();
+    }
+  }
+
+  function syncAndroidNavBadges(noteCnt = null, noteDueCnt = null) {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (tvNavNlBadge) {
+      let c = noteCnt;
+      let d = noteDueCnt;
+      if (c === null || d === null) {
+        c = 0; d = 0;
+        const now = Date.now();
+        const src = drawingsBySym && typeof drawingsBySym === "object" ? drawingsBySym : {};
+        for (const list of Object.values(src)) {
+          if (!Array.isArray(list)) continue;
+          for (let i = 0; i < list.length; i++) {
+            const dr = list[i];
+            if (dr && dr.type === "note" && String(dr.text || "").trim()) {
+              c++;
+              const s = noteAlertSummary(dr, now);
+              if (s.hasDue) d += s.dueList.length;
+            }
+          }
+        }
+      }
+      tvNavNlBadge.textContent = String(d > 0 ? d : c);
+      tvNavNlBadge.hidden = c === 0 && d === 0;
+      tvNavNlBadge.classList.toggle("due", d > 0);
+    }
+    if (tvNavThBadge && thTabCntEl) {
+      const tTxt = thTabCntEl.textContent || "";
+      const tNum = parseInt(tTxt, 10) || 0;
+      tvNavThBadge.textContent = String(tNum);
+      tvNavThBadge.hidden = tNum === 0;
+    }
+  }
+
+  function closeTvSheet() {
+    tvActiveSheet = null;
+    if (tvSheetBackdropEl) tvSheetBackdropEl.hidden = true;
+  }
+
+  function openTvSheet(kind) {
+    if (!tvSheetBackdropEl || !tvSheetBodyEl) return;
+    closeAllPopovers();
+    tvActiveSheet = kind;
+    renderTvSheet(kind);
+    tvSheetBackdropEl.hidden = false;
+  }
+
+  function makeSheetSection(labelText) {
+    const wrap = document.createElement("div");
+    if (labelText) {
+      const lbl = document.createElement("div");
+      lbl.className = "tv-sh-lbl";
+      lbl.textContent = t(labelText);
+      wrap.appendChild(lbl);
+    }
+    return wrap;
+  }
+
+  function makeSheetListRow(labelText, valText, isOn, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tv-sh-row";
+    const sp = document.createElement("span");
+    sp.textContent = t(labelText);
+    btn.appendChild(sp);
+    if (valText !== null && valText !== undefined) {
+      const pill = document.createElement("span");
+      pill.className = "tv-sh-pill" + (isOn ? " on" : "");
+      pill.textContent = t(valText);
+      btn.appendChild(pill);
+    }
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  function renderTvSheet(kind) {
+    if (!tvSheetBodyEl || !tvSheetTitleEl) return;
+    tvSheetBodyEl.textContent = "";
+
+    if (kind === "tf") {
+      tvSheetTitleEl.textContent = t("Timeframe");
+      const canHr = hasHourlyData();
+      const groups = [
+        { lbl: "Hours", tfs: ["1H", "2H", "3H", "4H", "6H", "8H", "12H"], hr: true },
+        { lbl: "Days", tfs: ["1D", "2D", "3D", "4D"], hr: false },
+        { lbl: "Weeks", tfs: ["1W", "2W", "3W"], hr: false },
+        { lbl: "Months / Year", tfs: ["1M", "2M", "3M", "4M", "6M", "1Y"], hr: false },
+      ];
+      for (const g of groups) {
+        const sec = makeSheetSection(g.lbl);
+        const grid = document.createElement("div");
+        grid.className = "tv-sh-grid";
+        for (const tf of g.tfs) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "tv-sh-btn mono" + (timeframe === tf ? " active" : "");
+          b.textContent = tf;
+          b.disabled = g.hr && !canHr;
+          b.addEventListener("click", () => {
+            setTimeframe(tf);
+            closeTvSheet();
+          });
+          grid.appendChild(b);
+        }
+        sec.appendChild(grid);
+        tvSheetBodyEl.appendChild(sec);
+      }
+      return;
+    }
+
+    if (kind === "draw") {
+      tvSheetTitleEl.textContent = t("Drawing Tools");
+      const tools = [
+        "trend", "ray", "channel",
+        "hline", "hray", "vline",
+        "prange", "ptarget", "measure",
+        "note", "text", "select",
+      ];
+      const sec1 = makeSheetSection("Tools");
+      const grid = document.createElement("div");
+      grid.className = "tv-sh-grid cols-3";
+      for (const tid of tools) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn" + (activeTool === tid ? " active" : "");
+        b.textContent = t(TV_TOOL_NAMES[tid] || tid);
+        b.addEventListener("click", () => {
+          setActiveTool(tid);
+          closeTvSheet();
+        });
+        grid.appendChild(b);
+      }
+      sec1.appendChild(grid);
+      tvSheetBodyEl.appendChild(sec1);
+
+      const sec2 = makeSheetSection("Drawing Controls");
+      const g2 = document.createElement("div");
+      g2.className = "tv-sh-grid cols-3";
+      const addCtrl = (label, active, danger, dis, fn) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn" + (active ? " active" : "") + (danger ? " danger" : "");
+        b.textContent = t(label);
+        b.disabled = Boolean(dis);
+        b.addEventListener("click", () => { fn(); renderTvSheet("draw"); });
+        g2.appendChild(b);
+      };
+      const magLbl = !magnetOn ? "Magnet: Off" : (magnetStrength === "strong" ? "Magnet: Strong" : "Magnet: Weak");
+      addCtrl(magLbl, magnetOn, false, false, () => {
+        if (!magnetOn) { magnetOn = true; magnetStrength = "strong"; }
+        else if (magnetStrength === "strong") { magnetStrength = "weak"; }
+        else { magnetOn = false; }
+        saveDrawPrefs(); syncDrawPrefsUi();
+      });
+      addCtrl(drawLocked ? "Locked All" : "Lock All", drawLocked, false, false, () => {
+        if (lockDrawBtn) lockDrawBtn.click();
+      });
+      addCtrl(drawHidden ? "Hidden" : "Hide All", drawHidden, false, false, () => {
+        if (hideDrawBtn) hideDrawBtn.click();
+      });
+      addCtrl("Undo", false, false, undoBtn && undoBtn.disabled, () => { undoDrawing(); });
+      addCtrl("Redo", false, false, redoBtn && redoBtn.disabled, () => { redoDrawing(); });
+      addCtrl("Clear All", false, true, false, () => {
+        closeTvSheet();
+        if (clearDrawBtn) clearDrawBtn.click();
+      });
+      sec2.appendChild(g2);
+      tvSheetBodyEl.appendChild(sec2);
+      return;
+    }
+
+    if (kind === "ind") {
+      tvSheetTitleEl.textContent = t("Indicators");
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      const maOn = Boolean(showMa && getMaPeriods(timeframe));
+      list.appendChild(makeSheetListRow("Moving Averages (MA)", maOn ? "ON" : "OFF", maOn, () => {
+        toggleMa(); renderTvSheet("ind");
+      }));
+      list.appendChild(makeSheetListRow("Configure MA Periods\u2026", "\u203a", false, () => {
+        closeTvSheet();
+        if (maCfgBtn) maCfgBtn.click();
+      }));
+      list.appendChild(makeSheetListRow("MACD", showMacd ? "ON" : "OFF", showMacd, () => {
+        toggleMacd(); renderTvSheet("ind");
+      }));
+      const extraDefs = [
+        ["vol", "Volume"],
+        ["rsi", "RSI (14)"],
+        ["stoch", "Stochastic"],
+        ["atr", "ATR"],
+      ];
+      for (const [key, lbl] of extraDefs) {
+        const on = Boolean(ind[key]);
+        list.appendChild(makeSheetListRow(lbl, on ? "ON" : "OFF", on, () => {
+          ind[key] = !ind[key];
+          lsMergeObj("tv.ind", { [key]: ind[key] }, DEFAULT_IND);
+          recomputeExtraIndicators();
+          syncFxUi();
+          scheduleDraw(true);
+          renderTvSheet("ind");
+        }));
+      }
+      const anomOn = Boolean(anomalyFixEnabled);
+      list.appendChild(makeSheetListRow("Anomaly Fix", anomOn ? "ON" : "OFF", anomOn, () => {
+        if (typeof toggleAllAnomalyFixes === "function") toggleAllAnomalyFixes();
+        renderTvSheet("ind");
+      }));
+      list.appendChild(makeSheetListRow("Projected Candles", projEnabled ? "ON" : "OFF", projEnabled, () => {
+        toggleProjection(); renderTvSheet("ind");
+      }));
+      list.appendChild(makeSheetListRow("Configure Projected Candles\u2026", "\u203a", false, () => {
+        closeTvSheet();
+        if (projCfgBtn) projCfgBtn.click();
+      }));
+      list.appendChild(makeSheetListRow("Compare / Overlay Symbol\u2026", compareList.length ? `${compareList.length}` : "\u203a", compareList.length > 0, () => {
+        closeTvSheet();
+        if (cmpBtn) cmpBtn.click();
+      }));
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
+    if (kind === "more") {
+      tvSheetTitleEl.textContent = t("Chart Actions");
+      const secStyle = makeSheetSection("Chart Type");
+      const gStyle = document.createElement("div");
+      gStyle.className = "tv-sh-grid cols-3";
+      const ctypes = [
+        ["hollow", "Hollow"], ["candles", "Candles"], ["ha", "Heikin-Ashi"],
+        ["bars", "Bars"], ["line", "Line"], ["area", "Area"],
+      ];
+      for (const [cid, clbl] of ctypes) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn" + (chartType === cid ? " active" : "");
+        b.textContent = t(clbl);
+        b.addEventListener("click", () => {
+          const item = document.querySelector(`#ctype-pop [data-ctype="${cid}"]`);
+          if (item) item.click();
+          closeTvSheet();
+        });
+        gStyle.appendChild(b);
+      }
+      secStyle.appendChild(gStyle);
+      tvSheetBodyEl.appendChild(secStyle);
+
+      const secScale = makeSheetSection("Price Scale");
+      const gScale = document.createElement("div");
+      gScale.className = "tv-sh-grid";
+      for (const [sc, slbl] of [["log", "Log"], ["linear", "Lin"], ["pct", "%"]]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn mono" + (scaleMode === sc ? " active" : "");
+        b.textContent = slbl;
+        b.addEventListener("click", () => {
+          const btn = document.querySelector(`[data-scale="${sc}"]`);
+          if (btn) btn.click();
+          renderTvSheet("more");
+        });
+        gScale.appendChild(b);
+      }
+      const autoB = document.createElement("button");
+      autoB.type = "button";
+      autoB.className = "tv-sh-btn mono" + (autoScale ? " active" : "");
+      autoB.textContent = t("Auto");
+      autoB.addEventListener("click", () => {
+        if (autoBtn) autoBtn.click();
+        renderTvSheet("more");
+      });
+      gScale.appendChild(autoB);
+      secScale.appendChild(gScale);
+      tvSheetBodyEl.appendChild(secScale);
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      const inWl = Boolean(activeSymbol && watchlist.includes(activeSymbol.id));
+      list.appendChild(makeSheetListRow(inWl ? "Remove from Watchlist" : "Add to Watchlist", inWl ? "\u2713" : "+", inWl, () => {
+        if (activeSymbol) toggleSymbolInWatchlist(activeSymbol.id);
+        renderTvSheet("more");
+      }));
+      list.appendChild(makeSheetListRow("Add Note Marker", "\u203a", false, () => {
+        closeTvSheet();
+        setActiveTool("note");
+      }));
+      list.appendChild(makeSheetListRow("Bar Replay", replayActive ? "ON" : "\u203a", replayActive, () => {
+        closeTvSheet();
+        if (replayBtn) replayBtn.click();
+      }));
+      list.appendChild(makeSheetListRow("Correlation Chart", "\u203a", false, () => {
+        closeTvSheet();
+        if (typeof openCorrModal === "function") openCorrModal();
+      }));
+      list.appendChild(makeSheetListRow("Volatility Chart", "\u203a", false, () => {
+        closeTvSheet();
+        if (typeof openVolModal === "function") openVolModal();
+      }));
+      list.appendChild(makeSheetListRow("Save Snapshot (PNG)", "\u203a", false, () => {
+        closeTvSheet();
+        if (snapBtn) snapBtn.click();
+      }));
+      tvSheetBodyEl.appendChild(list);
+    }
+  }
+
+  function renderTvMenuView() {
+    if (!tvMenuScrollEl) return;
+    if (tvMenuTitleEl) tvMenuTitleEl.textContent = t("Menu");
+    tvMenuScrollEl.textContent = "";
+
+    const addSection = (title, rows) => {
+      const sec = document.createElement("div");
+      sec.className = "tv-menu-sec";
+      const hdr = document.createElement("div");
+      hdr.className = "tv-menu-sec-hdr";
+      hdr.textContent = t(title);
+      sec.appendChild(hdr);
+      for (const r of rows) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tv-menu-row";
+        const lbl = document.createElement("span");
+        lbl.textContent = t(r.label);
+        btn.appendChild(lbl);
+        if (r.val !== undefined) {
+          const val = document.createElement("span");
+          val.className = "tv-menu-val" + (r.on ? " on" : "");
+          val.textContent = t(r.val);
+          btn.appendChild(val);
+        }
+        btn.addEventListener("click", r.onClick);
+        sec.appendChild(btn);
+      }
+      tvMenuScrollEl.appendChild(sec);
+    };
+
+    addSection("Analysis & Tools", [
+      { label: "Correlation Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openCorrModal === "function") openCorrModal(); } },
+      { label: "Volatility Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openVolModal === "function") openVolModal(); } },
+      { label: "Bar Replay & Paper Trading", val: replayActive ? "ON" : "\u203a", on: replayActive, onClick: () => { setAndroidTab("chart"); if (replayBtn) replayBtn.click(); } },
+      { label: "Projected Candles", val: projEnabled ? "ON" : "OFF", on: projEnabled, onClick: () => { setAndroidTab("chart"); toggleProjection(); } },
+      { label: "Compare / Overlay Symbol", val: compareList.length ? `${compareList.length}` : "\u203a", on: compareList.length > 0, onClick: () => { setAndroidTab("chart"); if (cmpBtn) cmpBtn.click(); } },
+    ]);
+
+    addSection("Chart Display", [
+      { label: "Indicators", val: "\u203a", onClick: () => { setAndroidTab("chart"); openTvSheet("ind"); } },
+      { label: "Chart Type & Scale", val: `${scaleMode.toUpperCase()}`, onClick: () => { setAndroidTab("chart"); openTvSheet("more"); } },
+      { label: "Anomaly Fix", val: anomalyFixEnabled ? "ON" : "OFF", on: anomalyFixEnabled, onClick: () => { if (typeof toggleAllAnomalyFixes === "function") toggleAllAnomalyFixes(); renderTvMenuView(); } },
+      { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
+    ]);
+
+    addSection("Data & Backup", [
+      { label: "Import Trading History CSV", val: "\u203a", onClick: () => { setAndroidTab("th"); if (thImportBtn) thImportBtn.click(); } },
+      { label: "Export Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof exportSettingsJson === "function") exportSettingsJson(); } },
+      { label: "Import Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof importSettingsJsonFile === "function") importSettingsJsonFile(); } },
+    ]);
+
+    addSection("Preferences & Help", [
+      { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
+      { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
+    ]);
+  }
+
+  function syncAndroidLangUi() {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (tvNavEl) {
+      const labels = { wl: "Watchlist", chart: "Chart", nl: "Notes", th: "Trades", menu: "Menu" };
+      tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
+        const sp = b.querySelector(":scope > span:last-child");
+        const raw = labels[b.dataset.tvtab];
+        if (sp && raw) sp.textContent = t(raw);
+      });
+    }
+    if (symCloseBtn) symCloseBtn.textContent = t("Close");
+    syncAndroidChartBar();
+  }
+
+  // Vertical swipe helper for TradingView's bottom Symbol & Timeframe pills
+  function attachVerticalSwipe(el, onSwipeUp, onSwipeDown, onTap) {
+    if (!el) return;
+    let st = null;
+    el.addEventListener("pointerdown", (e) => {
+      st = { id: e.pointerId, y: e.clientY, swiped: false };
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!st || e.pointerId !== st.id || st.swiped) return;
+      const dy = e.clientY - st.y;
+      if (Math.abs(dy) >= 26) {
+        st.swiped = true;
+        if (dy < 0) onSwipeUp();
+        else onSwipeDown();
+      }
+    });
+    el.addEventListener("pointerup", (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      const didSwipe = st.swiped;
+      st = null;
+      if (!didSwipe && onTap) onTap();
+    });
+    el.addEventListener("pointercancel", () => { st = null; });
+    el.addEventListener("click", (e) => {
+      // Keyboard / synthetic .click() fallback when no pointerdown occurred
+      if (e.detail === 0 && onTap) onTap();
+    });
+  }
+
+  function stepAndroidWatchlistSymbol(delta) {
+    if (!Array.isArray(watchlist) || !watchlist.length) return;
+    const curIdx = activeSymbol ? watchlist.indexOf(activeSymbol.id) : -1;
+    const nextIdx = curIdx < 0
+      ? 0
+      : (curIdx + delta + watchlist.length) % watchlist.length;
+    const nextId = watchlist[nextIdx];
+    if (nextId) {
+      setSymbol(nextId);
+      const sym = resolveInitialSymbol(nextId);
+      showToast(`${sym.label} (${nextIdx + 1}/${watchlist.length})`);
+    }
+  }
+
+  function stepAndroidTimeframe(delta) {
+    const canHr = hasHourlyData();
+    const list = canHr ? ALL_TFS : ALL_TFS.filter((tf) => !isHourly(tf));
+    const idx = list.indexOf(timeframe);
+    if (idx < 0) return;
+    const nextIdx = Math.max(0, Math.min(list.length - 1, idx + delta));
+    if (nextIdx !== idx) setTimeframe(list[nextIdx]);
+  }
+
+  if (tvNavEl) {
+    tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
+      b.addEventListener("click", () => setAndroidTab(b.dataset.tvtab || "wl"));
+    });
+  }
+  attachVerticalSwipe(
+    tvCbSymBtn,
+    () => stepAndroidWatchlistSymbol(1),
+    () => stepAndroidWatchlistSymbol(-1),
+    () => openSymbolPicker()
+  );
+  attachVerticalSwipe(
+    tvCbTfBtn,
+    () => stepAndroidTimeframe(1),
+    () => stepAndroidTimeframe(-1),
+    () => openTvSheet("tf")
+  );
+  if (tvCbDrawBtn) tvCbDrawBtn.addEventListener("click", () => openTvSheet("draw"));
+  if (tvCbIndBtn) tvCbIndBtn.addEventListener("click", () => openTvSheet("ind"));
+  if (tvCbUndoBtn) tvCbUndoBtn.addEventListener("click", () => undoDrawing());
+  if (tvCbMoreBtn) tvCbMoreBtn.addEventListener("click", () => openTvSheet("more"));
+  if (tvDrawBannerDone) tvDrawBannerDone.addEventListener("click", () => setActiveTool("select"));
+  if (tvSheetCloseBtn) tvSheetCloseBtn.addEventListener("click", closeTvSheet);
+  if (tvSheetBackdropEl) {
+    tvSheetBackdropEl.addEventListener("click", (e) => {
+      if (e.target === tvSheetBackdropEl) closeTvSheet();
+    });
+  }
+  if (wlTvAddBtn) wlTvAddBtn.addEventListener("click", () => openSymbolPicker());
+  if (symCloseBtn) symCloseBtn.addEventListener("click", () => closeSymbolPicker());
+
   function initAndroidAppUi() {
     if (!isAndroidApp()) return;
+    androidUiReady = true;
     document.body.classList.add("android-app");
     if (!IS_EMBED && sidePanel) {
       if (Array.isArray(watchlists) && watchlists.length > 0 && activeWlId !== watchlists[0].id) {
         switchWatchlist(watchlists[0].id);
       }
-      openSidePanel("wl", false, false);
+      syncAndroidLangUi();
+      syncAndroidNavBadges();
+      setAndroidTab("wl");
     }
   }
 
@@ -59671,7 +61312,6 @@ ZYN|PTL LTD (Class A)|Q</script>
             const atMs = Number(a.atMs);
             if (!Number.isFinite(atMs) || atMs <= 0) continue;
             if (a.dismissed) continue;
-            // Sync upcoming alerts (and recently triggered undismissed alerts within 1 min)
             if (atMs < now - 60000 && a.triggered) continue;
             out.push({
               id: String(a.id || `${d.id}_${atMs}`),
@@ -59730,7 +61370,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   let androidEdgeSwipe = null;
 
   function canStartAndroidEdgeSwipe() {
-    if (!isAndroidApp() || IS_EMBED || !sidePanel || !sidePanel.hidden) return false;
+    if (!isAndroidApp() || IS_EMBED || androidActiveTab !== "chart") return false;
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden) return false;
     if (nlConfirmModal && !nlConfirmModal.hidden) return false;
     if (corrModal && !corrModal.hidden) return false;
     if (volModal && !volModal.hidden) return false;
@@ -59766,8 +61407,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       sw.triggered = true;
       androidEdgeSwipe = null;
       if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag();
-      closeAllPopovers();
-      openSidePanel("wl", false, false);
+      setAndroidTab("wl");
       try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
     }
   }
@@ -59791,9 +61431,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       const sid = String(symId || "");
       const nid = String(noteId || "");
       if (!sid) return false;
-      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-        closeSidePanel(false);
-      }
+      setAndroidTab("chart");
       const list = Array.isArray(drawingsBySym[sid]) ? drawingsBySym[sid] : [];
       const d = nid ? list.find((x) => x && x.type === "note" && x.id === nid) : null;
       if (d && typeof jumpToNote === "function") {
@@ -59821,6 +61459,10 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (typeof closeNoteDeleteConfirm === "function") closeNoteDeleteConfirm(false);
         return true;
       }
+      if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden) {
+        closeTvSheet();
+        return true;
+      }
       if (ctxMenu && !ctxMenu.hidden) {
         if (typeof closeCtxMenu === "function") closeCtxMenu();
         else ctxMenu.hidden = true;
@@ -59843,8 +61485,8 @@ ZYN|PTL LTD (Class A)|Q</script>
         closeVolModal();
         return true;
       }
-      if (symPop && !symPop.hidden && typeof closeSymPop === "function") {
-        closeSymPop();
+      if (symPop && !symPop.hidden && typeof closeSymbolPicker === "function") {
+        closeSymbolPicker();
         return true;
       }
       if (candlePopEl && !candlePopEl.hidden && typeof hideCandlePopup === "function") {
@@ -59864,31 +61506,21 @@ ZYN|PTL LTD (Class A)|Q</script>
         closeAllPopovers();
         return true;
       }
-      if (sidePanel && sidePanel.hidden) {
-        if (activeTool && activeTool !== "select") {
+      if (isAndroidApp()) {
+        if (androidActiveTab === "chart" && activeTool && activeTool !== "select") {
           setActiveTool("select");
           return true;
         }
-        if (isAndroidApp() && typeof openSidePanel === "function") {
-          openSidePanel("wl", false, false);
+        if (androidActiveTab !== "wl") {
+          setAndroidTab("wl");
           return true;
         }
+        // Already on Watchlist tab -> exit/minimize Android app
         return false;
       }
-      if (sidePanel && !sidePanel.hidden) {
-        if (isAndroidApp()) {
-          const curTab = sideTabBtns.find((b) => b.classList.contains("active"))?.dataset.stab || "wl";
-          if (curTab !== "wl" && typeof openSidePanel === "function") {
-            openSidePanel("wl", false, false);
-            return true;
-          }
-          // Already on the Watchlist panel -> let Android exit/minimize the app
-          return false;
-        }
-        if (typeof closeSidePanel === "function") {
-          closeSidePanel(false);
-          return true;
-        }
+      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+        closeSidePanel(false);
+        return true;
       }
       return false;
     } catch (_) {
@@ -59949,6 +61581,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (corrModal && !corrModal.hidden && typeof renderCorrCharts === "function") renderCorrCharts();
     if (volModal && !volModal.hidden && typeof renderVolCharts === "function") renderVolCharts();
     lastHintText = "";
+    if (typeof syncAndroidLangUi === "function") syncAndroidLangUi();
     scheduleHeaderOverflow(true);
     scheduleDraw(true);
   };

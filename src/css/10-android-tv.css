@@ -1,0 +1,865 @@
+  /* === TradingView-inspired Android Mobile UI (scoped strictly to body.android-app) === */
+  .sym-search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sym-search-row .sym-search {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .sym-close-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: #0284c7;
+    font-size: 14px;
+    font-weight: 600;
+    padding: 6px 4px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .sym-close-btn[hidden],
+  .wl-tv-add-btn[hidden],
+  .tv-chart-bar[hidden],
+  .tv-nav[hidden],
+  .tv-menu-view[hidden],
+  .tv-sheet-backdrop[hidden],
+  .tv-draw-banner[hidden],
+  body.android-app .sym-pop[hidden],
+  body.android-app .side-panel[hidden],
+  body.android-app .ind-pop[hidden],
+  body.android-app .pop-menu[hidden] {
+    display: none !important;
+  }
+
+  /* Android App Layout Overrides */
+  body.android-app {
+    --tv-nav-h: 54px;
+    --tv-cbar-h: 46px;
+  }
+  body.android-app .app {
+    padding-bottom: calc(var(--tv-nav-h) + var(--tv-cbar-h));
+  }
+  body.android-app header {
+    padding: 4px 10px 4px;
+    gap: 0;
+    border-bottom: 1px solid var(--grid);
+    background: var(--bg);
+  }
+  /* Collapse desktop top toolbar visually without display:none on ancestors of popovers (#sym-pop, #ma-pop, #proj-pop, #cmp-pop) */
+  body.android-app .header-top {
+    height: 0;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+  body.android-app .header-top .split-title,
+  body.android-app .header-top .tf-strip,
+  body.android-app .header-top #sym-btn,
+  body.android-app .header-top #ctype-btn,
+  body.android-app .header-top .live-btn,
+  body.android-app .header-top .ctrl-item,
+  body.android-app .header-top .more-wrap,
+  body.android-app .header-top .ma-group > button,
+  body.android-app .header-top .proj-group > button,
+  body.android-app .header-top .btn-group > button {
+    display: none !important;
+  }
+  body.android-app .header-top .pop-menu,
+  body.android-app .header-top .ind-pop,
+  body.android-app .header-top .sym-pop {
+    pointer-events: auto;
+  }
+  body.android-app .header-bottom {
+    min-height: 28px;
+    padding: 2px 0;
+    gap: 4px 8px;
+    align-items: center;
+  }
+  body.android-app .readout {
+    font-size: 11.5px;
+    line-height: 1.3;
+    flex: 1 1 100%;
+  }
+  /* Hide desktop left vertical drawing rail & desktop status bar to maximize TradingView mobile chart canvas */
+  body.android-app .draw-rail,
+  body.android-app .statusbar {
+    display: none !important;
+  }
+  /* Selected drawing floating toolbar styled cleanly on Android */
+  body.android-app .draw-bar {
+    position: fixed;
+    top: 44px;
+    left: 8px;
+    right: 8px;
+    z-index: 44;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 5px 8px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+  body.android-app .draw-bar::-webkit-scrollbar { display: none; }
+
+  /* Full-screen Symbol Search (TradingView mobile style) */
+  body.android-app .sym-pop {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    z-index: 82 !important;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+  }
+  body.android-app .sym-close-btn {
+    display: inline-flex !important;
+    align-items: center;
+  }
+  body.android-app .sym-search-wrap {
+    padding: 10px 12px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  body.android-app .sym-search {
+    height: 38px;
+    font-size: 14px;
+    border-radius: 10px;
+    padding: 0 12px;
+  }
+  body.android-app .sym-tabs {
+    margin-top: 8px;
+    gap: 6px;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  body.android-app .sym-tabs::-webkit-scrollbar { display: none; }
+  body.android-app .sym-tab {
+    flex-shrink: 0;
+    padding: 5px 11px;
+    font-size: 12.5px;
+    border-radius: 14px;
+  }
+  body.android-app .sym-list {
+    flex: 1 1 auto;
+    max-height: none !important;
+  }
+  body.android-app .sym-item {
+    min-height: 52px;
+    padding: 8px 14px;
+  }
+
+  /* Popovers triggered from Bottom Sheets (MA config, Projected bars, Compare) appear as clean bottom cards */
+  body.android-app .header-top .ind-pop,
+  body.android-app .header-top .pop-menu {
+    position: fixed !important;
+    left: 10px !important;
+    right: 10px !important;
+    bottom: calc(var(--tv-nav-h) + 10px) !important;
+    top: auto !important;
+    width: auto !important;
+    max-width: calc(100vw - 20px) !important;
+    max-height: 70vh !important;
+    overflow-y: auto !important;
+    border-radius: 14px !important;
+    z-index: 78 !important;
+    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.26) !important;
+  }
+
+  /* Side panel (Watchlist / Notes / Trades) fills screen above the persistent 5-tab Bottom Nav */
+  body.android-app .side-panel {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--tv-nav-h);
+    width: 100% !important;
+    max-width: 100vw;
+    z-index: 48;
+    border-left: 0;
+    box-shadow: none;
+    animation: mtgPanelSlideIn 140ms ease-out;
+  }
+  body.android-app .side-hdr {
+    min-height: 50px;
+    padding: 0 14px;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  /* Bottom nav replaces the top Watchlist / Notes / Trades / Close tabs inside side-panel */
+  body.android-app .side-hdr > #side-tab-nl,
+  body.android-app .side-hdr > #side-tab-th,
+  body.android-app .side-hdr > #side-tab-al,
+  body.android-app .side-hdr > #side-close {
+    display: none !important;
+  }
+  body.android-app.tv-tab-nl .side-hdr .wl-menu-wrap,
+  body.android-app.tv-tab-th .side-hdr .wl-menu-wrap,
+  body.android-app.tv-tab-nl .wl-tv-add-btn,
+  body.android-app.tv-tab-th .wl-tv-add-btn {
+    display: none !important;
+  }
+  body.android-app.tv-tab-nl .side-hdr > #side-tab-nl,
+  body.android-app.tv-tab-th .side-hdr > #side-tab-th {
+    display: inline-flex !important;
+    font-size: 19px;
+    font-weight: 700;
+    border: 0;
+    padding: 4px 0;
+    color: var(--text);
+    background: transparent;
+    pointer-events: none;
+  }
+  body.android-app .wl-menu-wrap {
+    flex: 0 1 auto;
+  }
+  body.android-app .wl-sel-btn {
+    font-size: 20px;
+    font-weight: 700;
+    padding: 4px 2px;
+    gap: 6px;
+    width: auto;
+    border: 0 !important;
+    background: transparent !important;
+    color: var(--text) !important;
+  }
+  body.android-app .wl-tv-add-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: 18px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 24px;
+    font-weight: 400;
+    line-height: 1;
+    cursor: pointer;
+  }
+  body.android-app .wl-tv-add-btn:active {
+    background: var(--btn-hover);
+  }
+  body.android-app .wl-pop {
+    position: fixed !important;
+    top: 52px !important;
+    left: 12px !important;
+    right: 12px !important;
+    width: auto !important;
+    max-height: 70vh !important;
+    border-radius: 12px !important;
+    z-index: 80 !important;
+  }
+
+  /* TradingView-style clean Watchlist Rows */
+  body.android-app .wl-cols {
+    display: none !important;
+  }
+  body.android-app .side-bar {
+    padding: 6px 14px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--grid);
+  }
+  body.android-app .wl-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 60px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--grid);
+  }
+  body.android-app .wl-row-left {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  body.android-app .wl-grip {
+    display: none;
+  }
+  .wl-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #ffffff;
+    user-select: none;
+  }
+  .wl-title-stack {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .wl-title-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  body.android-app .wl-sym {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.2;
+  }
+  .wl-desc-sub {
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
+  }
+  .wl-right-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    flex-shrink: 0;
+    gap: 2px;
+  }
+  body.android-app .wl-px {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  body.android-app .wl-chg {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  body.android-app .wl-ext-val {
+    font-size: 11px;
+    opacity: 0.88;
+  }
+
+  /* TradingView Chart Bottom Action Strip (above Bottom Nav) */
+  .tv-chart-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: var(--tv-nav-h, 54px);
+    height: var(--tv-cbar-h, 46px);
+    z-index: 45;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    user-select: none;
+  }
+  .tv-cb-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .tv-cb-pill {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: var(--surface);
+    color: var(--text);
+    height: 34px;
+    padding: 0 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-family: var(--sans);
+    font-size: 13.5px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: none;
+    white-space: nowrap;
+  }
+  .tv-cb-pill.sym {
+    padding-left: 5px;
+    max-width: 170px;
+  }
+  .tv-cb-sym-lbl {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tv-cb-av {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 8.5px;
+    font-weight: 700;
+    color: #ffffff;
+    background: #0284c7;
+    flex-shrink: 0;
+  }
+  .tv-cb-pill.tf {
+    font-family: var(--mono);
+    font-size: 13px;
+    min-width: 44px;
+    justify-content: center;
+  }
+  .tv-cb-pill:active {
+    background: var(--btn-hover);
+  }
+  .tv-cb-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .tv-cb-ico {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    width: 38px;
+    height: 36px;
+    border-radius: 8px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tv-cb-ico svg {
+    width: 20px;
+    height: 20px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-cb-ico.active {
+    background: #e0f2fe;
+    color: #0284c7;
+  }
+  .tv-cb-ico:disabled {
+    opacity: 0.32;
+    pointer-events: none;
+  }
+  .tv-cb-ico:active {
+    background: var(--btn-hover);
+  }
+
+  /* TradingView Persistent 5-Tab Bottom Navigation Bar */
+  .tv-nav {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: var(--tv-nav-h, 54px);
+    z-index: 55;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+    padding: 0 2px;
+    user-select: none;
+  }
+  .tv-nav-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    font-family: var(--sans);
+    font-size: 10.5px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 0;
+  }
+  .tv-nav-btn svg {
+    width: 21px;
+    height: 21px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-nav-btn.active {
+    color: #0284c7;
+    font-weight: 700;
+  }
+  .tv-nav-ico-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .tv-nav-badge {
+    position: absolute;
+    top: -4px;
+    right: -10px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: #0284c7;
+    color: #ffffff;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+  }
+  .tv-nav-badge.due {
+    background: #d97706;
+  }
+
+  /* Active Drawing Mode Top Banner (TradingView mobile style) */
+  .tv-draw-banner {
+    position: fixed;
+    top: 8px;
+    left: 12px;
+    right: 12px;
+    z-index: 60;
+    background: #0f172a;
+    color: #f8fafc;
+    border-radius: 10px;
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.32);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .tv-draw-banner-done {
+    appearance: none;
+    border: 0;
+    border-radius: 6px;
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 12px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  /* TradingView Menu Tab View */
+  .tv-menu-view {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--tv-nav-h, 54px);
+    z-index: 50;
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+  }
+  .tv-menu-hdr {
+    min-height: 52px;
+    padding: 0 16px;
+    background: var(--bg);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .tv-menu-title {
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .tv-menu-sub {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .tv-menu-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px 12px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .tv-menu-sec {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    flex-shrink: 0;
+  }
+  .tv-menu-sec-hdr {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 10px 14px 4px;
+  }
+  .tv-menu-row {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-top: 1px solid var(--grid);
+    background: transparent;
+    color: var(--text);
+    min-height: 48px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14.5px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tv-menu-row:first-of-type { border-top: 0; }
+  .tv-menu-row:active { background: var(--btn-hover); }
+  .tv-menu-val {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .tv-menu-val.on {
+    color: #0284c7;
+    font-weight: 700;
+  }
+
+  /* Reusable TradingView Mobile Bottom Sheet */
+  .tv-sheet-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 74;
+    background: rgba(15, 23, 42, 0.42);
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+  .tv-sheet {
+    width: 100%;
+    max-width: 560px;
+    max-height: 78vh;
+    background: var(--bg);
+    color: var(--text);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -10px 36px rgba(15, 23, 42, 0.24);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: tvSheetUp 160ms ease-out;
+  }
+  @keyframes tvSheetUp {
+    from { transform: translateY(28px); opacity: 0.9; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  .tv-sheet-handle {
+    width: 38px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--border);
+    margin: 8px auto 2px;
+    flex-shrink: 0;
+  }
+  .tv-sheet-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 16px 10px;
+    border-bottom: 1px solid var(--grid);
+    flex-shrink: 0;
+  }
+  .tv-sheet-title {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .tv-sheet-close {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 24px;
+    line-height: 1;
+    width: 32px;
+    height: 32px;
+    cursor: pointer;
+  }
+  .tv-sheet-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px 14px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .tv-sh-lbl {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  .tv-sh-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .tv-sh-grid.cols-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .tv-sh-grid.cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tv-sh-btn {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    min-height: 42px;
+    padding: 7px 8px;
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    cursor: pointer;
+    text-align: center;
+  }
+  .tv-sh-btn.mono { font-family: var(--mono); }
+  .tv-sh-btn.active {
+    background: #e0f2fe;
+    border-color: #0284c7;
+    color: #0369a1;
+  }
+  .tv-sh-btn.danger {
+    color: var(--down);
+    border-color: rgba(242, 54, 69, 0.35);
+  }
+  .tv-sh-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+  .tv-sh-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .tv-sh-row {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-top: 1px solid var(--grid);
+    background: var(--bg);
+    color: var(--text);
+    min-height: 46px;
+    padding: 9px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+  }
+  .tv-sh-row:first-child { border-top: 0; }
+  .tv-sh-row:active { background: var(--btn-hover); }
+  .tv-sh-pill {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .tv-sh-pill.on {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+  }
+
+  /* Landscape phone mode: maximize chart height just like TradingView Android */
+  @media (orientation: landscape) and (max-height: 520px) {
+    body.android-app.tv-tab-chart .tv-nav {
+      display: none !important;
+    }
+    body.android-app.tv-tab-chart .tv-chart-bar {
+      bottom: 0;
+      height: 40px;
+    }
+    body.android-app.tv-tab-chart .app {
+      padding-bottom: 40px;
+    }
+  }
+
+  /* Dark mode for TradingView Android components */
+  @media (prefers-color-scheme: dark) {
+    body.android-app .tv-nav-btn.active,
+    body.android-app .tv-menu-val.on,
+    body.android-app .sym-close-btn {
+      color: #38bdf8;
+    }
+    body.android-app .tv-cb-ico.active,
+    body.android-app .tv-sh-btn.active,
+    body.android-app .tv-sh-pill.on {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #7dd3fc;
+    }
+    body.android-app .tv-draw-banner {
+      background: #1e293b;
+      border: 1px solid #334155;
+    }
+    body.android-app .tv-sheet {
+      box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.58);
+    }
+  }

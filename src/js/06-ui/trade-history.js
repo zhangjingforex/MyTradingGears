@@ -802,6 +802,7 @@
     const n = tradeHistoryState.trades.length;
     thTabCntEl.textContent = String(n);
     thTabCntEl.hidden = n === 0;
+    if (typeof syncAndroidNavBadges === "function") syncAndroidNavBadges();
   }
 
   function isTradeHistoryVisible() {
@@ -1128,8 +1129,8 @@
 
   function jumpToTradeReview(trade, keepRawToggle = false) {
     if (!trade) return;
-    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-      closeSidePanel(false);
+    if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+      setAndroidTab("chart");
     }
     if (replayActive || replayPicking) exitReplay();
     if (!keepRawToggle) thViewRawEtf = false;

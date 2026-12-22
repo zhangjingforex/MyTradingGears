@@ -268,6 +268,7 @@
         : (b.dataset.baseTitle || b.title);
     }
     for (const b of scaleBtns) b.classList.toggle("active", b.dataset.scale === scaleMode);
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     const periods = getMaPeriods(timeframe);
     const maAvail = Boolean(periods);
     const maActive = maAvail && showMa && MAS.some((m) => m.enabled);

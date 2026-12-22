@@ -1554,15 +1554,47 @@
         extChgHtml = `<span class="wl-ext-val ${eCls}" title="${tipEsc}">${escHtml(ePctTxt)}</span>`;
       }
       const pxTxt = it.q ? fmtWlPrice(it.sym, it.q.px) : "\u2014";
-      row.innerHTML =
-        `<span class="wl-sym-col"><span class="wl-lead"><span class="wl-grip" aria-hidden="true" title="Drag to reorder">\u22ee\u22ee</span><span class="wl-sym">${escHtml(it.sym.label)}</span></span>${extTagHtml}</span>` +
-        `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
-        `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>`;
+      const isAndroidRow = typeof isAndroidApp === "function" && isAndroidApp();
+      if (isAndroidRow) {
+        const av = typeof tvSymbolAvatar === "function" ? tvSymbolAvatar(it.sym) : { txt: it.sym.label.slice(0, 3), bg: "#0284c7" };
+        const desc = it.sym.desc && it.sym.desc !== it.sym.label ? it.sym.desc : (it.sym.exchange || "");
+        const descHtml = desc ? `<span class="wl-desc-sub">${escHtml(desc)}</span>` : "";
+        row.innerHTML =
+          `<span class="wl-row-left">` +
+            `<span class="wl-avatar" style="background:${escHtml(av.bg)}">${escHtml(av.txt)}</span>` +
+            `<span class="wl-title-stack"><span class="wl-title-line"><span class="wl-sym">${escHtml(it.sym.label)}</span>${extTagHtml}</span>${descHtml}</span>` +
+          `</span>` +
+          `<span class="wl-right-stack">` +
+            `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
+            `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>` +
+          `</span>`;
+      } else {
+        row.innerHTML =
+          `<span class="wl-sym-col"><span class="wl-lead"><span class="wl-grip" aria-hidden="true" title="Drag to reorder">\u22ee\u22ee</span><span class="wl-sym">${escHtml(it.sym.label)}</span></span>${extTagHtml}</span>` +
+          `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
+          `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>`;
+      }
       row.addEventListener("pointerenter", () => scheduleWlHoverPop(it.sym, row));
       row.addEventListener("pointermove", () => { if (wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
+      let wlLpTimer = null;
+      let wlLpFired = false;
+      let wlLpStart = null;
+      const clearWlLp = () => { if (wlLpTimer) { clearTimeout(wlLpTimer); wlLpTimer = null; } wlLpStart = null; };
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
-        if (e.pointerType === "touch" && !e.target.closest(".wl-grip")) return;
+        wlLpFired = false;
+        if (e.pointerType === "touch") {
+          if (isAndroidRow) {
+            const cx = e.clientX, cy = e.clientY;
+            wlLpStart = { x: cx, y: cy };
+            wlLpTimer = setTimeout(() => {
+              wlLpTimer = null;
+              wlLpFired = true;
+              openWatchlistRowContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: cx, clientY: cy }, it, idx, items.length);
+            }, 480);
+          }
+          if (!e.target.closest(".wl-grip")) return;
+        }
         wlDrag = {
           fromIdx: idx,
           targetIdx: idx,
@@ -1573,13 +1605,20 @@
           pointerId: e.pointerId,
         };
       });
+      if (isAndroidRow) {
+        row.addEventListener("pointermove", (e) => {
+          if (wlLpStart && Math.hypot(e.clientX - wlLpStart.x, e.clientY - wlLpStart.y) > 8) clearWlLp();
+        });
+        row.addEventListener("pointerup", clearWlLp);
+        row.addEventListener("pointercancel", clearWlLp);
+      }
       row.addEventListener("contextmenu", (e) => { hideWlHoverPop(); openWatchlistRowContextMenu(e, it, idx, items.length); });
       row.addEventListener("click", () => {
-        if (wlJustDragged) return;
+        if (wlJustDragged || wlLpFired) { wlLpFired = false; return; }
         hideWlHoverPop();
         setSymbol(it.sym.id);
-        if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden) {
-          closeSidePanel(false);
+        if (isAndroidRow && typeof setAndroidTab === "function") {
+          setAndroidTab("chart");
         }
       });
       wlListEl.appendChild(row);

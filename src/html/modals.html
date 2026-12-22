@@ -266,4 +266,77 @@
       </div>
     </div>
   </div>
+  <!-- TradingView-style Android Mobile UI (hidden on desktop browsers) -->
+  <div class="tv-draw-banner" id="tv-draw-banner" hidden>
+    <span class="tv-draw-banner-txt" id="tv-draw-banner-txt">Tap chart to place drawing</span>
+    <button type="button" class="tv-draw-banner-done" id="tv-draw-banner-done">Done</button>
+  </div>
+  <div class="tv-menu-view" id="tv-menu-view" hidden aria-label="Menu">
+    <div class="tv-menu-hdr">
+      <span class="tv-menu-title" id="tv-menu-title">Menu</span>
+      <span class="tv-menu-sub" id="tv-menu-sub">MyTradingGears</span>
+    </div>
+    <div class="tv-menu-scroll" id="tv-menu-scroll"></div>
+  </div>
+  <div class="tv-chart-bar" id="tv-chart-bar" hidden role="toolbar" aria-label="Chart controls">
+    <div class="tv-cb-left">
+      <button type="button" class="tv-cb-pill sym" id="tv-cb-sym" title="Switch symbol (swipe up/down for next/prev in watchlist)">
+        <span class="tv-cb-av" id="tv-cb-av">BTC</span>
+        <span class="tv-cb-sym-lbl" id="tv-cb-sym-lbl">BTC/USD</span>
+      </button>
+      <button type="button" class="tv-cb-pill tf" id="tv-cb-tf" title="Change timeframe (swipe up/down to step)">1D</button>
+    </div>
+    <div class="tv-cb-acts">
+      <button type="button" class="tv-cb-ico" id="tv-cb-draw" title="Drawing Tools" aria-label="Drawing Tools">
+        <svg viewBox="0 0 20 20"><path d="M13.8 3.2a1.8 1.8 0 0 1 2.55 2.55L7.6 14.5l-3.6.9.9-3.6 8.9-8.6Z"/><path d="M12.2 4.8l2.5 2.5"/></svg>
+      </button>
+      <button type="button" class="tv-cb-ico" id="tv-cb-ind" title="Indicators" aria-label="Indicators">
+        <svg viewBox="0 0 20 20"><path d="M3 14.5 7.5 9.5 11.2 12.2 17 5.5"/><path d="M13.8 5.5H17v3.2"/></svg>
+      </button>
+      <button type="button" class="tv-cb-ico" id="tv-cb-undo" title="Undo" aria-label="Undo" disabled>
+        <svg viewBox="0 0 20 20"><path d="M7.5 6 3.5 9.8l4 3.8"/><path d="M4 9.8h7.5a4.5 4.5 0 1 1 0 9H9"/></svg>
+      </button>
+      <button type="button" class="tv-cb-ico" id="tv-cb-more" title="Chart Actions" aria-label="Chart Actions">
+        <svg viewBox="0 0 20 20"><circle cx="4.5" cy="10" r="1.4" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.4" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.4" fill="currentColor" stroke="none"/></svg>
+      </button>
+    </div>
+  </div>
+  <nav class="tv-nav" id="tv-nav" hidden aria-label="Main navigation">
+    <button type="button" class="tv-nav-btn active" data-tvtab="wl" id="tv-nav-wl">
+      <svg viewBox="0 0 22 22"><path d="M4 5.5h14M4 11h14M4 16.5h9.5"/><circle cx="17" cy="16.5" r="2.2"/></svg>
+      <span>Watchlist</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="chart" id="tv-nav-chart">
+      <svg viewBox="0 0 22 22"><path d="M7 4v3m0 8v3M5.5 7h3v8h-3zM15 5v2.5m0 6.5v3M13.5 7.5h3V14h-3z"/></svg>
+      <span>Chart</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="nl" id="tv-nav-nl">
+      <span class="tv-nav-ico-wrap">
+        <svg viewBox="0 0 22 22"><path d="M4.5 5.5A2 2 0 0 1 6.5 3.5h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H10l-3.8 3v-3H6.5a2 2 0 0 1-2-2v-8Z"/><path d="M8 8h6M8 11.5h4.5"/></svg>
+        <span class="tv-nav-badge" id="tv-nav-nl-badge" hidden></span>
+      </span>
+      <span>Notes</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="th" id="tv-nav-th">
+      <span class="tv-nav-ico-wrap">
+        <svg viewBox="0 0 22 22"><path d="M5 3.5h12v15l-2.5-1.6L12 18.5l-2.5-1.6L7 18.5 5 17V3.5Z"/><path d="M8 8h6M8 11.5h6M8 15h3.5"/></svg>
+        <span class="tv-nav-badge" id="tv-nav-th-badge" hidden></span>
+      </span>
+      <span>Trades</span>
+    </button>
+    <button type="button" class="tv-nav-btn" data-tvtab="menu" id="tv-nav-menu">
+      <svg viewBox="0 0 22 22"><path d="M4 6h14M4 11h14M4 16h14"/></svg>
+      <span>Menu</span>
+    </button>
+  </nav>
+  <div class="tv-sheet-backdrop" id="tv-sheet-backdrop" hidden>
+    <div class="tv-sheet" id="tv-sheet" role="dialog" aria-modal="true" aria-labelledby="tv-sheet-title">
+      <div class="tv-sheet-handle" aria-hidden="true"></div>
+      <div class="tv-sheet-hdr">
+        <span class="tv-sheet-title" id="tv-sheet-title">Options</span>
+        <button type="button" class="tv-sheet-close" id="tv-sheet-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="tv-sheet-body" id="tv-sheet-body"></div>
+    </div>
+  </div>
 </div>

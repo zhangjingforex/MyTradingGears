@@ -765,8 +765,14 @@
 
   function setSymbol(rawId, initial = false) {
     const sym = initial ? resolveInitialSymbol(rawId) : resolveSymbol(rawId);
+    const wasPickerOpen = pickerOpen;
     closeSymbolPicker();
-    if (symbolInitialized && activeSymbol && activeSymbol.id === sym.id) return;
+    if (symbolInitialized && activeSymbol && activeSymbol.id === sym.id) {
+      if (wasPickerOpen && typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+        setAndroidTab("chart");
+      }
+      return;
+    }
 
     cancelDailyFetch();
     cancelHourlyFetch();
@@ -884,6 +890,10 @@
       suspendLiveForIndex();
     }
     refreshTitle(true);
+    if (wasPickerOpen && typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+      setAndroidTab("chart");
+    }
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     scheduleDraw();
   }
 

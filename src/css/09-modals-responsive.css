@@ -258,47 +258,7 @@
     .wl-hover-pop, .nl-hover-pop { display: none !important; }
   }
 
-  /* Android App mode: Watchlist-first full-screen panel with smooth right-edge reveal */
   @keyframes mtgPanelSlideIn {
-    from { transform: translateX(14%); opacity: 0.92; }
+    from { transform: translateX(10%); opacity: 0.94; }
     to { transform: translateX(0); opacity: 1; }
-  }
-  body.android-app .side-panel {
-    position: fixed;
-    inset: 0;
-    width: 100% !important;
-    max-width: 100vw;
-    z-index: 48;
-    border-left: 0;
-    box-shadow: none;
-    animation: mtgPanelSlideIn 160ms ease-out;
-  }
-  body.android-app .side-hdr {
-    min-height: 44px;
-    padding: 0 10px;
-    gap: 6px;
-  }
-  body.android-app .side-tab {
-    font-size: 14px;
-    padding: 8px 10px;
-  }
-  body.android-app .side-close {
-    width: 36px;
-    height: 36px;
-    font-size: 22px;
-  }
-  body.android-app .wl-row {
-    min-height: 46px;
-    padding: 8px 12px;
-  }
-  body.android-app .wl-cols {
-    padding: 6px 12px;
-  }
-  body.android-app .nl-item,
-  body.android-app .th-item {
-    padding: 10px 12px;
-  }
-  body.android-app .wl-hover-pop,
-  body.android-app .nl-hover-pop {
-    display: none !important;
   }

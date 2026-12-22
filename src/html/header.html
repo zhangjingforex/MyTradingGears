@@ -9,7 +9,10 @@
           </button>
           <div id="sym-pop" class="sym-pop" hidden>
             <div class="sym-search-wrap">
-              <input id="sym-search" class="sym-search" type="text" placeholder="Search crypto, stocks, commodities, indices (BTC, AAPL, Oil, Gold, BCOM, SPX…)" autocomplete="off" spellcheck="false" aria-label="Search crypto, US, HK, or China stocks, forex, commodities, futures, or indices">
+              <div class="sym-search-row">
+                <input id="sym-search" class="sym-search" type="text" placeholder="Search crypto, stocks, commodities, indices (BTC, AAPL, Oil, Gold, BCOM, SPX…)" autocomplete="off" spellcheck="false" aria-label="Search crypto, US, HK, or China stocks, forex, commodities, futures, or indices">
+                <button type="button" class="sym-close-btn" id="sym-close-btn" hidden>Close</button>
+              </div>
               <div class="sym-tabs" id="sym-tabs" role="tablist" aria-label="Symbol category">
                 <button type="button" class="sym-tab active" data-cat="all" role="tab" aria-selected="true">All</button>
                 <button type="button" class="sym-tab" data-cat="crypto" role="tab" aria-selected="false">Crypto</button>

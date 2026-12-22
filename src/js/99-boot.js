@@ -50,6 +50,7 @@
     if (corrModal && !corrModal.hidden && typeof renderCorrCharts === "function") renderCorrCharts();
     if (volModal && !volModal.hidden && typeof renderVolCharts === "function") renderVolCharts();
     lastHintText = "";
+    if (typeof syncAndroidLangUi === "function") syncAndroidLangUi();
     scheduleHeaderOverflow(true);
     scheduleDraw(true);
   };

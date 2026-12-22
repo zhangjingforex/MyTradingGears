@@ -222,6 +222,7 @@
     const r = redoStacks.get(id);
     if (undoBtn) undoBtn.disabled = !u || !u.length;
     if (redoBtn) redoBtn.disabled = !r || !r.length;
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
   }
 
   function undoDrawing() {

@@ -1,5 +1,5 @@
 
-  // --- Optional Android WebView native bridge (no-op on desktop browsers) ---
+  // --- Optional Android WebView native bridge & TradingView-style mobile UI (no-op on desktop browsers) ---
   function getAndroidBridge() {
     try {
       return window.MyTradingGearsAndroid && typeof window.MyTradingGearsAndroid === "object"
@@ -14,14 +14,631 @@
     return Boolean(getAndroidBridge());
   }
 
+  const TV_AVATAR_PALETTE = [
+    "#0284c7", "#089981", "#0f766e", "#d97706",
+    "#2563eb", "#dc2626", "#334155", "#0369a1",
+  ];
+  const TV_AVATAR_OVERRIDES = {
+    "BTC-USD": { txt: "BTC", bg: "#f59e0b" },
+    "ETH-USD": { txt: "ETH", bg: "#0284c7" },
+    "SOL-USD": { txt: "SOL", bg: "#0f766e" },
+    "XRP-USD": { txt: "XRP", bg: "#334155" },
+    "DOGE-USD": { txt: "DOGE", bg: "#d97706" },
+    ".SPX": { txt: "500", bg: "#dc2626" },
+    ".IXIC": { txt: "NDQ", bg: "#0284c7" },
+    ".NDX": { txt: "100", bg: "#0284c7" },
+    "QQQ": { txt: "100", bg: "#0284c7" },
+    "SPY": { txt: "500", bg: "#dc2626" },
+    ".DJI": { txt: "30", bg: "#1d4ed8" },
+    ".VIX": { txt: "VIX", bg: "#d97706" },
+    ".DXY": { txt: "$", bg: "#059669" },
+    "@GC.1": { txt: "Au", bg: "#ca8a04" },
+    "@SI.1": { txt: "Ag", bg: "#64748b" },
+    "@CL.1": { txt: "OIL", bg: "#0f172a" },
+    "@NG.1": { txt: "NG", bg: "#0284c7" },
+  };
+
+  function tvSymbolAvatar(sym) {
+    if (!sym) return { txt: "?", bg: "#0284c7" };
+    const ov = TV_AVATAR_OVERRIDES[sym.id] || TV_AVATAR_OVERRIDES[sym.label];
+    if (ov) return ov;
+    const raw = String(sym.label || sym.id || "?")
+      .replace(/\/USD$/i, "")
+      .replace(/\.(HK|SS|SZ|IDX)$/i, "")
+      .replace(/^[@.]/, "")
+      .replace(/1!$/, "");
+    let txt = raw.slice(0, 4).toUpperCase();
+    if (/^TOTAL/i.test(raw)) txt = "CAP";
+    let h = 0;
+    for (let i = 0; i < raw.length; i++) h = (h * 31 + raw.charCodeAt(i)) >>> 0;
+    const bg = sym.kind === "crypto" || sym.kind === "index"
+      ? TV_AVATAR_PALETTE[h % TV_AVATAR_PALETTE.length]
+      : TV_AVATAR_PALETTE[(h + 2) % TV_AVATAR_PALETTE.length];
+    return { txt: txt || "?", bg };
+  }
+
+  const tvNavEl = document.getElementById("tv-nav");
+  const tvChartBarEl = document.getElementById("tv-chart-bar");
+  const tvCbSymBtn = document.getElementById("tv-cb-sym");
+  const tvCbAvEl = document.getElementById("tv-cb-av");
+  const tvCbSymLbl = document.getElementById("tv-cb-sym-lbl");
+  const tvCbTfBtn = document.getElementById("tv-cb-tf");
+  const tvCbDrawBtn = document.getElementById("tv-cb-draw");
+  const tvCbIndBtn = document.getElementById("tv-cb-ind");
+  const tvCbUndoBtn = document.getElementById("tv-cb-undo");
+  const tvCbMoreBtn = document.getElementById("tv-cb-more");
+  const tvDrawBannerEl = document.getElementById("tv-draw-banner");
+  const tvDrawBannerTxt = document.getElementById("tv-draw-banner-txt");
+  const tvDrawBannerDone = document.getElementById("tv-draw-banner-done");
+  const tvMenuViewEl = document.getElementById("tv-menu-view");
+  const tvMenuTitleEl = document.getElementById("tv-menu-title");
+  const tvMenuScrollEl = document.getElementById("tv-menu-scroll");
+  const tvSheetBackdropEl = document.getElementById("tv-sheet-backdrop");
+  const tvSheetTitleEl = document.getElementById("tv-sheet-title");
+  const tvSheetCloseBtn = document.getElementById("tv-sheet-close");
+  const tvSheetBodyEl = document.getElementById("tv-sheet-body");
+  const tvNavNlBadge = document.getElementById("tv-nav-nl-badge");
+  const tvNavThBadge = document.getElementById("tv-nav-th-badge");
+  const wlTvAddBtn = document.getElementById("wl-tv-add-btn");
+  const symCloseBtn = document.getElementById("sym-close-btn");
+
+  const TV_TOOL_NAMES = {
+    select: "Cursor",
+    trend: "Trendline",
+    ray: "Ray",
+    channel: "Channel",
+    hline: "Horiz. Line",
+    hray: "Horiz. Ray",
+    vline: "Vert. Line",
+    prange: "Price Range",
+    ptarget: "Price Target",
+    text: "Text",
+    note: "Note Marker",
+    measure: "Measure",
+  };
+
+  var androidUiReady = false;
+  let androidActiveTab = "wl"; // "wl" | "chart" | "nl" | "th" | "menu"
+  let tvActiveSheet = null; // null | "tf" | "draw" | "ind" | "more"
+
+  function syncAndroidNavState(tab) {
+    if (!androidUiReady || !isAndroidApp()) return;
+    androidActiveTab = tab;
+    document.body.classList.remove("tv-tab-wl", "tv-tab-chart", "tv-tab-nl", "tv-tab-th", "tv-tab-menu");
+    document.body.classList.add(`tv-tab-${tab}`);
+    if (tvNavEl) {
+      tvNavEl.hidden = false;
+      tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tvtab === tab);
+      });
+    }
+    if (tvChartBarEl) tvChartBarEl.hidden = tab !== "chart";
+    if (tvMenuViewEl) tvMenuViewEl.hidden = tab !== "menu";
+    syncAndroidChartBar();
+  }
+
+  function setAndroidTab(tab) {
+    if (!isAndroidApp() || IS_EMBED) return;
+    closeTvSheet();
+    closeAllPopovers();
+    if (tab === "wl" || tab === "nl" || tab === "th") {
+      if (tvMenuViewEl) tvMenuViewEl.hidden = true;
+      openSidePanel(tab, false, false);
+      syncAndroidNavState(tab);
+    } else if (tab === "menu") {
+      if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
+      syncAndroidNavState("menu");
+      renderTvMenuView();
+    } else {
+      if (tvMenuViewEl) tvMenuViewEl.hidden = true;
+      if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
+      syncAndroidNavState("chart");
+      resize();
+    }
+  }
+
+  function syncAndroidChartBar() {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (activeSymbol) {
+      const lbl = replayBlind ? t("HIDDEN") : activeSymbol.label;
+      if (tvCbSymLbl) tvCbSymLbl.textContent = lbl;
+      if (tvCbAvEl) {
+        const av = replayBlind ? { txt: "?", bg: "#64748b" } : tvSymbolAvatar(activeSymbol);
+        tvCbAvEl.textContent = av.txt;
+        tvCbAvEl.style.background = av.bg;
+      }
+    }
+    if (tvCbTfBtn) tvCbTfBtn.textContent = timeframe;
+    const isDrawing = Boolean(activeTool && activeTool !== "select");
+    if (tvCbDrawBtn) tvCbDrawBtn.classList.toggle("active", isDrawing);
+    if (tvCbUndoBtn && undoBtn) tvCbUndoBtn.disabled = undoBtn.disabled;
+    if (tvDrawBannerEl) {
+      const showBanner = androidActiveTab === "chart" && isDrawing;
+      tvDrawBannerEl.hidden = !showBanner;
+      if (showBanner && tvDrawBannerTxt) {
+        const nm = t(TV_TOOL_NAMES[activeTool] || activeTool);
+        tvDrawBannerTxt.textContent = isZh() ? `点击图表放置：${nm}` : `Tap chart to place: ${nm}`;
+      }
+      if (tvDrawBannerDone) tvDrawBannerDone.textContent = t("Done");
+    }
+    if (tvActiveSheet && tvSheetBackdropEl && !tvSheetBackdropEl.hidden) {
+      renderTvSheet(tvActiveSheet);
+    }
+    if (androidActiveTab === "menu" && tvMenuViewEl && !tvMenuViewEl.hidden) {
+      renderTvMenuView();
+    }
+  }
+
+  function syncAndroidNavBadges(noteCnt = null, noteDueCnt = null) {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (tvNavNlBadge) {
+      let c = noteCnt;
+      let d = noteDueCnt;
+      if (c === null || d === null) {
+        c = 0; d = 0;
+        const now = Date.now();
+        const src = drawingsBySym && typeof drawingsBySym === "object" ? drawingsBySym : {};
+        for (const list of Object.values(src)) {
+          if (!Array.isArray(list)) continue;
+          for (let i = 0; i < list.length; i++) {
+            const dr = list[i];
+            if (dr && dr.type === "note" && String(dr.text || "").trim()) {
+              c++;
+              const s = noteAlertSummary(dr, now);
+              if (s.hasDue) d += s.dueList.length;
+            }
+          }
+        }
+      }
+      tvNavNlBadge.textContent = String(d > 0 ? d : c);
+      tvNavNlBadge.hidden = c === 0 && d === 0;
+      tvNavNlBadge.classList.toggle("due", d > 0);
+    }
+    if (tvNavThBadge && thTabCntEl) {
+      const tTxt = thTabCntEl.textContent || "";
+      const tNum = parseInt(tTxt, 10) || 0;
+      tvNavThBadge.textContent = String(tNum);
+      tvNavThBadge.hidden = tNum === 0;
+    }
+  }
+
+  function closeTvSheet() {
+    tvActiveSheet = null;
+    if (tvSheetBackdropEl) tvSheetBackdropEl.hidden = true;
+  }
+
+  function openTvSheet(kind) {
+    if (!tvSheetBackdropEl || !tvSheetBodyEl) return;
+    closeAllPopovers();
+    tvActiveSheet = kind;
+    renderTvSheet(kind);
+    tvSheetBackdropEl.hidden = false;
+  }
+
+  function makeSheetSection(labelText) {
+    const wrap = document.createElement("div");
+    if (labelText) {
+      const lbl = document.createElement("div");
+      lbl.className = "tv-sh-lbl";
+      lbl.textContent = t(labelText);
+      wrap.appendChild(lbl);
+    }
+    return wrap;
+  }
+
+  function makeSheetListRow(labelText, valText, isOn, onClick) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tv-sh-row";
+    const sp = document.createElement("span");
+    sp.textContent = t(labelText);
+    btn.appendChild(sp);
+    if (valText !== null && valText !== undefined) {
+      const pill = document.createElement("span");
+      pill.className = "tv-sh-pill" + (isOn ? " on" : "");
+      pill.textContent = t(valText);
+      btn.appendChild(pill);
+    }
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  function renderTvSheet(kind) {
+    if (!tvSheetBodyEl || !tvSheetTitleEl) return;
+    tvSheetBodyEl.textContent = "";
+
+    if (kind === "tf") {
+      tvSheetTitleEl.textContent = t("Timeframe");
+      const canHr = hasHourlyData();
+      const groups = [
+        { lbl: "Hours", tfs: ["1H", "2H", "3H", "4H", "6H", "8H", "12H"], hr: true },
+        { lbl: "Days", tfs: ["1D", "2D", "3D", "4D"], hr: false },
+        { lbl: "Weeks", tfs: ["1W", "2W", "3W"], hr: false },
+        { lbl: "Months / Year", tfs: ["1M", "2M", "3M", "4M", "6M", "1Y"], hr: false },
+      ];
+      for (const g of groups) {
+        const sec = makeSheetSection(g.lbl);
+        const grid = document.createElement("div");
+        grid.className = "tv-sh-grid";
+        for (const tf of g.tfs) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "tv-sh-btn mono" + (timeframe === tf ? " active" : "");
+          b.textContent = tf;
+          b.disabled = g.hr && !canHr;
+          b.addEventListener("click", () => {
+            setTimeframe(tf);
+            closeTvSheet();
+          });
+          grid.appendChild(b);
+        }
+        sec.appendChild(grid);
+        tvSheetBodyEl.appendChild(sec);
+      }
+      return;
+    }
+
+    if (kind === "draw") {
+      tvSheetTitleEl.textContent = t("Drawing Tools");
+      const tools = [
+        "trend", "ray", "channel",
+        "hline", "hray", "vline",
+        "prange", "ptarget", "measure",
+        "note", "text", "select",
+      ];
+      const sec1 = makeSheetSection("Tools");
+      const grid = document.createElement("div");
+      grid.className = "tv-sh-grid cols-3";
+      for (const tid of tools) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn" + (activeTool === tid ? " active" : "");
+        b.textContent = t(TV_TOOL_NAMES[tid] || tid);
+        b.addEventListener("click", () => {
+          setActiveTool(tid);
+          closeTvSheet();
+        });
+        grid.appendChild(b);
+      }
+      sec1.appendChild(grid);
+      tvSheetBodyEl.appendChild(sec1);
+
+      const sec2 = makeSheetSection("Drawing Controls");
+      const g2 = document.createElement("div");
+      g2.className = "tv-sh-grid cols-3";
+      const addCtrl = (label, active, danger, dis, fn) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn" + (active ? " active" : "") + (danger ? " danger" : "");
+        b.textContent = t(label);
+        b.disabled = Boolean(dis);
+        b.addEventListener("click", () => { fn(); renderTvSheet("draw"); });
+        g2.appendChild(b);
+      };
+      const magLbl = !magnetOn ? "Magnet: Off" : (magnetStrength === "strong" ? "Magnet: Strong" : "Magnet: Weak");
+      addCtrl(magLbl, magnetOn, false, false, () => {
+        if (!magnetOn) { magnetOn = true; magnetStrength = "strong"; }
+        else if (magnetStrength === "strong") { magnetStrength = "weak"; }
+        else { magnetOn = false; }
+        saveDrawPrefs(); syncDrawPrefsUi();
+      });
+      addCtrl(drawLocked ? "Locked All" : "Lock All", drawLocked, false, false, () => {
+        if (lockDrawBtn) lockDrawBtn.click();
+      });
+      addCtrl(drawHidden ? "Hidden" : "Hide All", drawHidden, false, false, () => {
+        if (hideDrawBtn) hideDrawBtn.click();
+      });
+      addCtrl("Undo", false, false, undoBtn && undoBtn.disabled, () => { undoDrawing(); });
+      addCtrl("Redo", false, false, redoBtn && redoBtn.disabled, () => { redoDrawing(); });
+      addCtrl("Clear All", false, true, false, () => {
+        closeTvSheet();
+        if (clearDrawBtn) clearDrawBtn.click();
+      });
+      sec2.appendChild(g2);
+      tvSheetBodyEl.appendChild(sec2);
+      return;
+    }
+
+    if (kind === "ind") {
+      tvSheetTitleEl.textContent = t("Indicators");
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      const maOn = Boolean(showMa && getMaPeriods(timeframe));
+      list.appendChild(makeSheetListRow("Moving Averages (MA)", maOn ? "ON" : "OFF", maOn, () => {
+        toggleMa(); renderTvSheet("ind");
+      }));
+      list.appendChild(makeSheetListRow("Configure MA Periods\u2026", "\u203a", false, () => {
+        closeTvSheet();
+        if (maCfgBtn) maCfgBtn.click();
+      }));
+      list.appendChild(makeSheetListRow("MACD", showMacd ? "ON" : "OFF", showMacd, () => {
+        toggleMacd(); renderTvSheet("ind");
+      }));
+      const extraDefs = [
+        ["vol", "Volume"],
+        ["rsi", "RSI (14)"],
+        ["stoch", "Stochastic"],
+        ["atr", "ATR"],
+      ];
+      for (const [key, lbl] of extraDefs) {
+        const on = Boolean(ind[key]);
+        list.appendChild(makeSheetListRow(lbl, on ? "ON" : "OFF", on, () => {
+          ind[key] = !ind[key];
+          lsMergeObj("tv.ind", { [key]: ind[key] }, DEFAULT_IND);
+          recomputeExtraIndicators();
+          syncFxUi();
+          scheduleDraw(true);
+          renderTvSheet("ind");
+        }));
+      }
+      const anomOn = Boolean(anomalyFixEnabled);
+      list.appendChild(makeSheetListRow("Anomaly Fix", anomOn ? "ON" : "OFF", anomOn, () => {
+        if (typeof toggleAllAnomalyFixes === "function") toggleAllAnomalyFixes();
+        renderTvSheet("ind");
+      }));
+      list.appendChild(makeSheetListRow("Projected Candles", projEnabled ? "ON" : "OFF", projEnabled, () => {
+        toggleProjection(); renderTvSheet("ind");
+      }));
+      list.appendChild(makeSheetListRow("Configure Projected Candles\u2026", "\u203a", false, () => {
+        closeTvSheet();
+        if (projCfgBtn) projCfgBtn.click();
+      }));
+      list.appendChild(makeSheetListRow("Compare / Overlay Symbol\u2026", compareList.length ? `${compareList.length}` : "\u203a", compareList.length > 0, () => {
+        closeTvSheet();
+        if (cmpBtn) cmpBtn.click();
+      }));
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
+    if (kind === "more") {
+      tvSheetTitleEl.textContent = t("Chart Actions");
+      const secStyle = makeSheetSection("Chart Type");
+      const gStyle = document.createElement("div");
+      gStyle.className = "tv-sh-grid cols-3";
+      const ctypes = [
+        ["hollow", "Hollow"], ["candles", "Candles"], ["ha", "Heikin-Ashi"],
+        ["bars", "Bars"], ["line", "Line"], ["area", "Area"],
+      ];
+      for (const [cid, clbl] of ctypes) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn" + (chartType === cid ? " active" : "");
+        b.textContent = t(clbl);
+        b.addEventListener("click", () => {
+          const item = document.querySelector(`#ctype-pop [data-ctype="${cid}"]`);
+          if (item) item.click();
+          closeTvSheet();
+        });
+        gStyle.appendChild(b);
+      }
+      secStyle.appendChild(gStyle);
+      tvSheetBodyEl.appendChild(secStyle);
+
+      const secScale = makeSheetSection("Price Scale");
+      const gScale = document.createElement("div");
+      gScale.className = "tv-sh-grid";
+      for (const [sc, slbl] of [["log", "Log"], ["linear", "Lin"], ["pct", "%"]]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "tv-sh-btn mono" + (scaleMode === sc ? " active" : "");
+        b.textContent = slbl;
+        b.addEventListener("click", () => {
+          const btn = document.querySelector(`[data-scale="${sc}"]`);
+          if (btn) btn.click();
+          renderTvSheet("more");
+        });
+        gScale.appendChild(b);
+      }
+      const autoB = document.createElement("button");
+      autoB.type = "button";
+      autoB.className = "tv-sh-btn mono" + (autoScale ? " active" : "");
+      autoB.textContent = t("Auto");
+      autoB.addEventListener("click", () => {
+        if (autoBtn) autoBtn.click();
+        renderTvSheet("more");
+      });
+      gScale.appendChild(autoB);
+      secScale.appendChild(gScale);
+      tvSheetBodyEl.appendChild(secScale);
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      const inWl = Boolean(activeSymbol && watchlist.includes(activeSymbol.id));
+      list.appendChild(makeSheetListRow(inWl ? "Remove from Watchlist" : "Add to Watchlist", inWl ? "\u2713" : "+", inWl, () => {
+        if (activeSymbol) toggleSymbolInWatchlist(activeSymbol.id);
+        renderTvSheet("more");
+      }));
+      list.appendChild(makeSheetListRow("Add Note Marker", "\u203a", false, () => {
+        closeTvSheet();
+        setActiveTool("note");
+      }));
+      list.appendChild(makeSheetListRow("Bar Replay", replayActive ? "ON" : "\u203a", replayActive, () => {
+        closeTvSheet();
+        if (replayBtn) replayBtn.click();
+      }));
+      list.appendChild(makeSheetListRow("Correlation Chart", "\u203a", false, () => {
+        closeTvSheet();
+        if (typeof openCorrModal === "function") openCorrModal();
+      }));
+      list.appendChild(makeSheetListRow("Volatility Chart", "\u203a", false, () => {
+        closeTvSheet();
+        if (typeof openVolModal === "function") openVolModal();
+      }));
+      list.appendChild(makeSheetListRow("Save Snapshot (PNG)", "\u203a", false, () => {
+        closeTvSheet();
+        if (snapBtn) snapBtn.click();
+      }));
+      tvSheetBodyEl.appendChild(list);
+    }
+  }
+
+  function renderTvMenuView() {
+    if (!tvMenuScrollEl) return;
+    if (tvMenuTitleEl) tvMenuTitleEl.textContent = t("Menu");
+    tvMenuScrollEl.textContent = "";
+
+    const addSection = (title, rows) => {
+      const sec = document.createElement("div");
+      sec.className = "tv-menu-sec";
+      const hdr = document.createElement("div");
+      hdr.className = "tv-menu-sec-hdr";
+      hdr.textContent = t(title);
+      sec.appendChild(hdr);
+      for (const r of rows) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tv-menu-row";
+        const lbl = document.createElement("span");
+        lbl.textContent = t(r.label);
+        btn.appendChild(lbl);
+        if (r.val !== undefined) {
+          const val = document.createElement("span");
+          val.className = "tv-menu-val" + (r.on ? " on" : "");
+          val.textContent = t(r.val);
+          btn.appendChild(val);
+        }
+        btn.addEventListener("click", r.onClick);
+        sec.appendChild(btn);
+      }
+      tvMenuScrollEl.appendChild(sec);
+    };
+
+    addSection("Analysis & Tools", [
+      { label: "Correlation Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openCorrModal === "function") openCorrModal(); } },
+      { label: "Volatility Chart", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openVolModal === "function") openVolModal(); } },
+      { label: "Bar Replay & Paper Trading", val: replayActive ? "ON" : "\u203a", on: replayActive, onClick: () => { setAndroidTab("chart"); if (replayBtn) replayBtn.click(); } },
+      { label: "Projected Candles", val: projEnabled ? "ON" : "OFF", on: projEnabled, onClick: () => { setAndroidTab("chart"); toggleProjection(); } },
+      { label: "Compare / Overlay Symbol", val: compareList.length ? `${compareList.length}` : "\u203a", on: compareList.length > 0, onClick: () => { setAndroidTab("chart"); if (cmpBtn) cmpBtn.click(); } },
+    ]);
+
+    addSection("Chart Display", [
+      { label: "Indicators", val: "\u203a", onClick: () => { setAndroidTab("chart"); openTvSheet("ind"); } },
+      { label: "Chart Type & Scale", val: `${scaleMode.toUpperCase()}`, onClick: () => { setAndroidTab("chart"); openTvSheet("more"); } },
+      { label: "Anomaly Fix", val: anomalyFixEnabled ? "ON" : "OFF", on: anomalyFixEnabled, onClick: () => { if (typeof toggleAllAnomalyFixes === "function") toggleAllAnomalyFixes(); renderTvMenuView(); } },
+      { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
+    ]);
+
+    addSection("Data & Backup", [
+      { label: "Import Trading History CSV", val: "\u203a", onClick: () => { setAndroidTab("th"); if (thImportBtn) thImportBtn.click(); } },
+      { label: "Export Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof exportSettingsJson === "function") exportSettingsJson(); } },
+      { label: "Import Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof importSettingsJsonFile === "function") importSettingsJsonFile(); } },
+    ]);
+
+    addSection("Preferences & Help", [
+      { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
+      { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
+    ]);
+  }
+
+  function syncAndroidLangUi() {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (tvNavEl) {
+      const labels = { wl: "Watchlist", chart: "Chart", nl: "Notes", th: "Trades", menu: "Menu" };
+      tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
+        const sp = b.querySelector(":scope > span:last-child");
+        const raw = labels[b.dataset.tvtab];
+        if (sp && raw) sp.textContent = t(raw);
+      });
+    }
+    if (symCloseBtn) symCloseBtn.textContent = t("Close");
+    syncAndroidChartBar();
+  }
+
+  // Vertical swipe helper for TradingView's bottom Symbol & Timeframe pills
+  function attachVerticalSwipe(el, onSwipeUp, onSwipeDown, onTap) {
+    if (!el) return;
+    let st = null;
+    el.addEventListener("pointerdown", (e) => {
+      st = { id: e.pointerId, y: e.clientY, swiped: false };
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!st || e.pointerId !== st.id || st.swiped) return;
+      const dy = e.clientY - st.y;
+      if (Math.abs(dy) >= 26) {
+        st.swiped = true;
+        if (dy < 0) onSwipeUp();
+        else onSwipeDown();
+      }
+    });
+    el.addEventListener("pointerup", (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      const didSwipe = st.swiped;
+      st = null;
+      if (!didSwipe && onTap) onTap();
+    });
+    el.addEventListener("pointercancel", () => { st = null; });
+    el.addEventListener("click", (e) => {
+      // Keyboard / synthetic .click() fallback when no pointerdown occurred
+      if (e.detail === 0 && onTap) onTap();
+    });
+  }
+
+  function stepAndroidWatchlistSymbol(delta) {
+    if (!Array.isArray(watchlist) || !watchlist.length) return;
+    const curIdx = activeSymbol ? watchlist.indexOf(activeSymbol.id) : -1;
+    const nextIdx = curIdx < 0
+      ? 0
+      : (curIdx + delta + watchlist.length) % watchlist.length;
+    const nextId = watchlist[nextIdx];
+    if (nextId) {
+      setSymbol(nextId);
+      const sym = resolveInitialSymbol(nextId);
+      showToast(`${sym.label} (${nextIdx + 1}/${watchlist.length})`);
+    }
+  }
+
+  function stepAndroidTimeframe(delta) {
+    const canHr = hasHourlyData();
+    const list = canHr ? ALL_TFS : ALL_TFS.filter((tf) => !isHourly(tf));
+    const idx = list.indexOf(timeframe);
+    if (idx < 0) return;
+    const nextIdx = Math.max(0, Math.min(list.length - 1, idx + delta));
+    if (nextIdx !== idx) setTimeframe(list[nextIdx]);
+  }
+
+  if (tvNavEl) {
+    tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
+      b.addEventListener("click", () => setAndroidTab(b.dataset.tvtab || "wl"));
+    });
+  }
+  attachVerticalSwipe(
+    tvCbSymBtn,
+    () => stepAndroidWatchlistSymbol(1),
+    () => stepAndroidWatchlistSymbol(-1),
+    () => openSymbolPicker()
+  );
+  attachVerticalSwipe(
+    tvCbTfBtn,
+    () => stepAndroidTimeframe(1),
+    () => stepAndroidTimeframe(-1),
+    () => openTvSheet("tf")
+  );
+  if (tvCbDrawBtn) tvCbDrawBtn.addEventListener("click", () => openTvSheet("draw"));
+  if (tvCbIndBtn) tvCbIndBtn.addEventListener("click", () => openTvSheet("ind"));
+  if (tvCbUndoBtn) tvCbUndoBtn.addEventListener("click", () => undoDrawing());
+  if (tvCbMoreBtn) tvCbMoreBtn.addEventListener("click", () => openTvSheet("more"));
+  if (tvDrawBannerDone) tvDrawBannerDone.addEventListener("click", () => setActiveTool("select"));
+  if (tvSheetCloseBtn) tvSheetCloseBtn.addEventListener("click", closeTvSheet);
+  if (tvSheetBackdropEl) {
+    tvSheetBackdropEl.addEventListener("click", (e) => {
+      if (e.target === tvSheetBackdropEl) closeTvSheet();
+    });
+  }
+  if (wlTvAddBtn) wlTvAddBtn.addEventListener("click", () => openSymbolPicker());
+  if (symCloseBtn) symCloseBtn.addEventListener("click", () => closeSymbolPicker());
+
   function initAndroidAppUi() {
     if (!isAndroidApp()) return;
+    androidUiReady = true;
     document.body.classList.add("android-app");
     if (!IS_EMBED && sidePanel) {
       if (Array.isArray(watchlists) && watchlists.length > 0 && activeWlId !== watchlists[0].id) {
         switchWatchlist(watchlists[0].id);
       }
-      openSidePanel("wl", false, false);
+      syncAndroidLangUi();
+      syncAndroidNavBadges();
+      setAndroidTab("wl");
     }
   }
 
@@ -48,7 +665,6 @@
             const atMs = Number(a.atMs);
             if (!Number.isFinite(atMs) || atMs <= 0) continue;
             if (a.dismissed) continue;
-            // Sync upcoming alerts (and recently triggered undismissed alerts within 1 min)
             if (atMs < now - 60000 && a.triggered) continue;
             out.push({
               id: String(a.id || `${d.id}_${atMs}`),
@@ -107,7 +723,8 @@
   let androidEdgeSwipe = null;
 
   function canStartAndroidEdgeSwipe() {
-    if (!isAndroidApp() || IS_EMBED || !sidePanel || !sidePanel.hidden) return false;
+    if (!isAndroidApp() || IS_EMBED || androidActiveTab !== "chart") return false;
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden) return false;
     if (nlConfirmModal && !nlConfirmModal.hidden) return false;
     if (corrModal && !corrModal.hidden) return false;
     if (volModal && !volModal.hidden) return false;
@@ -143,8 +760,7 @@
       sw.triggered = true;
       androidEdgeSwipe = null;
       if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag();
-      closeAllPopovers();
-      openSidePanel("wl", false, false);
+      setAndroidTab("wl");
       try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
     }
   }
@@ -168,9 +784,7 @@
       const sid = String(symId || "");
       const nid = String(noteId || "");
       if (!sid) return false;
-      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-        closeSidePanel(false);
-      }
+      setAndroidTab("chart");
       const list = Array.isArray(drawingsBySym[sid]) ? drawingsBySym[sid] : [];
       const d = nid ? list.find((x) => x && x.type === "note" && x.id === nid) : null;
       if (d && typeof jumpToNote === "function") {
@@ -198,6 +812,10 @@
         if (typeof closeNoteDeleteConfirm === "function") closeNoteDeleteConfirm(false);
         return true;
       }
+      if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden) {
+        closeTvSheet();
+        return true;
+      }
       if (ctxMenu && !ctxMenu.hidden) {
         if (typeof closeCtxMenu === "function") closeCtxMenu();
         else ctxMenu.hidden = true;
@@ -220,8 +838,8 @@
         closeVolModal();
         return true;
       }
-      if (symPop && !symPop.hidden && typeof closeSymPop === "function") {
-        closeSymPop();
+      if (symPop && !symPop.hidden && typeof closeSymbolPicker === "function") {
+        closeSymbolPicker();
         return true;
       }
       if (candlePopEl && !candlePopEl.hidden && typeof hideCandlePopup === "function") {
@@ -241,31 +859,21 @@
         closeAllPopovers();
         return true;
       }
-      if (sidePanel && sidePanel.hidden) {
-        if (activeTool && activeTool !== "select") {
+      if (isAndroidApp()) {
+        if (androidActiveTab === "chart" && activeTool && activeTool !== "select") {
           setActiveTool("select");
           return true;
         }
-        if (isAndroidApp() && typeof openSidePanel === "function") {
-          openSidePanel("wl", false, false);
+        if (androidActiveTab !== "wl") {
+          setAndroidTab("wl");
           return true;
         }
+        // Already on Watchlist tab -> exit/minimize Android app
         return false;
       }
-      if (sidePanel && !sidePanel.hidden) {
-        if (isAndroidApp()) {
-          const curTab = sideTabBtns.find((b) => b.classList.contains("active"))?.dataset.stab || "wl";
-          if (curTab !== "wl" && typeof openSidePanel === "function") {
-            openSidePanel("wl", false, false);
-            return true;
-          }
-          // Already on the Watchlist panel -> let Android exit/minimize the app
-          return false;
-        }
-        if (typeof closeSidePanel === "function") {
-          closeSidePanel(false);
-          return true;
-        }
+      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+        closeSidePanel(false);
+        return true;
       }
       return false;
     } catch (_) {

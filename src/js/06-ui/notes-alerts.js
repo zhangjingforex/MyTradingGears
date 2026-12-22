@@ -105,6 +105,7 @@
     if (notesPanelBtn) {
       notesPanelBtn.classList.toggle("has-note-alert", dueCnt > 0);
     }
+    if (typeof syncAndroidNavBadges === "function") syncAndroidNavBadges(cnt, dueCnt);
   }
   function focusPendingNote() {
     const pf = pendingFocusNote;
@@ -143,8 +144,8 @@
   }
   function jumpToNote(item) {
     if (!item || !item.d) return;
-    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-      closeSidePanel(false);
+    if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
+      setAndroidTab("chart");
     }
     const targetSymId = item.symId;
     const targetTf = item.tf;
