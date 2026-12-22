@@ -1137,6 +1137,27 @@
     ctx.moveTo(lx0, ly2); ctx.lineTo(bx + bw - 4.5, ly2);
     ctx.moveTo(lx0, ly3); ctx.lineTo(bx + bw - 8, ly3);
     ctx.stroke();
+    const alSum = noteAlertSummary(d);
+    if (alSum.hasDue || alSum.hasUpcoming) {
+      const acx = Math.max(6, Math.min(dc.L.plotW - 6, bx + 1));
+      const acy = Math.max(pane.top + 6, Math.min(pane.bottom - 6, by + 1));
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(acx, acy, alSum.hasDue ? 4.8 : 3.8, 0, Math.PI * 2);
+      ctx.fillStyle = alSum.hasDue ? "#f59e0b" : "#0284c7";
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      if (alSum.hasDue) {
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `700 7.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("!", acx, acy + 0.5);
+      }
+      ctx.restore();
+    }
     if (d.locked || (isSel && isDrawingLocked(d))) {
       const lcx = Math.max(8, Math.min(dc.L.plotW - 8, bx + bw));
       const lcy = Math.max(pane.top + 8, Math.min(pane.bottom - 8, by + 1));

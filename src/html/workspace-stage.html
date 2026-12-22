@@ -109,6 +109,10 @@
                 <button type="button" id="note-fs-val" class="note-fs-val" title="Reset text size to 13px">13px</button>
                 <button type="button" id="note-fs-inc" title="Increase text size">+</button>
               </span>
+              <button type="button" class="note-pop-btn note-alert-btn" id="note-pop-alert-btn" title="Set note alerts (default 11:00 AM)" aria-expanded="false">
+                <svg class="db-lock-ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2a3.6 3.6 0 0 0-3.6 3.6v2.1c0 .9-.4 1.8-1 2.4l-.6.6h10.4l-.6-.6c-.6-.6-1-1.5-1-2.4V5.8A3.6 3.6 0 0 0 8 2.2Z"/><path d="M6.4 12.6a1.7 1.7 0 0 0 3.2 0"/></svg>
+                <span id="note-pop-alert-lbl">Alert</span>
+              </button>
               <button type="button" class="note-pop-btn note-lock-btn" id="note-pop-lock-btn" title="Lock note (prevent changes)" aria-pressed="false">
                 <svg class="db-lock-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7.5" width="9" height="6.5" rx="1.2"/><path class="lock-shackle-closed" d="M5.5 7.5V5.3a2.5 2.5 0 0 1 5 0v2.2"/><path class="lock-shackle-open" d="M5.5 7.5V5.3a2.5 2.5 0 0 1 4.6-1.3"/></svg>
                 <span id="note-pop-lock-lbl">Lock</span>
@@ -127,6 +131,18 @@
                 <button type="button" class="note-pop-btn primary" id="note-pop-save">Save</button>
               </div>
             </div>
+          </div>
+          <div class="note-pop-alerts" id="note-pop-alerts" hidden>
+            <div class="note-al-hdr">
+              <span class="note-al-title" id="note-al-title">Note Alerts</span>
+              <span class="note-al-hint" id="note-al-hint">Default 11:00 AM</span>
+            </div>
+            <div class="note-al-add" id="note-al-add">
+              <input type="date" id="note-al-date" class="note-al-in" aria-label="Alert date">
+              <input type="time" id="note-al-time" class="note-al-in time" value="11:00" aria-label="Alert time">
+              <button type="button" class="note-pop-btn primary" id="note-al-add-btn" title="Add alert for this note">+ Add</button>
+            </div>
+            <div class="note-al-list" id="note-al-list"></div>
           </div>
         </div>
         <div class="toast-wrap" id="toast-wrap"></div>

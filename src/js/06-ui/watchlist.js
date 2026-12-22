@@ -1187,6 +1187,7 @@
     if (wlPop) { wlPop.hidden = true; wlMenuMode = null; }
     if (wlSelBtn) wlSelBtn.setAttribute("aria-expanded", "false");
     hideWlHoverPop();
+    if (typeof hideNlHoverPop === "function") hideNlHoverPop();
     stopWatchlistLive();
     if (persist) lsSet("tv.sidePanel", { open: false, tab: normalizeSideTab(curTab) });
     resize();
@@ -1212,6 +1213,7 @@
     sideTabBtns.forEach((b) => b.classList.toggle("active", b.dataset.stab === tab));
     document.getElementById("stab-wl").hidden = tab !== "wl";
     if (tab !== "wl") hideWlHoverPop();
+    if (tab !== "nl" && typeof hideNlHoverPop === "function") hideNlHoverPop();
     const nlBody = document.getElementById("stab-nl");
     if (nlBody) nlBody.hidden = tab !== "nl";
     const thBody = document.getElementById("stab-th");

@@ -961,6 +961,270 @@ def run_all(shots_dir=None):
             save_shot(cdp, Path(shots_dir) / "16_watchlist_ext_hours.png")
         results["wl_ext_hours"] = {"status": "PASS", "et": wl_ext_info["et"], "count": sum(1 for r in wl_ext_info["rows"] if r["tag"])}
 
+        # 8i. Note alerts: multiple alerts per note, default 11:00 AM, alert-time ordering in Notes panel, dismiss, lock & persistence
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for note alerts test")
+        time.sleep(0.5)
+        rect_na = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {l: r.left, t: r.top, w: r.width, h: r.height}; })()")
+
+        def place_note_at(xf, yf, text):
+            px = rect_na["l"] + rect_na["w"] * xf
+            py = rect_na["t"] + rect_na["h"] * yf
+            cdp.eval("document.querySelector('#draw-rail button[data-tool=\"note\"]')?.click()")
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1})
+            time.sleep(0.2)
+            cdp.eval(f"""(() => {{
+              const ta = document.getElementById('note-pop-ta');
+              ta.value = {json.dumps(text)};
+              ta.dispatchEvent(new Event('input', {{ bubbles: true }}));
+              document.getElementById('note-pop-save')?.click();
+            }})()""")
+            time.sleep(0.2)
+            return px, py
+
+        # Create 4 notes on BTC-USD:
+        # Note A: no alerts
+        # Note B: 2 upcoming alerts (+5d 11:00 and +10d 11:00)
+        # Note D: 1 upcoming alert (+3d 11:00)
+        # Note C: 1 due alert (-1d 11:00) + 1 upcoming alert (+2d 11:00)
+        na_x, na_y = place_note_at(0.24, 0.30, "Note A - No alerts")
+        nb_x, nb_y = place_note_at(0.36, 0.30, "Note B - Later upcoming alerts")
+        nd_x, nd_y = place_note_at(0.48, 0.30, "Note D - Mid upcoming alert")
+        nc_x, nc_y = place_note_at(0.60, 0.30, "Note C - Due + soonest alert")
+
+        # Helper to compute local YYYY-MM-DD shifted by delta_days
+        dates = cdp.eval("""(() => {
+          const shift = (days) => {
+            const dt = new Date();
+            dt.setDate(dt.getDate() + days);
+            const p2 = (n) => String(n).padStart(2, '0');
+            return `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}`;
+          };
+          return { m1: shift(-1), p2: shift(2), p3: shift(3), p5: shift(5), p10: shift(10) };
+        })()""")
+
+        # Open Note B via right-click -> "Set alert…" and verify default time is 11:00
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {nb_x}, clientY: {nb_y} }}))")
+        time.sleep(0.2)
+        ctx_note = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert any("Set alert" in x for x in ctx_note), f"Missing 'Set alert…' in note context menu: {ctx_note}"
+        cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).find(el => el.textContent.includes('Set alert'))?.click()")
+        time.sleep(0.25)
+        def_chk = cdp.eval("""(() => ({
+          alertsVisible: !document.getElementById('note-pop-alerts')?.hidden,
+          defaultTime: document.getElementById('note-al-time')?.value,
+          defaultDate: document.getElementById('note-al-date')?.value,
+        }))()""")
+        assert def_chk["alertsVisible"] and def_chk["defaultTime"] == "11:00" and len(def_chk["defaultDate"]) == 10, f"Default alert picker mismatch: {def_chk}"
+
+        # Add 2 alerts to Note B (+5d 11:00 and +10d 11:00; verify time resets to 11:00 after add)
+        cdp.eval(f"""(() => {{
+          const dIn = document.getElementById('note-al-date');
+          const tIn = document.getElementById('note-al-time');
+          dIn.value = {json.dumps(dates['p5'])};
+          tIn.value = '11:00';
+          document.getElementById('note-al-add-btn')?.click();
+          dIn.value = {json.dumps(dates['p10'])};
+          tIn.value = '14:30';
+          document.getElementById('note-al-add-btn')?.click();
+        }})()""")
+        time.sleep(0.25)
+        assert cdp.eval("document.getElementById('note-al-time')?.value") == "11:00", "Alert time input should reset to default 11:00 after adding"
+        # Attempt duplicate timestamp on Note B (+5d 11:00) -> should stay at 2 alerts
+        cdp.eval(f"""(() => {{
+          document.getElementById('note-al-date').value = {json.dumps(dates['p5'])};
+          document.getElementById('note-al-time').value = '11:00';
+          document.getElementById('note-al-add-btn')?.click();
+        }})()""")
+        time.sleep(0.15)
+        b_cnt = cdp.eval("document.querySelectorAll('#note-al-list .note-al-row').length")
+        assert b_cnt == 2, f"Expected 2 alerts on Note B (duplicate rejected), got {b_cnt}"
+        cdp.eval("document.getElementById('note-pop-close')?.click()")
+        time.sleep(0.15)
+
+        # Open Note D by clicking it -> click bell button -> add +3d 11:00
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": nd_x, "y": nd_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": nd_x, "y": nd_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("document.getElementById('note-pop-alert-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval(f"""(() => {{
+          document.getElementById('note-al-date').value = {json.dumps(dates['p3'])};
+          document.getElementById('note-al-time').value = '11:00';
+          document.getElementById('note-al-add-btn')?.click();
+          document.getElementById('note-pop-close')?.click();
+        }})()""")
+        time.sleep(0.2)
+
+        # Open Note C -> add upcoming +2d 11:00 AND due -1d 11:00 (triggers immediately!)
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": nc_x, "y": nc_y, "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": nc_x, "y": nc_y, "button": "left", "clickCount": 1})
+        time.sleep(0.2)
+        cdp.eval("document.getElementById('note-pop-alert-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval(f"""(() => {{
+          document.getElementById('note-al-date').value = {json.dumps(dates['p2'])};
+          document.getElementById('note-al-time').value = '11:00';
+          document.getElementById('note-al-add-btn')?.click();
+          document.getElementById('note-al-date').value = {json.dumps(dates['m1'])};
+          document.getElementById('note-al-time').value = '11:00';
+          document.getElementById('note-al-add-btn')?.click();
+        }})()""")
+        time.sleep(0.35)
+
+        # Open Notes panel and verify default sort = "Alert ↑" and exact order: C (Due) -> D (+3d) -> B (+5d) -> A (none)
+        cdp.eval("document.getElementById('panel-btn')?.click(); document.querySelector('[data-stab=\"nl\"]')?.click();")
+        time.sleep(0.3)
+        nl_state = cdp.eval("""(() => ({
+          sortLbl: document.getElementById('nl-sort-btn')?.textContent?.trim(),
+          tabDue: document.getElementById('nl-tab-cnt')?.classList.contains('due'),
+          btnAlert: document.getElementById('notes-panel-btn')?.classList.contains('has-note-alert'),
+          popDue: document.getElementById('note-pop-alert-btn')?.classList.contains('due'),
+          items: Array.from(document.querySelectorAll('#nl-list .nl-item')).map(el => ({
+            txt: el.querySelector('.nl-txt')?.textContent?.trim(),
+            hasDue: el.classList.contains('has-due'),
+            badges: Array.from(el.querySelectorAll('.nl-badge')).map(b => b.textContent.trim()),
+            chips: Array.from(el.querySelectorAll('.nl-al-chip')).map(c => c.textContent.trim()),
+          })),
+        }))()""")
+        assert nl_state["sortLbl"] == "Alert \u2191", f"Expected default Notes sort 'Alert ↑', got {nl_state['sortLbl']}"
+        assert nl_state["tabDue"] and nl_state["btnAlert"] and nl_state["popDue"], f"Expected due alert highlights: {nl_state}"
+        order_1 = [x["txt"] for x in nl_state["items"]]
+        assert order_1 == [
+            "Note C - Due + soonest alert",
+            "Note D - Mid upcoming alert",
+            "Note B - Later upcoming alerts",
+            "Note A - No alerts",
+        ], f"Unexpected Notes panel alert order (initial): {order_1}"
+        assert len(nl_state["items"][0]["chips"]) == 2 and len(nl_state["items"][2]["chips"]) == 2, f"Expected 2 alert chips on Note C and Note B: {nl_state['items']}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "17_note_alerts.png")
+
+        # Test Notes panel 1.5x hover popup on the first note card (Note C with due + upcoming alerts)
+        nl_card_pt = cdp.eval("""(() => {
+          const el = document.querySelector('#nl-list .nl-item');
+          const r = el.getBoundingClientRect();
+          return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5 };
+        })()""")
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": nl_card_pt["x"], "y": nl_card_pt["y"]})
+        time.sleep(0.35)
+        nl_hover_chk = cdp.eval("""(() => {
+          const pop = document.getElementById('nl-hover-pop');
+          const item = document.querySelector('#nl-list .nl-item');
+          const panel = document.getElementById('side-panel');
+          const popTxt = pop?.querySelector('.nl-hover-txt');
+          const itemTxt = item?.querySelector('.nl-txt');
+          const popSym = pop?.querySelector('.nl-hover-sym');
+          const itemSym = item?.querySelector('.nl-sym');
+          const pr = pop ? pop.getBoundingClientRect() : null;
+          const sr = panel ? panel.getBoundingClientRect() : null;
+          return {
+            visible: Boolean(pop && !pop.hidden),
+            txt: popTxt?.textContent?.trim() || '',
+            chips: Array.from(pop?.querySelectorAll('.nl-hover-al-chip') || []).map(c => c.textContent.trim()),
+            hasDue: Boolean(pop?.classList.contains('has-due')),
+            txtRatio: (popTxt && itemTxt) ? parseFloat(getComputedStyle(popTxt).fontSize) / parseFloat(getComputedStyle(itemTxt).fontSize) : 0,
+            symRatio: (popSym && itemSym) ? parseFloat(getComputedStyle(popSym).fontSize) / parseFloat(getComputedStyle(itemSym).fontSize) : 0,
+            leftOfPanel: Boolean(pr && sr && pr.right <= sr.left + 2),
+          };
+        })()""")
+        assert nl_hover_chk["visible"] and nl_hover_chk["txt"] == "Note C - Due + soonest alert", f"Notes hover popup content mismatch: {nl_hover_chk}"
+        assert abs(nl_hover_chk["txtRatio"] - 1.5) < 0.05 and abs(nl_hover_chk["symRatio"] - 1.5) < 0.05, f"Notes hover popup font scale not 1.5x: {nl_hover_chk}"
+        assert len(nl_hover_chk["chips"]) == 2 and nl_hover_chk["hasDue"] and nl_hover_chk["leftOfPanel"], f"Notes hover popup alerts/position mismatch: {nl_hover_chk}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "18_note_hover_popup.png")
+        # Move pointer off the Notes list -> popup must hide cleanly
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": rect_na["l"] + 50, "y": rect_na["t"] + 50})
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('nl-hover-pop')?.hidden === true"), "Notes hover popup did not hide on pointerleave"
+
+        # Click inline dismiss (✓) on Note C's due alert -> Note C still stays #1 because its +2d upcoming alert is sooner than D (+3d) and B (+5d)
+        cdp.eval("document.querySelector('#nl-list .nl-item .nl-al-ack')?.click()")
+        time.sleep(0.25)
+        after_ack = cdp.eval("""(() => ({
+          tabDue: document.getElementById('nl-tab-cnt')?.classList.contains('due'),
+          order: Array.from(document.querySelectorAll('#nl-list .nl-item .nl-txt')).map(el => el.textContent.trim()),
+        }))()""")
+        assert not after_ack["tabDue"], f"Due tab badge should clear after dismissing only due alert: {after_ack}"
+        assert after_ack["order"] == [
+            "Note C - Due + soonest alert",
+            "Note D - Mid upcoming alert",
+            "Note B - Later upcoming alerts",
+            "Note A - No alerts",
+        ], f"After dismissing due alert, Note C (+2d upcoming) should stay #1: {after_ack['order']}"
+
+        # Remove Note C's +2d upcoming alert (second row in popover) -> Note C now only has past-dismissed alert (Tier 2),
+        # so Note D (+3d) and Note B (+5d) move ahead of Note C, and Note C stays ahead of Note A (no alerts)!
+        cdp.eval("document.querySelectorAll('#note-al-list .note-al-row .note-al-mini.del')[1]?.click()")
+        time.sleep(0.25)
+        order_2 = cdp.eval("Array.from(document.querySelectorAll('#nl-list .nl-item .nl-txt')).map(el => el.textContent.trim())")
+        assert order_2 == [
+            "Note D - Mid upcoming alert",
+            "Note B - Later upcoming alerts",
+            "Note C - Due + soonest alert",
+            "Note A - No alerts",
+        ], f"After removing Note C's upcoming alert, expected D -> B -> C -> A, got: {order_2}"
+
+        # Lock Note C -> verify alert inputs & add/remove buttons are disabled; unlock & verify clone strips alerts
+        cdp.eval("document.getElementById('note-pop-lock-btn')?.click()")
+        time.sleep(0.2)
+        lock_al = cdp.eval("""(() => ({
+          addDis: document.getElementById('note-al-add-btn')?.disabled,
+          dateDis: document.getElementById('note-al-date')?.disabled,
+          timeDis: document.getElementById('note-al-time')?.disabled,
+          delDis: document.querySelector('#note-al-list .note-al-mini.del')?.disabled,
+        }))()""")
+        assert all(lock_al.values()), f"Locking note must disable alert editing controls: {lock_al}"
+        cdp.eval("document.getElementById('note-pop-lock-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('db-clone')?.click()")
+        time.sleep(0.2)
+        clone_chk = cdp.eval("""(() => {
+          const notes = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || []).filter(d => d.type === 'note');
+          return { count: notes.length, lastAlerts: notes[notes.length - 1]?.alerts || null };
+        })()""")
+        assert clone_chk["count"] == 5 and clone_chk["lastAlerts"] is None, f"Cloned note should strip alerts: {clone_chk}"
+
+        # Reload page and verify alerts + alert ordering persist cleanly
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD reload for note alerts persistence")
+        time.sleep(0.4)
+        cdp.eval("document.getElementById('panel-btn')?.click(); document.querySelector('[data-stab=\"nl\"]')?.click();")
+        time.sleep(0.25)
+        persisted_na = cdp.eval("""(() => ({
+          sortLbl: document.getElementById('nl-sort-btn')?.textContent?.trim(),
+          order: Array.from(document.querySelectorAll('#nl-list .nl-item .nl-txt')).map(el => el.textContent.trim()),
+          bAlerts: ((JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || []).find(d => d.text === 'Note B - Later upcoming alerts')?.alerts || []).length,
+        }))()""")
+        assert persisted_na["sortLbl"] == "Alert \u2191" and persisted_na["bAlerts"] == 2, f"Note alerts did not persist across reload: {persisted_na}"
+        assert persisted_na["order"][:3] == [
+            "Note D - Mid upcoming alert",
+            "Note B - Later upcoming alerts",
+            "Note C - Due + soonest alert",
+        ], f"Persisted Notes alert order mismatch: {persisted_na['order']}"
+
+        # Quick Simplified Chinese check on Notes alert labels, then restore English and clean up test notes
+        cdp.eval("document.getElementById('lang-btn')?.click()")
+        time.sleep(0.25)
+        zh_na = cdp.eval("""(() => ({
+          sortLbl: document.getElementById('nl-sort-btn')?.textContent?.trim(),
+          badges: Array.from(document.querySelectorAll('#nl-list .nl-badge.alert-up')).map(b => b.textContent.trim()),
+        }))()""")
+        assert "提醒" in (zh_na["sortLbl"] or "") and zh_na["badges"] and all("提醒" in b for b in zh_na["badges"]), f"zh-CN note alert labels missing: {zh_na}"
+        cdp.eval("document.getElementById('lang-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval("""(() => {
+          const all = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+          delete all['BTC-USD'];
+          localStorage.setItem('tv.drawings', JSON.stringify(all));
+        })()""")
+        results["note_alerts"] = "PASS"
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

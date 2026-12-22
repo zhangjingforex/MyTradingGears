@@ -90,11 +90,27 @@
     .tool-btn.active,
     .db-btn.active,
     .rp-badge,
-    .nl-badge.locked {
+    .nl-badge.locked,
+    .nl-badge.alert-up,
+    .nl-al-chip.upcoming,
+    .nl-hover-badge.locked,
+    .nl-hover-badge.alert-up,
+    .nl-hover-al-chip.upcoming {
       background: rgba(56, 189, 248, 0.16);
       border-color: rgba(56, 189, 248, 0.48);
       color: #7dd3fc;
     }
+    .nl-badge.alert-due,
+    .nl-al-chip.due,
+    .nl-hover-badge.alert-due,
+    .nl-hover-al-chip.due,
+    .icon-btn.has-note-alert {
+      background: rgba(245, 158, 11, 0.2);
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fbbf24;
+    }
+    .nl-al-ack { background: rgba(251, 191, 36, 0.22); color: #fde68a; }
+    .nl-al-ack:hover { background: rgba(251, 191, 36, 0.36); }
     .db-btn.active:disabled:hover {
       background: rgba(56, 189, 248, 0.16);
       border-color: rgba(56, 189, 248, 0.48);
@@ -124,8 +140,10 @@
     .wl-row.drop-before { box-shadow: inset 0 2px 0 #38bdf8; }
     .wl-row.drop-after { box-shadow: inset 0 -2px 0 #38bdf8; }
     .wl-fs-val.custom { color: #7dd3fc; }
-    .wl-hover-pop { border-color: #3f4754; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
+    .wl-hover-pop,
+    .nl-hover-pop { border-color: #3f4754; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
     .wl-hover-pop.active-sym { border-color: #38bdf8; }
+    .nl-hover-pop.has-due { border-color: rgba(245, 158, 11, 0.55); background: #23201a; }
     .th-item.active { background: rgba(56, 189, 248, 0.14); }
     .th-tag.open { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
     .th-tag.proxy { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.38); color: #7dd3fc; }

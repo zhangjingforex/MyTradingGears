@@ -4,7 +4,78 @@
   const NOTE_FONT_MIN = 10;
   const NOTE_FONT_MAX = 28;
   const NOTE_FONT_DEFAULT = 13;
+  const NOTE_ALERT_DEFAULT_TIME = "11:00";
   const NOTE_PANE_LABELS = { price: "Price", vol: "Volume", macd: "MACD", rsi: "RSI", stoch: "Stoch", atr: "ATR" };
+  function newNoteAlertId() {
+    return "na" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+  function fmtNoteAlertTime(ms) {
+    if (!Number.isFinite(ms) || ms <= 0) return "";
+    const dt = new Date(ms);
+    const p2 = (n) => String(n).padStart(2, "0");
+    return `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())} ${p2(dt.getHours())}:${p2(dt.getMinutes())}`;
+  }
+  function defaultNoteAlertDateIso(now = new Date()) {
+    const dt = new Date(now.getTime());
+    // Default time is 11:00 AM local: use today if before 11:00 AM, else tomorrow
+    if (dt.getHours() > 11 || (dt.getHours() === 11 && dt.getMinutes() >= 0)) {
+      dt.setDate(dt.getDate() + 1);
+    }
+    const p2 = (n) => String(n).padStart(2, "0");
+    return `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}`;
+  }
+  function parseLocalDateTimeMs(dateIso, timeHm = NOTE_ALERT_DEFAULT_TIME) {
+    const dm = String(dateIso || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!dm) return NaN;
+    const tStr = String(timeHm || NOTE_ALERT_DEFAULT_TIME).trim() || NOTE_ALERT_DEFAULT_TIME;
+    const tm = tStr.match(/^(\d{1,2}):(\d{2})$/);
+    if (!tm) return NaN;
+    const y = Number(dm[1]), mo = Number(dm[2]), da = Number(dm[3]);
+    const hh = Number(tm[1]), mi = Number(tm[2]);
+    if (mo < 1 || mo > 12 || da < 1 || da > 31 || hh < 0 || hh > 23 || mi < 0 || mi > 59) return NaN;
+    const dt = new Date(y, mo - 1, da, hh, mi, 0, 0);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== da) return NaN;
+    return dt.getTime();
+  }
+  function getNoteAlerts(d) {
+    if (!d || d.type !== "note" || !Array.isArray(d.alerts)) return [];
+    return d.alerts
+      .filter((a) => a && Number.isFinite(Number(a.atMs)) && Number(a.atMs) > 0)
+      .slice()
+      .sort((a, b) => Number(a.atMs) - Number(b.atMs));
+  }
+  function noteAlertSummary(d, now = Date.now()) {
+    const list = getNoteAlerts(d);
+    const dueList = [];
+    const upcomingList = [];
+    const pastList = [];
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      const at = Number(a.atMs);
+      if (at <= now) {
+        if (a.dismissed) pastList.push(a);
+        else dueList.push(a);
+      } else {
+        upcomingList.push(a);
+      }
+    }
+    const latestDueMs = dueList.length ? Number(dueList[dueList.length - 1].atMs) : null;
+    const nextUpcomingMs = upcomingList.length ? Number(upcomingList[0].atMs) : null;
+    const latestPastMs = pastList.length ? Number(pastList[pastList.length - 1].atMs) : null;
+    return {
+      list,
+      total: list.length,
+      dueList,
+      upcomingList,
+      pastList,
+      latestDueMs,
+      nextUpcomingMs,
+      latestPastMs,
+      hasDue: dueList.length > 0,
+      hasUpcoming: upcomingList.length > 0,
+    };
+  }
+  let _checkNoteAlerts = null;
   let activeTool = "select";
   let drawColor = "#0284c7";
   let drawWidth = 1.5;

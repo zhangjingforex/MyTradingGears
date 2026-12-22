@@ -139,6 +139,56 @@
   .pt-empty { font-size: 11px; color: var(--muted); text-align: center; padding: 8px 4px; }
   .nl-badge.pane { color: var(--muted); font-weight: 500; }
   .nl-badge.locked { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+  .nl-badge.alert-up { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+  .nl-badge.alert-due { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
+  .nl-item.has-due { background: rgba(245, 158, 11, 0.08); }
+  .nl-alerts-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 2px;
+  }
+  .nl-al-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .nl-al-chip.upcoming {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+    font-weight: 500;
+  }
+  .nl-al-chip.due {
+    background: #fef3c7;
+    border-color: #f59e0b;
+    color: #b45309;
+    font-weight: 600;
+  }
+  .nl-al-chip.past { opacity: 0.68; }
+  .nl-al-ack {
+    appearance: none;
+    border: 0;
+    background: rgba(180, 83, 9, 0.14);
+    color: #92400e;
+    border-radius: 2px;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 0 4px;
+    cursor: pointer;
+    line-height: 1.35;
+  }
+  .nl-al-ack:hover { background: rgba(180, 83, 9, 0.28); }
+  .nl-tab-cnt.due { background: #d97706 !important; color: #ffffff !important; }
+  .icon-btn.has-note-alert { color: #d97706; border-color: #f59e0b; background: #fffbeb; }
   .nl-rm {
     appearance: none; border: 0; background: transparent; color: var(--muted);
     font-size: 13px; line-height: 1; padding: 0 3px; border-radius: 3px; cursor: pointer;
@@ -156,6 +206,107 @@
   .nl-time {
     font-family: var(--mono); font-size: 10px; color: var(--muted);
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .nl-hover-pop {
+    position: fixed;
+    z-index: 62;
+    pointer-events: none;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-left: 4px solid #0284c7;
+    border-radius: 7px;
+    box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+    padding: 11px 14px;
+    min-width: 260px;
+    max-width: min(480px, calc(100vw - 24px));
+    max-height: min(76vh, 620px);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    user-select: none;
+  }
+  .nl-hover-pop[hidden] { display: none; }
+  .nl-hover-pop.has-due {
+    border-color: #f59e0b;
+    background: #fffdf5;
+  }
+  .nl-hover-top {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  .nl-hover-sym {
+    font-size: calc(11.5px * 1.5);
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.25;
+  }
+  .nl-hover-badge {
+    font-family: var(--mono);
+    font-size: calc(9.5px * 1.5);
+    font-weight: 600;
+    padding: 0 6px;
+    border-radius: 4px;
+    line-height: 1.45;
+    flex-shrink: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .nl-hover-badge.pane { color: var(--muted); font-weight: 500; }
+  .nl-hover-badge.locked,
+  .nl-hover-badge.alert-up { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+  .nl-hover-badge.alert-due { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
+  .nl-hover-txt {
+    font-size: calc(11.5px * 1.5);
+    line-height: 1.42;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .nl-hover-alerts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding-top: 4px;
+    border-top: 1px solid var(--grid);
+  }
+  .nl-hover-al-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--mono);
+    font-size: calc(10px * 1.5);
+    padding: 1px 7px;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    line-height: 1.35;
+  }
+  .nl-hover-al-chip.upcoming {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+    font-weight: 500;
+  }
+  .nl-hover-al-chip.due {
+    background: #fef3c7;
+    border-color: #f59e0b;
+    color: #b45309;
+    font-weight: 600;
+  }
+  .nl-hover-al-chip.past { opacity: 0.68; }
+  .nl-hover-time {
+    font-family: var(--mono);
+    font-size: calc(10px * 1.5);
+    color: var(--muted);
+    line-height: 1.3;
   }
   .nl-confirm-backdrop {
     position: fixed;

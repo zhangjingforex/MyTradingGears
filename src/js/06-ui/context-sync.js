@@ -121,6 +121,9 @@
           addItem("Edit note\u2026", () => {
             openNoteEditor(hitDraw, false);
           });
+          addItem("Set alert\u2026", () => {
+            openNoteView(hitDraw, true);
+          });
         }
       } else if (!locked) {
         addItem("Visibility on timeframes\u2026", () => {

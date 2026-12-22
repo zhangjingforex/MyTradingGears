@@ -236,6 +236,8 @@
   const noteFsDecBtn = document.getElementById("note-fs-dec");
   const noteFsValBtn = document.getElementById("note-fs-val");
   const noteFsIncBtn = document.getElementById("note-fs-inc");
+  const notePopAlertBtn = document.getElementById("note-pop-alert-btn");
+  const notePopAlertLbl = document.getElementById("note-pop-alert-lbl");
   const notePopLockBtn = document.getElementById("note-pop-lock-btn");
   const notePopLockLbl = document.getElementById("note-pop-lock-lbl");
   const notePopEditBtn = document.getElementById("note-pop-edit-btn");
@@ -245,6 +247,13 @@
   const notePopTa = document.getElementById("note-pop-ta");
   const notePopCancelBtn = document.getElementById("note-pop-cancel");
   const notePopSaveBtn = document.getElementById("note-pop-save");
+  const notePopAlertsEl = document.getElementById("note-pop-alerts");
+  const noteAlTitleEl = document.getElementById("note-al-title");
+  const noteAlAddEl = document.getElementById("note-al-add");
+  const noteAlDateIn = document.getElementById("note-al-date");
+  const noteAlTimeIn = document.getElementById("note-al-time");
+  const noteAlAddBtn = document.getElementById("note-al-add-btn");
+  const noteAlListEl = document.getElementById("note-al-list");
   const ctxMenu = document.getElementById("ctx-menu");
   const toastWrap = document.getElementById("toast-wrap");
 

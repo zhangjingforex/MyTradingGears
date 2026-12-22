@@ -45,6 +45,190 @@
 
   let _notePopW = 0;
   let _notePopH = 0;
+  let noteAlertsOpen = false;
+
+  function resetNoteAlertInputs() {
+    if (noteAlDateIn) noteAlDateIn.value = defaultNoteAlertDateIso();
+    if (noteAlTimeIn) noteAlTimeIn.value = NOTE_ALERT_DEFAULT_TIME;
+  }
+
+  function renderNotePopAlerts(d) {
+    if (!notePopAlertsEl || !d) return;
+    const isExisting = curDrawings().includes(d);
+    const locked = isExisting && isDrawingLocked(d);
+    const sum = noteAlertSummary(d);
+    const expanded = noteAlertsOpen;
+    if (notePopAlertBtn) {
+      notePopAlertBtn.classList.toggle("due", sum.hasDue);
+      notePopAlertBtn.classList.toggle("active", !sum.hasDue && (expanded || sum.hasUpcoming));
+      notePopAlertBtn.setAttribute("aria-expanded", String(expanded));
+      if (notePopAlertLbl) {
+        notePopAlertLbl.textContent = sum.total > 0 ? t(`Alert (${sum.total})`) : t("Alert");
+      }
+      notePopAlertBtn.title = t(locked
+        ? "Note is locked \u2014 unlock to change alerts"
+        : "Set note alerts (default 11:00 AM)");
+    }
+    if (noteAlTitleEl) {
+      noteAlTitleEl.textContent = sum.total > 0 ? t(`Note Alerts (${sum.total})`) : t("Note Alerts");
+    }
+    notePopAlertsEl.hidden = !expanded;
+    if (noteAlDateIn) noteAlDateIn.disabled = locked;
+    if (noteAlTimeIn) noteAlTimeIn.disabled = locked;
+    if (noteAlAddBtn) {
+      noteAlAddBtn.disabled = locked;
+      noteAlAddBtn.title = t(locked ? "Note is locked \u2014 unlock to change alerts" : "Add alert for this note");
+    }
+    if (!expanded || !noteAlListEl) return;
+    if (noteAlDateIn && !noteAlDateIn.value) noteAlDateIn.value = defaultNoteAlertDateIso();
+    if (noteAlTimeIn && !noteAlTimeIn.value) noteAlTimeIn.value = NOTE_ALERT_DEFAULT_TIME;
+
+    noteAlListEl.textContent = "";
+    if (!sum.list.length) {
+      const emp = document.createElement("div");
+      emp.className = "note-al-empty";
+      emp.textContent = t("No alerts set");
+      noteAlListEl.appendChild(emp);
+      return;
+    }
+    const now = Date.now();
+    for (let i = 0; i < sum.list.length; i++) {
+      const a = sum.list[i];
+      const at = Number(a.atMs);
+      const isDue = at <= now && !a.dismissed;
+      const isPast = at <= now && Boolean(a.dismissed);
+      const row = document.createElement("div");
+      row.className = "note-al-row " + (isDue ? "due" : isPast ? "past" : "upcoming");
+
+      const left = document.createElement("span");
+      left.className = "note-al-row-l";
+      const tm = document.createElement("span");
+      tm.textContent = fmtNoteAlertTime(at);
+      const st = document.createElement("span");
+      st.className = "note-al-st";
+      st.textContent = t(isDue ? "Due" : isPast ? "Done" : "Upcoming");
+      left.append(tm, st);
+
+      const acts = document.createElement("span");
+      acts.className = "note-al-row-acts";
+      if (isDue) {
+        const ack = document.createElement("button");
+        ack.type = "button";
+        ack.className = "note-al-mini ack";
+        ack.textContent = t("Dismiss");
+        ack.addEventListener("click", (e) => {
+          e.stopPropagation();
+          dismissNoteAlertOnDraw(d, a.id);
+        });
+        acts.appendChild(ack);
+      }
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "note-al-mini del";
+      del.textContent = "\u00d7";
+      del.disabled = locked;
+      del.title = t(locked ? "Note is locked \u2014 unlock to change alerts" : "Remove");
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        removeNoteAlertOnDraw(d, a.id);
+      });
+      acts.appendChild(del);
+
+      row.append(left, acts);
+      noteAlListEl.appendChild(row);
+    }
+  }
+
+  function addNoteAlertOnDraw(d, dateIso, timeHm) {
+    if (!d || d.type !== "note") return;
+    const isExisting = curDrawings().includes(d);
+    if (isExisting && isDrawingLocked(d)) {
+      lockedReasonToast(d, "edit");
+      return;
+    }
+    const atMs = parseLocalDateTimeMs(dateIso, timeHm || NOTE_ALERT_DEFAULT_TIME);
+    if (!Number.isFinite(atMs) || atMs <= 0) {
+      showToast("Please pick a valid alert date and time");
+      return;
+    }
+    const curList = getNoteAlerts(d);
+    if (curList.some((a) => Math.abs(Number(a.atMs) - atMs) < 60000)) {
+      showToast("Alert already exists for that time");
+      return;
+    }
+    if (isExisting) pushUndo();
+    const entry = {
+      id: newNoteAlertId(),
+      atMs,
+      triggered: false,
+      triggeredMs: null,
+      dismissed: false,
+    };
+    if (!Array.isArray(d.alerts)) d.alerts = [];
+    d.alerts.push(entry);
+    d.alerts.sort((a, b) => Number(a.atMs) - Number(b.atMs));
+    noteAlertsOpen = true;
+    if (isExisting) saveDrawings();
+    if (noteAlTimeIn) noteAlTimeIn.value = NOTE_ALERT_DEFAULT_TIME;
+    renderNotePopAlerts(d);
+    refreshNotePopDims();
+    positionNotePopover(lastDrawCtx);
+    scheduleDraw();
+    if (_onNotesChanged) _onNotesChanged();
+    showToast("Note alert added");
+    if (window.Notification && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+    if (isExisting && atMs <= Date.now() && typeof _checkNoteAlerts === "function") {
+      _checkNoteAlerts();
+    }
+  }
+
+  function removeNoteAlertOnDraw(d, alertId) {
+    if (!d || d.type !== "note" || !Array.isArray(d.alerts)) return;
+    const isExisting = curDrawings().includes(d);
+    if (isExisting && isDrawingLocked(d)) {
+      lockedReasonToast(d, "edit");
+      return;
+    }
+    const next = d.alerts.filter((a) => a && a.id !== alertId);
+    if (next.length === d.alerts.length) return;
+    if (isExisting) pushUndo();
+    if (next.length) d.alerts = next;
+    else delete d.alerts;
+    if (isExisting) saveDrawings();
+    renderNotePopAlerts(d);
+    refreshNotePopDims();
+    positionNotePopover(lastDrawCtx);
+    scheduleDraw();
+    if (_onNotesChanged) _onNotesChanged();
+    showToast("Note alert removed");
+  }
+
+  function dismissNoteAlertOnDraw(d, alertId, symIdOverride = null) {
+    if (!d || d.type !== "note" || !Array.isArray(d.alerts)) return;
+    let changed = false;
+    for (let i = 0; i < d.alerts.length; i++) {
+      const a = d.alerts[i];
+      if (a && a.id === alertId && !a.dismissed) {
+        a.triggered = true;
+        if (!a.triggeredMs) a.triggeredMs = Date.now();
+        a.dismissed = true;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    const sid = symIdOverride || (activeSymbol ? activeSymbol.id : null);
+    if (sid) saveDrawings(sid);
+    if (activeNoteDraw() === d) {
+      renderNotePopAlerts(d);
+      refreshNotePopDims();
+      positionNotePopover(lastDrawCtx);
+    }
+    scheduleDraw();
+    if (_onNotesChanged) _onNotesChanged();
+    showToast("Note alert dismissed");
+  }
 
   function formatNoteMeta(d) {
     const pLbl = NOTE_PANE_LABELS[(d && d.pane) || "price"] || "Price";
@@ -106,6 +290,7 @@
       notePopBody.textContent = d.text || "";
     }
     if (notePopTa) notePopTa.style.fontSize = `${fs}px`;
+    renderNotePopAlerts(d);
   }
 
   function positionNotePopover(dc = lastDrawCtx) {
@@ -147,12 +332,14 @@
     notePop.style.top = `${Math.round(top)}px`;
   }
 
-  function openNoteView(d) {
+  function openNoteView(d, openAlerts = false) {
     if (!d || d.type !== "note" || !notePop) return;
     if (editingNoteDraw && editingNoteDraw.id !== d.id) commitNoteEditor(true);
     editingNoteDraw = null;
     openNoteId = d.id;
     selectedDrawId = d.id;
+    noteAlertsOpen = Boolean(openAlerts || noteAlertSummary(d).total > 0);
+    resetNoteAlertInputs();
     syncNotePopoverStyle(d);
     notePopBody.hidden = false;
     notePopEdit.hidden = true;
@@ -164,6 +351,9 @@
     positionNotePopover(lastDrawCtx);
     scheduleDraw();
     if (_onNoteActiveChanged) _onNoteActiveChanged();
+    if (openAlerts && noteAlDateIn && !noteAlDateIn.disabled) {
+      requestAnimationFrame(() => noteAlDateIn.focus());
+    }
   }
 
   function openNoteEditor(d, isNew = false) {
@@ -177,6 +367,8 @@
     editingNoteDraw = d;
     openNoteId = d.id;
     selectedDrawId = d.id;
+    noteAlertsOpen = Boolean(noteAlertSummary(d).total > 0);
+    resetNoteAlertInputs();
     notePopTa.style.width = "";
     notePopTa.style.height = "";
     notePopTa.value = d.text || "";
@@ -210,6 +402,7 @@
     }
     if (openNoteId === null && (!notePop || notePop.hidden)) return;
     openNoteId = null;
+    noteAlertsOpen = false;
     if (notePop) notePop.hidden = true;
     scheduleDraw();
     if (_onNoteActiveChanged) _onNoteActiveChanged();
@@ -222,6 +415,7 @@
     const txt = notePopTa ? notePopTa.value.trim() : "";
     editingNoteDraw = null;
     openNoteId = null;
+    noteAlertsOpen = false;
     if (notePop) notePop.hidden = true;
     if (save && txt) {
       if (!isExisting || d.text !== txt) {
@@ -230,6 +424,9 @@
         if (!Number.isFinite(Number(d.createdMs)) || Number(d.createdMs) <= 0) d.createdMs = Date.now();
         if (!isExisting) curDrawings().push(d);
         saveDrawings();
+        if (typeof _checkNoteAlerts === "function" && getNoteAlerts(d).some((a) => !a.triggered && Number(a.atMs) <= Date.now())) {
+          _checkNoteAlerts();
+        }
       }
       if (isDrawingVisibleOn(d)) selectedDrawId = d.id;
     } else if (!isExisting) {
@@ -285,6 +482,32 @@
     notePopEditBtn.addEventListener("click", () => {
       const d = activeNoteDraw();
       if (d) openNoteEditor(d, false);
+    });
+    if (notePopAlertBtn) {
+      notePopAlertBtn.addEventListener("click", () => {
+        const d = activeNoteDraw();
+        if (!d) return;
+        noteAlertsOpen = !noteAlertsOpen;
+        if (noteAlertsOpen) resetNoteAlertInputs();
+        renderNotePopAlerts(d);
+        refreshNotePopDims();
+        positionNotePopover(lastDrawCtx);
+        if (noteAlertsOpen && noteAlDateIn && !noteAlDateIn.disabled) noteAlDateIn.focus();
+      });
+    }
+    const submitNoteAlert = () => {
+      const d = activeNoteDraw();
+      if (!d) return;
+      addNoteAlertOnDraw(d, noteAlDateIn ? noteAlDateIn.value : "", noteAlTimeIn ? noteAlTimeIn.value : NOTE_ALERT_DEFAULT_TIME);
+    };
+    if (noteAlAddBtn) noteAlAddBtn.addEventListener("click", submitNoteAlert);
+    if (noteAlDateIn) noteAlDateIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); submitNoteAlert(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeNotePopover(false); }
+    });
+    if (noteAlTimeIn) noteAlTimeIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); submitNoteAlert(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeNotePopover(false); }
     });
     if (notePopLockBtn) {
       notePopLockBtn.addEventListener("click", () => {
@@ -659,7 +882,7 @@
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || !lastDrawCtx) return;
     pushUndo();
-    const c = cloneDraw(d); c.id = newDrawId(); delete c.locked;
+    const c = cloneDraw(d); c.id = newDrawId(); delete c.locked; delete c.alerts;
     if (c.type === "note") {
       c.tfs = [timeframe];
       c.createdMs = Date.now();

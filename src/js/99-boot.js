@@ -53,6 +53,13 @@
   syncLangBtnUi();
   applyI18nToDom(document);
   updateNoteTabCount();
+  if (!IS_EMBED && typeof _checkNoteAlerts === "function") {
+    _checkNoteAlerts();
+    setInterval(_checkNoteAlerts, 10000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) _checkNoteAlerts();
+    });
+  }
   syncServerStatusUi();
   initLinkedFileOnBoot();
   snapshotLsKeys();

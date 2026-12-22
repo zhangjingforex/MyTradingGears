@@ -148,7 +148,7 @@
   .db-btn:disabled { opacity: 0.42; cursor: not-allowed; }
   .db-btn:disabled:hover { background: var(--bg); border-color: var(--border); color: var(--text); }
   .db-btn.active:disabled:hover { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
-  .db-lock-btn, .note-lock-btn, .db-layer-btn {
+  .db-lock-btn, .note-lock-btn, .note-alert-btn, .db-layer-btn {
     display: inline-flex;
     align-items: center;
     gap: 3px;
@@ -293,6 +293,8 @@
   .note-pop-btn:hover { background: #f1f5f9; }
   .note-pop-btn.active { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
   .note-pop-btn.active:hover { background: #bae6fd; border-color: #38bdf8; color: #0369a1; }
+  .note-pop-btn.due { background: #fef3c7; border-color: #f59e0b; color: #b45309; }
+  .note-pop-btn.due:hover { background: #fde68a; border-color: #d97706; color: #92400e; }
   .note-pop-btn:disabled { opacity: 0.42; cursor: not-allowed; }
   .note-pop-btn:disabled:hover { background: #ffffff; }
   .note-pop-btn.primary { background: #0284c7; border-color: #0284c7; color: #ffffff; }
@@ -345,6 +347,101 @@
     color: #64748b;
   }
   .note-pop-ftr-acts { display: inline-flex; align-items: center; gap: 4px; }
+  .note-pop-alerts {
+    border-top: 1px solid #e2e8f0;
+    background: #f8fafc;
+    padding: 6px 8px 7px;
+    border-radius: 0 0 5px 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .note-pop-alerts[hidden] { display: none; }
+  .note-al-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 10.5px;
+    color: #475569;
+  }
+  .note-al-title { font-weight: 600; color: #0f172a; }
+  .note-al-hint { font-family: var(--mono); font-size: 10px; color: #64748b; }
+  .note-al-add {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .note-al-add[hidden] { display: none; }
+  .note-al-in {
+    border: 1px solid #cbd5e1;
+    border-radius: 4px;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 5px;
+    min-width: 116px;
+    flex: 1 1 auto;
+  }
+  .note-al-in:focus { outline: none; border-color: #0284c7; }
+  .note-al-in.time { width: 114px; min-width: 114px; flex: 0 0 auto; }
+  .note-al-in:disabled { opacity: 0.45; cursor: not-allowed; }
+  .note-al-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 132px;
+    overflow-y: auto;
+  }
+  .note-al-empty {
+    font-size: 11px;
+    color: #64748b;
+  }
+  .note-al-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 4px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: #0f172a;
+  }
+  .note-al-row.upcoming { border-color: #bae6fd; background: #f0f9ff; color: #0369a1; }
+  .note-al-row.due { border-color: #f59e0b; background: #fffbeb; color: #b45309; font-weight: 600; }
+  .note-al-row.past { opacity: 0.65; color: #64748b; }
+  .note-al-row-l { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+  .note-al-st {
+    font-family: var(--sans);
+    font-size: 9.5px;
+    font-weight: 600;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(15, 23, 42, 0.06);
+  }
+  .note-al-row.due .note-al-st { background: #fde68a; color: #92400e; }
+  .note-al-row.upcoming .note-al-st { background: #e0f2fe; color: #0369a1; }
+  .note-al-row-acts { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+  .note-al-mini {
+    appearance: none;
+    border: 1px solid #cbd5e1;
+    border-radius: 3px;
+    background: #ffffff;
+    color: #475569;
+    font-size: 10px;
+    line-height: 1.25;
+    padding: 1px 5px;
+    cursor: pointer;
+  }
+  .note-al-mini:hover { background: #f1f5f9; color: #0f172a; }
+  .note-al-mini.ack { border-color: #f59e0b; color: #b45309; background: #fef3c7; }
+  .note-al-mini.ack:hover { background: #fde68a; }
+  .note-al-mini.del:hover { color: #d92d20; border-color: #fca5a5; background: #fee2e2; }
+  .note-al-mini:disabled { opacity: 0.38; cursor: not-allowed; }
   .db-line-grp, .db-note-grp { display: inline-flex; align-items: center; gap: 3px; }
   .db-line-grp[hidden], .db-note-grp[hidden] { display: none; }
   .db-fs-grp {
