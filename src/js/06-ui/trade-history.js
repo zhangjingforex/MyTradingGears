@@ -1128,6 +1128,9 @@
 
   function jumpToTradeReview(trade, keepRawToggle = false) {
     if (!trade) return;
+    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+      closeSidePanel(false);
+    }
     if (replayActive || replayPicking) exitReplay();
     if (!keepRawToggle) thViewRawEtf = false;
     const tgt = resolveTradeChartTarget(trade);

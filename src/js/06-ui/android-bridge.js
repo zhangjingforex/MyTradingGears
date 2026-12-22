@@ -10,6 +10,21 @@
     }
   }
 
+  function isAndroidApp() {
+    return Boolean(getAndroidBridge());
+  }
+
+  function initAndroidAppUi() {
+    if (!isAndroidApp()) return;
+    document.body.classList.add("android-app");
+    if (!IS_EMBED && sidePanel) {
+      if (Array.isArray(watchlists) && watchlists.length > 0 && activeWlId !== watchlists[0].id) {
+        switchWatchlist(watchlists[0].id);
+      }
+      openSidePanel("wl", false, false);
+    }
+  }
+
   function syncAndroidNoteAlerts() {
     const br = getAndroidBridge();
     if (!br || typeof br.syncNoteAlerts !== "function") return;
@@ -86,13 +101,76 @@
     }
   }
 
+  // Right-edge swipe-left gesture to return from bar charts back to the Watchlist panel
+  const ANDROID_EDGE_SWIPE_ZONE_PX = 56;
+  const ANDROID_EDGE_SWIPE_TRIGGER_PX = 42;
+  let androidEdgeSwipe = null;
+
+  function canStartAndroidEdgeSwipe() {
+    if (!isAndroidApp() || IS_EMBED || !sidePanel || !sidePanel.hidden) return false;
+    if (nlConfirmModal && !nlConfirmModal.hidden) return false;
+    if (corrModal && !corrModal.hidden) return false;
+    if (volModal && !volModal.hidden) return false;
+    if (symPop && !symPop.hidden) return false;
+    if (ctxMenu && !ctxMenu.hidden) return false;
+    return true;
+  }
+
+  function onAndroidEdgePointerDown(e) {
+    if (!canStartAndroidEdgeSwipe()) { androidEdgeSwipe = null; return; }
+    if (e.pointerType !== "touch") return;
+    if (e.isPrimary === false) { androidEdgeSwipe = null; return; }
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    if (vw <= 0 || e.clientX < vw - ANDROID_EDGE_SWIPE_ZONE_PX) return;
+    androidEdgeSwipe = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      triggered: false,
+    };
+  }
+
+  function onAndroidEdgePointerMove(e) {
+    const sw = androidEdgeSwipe;
+    if (!sw || e.pointerId !== sw.id || sw.triggered) return;
+    const dx = e.clientX - sw.startX;
+    const dy = e.clientY - sw.startY;
+    if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) {
+      androidEdgeSwipe = null;
+      return;
+    }
+    if (dx <= -ANDROID_EDGE_SWIPE_TRIGGER_PX && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      sw.triggered = true;
+      androidEdgeSwipe = null;
+      if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag();
+      closeAllPopovers();
+      openSidePanel("wl", false, false);
+      try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
+    }
+  }
+
+  function onAndroidEdgePointerEnd(e) {
+    if (androidEdgeSwipe && e.pointerId === androidEdgeSwipe.id) {
+      androidEdgeSwipe = null;
+    }
+  }
+
+  document.addEventListener("pointerdown", onAndroidEdgePointerDown, { capture: true, passive: true });
+  document.addEventListener("pointermove", onAndroidEdgePointerMove, { capture: true, passive: false });
+  document.addEventListener("pointerup", onAndroidEdgePointerEnd, { capture: true, passive: true });
+  document.addEventListener("pointercancel", onAndroidEdgePointerEnd, { capture: true, passive: true });
+
   window.__mtgSyncAndroidAlerts = syncAndroidNoteAlerts;
+  window.__mtgInitAndroidUi = initAndroidAppUi;
 
   window.__mtgOpenNote = (symId, noteId, tf) => {
     try {
       const sid = String(symId || "");
       const nid = String(noteId || "");
       if (!sid) return false;
+      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+        closeSidePanel(false);
+      }
       const list = Array.isArray(drawingsBySym[sid]) ? drawingsBySym[sid] : [];
       const d = nid ? list.find((x) => x && x.type === "note" && x.id === nid) : null;
       if (d && typeof jumpToNote === "function") {
@@ -123,6 +201,11 @@
       if (ctxMenu && !ctxMenu.hidden) {
         if (typeof closeCtxMenu === "function") closeCtxMenu();
         else ctxMenu.hidden = true;
+        return true;
+      }
+      if (wlPop && !wlPop.hidden) {
+        wlPop.hidden = true;
+        if (wlSelBtn) wlSelBtn.setAttribute("aria-expanded", "false");
         return true;
       }
       if (corrPickPop && !corrPickPop.hidden && typeof closeCorrPicker === "function") {
@@ -158,13 +241,31 @@
         closeAllPopovers();
         return true;
       }
-      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-        closeSidePanel(false);
-        return true;
+      if (sidePanel && sidePanel.hidden) {
+        if (activeTool && activeTool !== "select") {
+          setActiveTool("select");
+          return true;
+        }
+        if (isAndroidApp() && typeof openSidePanel === "function") {
+          openSidePanel("wl", false, false);
+          return true;
+        }
+        return false;
       }
-      if (activeTool && activeTool !== "select") {
-        setActiveTool("select");
-        return true;
+      if (sidePanel && !sidePanel.hidden) {
+        if (isAndroidApp()) {
+          const curTab = sideTabBtns.find((b) => b.classList.contains("active"))?.dataset.stab || "wl";
+          if (curTab !== "wl" && typeof openSidePanel === "function") {
+            openSidePanel("wl", false, false);
+            return true;
+          }
+          // Already on the Watchlist panel -> let Android exit/minimize the app
+          return false;
+        }
+        if (typeof closeSidePanel === "function") {
+          closeSidePanel(false);
+          return true;
+        }
       }
       return false;
     } catch (_) {

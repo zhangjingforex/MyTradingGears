@@ -1225,57 +1225,101 @@ def run_all(shots_dir=None):
         })()""")
         results["note_alerts"] = "PASS"
 
-        # 8j. Android native bridge & mobile responsive viewport verification
-        cdp.call("Page.navigate", {"url": "about:blank"})
-        time.sleep(0.1)
-        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
-        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for Android bridge test")
-        time.sleep(0.4)
-        bridge_res = cdp.eval("""(() => {
-          const calls = { alerts: [], guides: [], saves: [] };
-          window.MyTradingGearsAndroid = {
-            syncNoteAlerts: (j) => calls.alerts.push(JSON.parse(j)),
-            openGuide: (p) => calls.guides.push(p),
-            saveFile: (fn, mime, content, isB64) => calls.saves.push({ fn, mime, isB64, len: (content || '').length }),
-          };
-          window.__mtgSyncAndroidAlerts();
-          document.getElementById('guide-btn')?.click();
-          document.getElementById('snap-btn')?.click();
-          document.getElementById('panel-btn')?.click();
-          const back1 = window.__mtgHandleBack();
-          const panelHiddenAfterBack = document.getElementById('side-panel')?.hidden === true;
-          const back2 = window.__mtgHandleBack();
-          delete window.MyTradingGearsAndroid;
-          return { calls, back1, panelHiddenAfterBack, back2 };
-        })()""")
-        assert len(bridge_res["calls"]["alerts"]) >= 1, f"syncNoteAlerts bridge not called: {bridge_res}"
-        assert bridge_res["calls"]["guides"] == ["docs/user_guide.html"], f"openGuide bridge mismatch: {bridge_res}"
-        assert len(bridge_res["calls"]["saves"]) == 1 and bridge_res["calls"]["saves"][0]["isB64"] is True and bridge_res["calls"]["saves"][0]["len"] > 1000, f"saveFile bridge mismatch: {bridge_res}"
-        assert bridge_res["back1"] is True and bridge_res["panelHiddenAfterBack"] is True and bridge_res["back2"] is False, f"Android Back handler mismatch: {bridge_res}"
-
-        # Emulate Android phone portrait viewport (412x915) and verify overlay side panel + chart width
+        # 8j. Android native bridge, Watchlist-first launch, click-to-chart, Back & right-edge swipe
+        # Inject mock Android bridge BEFORE page scripts execute so boot runs in true Android App mode!
         cdp.call("Emulation.setDeviceMetricsOverride", {
             "width": 412, "height": 915, "deviceScaleFactor": 2, "mobile": True
         })
-        time.sleep(0.4)
-        cdp.eval("document.getElementById('panel-btn')?.click()")
-        time.sleep(0.25)
-        mob_chk = cdp.eval("""(() => {
-          const sp = document.getElementById('side-panel');
-          const cv = document.getElementById('chart');
-          return {
-            spPos: getComputedStyle(sp).position,
-            chartW: cv.getBoundingClientRect().width,
-          };
-        })()""")
-        assert mob_chk["spPos"] == "fixed" and mob_chk["chartW"] >= 340, f"Mobile overlay panel or chart width failed: {mob_chk}"
-        if shots_dir:
-            save_shot(cdp, Path(shots_dir) / "19_mobile_android_view.png")
-        cdp.eval("document.getElementById('side-close')?.click()")
-        cdp.call("Emulation.setDeviceMetricsOverride", {
-            "width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False
-        })
-        time.sleep(0.25)
+        bridge_init_id = cdp.call("Page.addScriptToEvaluateOnNewDocument", {
+            "source": """
+              window.__ANDROID_CALLS = { alerts: [], guides: [], saves: [] };
+              window.MyTradingGearsAndroid = {
+                syncNoteAlerts: (j) => window.__ANDROID_CALLS.alerts.push(JSON.parse(j)),
+                openGuide: (p) => window.__ANDROID_CALLS.guides.push(p),
+                saveFile: (fn, mime, content, isB64) => window.__ANDROID_CALLS.saves.push({ fn, mime, isB64, len: (content || '').length }),
+              };
+            """
+        })["identifier"]
+        try:
+            cdp.call("Page.navigate", {"url": "about:blank"})
+            time.sleep(0.1)
+            cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+            wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol') && document.querySelectorAll('#wl-list .wl-row').length > 0", 25, "Android mode Watchlist-first boot")
+            time.sleep(0.5)
+
+            # 1) On launch in Android mode: body.android-app is set, first watchlist panel is open full-screen
+            launch_chk = cdp.eval("""(() => {
+              const sp = document.getElementById('side-panel');
+              const r = sp.getBoundingClientRect();
+              const activeTab = document.querySelector('.side-tab.active')?.dataset?.stab;
+              const wlName = document.getElementById('wl-sel-name')?.textContent?.trim();
+              const firstWlName = (JSON.parse(localStorage.getItem('tv.watchlists') || '{}').lists || [])[0]?.name || 'Watchlist';
+              return {
+                hasClass: document.body.classList.contains('android-app'),
+                panelVisible: !sp.hidden,
+                activeTab,
+                wlName,
+                firstWlName,
+                fullWidth: r.width >= 400,
+                alertsSynced: window.__ANDROID_CALLS.alerts.length,
+              };
+            })()""")
+            assert launch_chk["hasClass"] and launch_chk["panelVisible"] and launch_chk["activeTab"] == "wl" and launch_chk["fullWidth"], f"Android Watchlist-first launch failed: {launch_chk}"
+            assert launch_chk["wlName"] == launch_chk["firstWlName"], f"Expected first watchlist '{launch_chk['firstWlName']}', got '{launch_chk['wlName']}'"
+            assert launch_chk["alertsSynced"] >= 1, f"Expected syncNoteAlerts on boot: {launch_chk}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "19_android_watchlist_home.png")
+
+            # 2) Press/click a Watchlist item (AAPL) -> jumps straight to bar chart and hides Watchlist panel
+            cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('side-panel')?.hidden === true && document.getElementById('readout')?.innerText.includes('Vol')", 20, "Watchlist item click jumps to AAPL chart")
+            time.sleep(0.4)
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "20_android_chart_view.png")
+
+            # Verify guide & snapshot bridge calls from chart view
+            cdp.eval("document.getElementById('guide-btn')?.click(); document.getElementById('snap-btn')?.click();")
+            time.sleep(0.2)
+            br_calls = cdp.eval("window.__ANDROID_CALLS")
+            assert br_calls["guides"] == ["docs/user_guide.html"], f"openGuide bridge mismatch: {br_calls}"
+            assert len(br_calls["saves"]) == 1 and br_calls["saves"][0]["isB64"] is True and br_calls["saves"][0]["len"] > 1000, f"saveFile bridge mismatch: {br_calls}"
+
+            # 3) Press Android Back key from bar chart -> returns to Watchlist panel (returns true)
+            back_to_wl = cdp.eval("({ handled: window.__mtgHandleBack(), panelVisible: !document.getElementById('side-panel')?.hidden, tab: document.querySelector('.side-tab.active')?.dataset?.stab })")
+            assert back_to_wl["handled"] is True and back_to_wl["panelVisible"] is True and back_to_wl["tab"] == "wl", f"Back from chart should open Watchlist: {back_to_wl}"
+
+            # 4) Press Android Back key AGAIN on Watchlist panel -> returns false (lets Android exit/minimize)
+            back_exit = cdp.eval("window.__mtgHandleBack()")
+            assert back_exit is False, f"Back on Watchlist home should return false to exit, got {back_exit}"
+
+            # 5) Click already-selected symbol (AAPL) -> jumps to bar chart again, then sweep left from right edge -> returns to Watchlist!
+            cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
+            time.sleep(0.25)
+            assert cdp.eval("document.getElementById('side-panel')?.hidden === true"), "Clicking already-selected watchlist item should still jump to bar chart"
+
+            # Simulate touch swipe left from right edge (x: 404 -> 320, y: 420) across the chart's right price axis
+            swipe_res = cdp.eval("""(() => {
+              const cv = document.getElementById('chart');
+              const down = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: 404, clientY: 420 });
+              const move1 = new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: 375, clientY: 422 });
+              const move2 = new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: 330, clientY: 424 });
+              const up = new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: 330, clientY: 424 });
+              cv.dispatchEvent(down);
+              cv.dispatchEvent(move1);
+              cv.dispatchEvent(move2);
+              cv.dispatchEvent(up);
+              return {
+                panelVisible: !document.getElementById('side-panel')?.hidden,
+                tab: document.querySelector('.side-tab.active')?.dataset?.stab,
+                autoBtnActive: document.getElementById('auto-btn')?.classList.contains('active'),
+              };
+            })()""")
+            assert swipe_res["panelVisible"] is True and swipe_res["tab"] == "wl" and swipe_res["autoBtnActive"] is True, f"Right-edge swipe-left should open Watchlist without disabling Auto scale: {swipe_res}"
+        finally:
+            cdp.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": bridge_init_id})
+            cdp.call("Emulation.setDeviceMetricsOverride", {
+                "width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False
+            })
         results["android_bridge_and_mobile"] = "PASS"
 
         # 9. Final JS error check across the entire session

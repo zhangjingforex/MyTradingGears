@@ -3212,6 +3212,7 @@
       scrollbar-width: none;
       max-width: 100%;
     }
+    .tf-strip .btn-group { flex-shrink: 0; }
     .tf-strip::-webkit-scrollbar { display: none; }
     .draw-rail { width: 34px; overflow-y: auto; scrollbar-width: none; }
     .draw-rail::-webkit-scrollbar { display: none; }
@@ -3241,10 +3242,56 @@
   }
   @media (max-width: 640px) {
     .statusbar .hint { display: none; }
+    .statusbar #tz-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
     .header-sub { font-size: 11px; }
   }
   @media (pointer: coarse) {
     .wl-hover-pop, .nl-hover-pop { display: none !important; }
+  }
+
+  /* Android App mode: Watchlist-first full-screen panel with smooth right-edge reveal */
+  @keyframes mtgPanelSlideIn {
+    from { transform: translateX(14%); opacity: 0.92; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  body.android-app .side-panel {
+    position: fixed;
+    inset: 0;
+    width: 100% !important;
+    max-width: 100vw;
+    z-index: 48;
+    border-left: 0;
+    box-shadow: none;
+    animation: mtgPanelSlideIn 160ms ease-out;
+  }
+  body.android-app .side-hdr {
+    min-height: 44px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  body.android-app .side-tab {
+    font-size: 14px;
+    padding: 8px 10px;
+  }
+  body.android-app .side-close {
+    width: 36px;
+    height: 36px;
+    font-size: 22px;
+  }
+  body.android-app .wl-row {
+    min-height: 46px;
+    padding: 8px 12px;
+  }
+  body.android-app .wl-cols {
+    padding: 6px 12px;
+  }
+  body.android-app .nl-item,
+  body.android-app .th-item {
+    padding: 10px 12px;
+  }
+  body.android-app .wl-hover-pop,
+  body.android-app .nl-hover-pop {
+    display: none !important;
   }
 
 </style>
@@ -40169,6 +40216,32 @@ ZYN|PTL LTD (Class A)|Q</script>
     }, 520);
   }
 
+  let dragWasAutoScale = false;
+  function cancelActiveChartDrag() {
+    clearTouchLongPress();
+    touchPts.clear();
+    pinchState = null;
+    if (!isDragging) return;
+    const mode = dragMode;
+    isDragging = false;
+    dragMode = null;
+    panClickCand = null;
+    noteClickCand = null;
+    dragDrawOrig = null;
+    dragUndoPushed = false;
+    canvas.classList.remove("dragging");
+    if (mode === "yaxis" && dragWasAutoScale) {
+      autoScale = true;
+      manualLo = dragOrigLo;
+      manualHi = dragOrigHi;
+      syncButtons();
+    } else if (mode === "pan") {
+      [viewStart, viewEnd] = clampView(dragOrigStart, dragOrigEnd);
+    }
+    dragWasAutoScale = false;
+    scheduleDraw(true);
+  }
+
   canvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch") {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -40233,7 +40306,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       isDragging = true;
       dragStartY = e.clientY;
       dragDivInfo = { above: div.above, below: div.below, origFracs: { ...paneFracs }, avail: L.avail };
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
 
@@ -40250,17 +40323,18 @@ ZYN|PTL LTD (Class A)|Q</script>
         cmp.autoScale = false;
       }
       dragCmpRef = { cmp, useLog: ac.useLog, origLo: cmp.manualLo, origHi: cmp.manualHi };
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
     if (x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
       dragMode = "yaxis";
       isDragging = true;
       dragStartY = e.clientY;
+      dragWasAutoScale = autoScale;
       if (autoScale) { manualLo = dc.bounds.lo; manualHi = dc.bounds.hi; autoScale = false; syncButtons(); }
       dragOrigLo = manualLo;
       dragOrigHi = manualHi;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
 
@@ -40275,7 +40349,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       measureState = { a: pt, b: pt, dragging: true };
       dragMode = "measure";
       isDragging = true;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       scheduleDraw();
       return;
     }
@@ -40406,7 +40480,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             bounds: { ...dc.bounds },
           };
           canvas.style.cursor = "grabbing";
-          canvas.setPointerCapture(e.pointerId);
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
           scheduleDraw();
           return;
         }
@@ -40442,7 +40516,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             dragMode = "draw_move";
             dragDrawHandle = -1;
             isDragging = true;
-            canvas.setPointerCapture(e.pointerId);
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
             scheduleDraw();
             return;
           }
@@ -40457,7 +40531,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             dragMode = hit.kind === "handle" ? "draw_handle" : "draw_move";
             dragDrawHandle = hit.idx !== undefined ? hit.idx : -1;
             isDragging = true;
-            canvas.setPointerCapture(e.pointerId);
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
           }
           scheduleDraw();
           return;
@@ -40478,7 +40552,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     dragOrigLo = manualLo;
     dragOrigHi = manualHi;
     canvas.classList.add("dragging");
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     if (e.pointerType === "touch") scheduleTouchLongPress(e);
     scheduleDraw();
   });
@@ -51570,6 +51644,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       row.addEventListener("pointermove", () => { if (wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
+        if (e.pointerType === "touch" && !e.target.closest(".wl-grip")) return;
         wlDrag = {
           fromIdx: idx,
           targetIdx: idx,
@@ -51585,6 +51660,9 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (wlJustDragged) return;
         hideWlHoverPop();
         setSymbol(it.sym.id);
+        if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden) {
+          closeSidePanel(false);
+        }
       });
       wlListEl.appendChild(row);
       const pxSpans = row.querySelectorAll(".wl-px span");
@@ -52311,6 +52389,9 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
   function jumpToNote(item) {
     if (!item || !item.d) return;
+    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+      closeSidePanel(false);
+    }
     const targetSymId = item.symId;
     const targetTf = item.tf;
     const pane = item.pane || "price";
@@ -59104,6 +59185,9 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function jumpToTradeReview(trade, keepRawToggle = false) {
     if (!trade) return;
+    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+      closeSidePanel(false);
+    }
     if (replayActive || replayPicking) exitReplay();
     if (!keepRawToggle) thViewRawEtf = false;
     const tgt = resolveTradeChartTarget(trade);
@@ -59549,6 +59633,21 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
   }
 
+  function isAndroidApp() {
+    return Boolean(getAndroidBridge());
+  }
+
+  function initAndroidAppUi() {
+    if (!isAndroidApp()) return;
+    document.body.classList.add("android-app");
+    if (!IS_EMBED && sidePanel) {
+      if (Array.isArray(watchlists) && watchlists.length > 0 && activeWlId !== watchlists[0].id) {
+        switchWatchlist(watchlists[0].id);
+      }
+      openSidePanel("wl", false, false);
+    }
+  }
+
   function syncAndroidNoteAlerts() {
     const br = getAndroidBridge();
     if (!br || typeof br.syncNoteAlerts !== "function") return;
@@ -59625,13 +59724,76 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
   }
 
+  // Right-edge swipe-left gesture to return from bar charts back to the Watchlist panel
+  const ANDROID_EDGE_SWIPE_ZONE_PX = 56;
+  const ANDROID_EDGE_SWIPE_TRIGGER_PX = 42;
+  let androidEdgeSwipe = null;
+
+  function canStartAndroidEdgeSwipe() {
+    if (!isAndroidApp() || IS_EMBED || !sidePanel || !sidePanel.hidden) return false;
+    if (nlConfirmModal && !nlConfirmModal.hidden) return false;
+    if (corrModal && !corrModal.hidden) return false;
+    if (volModal && !volModal.hidden) return false;
+    if (symPop && !symPop.hidden) return false;
+    if (ctxMenu && !ctxMenu.hidden) return false;
+    return true;
+  }
+
+  function onAndroidEdgePointerDown(e) {
+    if (!canStartAndroidEdgeSwipe()) { androidEdgeSwipe = null; return; }
+    if (e.pointerType !== "touch") return;
+    if (e.isPrimary === false) { androidEdgeSwipe = null; return; }
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    if (vw <= 0 || e.clientX < vw - ANDROID_EDGE_SWIPE_ZONE_PX) return;
+    androidEdgeSwipe = {
+      id: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      triggered: false,
+    };
+  }
+
+  function onAndroidEdgePointerMove(e) {
+    const sw = androidEdgeSwipe;
+    if (!sw || e.pointerId !== sw.id || sw.triggered) return;
+    const dx = e.clientX - sw.startX;
+    const dy = e.clientY - sw.startY;
+    if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) {
+      androidEdgeSwipe = null;
+      return;
+    }
+    if (dx <= -ANDROID_EDGE_SWIPE_TRIGGER_PX && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      sw.triggered = true;
+      androidEdgeSwipe = null;
+      if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag();
+      closeAllPopovers();
+      openSidePanel("wl", false, false);
+      try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
+    }
+  }
+
+  function onAndroidEdgePointerEnd(e) {
+    if (androidEdgeSwipe && e.pointerId === androidEdgeSwipe.id) {
+      androidEdgeSwipe = null;
+    }
+  }
+
+  document.addEventListener("pointerdown", onAndroidEdgePointerDown, { capture: true, passive: true });
+  document.addEventListener("pointermove", onAndroidEdgePointerMove, { capture: true, passive: false });
+  document.addEventListener("pointerup", onAndroidEdgePointerEnd, { capture: true, passive: true });
+  document.addEventListener("pointercancel", onAndroidEdgePointerEnd, { capture: true, passive: true });
+
   window.__mtgSyncAndroidAlerts = syncAndroidNoteAlerts;
+  window.__mtgInitAndroidUi = initAndroidAppUi;
 
   window.__mtgOpenNote = (symId, noteId, tf) => {
     try {
       const sid = String(symId || "");
       const nid = String(noteId || "");
       if (!sid) return false;
+      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+        closeSidePanel(false);
+      }
       const list = Array.isArray(drawingsBySym[sid]) ? drawingsBySym[sid] : [];
       const d = nid ? list.find((x) => x && x.type === "note" && x.id === nid) : null;
       if (d && typeof jumpToNote === "function") {
@@ -59662,6 +59824,11 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (ctxMenu && !ctxMenu.hidden) {
         if (typeof closeCtxMenu === "function") closeCtxMenu();
         else ctxMenu.hidden = true;
+        return true;
+      }
+      if (wlPop && !wlPop.hidden) {
+        wlPop.hidden = true;
+        if (wlSelBtn) wlSelBtn.setAttribute("aria-expanded", "false");
         return true;
       }
       if (corrPickPop && !corrPickPop.hidden && typeof closeCorrPicker === "function") {
@@ -59697,13 +59864,31 @@ ZYN|PTL LTD (Class A)|Q</script>
         closeAllPopovers();
         return true;
       }
-      if (sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
-        closeSidePanel(false);
-        return true;
+      if (sidePanel && sidePanel.hidden) {
+        if (activeTool && activeTool !== "select") {
+          setActiveTool("select");
+          return true;
+        }
+        if (isAndroidApp() && typeof openSidePanel === "function") {
+          openSidePanel("wl", false, false);
+          return true;
+        }
+        return false;
       }
-      if (activeTool && activeTool !== "select") {
-        setActiveTool("select");
-        return true;
+      if (sidePanel && !sidePanel.hidden) {
+        if (isAndroidApp()) {
+          const curTab = sideTabBtns.find((b) => b.classList.contains("active"))?.dataset.stab || "wl";
+          if (curTab !== "wl" && typeof openSidePanel === "function") {
+            openSidePanel("wl", false, false);
+            return true;
+          }
+          // Already on the Watchlist panel -> let Android exit/minimize the app
+          return false;
+        }
+        if (typeof closeSidePanel === "function") {
+          closeSidePanel(false);
+          return true;
+        }
       }
       return false;
     } catch (_) {
@@ -59731,9 +59916,13 @@ ZYN|PTL LTD (Class A)|Q</script>
     divBgTimer = setInterval(triggerDailyDividendRefresh, DIV_BG_POLL_MS);
   }
   if (!IS_EMBED && sidePanel) {
-    const savedPanel = lsGet("tv.sidePanel", null);
-    if (savedPanel && savedPanel.open) {
-      openSidePanel(normalizeSideTab(savedPanel.tab), false);
+    if (typeof initAndroidAppUi === "function" && typeof isAndroidApp === "function" && isAndroidApp()) {
+      initAndroidAppUi();
+    } else {
+      const savedPanel = lsGet("tv.sidePanel", null);
+      if (savedPanel && savedPanel.open) {
+        openSidePanel(normalizeSideTab(savedPanel.tab), false);
+      }
     }
   }
   _onLangChanged = () => {

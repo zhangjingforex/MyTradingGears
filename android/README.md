@@ -6,7 +6,8 @@ Native Kotlin `WebView` wrapper (`com.mytradinggears.app`, Android 8.0+ / API 26
 
 - **Single shared codebase:** Bundles `market_charts.html` and `docs/` via `WebViewAssetLoader` (`https://appassets.androidplatform.net/assets/`), keeping full feature parity with desktop.
 - **Background Note Alerts:** Syncs scheduled Note Alerts to Android `AlarmManager` + `NotificationManager` (`NoteAlertScheduler`, `NoteAlertReceiver`, `BootCompletedReceiver`) so alerts fire even when the app is closed or after device reboot. Tapping a notification opens the exact symbol, timeframe, and note.
-- **Touch & mobile UX:** Two-finger pinch-to-zoom & pan, 520 ms long-press chart context menu, edge-to-edge display with IME/system-bar insets, overlay Watchlist/Notes/Trades drawer on phones, and native Back-button navigation.
+- **Watchlist-first mobile navigation:** Launches directly onto the first Watchlist panel full-screen; tapping any watchlist item jumps immediately to its bar chart; pressing the Android Back button or swiping left from the right edge returns smoothly to the Watchlist panel.
+- **Touch & mobile UX:** Two-finger pinch-to-zoom & pan, 520 ms long-press chart context menu, and edge-to-edge display with IME/system-bar insets.
 - **Native file import/export:** Supports Fidelity CSV & `user_state.json` import via Android's document picker (`ACTION_OPEN_DOCUMENT`) and PNG/JSON exports via `ACTION_CREATE_DOCUMENT`.
 - **In-app User Guide:** Opens the offline English or Simplified Chinese User Guide in a dedicated `GuideActivity` without disturbing the active chart.
 

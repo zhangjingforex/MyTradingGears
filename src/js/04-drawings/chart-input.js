@@ -27,6 +27,32 @@
     }, 520);
   }
 
+  let dragWasAutoScale = false;
+  function cancelActiveChartDrag() {
+    clearTouchLongPress();
+    touchPts.clear();
+    pinchState = null;
+    if (!isDragging) return;
+    const mode = dragMode;
+    isDragging = false;
+    dragMode = null;
+    panClickCand = null;
+    noteClickCand = null;
+    dragDrawOrig = null;
+    dragUndoPushed = false;
+    canvas.classList.remove("dragging");
+    if (mode === "yaxis" && dragWasAutoScale) {
+      autoScale = true;
+      manualLo = dragOrigLo;
+      manualHi = dragOrigHi;
+      syncButtons();
+    } else if (mode === "pan") {
+      [viewStart, viewEnd] = clampView(dragOrigStart, dragOrigEnd);
+    }
+    dragWasAutoScale = false;
+    scheduleDraw(true);
+  }
+
   canvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch") {
       touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -91,7 +117,7 @@
       isDragging = true;
       dragStartY = e.clientY;
       dragDivInfo = { above: div.above, below: div.below, origFracs: { ...paneFracs }, avail: L.avail };
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
 
@@ -108,17 +134,18 @@
         cmp.autoScale = false;
       }
       dragCmpRef = { cmp, useLog: ac.useLog, origLo: cmp.manualLo, origHi: cmp.manualHi };
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
     if (x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
       dragMode = "yaxis";
       isDragging = true;
       dragStartY = e.clientY;
+      dragWasAutoScale = autoScale;
       if (autoScale) { manualLo = dc.bounds.lo; manualHi = dc.bounds.hi; autoScale = false; syncButtons(); }
       dragOrigLo = manualLo;
       dragOrigHi = manualHi;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
 
@@ -133,7 +160,7 @@
       measureState = { a: pt, b: pt, dragging: true };
       dragMode = "measure";
       isDragging = true;
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       scheduleDraw();
       return;
     }
@@ -264,7 +291,7 @@
             bounds: { ...dc.bounds },
           };
           canvas.style.cursor = "grabbing";
-          canvas.setPointerCapture(e.pointerId);
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
           scheduleDraw();
           return;
         }
@@ -300,7 +327,7 @@
             dragMode = "draw_move";
             dragDrawHandle = -1;
             isDragging = true;
-            canvas.setPointerCapture(e.pointerId);
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
             scheduleDraw();
             return;
           }
@@ -315,7 +342,7 @@
             dragMode = hit.kind === "handle" ? "draw_handle" : "draw_move";
             dragDrawHandle = hit.idx !== undefined ? hit.idx : -1;
             isDragging = true;
-            canvas.setPointerCapture(e.pointerId);
+            try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
           }
           scheduleDraw();
           return;
@@ -336,7 +363,7 @@
     dragOrigLo = manualLo;
     dragOrigHi = manualHi;
     canvas.classList.add("dragging");
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     if (e.pointerType === "touch") scheduleTouchLongPress(e);
     scheduleDraw();
   });

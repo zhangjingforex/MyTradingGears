@@ -143,6 +143,9 @@
   }
   function jumpToNote(item) {
     if (!item || !item.d) return;
+    if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden && typeof closeSidePanel === "function") {
+      closeSidePanel(false);
+    }
     const targetSymId = item.symId;
     const targetTf = item.tf;
     const pane = item.pane || "price";

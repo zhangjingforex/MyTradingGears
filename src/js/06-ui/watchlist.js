@@ -1562,6 +1562,7 @@
       row.addEventListener("pointermove", () => { if (wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
+        if (e.pointerType === "touch" && !e.target.closest(".wl-grip")) return;
         wlDrag = {
           fromIdx: idx,
           targetIdx: idx,
@@ -1577,6 +1578,9 @@
         if (wlJustDragged) return;
         hideWlHoverPop();
         setSymbol(it.sym.id);
+        if (typeof isAndroidApp === "function" && isAndroidApp() && sidePanel && !sidePanel.hidden) {
+          closeSidePanel(false);
+        }
       });
       wlListEl.appendChild(row);
       const pxSpans = row.querySelectorAll(".wl-px span");

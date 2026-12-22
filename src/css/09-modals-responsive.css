@@ -221,6 +221,7 @@
       scrollbar-width: none;
       max-width: 100%;
     }
+    .tf-strip .btn-group { flex-shrink: 0; }
     .tf-strip::-webkit-scrollbar { display: none; }
     .draw-rail { width: 34px; overflow-y: auto; scrollbar-width: none; }
     .draw-rail::-webkit-scrollbar { display: none; }
@@ -250,8 +251,54 @@
   }
   @media (max-width: 640px) {
     .statusbar .hint { display: none; }
+    .statusbar #tz-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
     .header-sub { font-size: 11px; }
   }
   @media (pointer: coarse) {
     .wl-hover-pop, .nl-hover-pop { display: none !important; }
+  }
+
+  /* Android App mode: Watchlist-first full-screen panel with smooth right-edge reveal */
+  @keyframes mtgPanelSlideIn {
+    from { transform: translateX(14%); opacity: 0.92; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  body.android-app .side-panel {
+    position: fixed;
+    inset: 0;
+    width: 100% !important;
+    max-width: 100vw;
+    z-index: 48;
+    border-left: 0;
+    box-shadow: none;
+    animation: mtgPanelSlideIn 160ms ease-out;
+  }
+  body.android-app .side-hdr {
+    min-height: 44px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  body.android-app .side-tab {
+    font-size: 14px;
+    padding: 8px 10px;
+  }
+  body.android-app .side-close {
+    width: 36px;
+    height: 36px;
+    font-size: 22px;
+  }
+  body.android-app .wl-row {
+    min-height: 46px;
+    padding: 8px 12px;
+  }
+  body.android-app .wl-cols {
+    padding: 6px 12px;
+  }
+  body.android-app .nl-item,
+  body.android-app .th-item {
+    padding: 10px 12px;
+  }
+  body.android-app .wl-hover-pop,
+  body.android-app .nl-hover-pop {
+    display: none !important;
   }

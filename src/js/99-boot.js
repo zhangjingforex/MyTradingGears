@@ -17,9 +17,13 @@
     divBgTimer = setInterval(triggerDailyDividendRefresh, DIV_BG_POLL_MS);
   }
   if (!IS_EMBED && sidePanel) {
-    const savedPanel = lsGet("tv.sidePanel", null);
-    if (savedPanel && savedPanel.open) {
-      openSidePanel(normalizeSideTab(savedPanel.tab), false);
+    if (typeof initAndroidAppUi === "function" && typeof isAndroidApp === "function" && isAndroidApp()) {
+      initAndroidAppUi();
+    } else {
+      const savedPanel = lsGet("tv.sidePanel", null);
+      if (savedPanel && savedPanel.open) {
+        openSidePanel(normalizeSideTab(savedPanel.tab), false);
+      }
     }
   }
   _onLangChanged = () => {
