@@ -788,16 +788,20 @@ def run_all(shots_dir=None):
         persisted_layer = cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || [])[0]?.layer")
         assert persisted_layer == "behind", f"Drawing layer did not persist across reload: {persisted_layer}"
         # Find the horizontal blue line's Y coordinate at the post-reload default zoom
+        # (require blue at 3 different X positions on the exact same Y so sloped MA2 cannot match!)
         line_pt = cdp.eval("""(() => {
           const c = document.getElementById('chart');
           const r = c.getBoundingClientRect();
           const ctx = c.getContext('2d');
           const dpr = c.width / r.width;
-          const x = Math.round(r.width * 0.25);
-          for (let y = Math.round(r.height * 0.08); y < Math.round(r.height * 0.62); y++) {
+          const xs = [Math.round(r.width * 0.14), Math.round(r.width * 0.25), Math.round(r.width * 0.36)];
+          const isBlue = (x, y) => {
             const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
-            if (p[2] > 165 && p[0] < 45 && p[1] > 100 && p[1] < 165) {
-              return { clientX: r.left + x, clientY: r.top + y };
+            return p[2] > 165 && p[0] < 45 && p[1] > 100 && p[1] < 165;
+          };
+          for (let y = Math.round(r.height * 0.08); y < Math.round(r.height * 0.62); y++) {
+            if (xs.every(x => isBlue(x, y))) {
+              return { clientX: r.left + xs[1], clientY: r.top + y };
             }
           }
           return null;
@@ -921,6 +925,41 @@ def run_all(shots_dir=None):
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "15_user_guide_zh_html.png")
         results["zh_cn_i18n_and_guide"] = "PASS"
+
+        # 8h. Watchlist extended-hours (AH/PM) display when after-hours trading is closed
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for wl ext test")
+        cdp.eval("document.getElementById('panel-btn')?.click(); document.querySelector('[data-stab=\"wl\"]')?.click();")
+        wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).some(r => r.textContent.includes('AAPL') && r.textContent.includes('$'))", 20, "AAPL quote loaded in watchlist")
+        time.sleep(1.2)
+        wl_ext_info = cdp.eval("""(() => {
+          const rows = Array.from(document.querySelectorAll('#wl-list .wl-row'));
+          const usRows = rows.filter(r => ['AAPL', 'NVDA', 'SPY', 'QQQ'].includes(r.querySelector('.wl-sym')?.textContent?.trim()));
+          const etParts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+          const getP = (k) => etParts.find(p => p.type === k)?.value || '';
+          const wd = getP('weekday');
+          const mins = (Number(getP('hour')) % 24) * 60 + Number(getP('minute'));
+          const inReg = wd !== 'Sat' && wd !== 'Sun' && mins >= 9 * 60 + 30 && mins < 16 * 60;
+          return {
+            inReg,
+            et: `${wd} ${getP('hour')}:${getP('minute')} ET`,
+            rows: usRows.map(r => ({
+              sym: r.querySelector('.wl-sym')?.textContent?.trim(),
+              tag: r.querySelector('.wl-ext-tag')?.textContent?.trim() || null,
+              px: Array.from(r.querySelectorAll('.wl-px span')).map(s => s.textContent.trim()),
+              chg: Array.from(r.querySelectorAll('.wl-chg span')).map(s => s.textContent.trim()),
+            })),
+          };
+        })()""")
+        if not wl_ext_info["inReg"]:
+            assert wl_ext_info["rows"] and all(r["tag"] in ("AH", "PM") and len(r["px"]) == 2 for r in wl_ext_info["rows"]), (
+                f"Expected AH/PM extended quotes on all US watchlist rows outside regular hours ({wl_ext_info['et']}): {wl_ext_info}"
+            )
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "16_watchlist_ext_hours.png")
+        results["wl_ext_hours"] = {"status": "PASS", "et": wl_ext_info["et"], "count": sum(1 for r in wl_ext_info["rows"] if r["tag"])}
 
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")

@@ -51,6 +51,7 @@ EXCLUDED_CACHE_KEYS: frozenset[str] = frozenset({
     "tv.idxBars",
     "tv.cbPrevClose",
     "tv.watchlist",
+    "tv.wlExtCache",
 })
 
 # Timeframe & signal enums

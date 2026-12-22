@@ -1803,7 +1803,9 @@
               }
               continue;
             }
-            wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: parsed.ext, status: parsed.status, src: "api", ts: nowMs });
+            const prevQ = wlQuotes.get(sym.id);
+            const resolvedExt = resolveWlExt(sym.id, parsed, prevQ);
+            wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: resolvedExt, status: parsed.status, src: "api", ts: nowMs });
             anyUpdated = true;
             if (!fullRender) scheduleWlPatch(sym.id);
           }
