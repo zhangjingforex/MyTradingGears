@@ -568,8 +568,26 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
         d_btc = indicators.compute_daily_indicator_partial(sym_btc, daily_rows, saved_ms=1111)
         self.assertEqual(d_btc["tfs"]["1D"]["maP"], [7, 30, 91, 182, 365])
 
-        # Verify 1D & 1W full-history parity against independent sma() + compute_macd() (with anomaly repaired)
+        # Verify trailing 30-day monthly trading value (mtv) for stocks, mcap, and DEX.VOL
         cleaned = indicators.clean_daily_closes_for_indicators(daily_rows, sym_us)
+        last_dt = dt.date.fromisoformat(cleaned[-1][0])
+        cutoff_iso = (last_dt - dt.timedelta(days=30)).isoformat()
+        exp_mtv_stock = sum(c * daily_rows[i][5] for i, (d, c) in enumerate(cleaned) if d > cutoff_iso)
+        self.assertAlmostEqual(d_part["mtv"], exp_mtv_stock, places=4)
+        exp_mtv_mcap = sum(daily_rows[i][5] for i, (d, _) in enumerate(cleaned) if d > cutoff_iso)
+        self.assertAlmostEqual(
+            indicators.compute_monthly_trading_value(daily_rows, cleaned, {"id": "TOTAL", "kind": "mcap"}),
+            exp_mtv_mcap,
+            places=4,
+        )
+        exp_mtv_dex = sum(c for (d, c) in cleaned if d > cutoff_iso)
+        self.assertAlmostEqual(
+            indicators.compute_monthly_trading_value(daily_rows, cleaned, {"id": "DEX.VOL"}),
+            exp_mtv_dex,
+            places=4,
+        )
+
+        # Verify 1D & 1W full-history parity against independent sma() + compute_macd() (with anomaly repaired)
         self.assertLess(cleaned[250][1], daily_rows[250][4] * 0.2, "10x close spike should be repaired")
         d_closes = [c for _, c in cleaned]
         snap_1d = d_part["tfs"]["1D"]
@@ -639,12 +657,13 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
                 with opener.open(req_b, timeout=5) as resp:
                     self.assertEqual(json.loads(resp.read().decode("utf-8")).get("count"), 1)
 
-                # Single GET
+                # Single GET (daily + hourly merge preserves all 20 TFs AND mtv)
                 with opener.open(f"{base}/api/indicators?id=US%3AAAPL", timeout=5) as resp:
                     got_aapl = json.loads(resp.read().decode("utf-8"))
                 self.assertEqual(len(got_aapl["tfs"]), 20)
                 self.assertIn("1W", got_aapl["tfs"])
                 self.assertIn("4H", got_aapl["tfs"])
+                self.assertAlmostEqual(got_aapl["mtv"], exp_mtv_stock, places=4)
 
                 # Batch GET
                 with opener.open(f"{base}/api/indicators?ids=US%3AAAPL,BTC-USD", timeout=5) as resp:

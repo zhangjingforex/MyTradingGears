@@ -624,6 +624,40 @@ def compute_tf_indicator_snapshot(
   return snap
 
 
+def compute_monthly_trading_value(
+    raw_daily_rows: list[list],
+    cleaned: list[tuple[str, float]],
+    sym: dict[str, object] | None,
+) -> float:
+  """Trailing 30-calendar-day trading value (close * volume, or USD volume for mcap/DEX.VOL)."""
+  n = min(len(raw_daily_rows), len(cleaned))
+  if n == 0:
+    return 0.0
+  try:
+    last_dt = dt.date.fromisoformat(cleaned[n - 1][0][:10])
+  except ValueError:
+    return 0.0
+  cutoff_iso = (last_dt - dt.timedelta(days=30)).isoformat()
+  vol_is_usd = bool(sym and sym.get("kind") == "mcap")
+  close_is_usd_vol = bool(sym and sym.get("id") == "DEX.VOL")
+  total = 0.0
+  for i in range(n - 1, -1, -1):
+    d_iso, c = cleaned[i]
+    if d_iso <= cutoff_iso:
+      break
+    row = raw_daily_rows[i]
+    v = float(row[5]) if len(row) > 5 and row[5] is not None else 0.0
+    if close_is_usd_vol:
+      if math.isfinite(c) and c > 0:
+        total += c
+    elif vol_is_usd:
+      if math.isfinite(v) and v > 0:
+        total += v
+    elif math.isfinite(c) and c > 0 and math.isfinite(v) and v > 0:
+      total += c * v
+  return total
+
+
 def compute_daily_indicator_partial(
     sym: dict[str, object],
     raw_daily_rows: list[list],
@@ -656,12 +690,14 @@ def compute_daily_indicator_partial(
   last_r = raw_daily_rows[-1]
   daily_sig = f"{len(raw_daily_rows)}|{raw_daily_rows[0][0]}|{last_r[0]}|{last_r[4]}|{af_sz}"
   ma_sig = "5d" if is_five_day_symbol(sym) else "7d"
+  mtv = compute_monthly_trading_value(raw_daily_rows, cleaned, sym)
   return {
       "id": str(sym["id"]),
       "v": IND_CACHE_VERSION,
       "savedMs": ts_ms,
       "dailySig": daily_sig,
       "dMeta": {"anom": True, "ov": "", "div": "0", "ma": ma_sig, "savedMs": ts_ms},
+      "mtv": mtv,
       "tfs": tfs,
   }
 

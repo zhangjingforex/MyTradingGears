@@ -273,8 +273,11 @@
           <div class="corr-grp">
             <span class="corr-lbl">Criteria</span>
             <div class="corr-seg" id="scan-type-seg">
-              <button type="button" data-stype="macd" class="active">MACD Intersection</button>
-              <button type="button" data-stype="ma">MA Intersection</button>
+              <button type="button" data-stype="macd" class="active">MACD Cross</button>
+              <button type="button" data-stype="ma">MA Cross</button>
+              <button type="button" data-stype="ma_dir">MA Trend</button>
+              <button type="button" data-stype="macd_val">MACD Value</button>
+              <button type="button" data-stype="mtv">Monthly Value</button>
             </div>
           </div>
           <div class="corr-grp" id="scan-macd-grp">
@@ -295,7 +298,42 @@
               <input type="number" id="scan-ma-slow" class="corr-win-in" min="3" max="1000" step="1" value="50" aria-label="Slow MA period">
             </span>
           </div>
-          <div class="corr-grp">
+          <div class="corr-grp" id="scan-madir-grp" hidden>
+            <span class="corr-lbl">MA</span>
+            <select id="scan-madir-line" class="scan-sel" aria-label="MA line for trend"></select>
+            <span class="scan-ma-custom" id="scan-madir-custom" hidden>
+              <input type="number" id="scan-madir-p" class="corr-win-in" min="2" max="1000" step="1" value="20" aria-label="Custom MA period">
+            </span>
+            <div class="corr-seg" id="scan-madir-seg">
+              <button type="button" data-smd="up" class="active">Upward &uarr;</button>
+              <button type="button" data-smd="down">Downward &darr;</button>
+            </div>
+          </div>
+          <div class="corr-grp" id="scan-macdval-grp" hidden>
+            <span class="corr-lbl">Line</span>
+            <select id="scan-macdval-line" class="scan-sel" aria-label="MACD value line">
+              <option value="macd">MACD Line</option>
+              <option value="sig">Signal Line</option>
+              <option value="both">MACD &amp; Signal</option>
+              <option value="hist">Histogram</option>
+            </select>
+            <span class="corr-lbl">Range</span>
+            <input type="number" id="scan-macdval-min" class="scan-num-in" step="any" placeholder="Min" aria-label="MACD min value">
+            <span class="corr-vs">&ndash;</span>
+            <input type="number" id="scan-macdval-max" class="scan-num-in" step="any" placeholder="Max" aria-label="MACD max value">
+          </div>
+          <div class="corr-grp" id="scan-mtv-grp" hidden>
+            <span class="corr-lbl">30D Value</span>
+            <input type="number" id="scan-mtv-min" class="scan-num-in" min="0" step="any" placeholder="Min" aria-label="Min monthly trading value">
+            <span class="corr-vs">&ndash;</span>
+            <input type="number" id="scan-mtv-max" class="scan-num-in" min="0" step="any" placeholder="Max" aria-label="Max monthly trading value">
+            <select id="scan-mtv-unit" class="scan-sel mono scan-unit-sel" aria-label="Monthly trading value unit">
+              <option value="K">K</option>
+              <option value="M" selected>M</option>
+              <option value="B">B</option>
+            </select>
+          </div>
+          <div class="corr-grp" id="scan-dir-grp">
             <span class="corr-lbl">Direction</span>
             <div class="corr-seg" id="scan-dir-seg">
               <button type="button" data-sdir="both" class="active">Both</button>
@@ -306,7 +344,7 @@
           <button type="button" class="scan-crit-rm" id="scan-c1-rm" title="Remove criteria #1" aria-label="Remove criteria #1" hidden>&times;</button>
         </div>
         <div class="corr-ctrl-bar scan-ctrl-row scan-crit-primary-sub">
-          <div class="corr-grp">
+          <div class="corr-grp" id="scan-tf-grp">
             <span class="corr-lbl">TF</span>
             <div class="corr-seg" id="scan-tf-seg">
               <button type="button" data-stf="1H">1H</button>
@@ -317,8 +355,8 @@
             </div>
             <select id="scan-tf-sel" class="scan-sel mono" aria-label="Scan timeframe"></select>
           </div>
-          <div class="corr-grp">
-            <span class="corr-lbl">Bar</span>
+          <div class="corr-grp" id="scan-win-grp">
+            <span class="corr-lbl" id="scan-win-lbl">Bar</span>
             <div class="corr-seg" id="scan-win-seg">
               <button type="button" data-swin="0" class="active">Current bar</button>
               <button type="button" data-swin="1">&le; 2 bars</button>

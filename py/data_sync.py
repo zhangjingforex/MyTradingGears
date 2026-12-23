@@ -474,6 +474,7 @@ class CandleCacheStore:
     hourly_sig = str(partial["hourlySig"]) if partial.get("hourlySig") is not None else str(existing.get("hourlySig") or "")
     d_meta = partial["dMeta"] if partial.get("dMeta") is not None else existing.get("dMeta")
     h_meta = partial["hMeta"] if partial.get("hMeta") is not None else existing.get("hMeta")
+    mtv = partial["mtv"] if partial.get("mtv") is not None else existing.get("mtv")
     final_rec: dict[str, object] = {
         "id": sid,
         "v": int(partial.get("v") or ind_calc.IND_CACHE_VERSION),
@@ -484,6 +485,8 @@ class CandleCacheStore:
         "hMeta": h_meta,
         "tfs": merged_tfs,
     }
+    if mtv is not None:
+      final_rec["mtv"] = mtv
     encoded = json.dumps(final_rec, separators=(",", ":"))
     self._conn.execute(
         """

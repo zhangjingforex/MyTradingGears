@@ -253,6 +253,31 @@
     return snap;
   }
 
+  function computeMonthlyTradingValue(cleanDailyRows, sym) {
+    const n = Array.isArray(cleanDailyRows) ? cleanDailyRows.length : 0;
+    if (!n) return 0;
+    const lastDate = String(cleanDailyRows[n - 1][0] || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDate)) return 0;
+    const cutoff = addDaysIso(lastDate, -30);
+    const volIsUsd = Boolean(sym && sym.kind === "mcap");
+    const closeIsUsdVol = Boolean(sym && sym.id === "DEX.VOL");
+    let sum = 0;
+    for (let i = n - 1; i >= 0; i--) {
+      const r = cleanDailyRows[i];
+      if (!r || String(r[0] || "") <= cutoff) break;
+      const c = Number(r[4]);
+      const v = Number(r[5]);
+      if (closeIsUsdVol) {
+        if (Number.isFinite(c) && c > 0) sum += c;
+      } else if (volIsUsd) {
+        if (Number.isFinite(v) && v > 0) sum += v;
+      } else if (Number.isFinite(c) && c > 0 && Number.isFinite(v) && v > 0) {
+        sum += c * v;
+      }
+    }
+    return sum;
+  }
+
   function computeDailyIndicatorPartial(sym, rawDailyRows, altFixesMap = null, divInfo = null, preCleanedRows = null) {
     if (!sym || !Array.isArray(rawDailyRows) || !rawDailyRows.length) return null;
     const cleanRows = preCleanedRows && preCleanedRows.length === rawDailyRows.length
@@ -270,12 +295,14 @@
     const divSig = indDivSig(sym, divInfo);
     const ovSig = indAnomOverrideSig(sym.id);
     const savedMs = Date.now();
+    const mtv = computeMonthlyTradingValue(cleanRows, sym);
     return {
       id: sym.id,
       v: IND_CACHE_VERSION,
       savedMs,
       dailySig: indDailyDataSig(rawDailyRows, altFixesMap),
       dMeta: { anom: Boolean(anomalyFixEnabled), ov: ovSig, div: divSig, ma: maSig, savedMs },
+      mtv,
       tfs,
     };
   }
@@ -510,6 +537,150 @@
     return hits;
   }
 
+  // Exact Screener MA upward/downward slope evaluation directly from cached TF snapshot.
+  // maSel: "0".."4" (MA1..MA5) | "all" (all enabled chart MAs)
+  // slopeDir: "up" | "down"; steps: consecutive bars sloping in direction (1 = current > prev)
+  function evalMaDirFromCachedTf(tfObj, sym, maSel, slopeDir, steps = 1) {
+    if (!tfObj || !Array.isArray(tfObj.tail) || !tfObj.tail.length) return [];
+    const periods = tfObj.maP;
+    if (!Array.isArray(periods) || periods.length !== 5) return [];
+    const tail = tfObj.tail;
+    const tLen = tail.length;
+    const reqSteps = Math.max(1, Math.min(IND_TAIL_LEN - 1, Number(steps) || 1));
+    if (tLen < reqSteps + 1) return [];
+    const wantUp = slopeDir !== "down";
+
+    let targetIdxs = [];
+    if (maSel === "all") {
+      for (let k = 0; k < 5; k++) if (MAS[k] && MAS[k].enabled) targetIdxs.push(k);
+      if (!targetIdxs.length) targetIdxs = [0, 1, 2, 3, 4];
+    } else {
+      const k = Number(maSel);
+      if (Number.isInteger(k) && k >= 0 && k < 5) targetIdxs = [k];
+    }
+    if (!targetIdxs.length) return [];
+
+    const lastRow = tail[tLen - 1];
+    const prevRow = tail[tLen - 2];
+    const matched = [];
+    for (let ti = 0; ti < targetIdxs.length; ti++) {
+      const k = targetIdxs[ti];
+      let ok = true;
+      for (let s = 0; s < reqSteps; s++) {
+        const curV = tail[tLen - 1 - s][2]?.[k];
+        const prvV = tail[tLen - 2 - s][2]?.[k];
+        if (!Number.isFinite(curV) || !Number.isFinite(prvV)) { ok = false; break; }
+        if (wantUp ? !(curV > prvV) : !(curV < prvV)) { ok = false; break; }
+      }
+      if (!ok) {
+        if (maSel === "all") return [];
+        continue;
+      }
+      const curV = lastRow[2][k];
+      const prvV = prevRow[2][k];
+      const pctDiff = prvV > 0 ? ((curV - prvV) / prvV) * 100 : NaN;
+      const pctTxt = Number.isFinite(pctDiff) ? ` (${pctDiff >= 0 ? "+" : ""}${pctDiff.toFixed(2)}%)` : "";
+      matched.push({ k, p: periods[k], curV, pctTxt });
+    }
+    if (!matched.length) return [];
+
+    const first = matched[0];
+    const dirWord = wantUp ? "Up" : "Down";
+    const stepTag = reqSteps > 1 ? ` (${reqSteps}b)` : "";
+    const pairLabel = maSel === "all"
+      ? `All MAs ${dirWord}${stepTag}`
+      : `MA${first.k + 1}(${first.p}) ${dirWord}${stepTag}`;
+    const detail = maSel === "all"
+      ? matched.slice(0, 3).map((m) => `MA${m.p} ${fmtSymFull(sym, m.curV)}${m.pctTxt}`).join(" / ")
+      : `MA${first.p} ${fmtSymFull(sym, first.curV)}${first.pctTxt}`;
+    return [{
+      kind: "ma",
+      subkind: "ma_dir",
+      maIdx: first.k,
+      period: first.p,
+      pairLabel,
+      bull: wantUp,
+      barsAgo: 0,
+      barIdx: tfObj.n - 1,
+      barLabel: formatCachedBarLabel(lastRow[0]),
+      detail,
+    }];
+  }
+
+  // Exact Screener MACD / Signal / Histogram value range evaluation from cached TF snapshot.
+  // lineMode: "macd" | "sig" | "both" | "hist"
+  function evalMacdValFromCachedTf(tfObj, lineMode, minVal, maxVal) {
+    if (!tfObj || !Array.isArray(tfObj.tail) || !tfObj.tail.length) return [];
+    const hasMin = minVal !== null && minVal !== undefined && Number.isFinite(minVal);
+    const hasMax = maxVal !== null && maxVal !== undefined && Number.isFinite(maxVal);
+    if (!hasMin && !hasMax) return [];
+    const lastRow = tfObj.tail[tfObj.tail.length - 1];
+    const mLine = lastRow[3];
+    const mSig = lastRow[4];
+    const mHist = lastRow[5];
+    const inRng = (v) => Number.isFinite(v) && (!hasMin || v >= minVal) && (!hasMax || v <= maxVal);
+
+    let ok = false;
+    let refVal = 0;
+    let pairLabel = "";
+    if (lineMode === "sig") {
+      ok = mSig !== null && inRng(mSig);
+      refVal = mSig || 0;
+      pairLabel = `Sig ${fmtMacd(mSig, Math.max(Math.abs(mSig || 0), 1e-6))}`;
+    } else if (lineMode === "both") {
+      ok = mLine !== null && mSig !== null && inRng(mLine) && inRng(mSig);
+      refVal = mLine || 0;
+      const sp = Math.max(Math.abs(mLine || 0), Math.abs(mSig || 0), 1e-6);
+      pairLabel = `MACD ${fmtMacd(mLine, sp)} / Sig ${fmtMacd(mSig, sp)}`;
+    } else if (lineMode === "hist") {
+      ok = mHist !== null && inRng(mHist);
+      refVal = mHist || 0;
+      pairLabel = `Hist ${fmtMacd(mHist, Math.max(Math.abs(mHist || 0), 1e-6))}`;
+    } else {
+      ok = mLine !== null && inRng(mLine);
+      refVal = mLine || 0;
+      pairLabel = `MACD ${fmtMacd(mLine, Math.max(Math.abs(mLine || 0), 1e-6))}`;
+    }
+    if (!ok) return [];
+    const spanRef = Math.max(Math.abs(mLine || 0), Math.abs(mSig || 0), 1e-6);
+    const detail = mSig !== null
+      ? `MACD ${fmtMacd(mLine, spanRef)} / Sig ${fmtMacd(mSig, spanRef)}`
+      : `MACD ${fmtMacd(mLine, spanRef)}`;
+    return [{
+      kind: "macd",
+      subkind: "macd_val",
+      pairLabel,
+      bull: refVal >= 0,
+      barsAgo: 0,
+      barIdx: tfObj.n - 1,
+      barLabel: formatCachedBarLabel(lastRow[0]),
+      detail,
+    }];
+  }
+
+  function evalMtvRange(mtvVal, sym, minRaw, maxRaw, lastDate = "") {
+    if (!Number.isFinite(mtvVal) || mtvVal <= 0) return [];
+    const hasMin = minRaw !== null && minRaw !== undefined && Number.isFinite(minRaw);
+    const hasMax = maxRaw !== null && maxRaw !== undefined && Number.isFinite(maxRaw);
+    if (!hasMin && !hasMax) return [];
+    if (hasMin && mtvVal < minRaw) return [];
+    if (hasMax && mtvVal > maxRaw) return [];
+    const pfx = currencyPrefix(sym) || "$";
+    const fmtVal = fmtCompact(mtvVal, false, pfx, "full");
+    return [{
+      kind: "mtv",
+      subkind: "mtv",
+      pairLabel: `1M Val ${fmtVal}`,
+      bull: true,
+      neutral: true,
+      barsAgo: 0,
+      barIdx: 0,
+      barLabel: String(lastDate || ""),
+      detail: `30D Val ${fmtVal}`,
+      mtv: mtvVal,
+    }];
+  }
+
   async function saveDailyIndicatorsForSymbol(sym, rawDailyRows, altFixesMap = null, divInfo = undefined, preCleanedRows = null) {
     if (!sym || !Array.isArray(rawDailyRows) || !rawDailyRows.length) return null;
     const resolvedDiv = divInfo !== undefined ? divInfo : (typeof loadCachedDivInfoForSymbol === "function" ? await loadCachedDivInfoForSymbol(sym) : null);
@@ -629,7 +800,7 @@
                   if (norm.length) divInfo = { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
                 }
               }
-              const needD = dailySet.has(id) && !isCachedIndicatorTfFresh(rec, sym, "1D", divInfo);
+              const needD = dailySet.has(id) && (!isCachedIndicatorTfFresh(rec, sym, "1D", divInfo) || typeof rec.mtv !== "number");
               const needH = hourlySet.has(id) && !isCachedIndicatorTfFresh(rec, sym, "1H", divInfo);
               if (needD || needH) toCompute.push(id);
             }
@@ -673,7 +844,7 @@
             }
           }
           const combinedTfs = {};
-          let dailySig = undefined, dMeta = undefined;
+          let dailySig = undefined, dMeta = undefined, mtvVal = undefined;
           let hourlySig = undefined, hMeta = undefined;
           let divTbl = null;
           if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
@@ -684,6 +855,7 @@
               Object.assign(combinedTfs, dp.tfs);
               dailySig = dp.dailySig;
               dMeta = dp.dMeta;
+              mtvVal = dp.mtv;
             }
           }
           if (hRec && Array.isArray(hRec.rows) && hRec.rows.length) {
@@ -703,6 +875,7 @@
               hourlySig,
               dMeta,
               hMeta,
+              mtv: mtvVal,
               tfs: combinedTfs,
             });
           }
@@ -727,6 +900,10 @@
   window.__mtgComputeHourlyIndicators = computeHourlyIndicatorPartial;
   window.__mtgEvalMacdCached = evalMacdFromCachedTf;
   window.__mtgEvalMaCached = evalMaFromCachedTf;
+  window.__mtgEvalMaDirCached = evalMaDirFromCachedTf;
+  window.__mtgEvalMacdValCached = evalMacdValFromCachedTf;
+  window.__mtgEvalMtvRange = evalMtvRange;
+  window.__mtgComputeMtv = computeMonthlyTradingValue;
   window.__mtgPatchCachedTf = patchCachedTfWithLivePx;
   window.__mtgBackfillIndicators = backfillCachedIndicators;
   window.__mtgGetIndicatorRecord = (id) => idbGetRecord("indicators", id);

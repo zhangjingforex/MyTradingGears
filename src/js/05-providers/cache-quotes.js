@@ -367,6 +367,7 @@
               hourlySig: p.hourlySig !== undefined ? p.hourlySig : (existing ? existing.hourlySig : ""),
               dMeta: p.dMeta !== undefined ? p.dMeta : (existing ? existing.dMeta : null),
               hMeta: p.hMeta !== undefined ? p.hMeta : (existing ? existing.hMeta : null),
+              mtv: p.mtv !== undefined ? p.mtv : (existing && typeof existing.mtv === "number" ? existing.mtv : undefined),
               tfs: mergedTfs,
             };
             try { store.put(finalRec); wrote++; } catch (_) {}
@@ -381,6 +382,7 @@
                 hourlySig: p.hourlySig || "",
                 dMeta: p.dMeta || null,
                 hMeta: p.hMeta || null,
+                mtv: p.mtv !== undefined ? p.mtv : undefined,
                 tfs: { ...p.tfs },
               });
               wrote++;

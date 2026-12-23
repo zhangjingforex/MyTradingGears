@@ -15,9 +15,26 @@
   const scanMaCustomWrap = document.getElementById("scan-ma-custom");
   const scanMaFastIn = document.getElementById("scan-ma-fast");
   const scanMaSlowIn = document.getElementById("scan-ma-slow");
+  const scanMaDirGrp = document.getElementById("scan-madir-grp");
+  const scanMaDirLineSel = document.getElementById("scan-madir-line");
+  const scanMaDirCustomWrap = document.getElementById("scan-madir-custom");
+  const scanMaDirPIn = document.getElementById("scan-madir-p");
+  const scanMaDirSeg = document.getElementById("scan-madir-seg");
+  const scanMacdValGrp = document.getElementById("scan-macdval-grp");
+  const scanMacdValLineSel = document.getElementById("scan-macdval-line");
+  const scanMacdValMinIn = document.getElementById("scan-macdval-min");
+  const scanMacdValMaxIn = document.getElementById("scan-macdval-max");
+  const scanMtvGrp = document.getElementById("scan-mtv-grp");
+  const scanMtvMinIn = document.getElementById("scan-mtv-min");
+  const scanMtvMaxIn = document.getElementById("scan-mtv-max");
+  const scanMtvUnitSel = document.getElementById("scan-mtv-unit");
+  const scanDirGrp = document.getElementById("scan-dir-grp");
   const scanDirSeg = document.getElementById("scan-dir-seg");
+  const scanTfGrp = document.getElementById("scan-tf-grp");
   const scanTfSeg = document.getElementById("scan-tf-seg");
   const scanTfSel = document.getElementById("scan-tf-sel");
+  const scanWinGrp = document.getElementById("scan-win-grp");
+  const scanWinLblEl = document.getElementById("scan-win-lbl");
   const scanWinSeg = document.getElementById("scan-win-seg");
   const scanAddCritBtn = document.getElementById("scan-add-crit-btn");
   const scanC1IdxEl = document.getElementById("scan-c1-idx");
@@ -49,6 +66,14 @@
   const SCAN_WORKER_COUNT = 8;
   const SCAN_RENDER_PAGE = 200;
   const SCAN_MAX_CRITERIA = 8;
+  const SCAN_CRIT_TYPES = [
+    ["macd", "MACD Cross"],
+    ["ma", "MA Cross"],
+    ["ma_dir", "MA Trend"],
+    ["macd_val", "MACD Value"],
+    ["mtv", "Monthly Value"],
+  ];
+  const SCAN_CRIT_TYPE_SET = new Set(SCAN_CRIT_TYPES.map((x) => x[0]));
   const SCAN_MACD_PAIRS = [
     ["macd_zero", "MACD \u00d7 Zero (0)"],
     ["macd_sig", "MACD \u00d7 Signal"],
@@ -66,16 +91,74 @@
     ["3_4", "MA4 \u00d7 MA5"],
     ["custom", "Custom MA pair\u2026"],
   ];
+  const SCAN_MA_DIR_LINES = [
+    ["0", "MA1"],
+    ["1", "MA2"],
+    ["2", "MA3"],
+    ["3", "MA4"],
+    ["4", "MA5"],
+    ["all", "All Enabled MAs"],
+    ["custom", "Custom MA\u2026"],
+  ];
+  const SCAN_MACD_VAL_LINES = [
+    ["macd", "MACD Line"],
+    ["sig", "Signal Line"],
+    ["both", "MACD & Signal"],
+    ["hist", "Histogram"],
+  ];
+  const SCAN_MTV_UNITS = { K: 1e3, M: 1e6, B: 1e9 };
+
+  function parseOptNum(raw) {
+    if (raw === null || raw === undefined) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    const v = Number(s);
+    return Number.isFinite(v) ? v : NaN;
+  }
+
+  function normOptNumStr(raw, defStr = "") {
+    if (raw === undefined) return defStr;
+    if (raw === null) return "";
+    const s = String(raw).trim();
+    if (!s) return "";
+    return Number.isFinite(Number(s)) ? s : defStr;
+  }
+
+  function isCritHourly(c) {
+    return Boolean(c && c.type !== "mtv" && isHourly(c.tf));
+  }
+
+  function isCritCacheable(c) {
+    if (!c) return false;
+    if (c.type === "macd" || c.type === "macd_val" || c.type === "mtv") return true;
+    if (c.type === "ma") return c.maPair !== "custom";
+    if (c.type === "ma_dir") return c.maDirLine !== "custom";
+    return false;
+  }
+
+  function maDirStepsFromWin(barWin) {
+    return Math.max(1, (Number(barWin) || 0) + 1);
+  }
 
   function normalizeScanCriterion(raw, fallbackOp = "and") {
     const p = raw && typeof raw === "object" ? raw : {};
+    const hasOwn = (k) => Object.prototype.hasOwnProperty.call(p, k);
     const c = {
       op: p.op === "or" ? "or" : (p.op === "and" ? "and" : fallbackOp),
-      type: p.type === "ma" ? "ma" : "macd",
+      type: typeof p.type === "string" && SCAN_CRIT_TYPE_SET.has(p.type) ? p.type : "macd",
       macdPair: ["macd_zero", "macd_sig", "sig_zero", "any"].includes(p.macdPair) ? p.macdPair : "macd_zero",
       maPair: typeof p.maPair === "string" && SCAN_MA_PAIRS.some((x) => x[0] === p.maPair) ? p.maPair : "any",
       maFast: Number.isFinite(Number(p.maFast)) && Number(p.maFast) >= 2 ? Math.min(500, Math.round(Number(p.maFast))) : 20,
       maSlow: Number.isFinite(Number(p.maSlow)) && Number(p.maSlow) >= 3 ? Math.min(1000, Math.round(Number(p.maSlow))) : 50,
+      maDirLine: typeof p.maDirLine === "string" && SCAN_MA_DIR_LINES.some((x) => x[0] === p.maDirLine) ? p.maDirLine : "0",
+      maDirPeriod: Number.isFinite(Number(p.maDirPeriod)) && Number(p.maDirPeriod) >= 2 ? Math.min(1000, Math.round(Number(p.maDirPeriod))) : 20,
+      maDirSlope: p.maDirSlope === "down" ? "down" : "up",
+      macdValLine: typeof p.macdValLine === "string" && SCAN_MACD_VAL_LINES.some((x) => x[0] === p.macdValLine) ? p.macdValLine : "macd",
+      macdValMin: hasOwn("macdValMin") ? normOptNumStr(p.macdValMin, "") : "0",
+      macdValMax: hasOwn("macdValMax") ? normOptNumStr(p.macdValMax, "") : "",
+      mtvMin: hasOwn("mtvMin") ? normOptNumStr(p.mtvMin, "") : "100",
+      mtvMax: hasOwn("mtvMax") ? normOptNumStr(p.mtvMax, "") : "",
+      mtvUnit: typeof p.mtvUnit === "string" && Object.prototype.hasOwnProperty.call(SCAN_MTV_UNITS, p.mtvUnit) ? p.mtvUnit : "M",
       dir: ["both", "bull", "bear"].includes(p.dir) ? p.dir : "both",
       tf: typeof p.tf === "string" && TF_META[p.tf] ? p.tf : "1W",
       barWin: [0, 1, 2, 4].includes(Number(p.barWin)) ? Number(p.barWin) : 0,
@@ -194,10 +277,38 @@
   function isUniverseHourlyOnly(criteria) {
     const clauses = buildCriteriaClauses(criteria);
     if (!clauses.length) return false;
-    return clauses.every((cl) => cl.some((idx) => isHourly(criteria[idx].tf)));
+    return clauses.every((cl) => cl.some((idx) => isCritHourly(criteria[idx])));
+  }
+
+  function formatRangeShort(minStr, maxStr, suffix = "") {
+    const lo = String(minStr || "").trim();
+    const hi = String(maxStr || "").trim();
+    if (lo && hi) return `${lo}\u2013${hi}${suffix}`;
+    if (lo) return `\u2265${lo}${suffix}`;
+    if (hi) return `\u2264${hi}${suffix}`;
+    return "";
   }
 
   function describeSingleCriterion(c) {
+    if (c.type === "mtv") {
+      const rng = formatRangeShort(c.mtvMin, c.mtvMax, c.mtvUnit || "M");
+      return `1M Val ${rng || "range"}`;
+    }
+    if (c.type === "ma_dir") {
+      const arrow = c.maDirSlope === "down" ? "\u2193" : "\u2191";
+      const steps = maDirStepsFromWin(c.barWin);
+      const stepTxt = steps > 1 ? ` ${steps}b` : "";
+      let lbl = "MA";
+      if (c.maDirLine === "all") lbl = "All MAs";
+      else if (c.maDirLine === "custom") lbl = `MA(${c.maDirPeriod})`;
+      else if (/^[0-4]$/.test(c.maDirLine)) lbl = `MA${Number(c.maDirLine) + 1}`;
+      return `${lbl} ${arrow}${stepTxt} (${c.tf})`;
+    }
+    if (c.type === "macd_val") {
+      const map = { macd: "MACD", sig: "Sig", both: "MACD&Sig", hist: "Hist" };
+      const rng = formatRangeShort(c.macdValMin, c.macdValMax);
+      return `${map[c.macdValLine] || "MACD"} ${rng || "range"} (${c.tf})`;
+    }
     const dirSym = c.dir === "bull" ? " \u2191" : c.dir === "bear" ? " \u2193" : "";
     let lbl = "";
     if (c.type === "macd") {
@@ -231,10 +342,12 @@
 
   function summarizeScanTfs(crits) {
     const list = Array.isArray(crits) && crits.length ? crits : [primaryScanCrit()];
-    if (list.length === 1) return list[0].tf;
+    const tfOf = (c) => (c.type === "mtv" ? "30D" : c.tf);
+    if (list.length === 1) return tfOf(list[0]);
     const uniq = [];
     for (let i = 0; i < list.length; i++) {
-      if (!uniq.includes(list[i].tf)) uniq.push(list[i].tf);
+      const tag = tfOf(list[i]);
+      if (!uniq.includes(tag)) uniq.push(tag);
     }
     return uniq.length === 1 ? `${uniq[0]} \u00b7 ${list.length}` : uniq.join("/");
   }
@@ -315,9 +428,28 @@
     selEl.value = curVal;
   }
 
+  function populateMaDirLineOptions(selEl, tf, curVal) {
+    if (!selEl) return;
+    const refPeriods = getMaPeriods(tf, activeSymbol);
+    selEl.textContent = "";
+    for (const [val, baseLbl] of SCAN_MA_DIR_LINES) {
+      const o = document.createElement("option");
+      o.value = val;
+      if (refPeriods && /^[0-4]$/.test(val)) {
+        const p = refPeriods[Number(val)];
+        o.textContent = p ? `${baseLbl}(${p})` : baseLbl;
+      } else {
+        o.textContent = t(baseLbl);
+      }
+      selEl.appendChild(o);
+    }
+    selEl.value = curVal;
+  }
+
   function populateScanMaPairs() {
     const c0 = primaryScanCrit();
     populateMaPairOptions(scanMaPairSel, c0.tf, c0.maPair);
+    populateMaDirLineOptions(scanMaDirLineSel, c0.tf, c0.maDirLine);
   }
 
   function getScannerUniverse(scope) {
@@ -636,136 +768,305 @@
       idxBadge.className = "scan-crit-idx";
       idxBadge.textContent = `#${i + 1}`;
 
-      // Type select (MACD / MA)
+      // Type select (all 5 constraint types)
       const typeSel = document.createElement("select");
       typeSel.className = "scan-sel scan-c-type";
       typeSel.setAttribute("aria-label", `Criteria #${i + 1} type`);
-      for (const [val, lbl] of [["macd", "MACD"], ["ma", "MA"]]) {
+      for (const [val, lbl] of SCAN_CRIT_TYPES) {
         const o = document.createElement("option");
         o.value = val;
-        o.textContent = lbl;
+        o.textContent = t(lbl);
         typeSel.appendChild(o);
       }
       typeSel.value = c.type;
       typeSel.addEventListener("change", () => {
-        c.type = typeSel.value === "ma" ? "ma" : "macd";
-        saveScanPrefs();
-        syncScanControlsUi();
-      });
-
-      // Pair select (MACD cross pair or MA pair)
-      const pairSel = document.createElement("select");
-      pairSel.className = "scan-sel scan-c-pair";
-      pairSel.setAttribute("aria-label", `Criteria #${i + 1} pair`);
-      if (c.type === "macd") {
-        for (const [val, lbl] of SCAN_MACD_PAIRS) {
-          const o = document.createElement("option");
-          o.value = val;
-          o.textContent = t(lbl);
-          pairSel.appendChild(o);
-        }
-        pairSel.value = c.macdPair;
-      } else {
-        populateMaPairOptions(pairSel, c.tf, c.maPair);
-      }
-      pairSel.addEventListener("change", () => {
-        if (c.type === "macd") c.macdPair = pairSel.value;
-        else c.maPair = pairSel.value;
-        saveScanPrefs();
-        syncScanControlsUi();
-      });
-
-      row.append(opSeg, idxBadge, typeSel, pairSel);
-
-      if (c.type === "ma" && c.maPair === "custom") {
-        const custWrap = document.createElement("span");
-        custWrap.className = "scan-ma-custom";
-        const fIn = document.createElement("input");
-        fIn.type = "number";
-        fIn.className = "corr-win-in scan-c-fast";
-        fIn.min = "2";
-        fIn.max = "500";
-        fIn.step = "1";
-        fIn.value = String(c.maFast);
-        fIn.setAttribute("aria-label", `Criteria #${i + 1} fast MA`);
-        const xSpan = document.createElement("span");
-        xSpan.className = "corr-vs";
-        xSpan.textContent = "\u00d7";
-        const sIn = document.createElement("input");
-        sIn.type = "number";
-        sIn.className = "corr-win-in scan-c-slow";
-        sIn.min = "3";
-        sIn.max = "1000";
-        sIn.step = "1";
-        sIn.value = String(c.maSlow);
-        sIn.setAttribute("aria-label", `Criteria #${i + 1} slow MA`);
-        fIn.addEventListener("change", () => {
-          const v = Math.max(2, Math.min(500, Math.round(Number(fIn.value) || 20)));
-          c.maFast = v;
-          fIn.value = String(v);
-          saveScanPrefs();
-        });
-        sIn.addEventListener("change", () => {
-          const v = Math.max(3, Math.min(1000, Math.round(Number(sIn.value) || 50)));
-          c.maSlow = v;
-          sIn.value = String(v);
-          saveScanPrefs();
-        });
-        custWrap.append(fIn, xSpan, sIn);
-        row.appendChild(custWrap);
-      }
-
-      // Direction select
-      const dirSel = document.createElement("select");
-      dirSel.className = "scan-sel scan-c-dir";
-      dirSel.setAttribute("aria-label", `Criteria #${i + 1} direction`);
-      for (const [val, lbl] of [["both", t("Both")], ["bull", t("Bull \u2191")], ["bear", t("Bear \u2193")]]) {
-        const o = document.createElement("option");
-        o.value = val;
-        o.textContent = lbl;
-        dirSel.appendChild(o);
-      }
-      dirSel.value = c.dir;
-      dirSel.addEventListener("change", () => {
-        c.dir = dirSel.value;
-        saveScanPrefs();
-      });
-
-      // Timeframe select
-      const tfSel = document.createElement("select");
-      tfSel.className = "scan-sel mono scan-c-tf";
-      tfSel.setAttribute("aria-label", `Criteria #${i + 1} timeframe`);
-      for (const tf of ALL_TFS) {
-        const o = document.createElement("option");
-        o.value = tf;
-        o.textContent = tf;
-        tfSel.appendChild(o);
-      }
-      tfSel.value = c.tf;
-      tfSel.addEventListener("change", () => {
-        if (!TF_META[tfSel.value]) return;
         const wasHrOnly = isUniverseHourlyOnly(scanState.criteria);
-        c.tf = tfSel.value;
+        c.type = SCAN_CRIT_TYPE_SET.has(typeSel.value) ? typeSel.value : "macd";
         saveScanPrefs();
         if (wasHrOnly !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
         syncScanControlsUi();
       });
 
-      // Bar window select
-      const winSel = document.createElement("select");
-      winSel.className = "scan-sel scan-c-win";
-      winSel.setAttribute("aria-label", `Criteria #${i + 1} bar window`);
-      for (const [val, lbl] of [["0", t("Current bar")], ["1", t("\u2264 2 bars")], ["2", t("\u2264 3 bars")], ["4", t("\u2264 5 bars")]]) {
-        const o = document.createElement("option");
-        o.value = val;
-        o.textContent = lbl;
-        winSel.appendChild(o);
+      row.append(opSeg, idxBadge, typeSel);
+
+      const makeTfSel = () => {
+        const tfSel = document.createElement("select");
+        tfSel.className = "scan-sel mono scan-c-tf";
+        tfSel.setAttribute("aria-label", `Criteria #${i + 1} timeframe`);
+        for (const tf of ALL_TFS) {
+          const o = document.createElement("option");
+          o.value = tf;
+          o.textContent = tf;
+          tfSel.appendChild(o);
+        }
+        tfSel.value = c.tf;
+        tfSel.addEventListener("change", () => {
+          if (!TF_META[tfSel.value]) return;
+          const wasHrOnly = isUniverseHourlyOnly(scanState.criteria);
+          c.tf = tfSel.value;
+          saveScanPrefs();
+          if (wasHrOnly !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
+          syncScanControlsUi();
+        });
+        return tfSel;
+      };
+
+      if (c.type === "macd" || c.type === "ma") {
+        // Pair select (MACD cross pair or MA pair)
+        const pairSel = document.createElement("select");
+        pairSel.className = "scan-sel scan-c-pair";
+        pairSel.setAttribute("aria-label", `Criteria #${i + 1} pair`);
+        if (c.type === "macd") {
+          for (const [val, lbl] of SCAN_MACD_PAIRS) {
+            const o = document.createElement("option");
+            o.value = val;
+            o.textContent = t(lbl);
+            pairSel.appendChild(o);
+          }
+          pairSel.value = c.macdPair;
+        } else {
+          populateMaPairOptions(pairSel, c.tf, c.maPair);
+        }
+        pairSel.addEventListener("change", () => {
+          if (c.type === "macd") c.macdPair = pairSel.value;
+          else c.maPair = pairSel.value;
+          saveScanPrefs();
+          syncScanControlsUi();
+        });
+        row.appendChild(pairSel);
+
+        if (c.type === "ma" && c.maPair === "custom") {
+          const custWrap = document.createElement("span");
+          custWrap.className = "scan-ma-custom";
+          const fIn = document.createElement("input");
+          fIn.type = "number";
+          fIn.className = "corr-win-in scan-c-fast";
+          fIn.min = "2";
+          fIn.max = "500";
+          fIn.step = "1";
+          fIn.value = String(c.maFast);
+          fIn.setAttribute("aria-label", `Criteria #${i + 1} fast MA`);
+          const xSpan = document.createElement("span");
+          xSpan.className = "corr-vs";
+          xSpan.textContent = "\u00d7";
+          const sIn = document.createElement("input");
+          sIn.type = "number";
+          sIn.className = "corr-win-in scan-c-slow";
+          sIn.min = "3";
+          sIn.max = "1000";
+          sIn.step = "1";
+          sIn.value = String(c.maSlow);
+          sIn.setAttribute("aria-label", `Criteria #${i + 1} slow MA`);
+          fIn.addEventListener("change", () => {
+            const v = Math.max(2, Math.min(500, Math.round(Number(fIn.value) || 20)));
+            c.maFast = v;
+            fIn.value = String(v);
+            saveScanPrefs();
+          });
+          sIn.addEventListener("change", () => {
+            const v = Math.max(3, Math.min(1000, Math.round(Number(sIn.value) || 50)));
+            c.maSlow = v;
+            sIn.value = String(v);
+            saveScanPrefs();
+          });
+          custWrap.append(fIn, xSpan, sIn);
+          row.appendChild(custWrap);
+        }
+
+        const dirSel = document.createElement("select");
+        dirSel.className = "scan-sel scan-c-dir";
+        dirSel.setAttribute("aria-label", `Criteria #${i + 1} direction`);
+        for (const [val, lbl] of [["both", t("Both")], ["bull", t("Bull \u2191")], ["bear", t("Bear \u2193")]]) {
+          const o = document.createElement("option");
+          o.value = val;
+          o.textContent = lbl;
+          dirSel.appendChild(o);
+        }
+        dirSel.value = c.dir;
+        dirSel.addEventListener("change", () => {
+          c.dir = dirSel.value;
+          saveScanPrefs();
+        });
+
+        const tfSel = makeTfSel();
+
+        const winSel = document.createElement("select");
+        winSel.className = "scan-sel scan-c-win";
+        winSel.setAttribute("aria-label", `Criteria #${i + 1} bar window`);
+        for (const [val, lbl] of [["0", t("Current bar")], ["1", t("\u2264 2 bars")], ["2", t("\u2264 3 bars")], ["4", t("\u2264 5 bars")]]) {
+          const o = document.createElement("option");
+          o.value = val;
+          o.textContent = lbl;
+          winSel.appendChild(o);
+        }
+        winSel.value = String(c.barWin);
+        winSel.addEventListener("change", () => {
+          c.barWin = Number(winSel.value) || 0;
+          saveScanPrefs();
+        });
+
+        row.append(dirSel, tfSel, winSel);
+      } else if (c.type === "ma_dir") {
+        const lineSel = document.createElement("select");
+        lineSel.className = "scan-sel scan-c-pair";
+        lineSel.setAttribute("aria-label", `Criteria #${i + 1} MA line`);
+        populateMaDirLineOptions(lineSel, c.tf, c.maDirLine);
+        lineSel.addEventListener("change", () => {
+          c.maDirLine = lineSel.value;
+          saveScanPrefs();
+          syncScanControlsUi();
+        });
+        row.appendChild(lineSel);
+
+        if (c.maDirLine === "custom") {
+          const pIn = document.createElement("input");
+          pIn.type = "number";
+          pIn.className = "corr-win-in scan-c-madir-p";
+          pIn.min = "2";
+          pIn.max = "1000";
+          pIn.step = "1";
+          pIn.value = String(c.maDirPeriod);
+          pIn.setAttribute("aria-label", `Criteria #${i + 1} custom MA period`);
+          pIn.addEventListener("change", () => {
+            const v = Math.max(2, Math.min(1000, Math.round(Number(pIn.value) || 20)));
+            c.maDirPeriod = v;
+            pIn.value = String(v);
+            saveScanPrefs();
+          });
+          row.appendChild(pIn);
+        }
+
+        const slopeSel = document.createElement("select");
+        slopeSel.className = "scan-sel scan-c-dir";
+        slopeSel.setAttribute("aria-label", `Criteria #${i + 1} MA slope direction`);
+        for (const [val, lbl] of [["up", t("Upward \u2191")], ["down", t("Downward \u2193")]]) {
+          const o = document.createElement("option");
+          o.value = val;
+          o.textContent = lbl;
+          slopeSel.appendChild(o);
+        }
+        slopeSel.value = c.maDirSlope;
+        slopeSel.addEventListener("change", () => {
+          c.maDirSlope = slopeSel.value === "down" ? "down" : "up";
+          saveScanPrefs();
+        });
+
+        const tfSel = makeTfSel();
+
+        const stepsSel = document.createElement("select");
+        stepsSel.className = "scan-sel scan-c-win";
+        stepsSel.setAttribute("aria-label", `Criteria #${i + 1} consecutive bars`);
+        for (const [val, lbl] of [["0", t("1 bar")], ["1", t("2 bars")], ["2", t("3 bars")], ["4", t("5 bars")]]) {
+          const o = document.createElement("option");
+          o.value = val;
+          o.textContent = lbl;
+          stepsSel.appendChild(o);
+        }
+        stepsSel.value = String(c.barWin);
+        stepsSel.addEventListener("change", () => {
+          c.barWin = Number(stepsSel.value) || 0;
+          saveScanPrefs();
+        });
+
+        row.append(slopeSel, tfSel, stepsSel);
+      } else if (c.type === "macd_val") {
+        const lineSel = document.createElement("select");
+        lineSel.className = "scan-sel scan-c-pair";
+        lineSel.setAttribute("aria-label", `Criteria #${i + 1} MACD line`);
+        for (const [val, lbl] of SCAN_MACD_VAL_LINES) {
+          const o = document.createElement("option");
+          o.value = val;
+          o.textContent = t(lbl);
+          lineSel.appendChild(o);
+        }
+        lineSel.value = c.macdValLine;
+        lineSel.addEventListener("change", () => {
+          c.macdValLine = lineSel.value;
+          saveScanPrefs();
+        });
+
+        const minIn = document.createElement("input");
+        minIn.type = "number";
+        minIn.step = "any";
+        minIn.className = "scan-num-in scan-c-min";
+        minIn.placeholder = t("Min");
+        minIn.value = c.macdValMin;
+        minIn.setAttribute("aria-label", `Criteria #${i + 1} MACD min`);
+        minIn.addEventListener("input", () => { c.macdValMin = minIn.value.trim(); });
+        minIn.addEventListener("change", () => {
+          c.macdValMin = minIn.value.trim();
+          saveScanPrefs();
+        });
+
+        const dash = document.createElement("span");
+        dash.className = "corr-vs";
+        dash.textContent = "\u2013";
+
+        const maxIn = document.createElement("input");
+        maxIn.type = "number";
+        maxIn.step = "any";
+        maxIn.className = "scan-num-in scan-c-max";
+        maxIn.placeholder = t("Max");
+        maxIn.value = c.macdValMax;
+        maxIn.setAttribute("aria-label", `Criteria #${i + 1} MACD max`);
+        maxIn.addEventListener("input", () => { c.macdValMax = maxIn.value.trim(); });
+        maxIn.addEventListener("change", () => {
+          c.macdValMax = maxIn.value.trim();
+          saveScanPrefs();
+        });
+
+        const tfSel = makeTfSel();
+        row.append(lineSel, minIn, dash, maxIn, tfSel);
+      } else if (c.type === "mtv") {
+        const minIn = document.createElement("input");
+        minIn.type = "number";
+        minIn.min = "0";
+        minIn.step = "any";
+        minIn.className = "scan-num-in scan-c-min";
+        minIn.placeholder = t("Min");
+        minIn.value = c.mtvMin;
+        minIn.setAttribute("aria-label", `Criteria #${i + 1} min monthly value`);
+        minIn.addEventListener("input", () => { c.mtvMin = minIn.value.trim(); });
+        minIn.addEventListener("change", () => {
+          c.mtvMin = minIn.value.trim();
+          saveScanPrefs();
+        });
+
+        const dash = document.createElement("span");
+        dash.className = "corr-vs";
+        dash.textContent = "\u2013";
+
+        const maxIn = document.createElement("input");
+        maxIn.type = "number";
+        maxIn.min = "0";
+        maxIn.step = "any";
+        maxIn.className = "scan-num-in scan-c-max";
+        maxIn.placeholder = t("Max");
+        maxIn.value = c.mtvMax;
+        maxIn.setAttribute("aria-label", `Criteria #${i + 1} max monthly value`);
+        maxIn.addEventListener("input", () => { c.mtvMax = maxIn.value.trim(); });
+        maxIn.addEventListener("change", () => {
+          c.mtvMax = maxIn.value.trim();
+          saveScanPrefs();
+        });
+
+        const unitSel = document.createElement("select");
+        unitSel.className = "scan-sel mono scan-c-unit";
+        unitSel.setAttribute("aria-label", `Criteria #${i + 1} monthly value unit`);
+        for (const u of ["K", "M", "B"]) {
+          const o = document.createElement("option");
+          o.value = u;
+          o.textContent = u;
+          unitSel.appendChild(o);
+        }
+        unitSel.value = c.mtvUnit;
+        unitSel.addEventListener("change", () => {
+          c.mtvUnit = Object.prototype.hasOwnProperty.call(SCAN_MTV_UNITS, unitSel.value) ? unitSel.value : "M";
+          saveScanPrefs();
+        });
+
+        row.append(minIn, dash, maxIn, unitSel);
       }
-      winSel.value = String(c.barWin);
-      winSel.addEventListener("change", () => {
-        c.barWin = Number(winSel.value) || 0;
-        saveScanPrefs();
-      });
 
       // Remove button
       const rmBtn = document.createElement("button");
@@ -776,7 +1077,7 @@
       rmBtn.setAttribute("aria-label", rmBtn.title);
       rmBtn.addEventListener("click", () => removeScanCriterion(i));
 
-      row.append(dirSel, tfSel, winSel, rmBtn);
+      row.appendChild(rmBtn);
       frag.appendChild(row);
     }
     scanExtraCritsEl.appendChild(frag);
@@ -785,6 +1086,7 @@
   function syncScanControlsUi() {
     const c0 = primaryScanCrit();
     const multi = scanState.criteria.length > 1;
+    const isCross = c0.type === "macd" || c0.type === "ma";
     if (scanC1IdxEl) scanC1IdxEl.hidden = !multi;
     if (scanC1RmBtn) scanC1RmBtn.hidden = !multi;
     if (scanTypeSeg) {
@@ -794,11 +1096,30 @@
     }
     if (scanMacdGrp) scanMacdGrp.hidden = c0.type !== "macd";
     if (scanMaGrp) scanMaGrp.hidden = c0.type !== "ma";
+    if (scanMaDirGrp) scanMaDirGrp.hidden = c0.type !== "ma_dir";
+    if (scanMacdValGrp) scanMacdValGrp.hidden = c0.type !== "macd_val";
+    if (scanMtvGrp) scanMtvGrp.hidden = c0.type !== "mtv";
+    if (scanDirGrp) scanDirGrp.hidden = !isCross;
+    if (scanTfGrp) scanTfGrp.hidden = c0.type === "mtv";
+    if (scanWinGrp) scanWinGrp.hidden = !(isCross || c0.type === "ma_dir");
     if (scanMacdPairSel) scanMacdPairSel.value = c0.macdPair;
     populateScanMaPairs();
     if (scanMaCustomWrap) scanMaCustomWrap.hidden = c0.type !== "ma" || c0.maPair !== "custom";
-    if (scanMaFastIn) scanMaFastIn.value = String(c0.maFast);
-    if (scanMaSlowIn) scanMaSlowIn.value = String(c0.maSlow);
+    if (scanMaFastIn && document.activeElement !== scanMaFastIn) scanMaFastIn.value = String(c0.maFast);
+    if (scanMaSlowIn && document.activeElement !== scanMaSlowIn) scanMaSlowIn.value = String(c0.maSlow);
+    if (scanMaDirCustomWrap) scanMaDirCustomWrap.hidden = c0.type !== "ma_dir" || c0.maDirLine !== "custom";
+    if (scanMaDirPIn && document.activeElement !== scanMaDirPIn) scanMaDirPIn.value = String(c0.maDirPeriod);
+    if (scanMaDirSeg) {
+      scanMaDirSeg.querySelectorAll("button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.smd === c0.maDirSlope);
+      });
+    }
+    if (scanMacdValLineSel) scanMacdValLineSel.value = c0.macdValLine;
+    if (scanMacdValMinIn && document.activeElement !== scanMacdValMinIn) scanMacdValMinIn.value = c0.macdValMin;
+    if (scanMacdValMaxIn && document.activeElement !== scanMacdValMaxIn) scanMacdValMaxIn.value = c0.macdValMax;
+    if (scanMtvMinIn && document.activeElement !== scanMtvMinIn) scanMtvMinIn.value = c0.mtvMin;
+    if (scanMtvMaxIn && document.activeElement !== scanMtvMaxIn) scanMtvMaxIn.value = c0.mtvMax;
+    if (scanMtvUnitSel) scanMtvUnitSel.value = c0.mtvUnit;
     if (scanDirSeg) {
       scanDirSeg.querySelectorAll("button").forEach((b) => {
         b.classList.toggle("active", b.dataset.sdir === c0.dir);
@@ -810,9 +1131,17 @@
       });
     }
     if (scanTfSel) scanTfSel.value = c0.tf;
+    if (scanWinLblEl) {
+      scanWinLblEl.textContent = c0.type === "ma_dir" ? t("Bars") : t("Bar");
+    }
     if (scanWinSeg) {
+      const winLabels = c0.type === "ma_dir"
+        ? { 0: t("1 bar"), 1: t("2 bars"), 2: t("3 bars"), 4: t("5 bars") }
+        : { 0: t("Current bar"), 1: t("\u2264 2 bars"), 2: t("\u2264 3 bars"), 4: t("\u2264 5 bars") };
       scanWinSeg.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("active", Number(b.dataset.swin) === c0.barWin);
+        const w = Number(b.dataset.swin);
+        b.classList.toggle("active", w === c0.barWin);
+        if (winLabels[w]) b.textContent = winLabels[w];
       });
     }
     if (scanAddCritBtn) {
@@ -997,6 +1326,150 @@
     return hits;
   }
 
+  function scanEvalMaDir(bars, sym, tf, maSel, customPeriod, slopeDir, steps = 1) {
+    const n = Array.isArray(bars) ? bars.length : 0;
+    const reqSteps = Math.max(1, Math.min(20, Number(steps) || 1));
+    if (n < reqSteps + 2) return [];
+    const wantUp = slopeDir !== "down";
+
+    const targets = []; // [maIdxOrNull, period]
+    if (maSel === "custom") {
+      const p = Math.max(2, Math.min(1000, Math.round(Number(customPeriod) || 20)));
+      targets.push([null, p]);
+    } else {
+      const periods = getMaPeriods(tf, sym);
+      if (!periods || !periods.length) return [];
+      if (maSel === "all") {
+        let idxs = [];
+        for (let k = 0; k < periods.length; k++) {
+          if (MAS[k] && MAS[k].enabled) idxs.push(k);
+        }
+        if (!idxs.length) idxs = periods.map((_, idx) => idx);
+        for (const k of idxs) if (periods[k] > 0) targets.push([k, periods[k]]);
+      } else {
+        const k = Number(maSel);
+        if (Number.isInteger(k) && k >= 0 && k < periods.length && periods[k] > 0) {
+          targets.push([k, periods[k]]);
+        }
+      }
+    }
+    if (!targets.length) return [];
+
+    const prefix = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + bars[i][4];
+
+    const matched = [];
+    for (let ti = 0; ti < targets.length; ti++) {
+      const [maIdx, p] = targets[ti];
+      if (n < p + reqSteps) {
+        if (maSel === "all") return [];
+        continue;
+      }
+      let ok = true;
+      for (let s = 0; s < reqSteps; s++) {
+        const iCur = n - 1 - s;
+        const iPrv = n - 2 - s;
+        const curV = (prefix[iCur + 1] - prefix[iCur + 1 - p]) / p;
+        const prvV = (prefix[iPrv + 1] - prefix[iPrv + 1 - p]) / p;
+        if (!Number.isFinite(curV) || !Number.isFinite(prvV)) { ok = false; break; }
+        if (wantUp ? !(curV > prvV) : !(curV < prvV)) { ok = false; break; }
+      }
+      if (!ok) {
+        if (maSel === "all") return [];
+        continue;
+      }
+      const curV = (prefix[n] - prefix[n - p]) / p;
+      const prvV = (prefix[n - 1] - prefix[n - 1 - p]) / p;
+      const pctDiff = prvV > 0 ? ((curV - prvV) / prvV) * 100 : NaN;
+      const pctTxt = Number.isFinite(pctDiff) ? ` (${pctDiff >= 0 ? "+" : ""}${pctDiff.toFixed(2)}%)` : "";
+      matched.push({ k: maIdx, p, curV, pctTxt });
+    }
+    if (!matched.length) return [];
+
+    const first = matched[0];
+    const dirWord = wantUp ? "Up" : "Down";
+    const stepTag = reqSteps > 1 ? ` (${reqSteps}b)` : "";
+    const pairLabel = maSel === "all"
+      ? `All MAs ${dirWord}${stepTag}`
+      : (first.k !== null ? `MA${first.k + 1}(${first.p}) ${dirWord}${stepTag}` : `MA(${first.p}) ${dirWord}${stepTag}`);
+    const detail = maSel === "all"
+      ? matched.slice(0, 3).map((m) => `MA${m.p} ${fmtSymFull(sym, m.curV)}${m.pctTxt}`).join(" / ")
+      : `MA${first.p} ${fmtSymFull(sym, first.curV)}${first.pctTxt}`;
+    const lastBar = bars[n - 1];
+    return [{
+      kind: "ma",
+      subkind: "ma_dir",
+      maIdx: first.k,
+      period: first.p,
+      pairLabel,
+      bull: wantUp,
+      barsAgo: 0,
+      barIdx: n - 1,
+      barLabel: lastBar[0] || (Number.isFinite(lastBar[8]) ? formatLocalDateTime(lastBar[8]) : ""),
+      detail,
+    }];
+  }
+
+  function scanEvalMacdVal(bars, lineMode, minVal, maxVal) {
+    const n = Array.isArray(bars) ? bars.length : 0;
+    if (n < MACD_SLOW) return [];
+    const hasMin = minVal !== null && minVal !== undefined && Number.isFinite(minVal);
+    const hasMax = maxVal !== null && maxVal !== undefined && Number.isFinite(maxVal);
+    if (!hasMin && !hasMax) return [];
+    const closes = new Array(n);
+    for (let i = 0; i < n; i++) closes[i] = bars[i][4];
+    const { line, sig } = computeMacdArrays(closes, MACD_FAST, MACD_SLOW, MACD_SIGNAL);
+    const mLine = line[n - 1];
+    const mSig = sig[n - 1];
+    const mHist = (mLine !== null && mSig !== null) ? (mLine - mSig) : null;
+    const inRng = (v) => Number.isFinite(v) && (!hasMin || v >= minVal) && (!hasMax || v <= maxVal);
+
+    let ok = false;
+    let refVal = 0;
+    let pairLabel = "";
+    if (lineMode === "sig") {
+      ok = mSig !== null && inRng(mSig);
+      refVal = mSig || 0;
+      pairLabel = `Sig ${fmtMacd(mSig, Math.max(Math.abs(mSig || 0), 1e-6))}`;
+    } else if (lineMode === "both") {
+      ok = mLine !== null && mSig !== null && inRng(mLine) && inRng(mSig);
+      refVal = mLine || 0;
+      const sp = Math.max(Math.abs(mLine || 0), Math.abs(mSig || 0), 1e-6);
+      pairLabel = `MACD ${fmtMacd(mLine, sp)} / Sig ${fmtMacd(mSig, sp)}`;
+    } else if (lineMode === "hist") {
+      ok = mHist !== null && inRng(mHist);
+      refVal = mHist || 0;
+      pairLabel = `Hist ${fmtMacd(mHist, Math.max(Math.abs(mHist || 0), 1e-6))}`;
+    } else {
+      ok = mLine !== null && inRng(mLine);
+      refVal = mLine || 0;
+      pairLabel = `MACD ${fmtMacd(mLine, Math.max(Math.abs(mLine || 0), 1e-6))}`;
+    }
+    if (!ok) return [];
+    const spanRef = Math.max(Math.abs(mLine || 0), Math.abs(mSig || 0), 1e-6);
+    const detail = mSig !== null
+      ? `MACD ${fmtMacd(mLine, spanRef)} / Sig ${fmtMacd(mSig, spanRef)}`
+      : `MACD ${fmtMacd(mLine, spanRef)}`;
+    const lastBar = bars[n - 1];
+    return [{
+      kind: "macd",
+      subkind: "macd_val",
+      pairLabel,
+      bull: refVal >= 0,
+      barsAgo: 0,
+      barIdx: n - 1,
+      barLabel: lastBar[0] || (Number.isFinite(lastBar[8]) ? formatLocalDateTime(lastBar[8]) : ""),
+      detail,
+    }];
+  }
+
+  function scanEvalMtv(dailyBars, sym, minRaw, maxRaw) {
+    if (!Array.isArray(dailyBars) || !dailyBars.length) return [];
+    const mtvVal = computeMonthlyTradingValue(dailyBars, sym);
+    const lastDate = String(dailyBars[dailyBars.length - 1][0] || "");
+    return evalMtvRange(mtvVal, sym, minRaw, maxRaw, lastDate);
+  }
+
   async function fetchScanBarsForSymbol(sym, tf, opts = null) {
     if (!sym) return [];
     const hr = isHourly(tf);
@@ -1059,12 +1532,13 @@
       setAndroidTab("chart");
     }
     setSymbol(m.sym.id, false);
-    if (timeframe !== m.tf && TF_META[m.tf]) {
-      setTimeframe(m.tf);
+    const targetTf = m.chartTf || (TF_META[m.tf] ? m.tf : "1D");
+    if (timeframe !== targetTf && TF_META[targetTf]) {
+      setTimeframe(targetTf);
     }
     const toastSummary = list.length > 1
-      ? list.map((x) => `${x.tf} ${x.pairLabel}`).join(" + ")
-      : `${m.tf} \u00b7 ${m.pairLabel}`;
+      ? list.map((x) => (x.subkind === "mtv" ? x.pairLabel : `${x.tf} ${x.pairLabel}`)).join(" + ")
+      : (m.subkind === "mtv" ? m.pairLabel : `${m.tf} \u00b7 ${m.pairLabel}`);
     showToast(`${m.sym.label} (${toastSummary})`);
   }
 
@@ -1131,35 +1605,77 @@
       const critList = Array.isArray(m.critHits) && m.critHits.length ? m.critHits : [m];
       const showTfTag = Boolean(m.multiTf || critList.length > 1);
       if (critList.length === 1) {
+        const subk = m.subkind || m.kind;
         if (showTfTag) {
           const tfPill = document.createElement("span");
           tfPill.className = "scan-pill tf-tag";
           tfPill.textContent = m.tf;
           symLine.appendChild(tfPill);
         }
-        const dirPill = document.createElement("span");
-        dirPill.className = "scan-pill " + (m.bull ? "bull" : "bear");
-        dirPill.textContent = (m.bull ? "\u2191 " : "\u2193 ") + t(m.bull ? "Cross Above" : "Cross Below");
+        if (subk === "mtv") {
+          const valPill = document.createElement("span");
+          valPill.className = "scan-pill kind";
+          valPill.textContent = m.pairLabel;
+          const tagPill = document.createElement("span");
+          tagPill.className = "scan-pill cur";
+          tagPill.textContent = "30D";
+          symLine.append(valPill, tagPill);
+        } else if (subk === "ma_dir") {
+          const dirPill = document.createElement("span");
+          dirPill.className = "scan-pill " + (m.bull ? "bull" : "bear");
+          dirPill.textContent = t(m.bull ? "Upward \u2191" : "Downward \u2193");
+          const kindPill = document.createElement("span");
+          kindPill.className = "scan-pill kind";
+          kindPill.textContent = m.pairLabel;
+          symLine.append(dirPill, kindPill);
+        } else if (subk === "macd_val") {
+          const valPill = document.createElement("span");
+          valPill.className = "scan-pill " + (m.bull ? "bull" : "bear");
+          valPill.textContent = m.pairLabel;
+          const barPill = document.createElement("span");
+          barPill.className = "scan-pill cur";
+          barPill.textContent = t("Current bar");
+          symLine.append(valPill, barPill);
+        } else {
+          const dirPill = document.createElement("span");
+          dirPill.className = "scan-pill " + (m.bull ? "bull" : "bear");
+          dirPill.textContent = (m.bull ? "\u2191 " : "\u2193 ") + t(m.bull ? "Cross Above" : "Cross Below");
 
-        const kindPill = document.createElement("span");
-        kindPill.className = "scan-pill kind";
-        kindPill.textContent = m.pairLabel;
+          const kindPill = document.createElement("span");
+          kindPill.className = "scan-pill kind";
+          kindPill.textContent = m.pairLabel;
 
-        const barPill = document.createElement("span");
-        barPill.className = "scan-pill" + (m.barsAgo === 0 ? " cur" : "");
-        barPill.textContent = m.barsAgo === 0
-          ? t("Current bar")
-          : (m.barsAgo === 1 ? t("1 bar ago") : t(`${m.barsAgo} bars ago`));
+          const barPill = document.createElement("span");
+          barPill.className = "scan-pill" + (m.barsAgo === 0 ? " cur" : "");
+          barPill.textContent = m.barsAgo === 0
+            ? t("Current bar")
+            : (m.barsAgo === 1 ? t("1 bar ago") : t(`${m.barsAgo} bars ago`));
 
-        symLine.append(dirPill, kindPill, barPill);
+          symLine.append(dirPill, kindPill, barPill);
+        }
       } else {
         for (let ci = 0; ci < critList.length; ci++) {
           const ch = critList[ci];
+          const subk = ch.subkind || ch.kind;
           const pill = document.createElement("span");
-          pill.className = "scan-pill " + (ch.bull ? "bull" : "bear");
-          const barTag = ch.barsAgo === 0 ? t("Cur") : `${ch.barsAgo}b`;
-          pill.textContent = `${ch.tf} ${ch.bull ? "\u2191" : "\u2193"} ${ch.pairLabel} \u00b7 ${barTag}`;
-          pill.title = `${ch.tf} \u00b7 ${ch.detail} (${ch.barLabel})`;
+          if (subk === "mtv") {
+            pill.className = "scan-pill kind";
+            pill.textContent = ch.pairLabel;
+            pill.title = `${ch.detail}${ch.barLabel ? ` (${ch.barLabel})` : ""}`;
+          } else if (subk === "ma_dir") {
+            pill.className = "scan-pill " + (ch.bull ? "bull" : "bear");
+            pill.textContent = `${ch.tf} ${ch.bull ? "\u2191" : "\u2193"} ${ch.pairLabel}`;
+            pill.title = `${ch.tf} \u00b7 ${ch.detail} (${ch.barLabel})`;
+          } else if (subk === "macd_val") {
+            pill.className = "scan-pill " + (ch.bull ? "bull" : "bear");
+            pill.textContent = `${ch.tf} ${ch.pairLabel}`;
+            pill.title = `${ch.tf} \u00b7 ${ch.detail} (${ch.barLabel})`;
+          } else {
+            pill.className = "scan-pill " + (ch.bull ? "bull" : "bear");
+            const barTag = ch.barsAgo === 0 ? t("Cur") : `${ch.barsAgo}b`;
+            pill.textContent = `${ch.tf} ${ch.bull ? "\u2191" : "\u2193"} ${ch.pairLabel} \u00b7 ${barTag}`;
+            pill.title = `${ch.tf} \u00b7 ${ch.detail} (${ch.barLabel})`;
+          }
           symLine.appendChild(pill);
         }
       }
@@ -1238,10 +1754,18 @@
   async function runSignalScan() {
     const myGen = ++scanGen;
     const c0 = primaryScanCrit();
-    // Sync primary custom inputs before snapshotting
+    // Sync primary numeric inputs before snapshotting
     if (c0.type === "ma" && c0.maPair === "custom") {
       if (scanMaFastIn) c0.maFast = Math.max(2, Math.min(500, Math.round(Number(scanMaFastIn.value) || 20)));
       if (scanMaSlowIn) c0.maSlow = Math.max(3, Math.min(1000, Math.round(Number(scanMaSlowIn.value) || 50)));
+    } else if (c0.type === "ma_dir" && c0.maDirLine === "custom") {
+      if (scanMaDirPIn) c0.maDirPeriod = Math.max(2, Math.min(1000, Math.round(Number(scanMaDirPIn.value) || 20)));
+    } else if (c0.type === "macd_val") {
+      if (scanMacdValMinIn) c0.macdValMin = scanMacdValMinIn.value.trim();
+      if (scanMacdValMaxIn) c0.macdValMax = scanMacdValMaxIn.value.trim();
+    } else if (c0.type === "mtv") {
+      if (scanMtvMinIn) c0.mtvMin = scanMtvMinIn.value.trim();
+      if (scanMtvMaxIn) c0.mtvMax = scanMtvMaxIn.value.trim();
     }
     const crits = scanState.criteria.map((c, idx) => {
       const copy = { ...c, op: idx === 0 ? "and" : (c.op === "or" ? "or" : "and") };
@@ -1250,13 +1774,44 @@
         const s = Math.max(2, Math.min(1000, Math.round(Number(copy.maSlow) || 50)));
         copy.maFast = Math.min(f, s);
         copy.maSlow = Math.max(f, s);
+      } else if (copy.type === "ma_dir" && copy.maDirLine === "custom") {
+        copy.maDirPeriod = Math.max(2, Math.min(1000, Math.round(Number(copy.maDirPeriod) || 20)));
       }
       return copy;
     });
     for (let i = 0; i < crits.length; i++) {
-      if (crits[i].type === "ma" && crits[i].maPair === "custom" && crits[i].maFast === crits[i].maSlow) {
+      const c = crits[i];
+      if (c.type === "ma" && c.maPair === "custom" && c.maFast === c.maSlow) {
         showToast(isZh() ? `条件 #${i + 1} 的快慢均线周期必须不同` : `Criteria #${i + 1}: Fast and Slow MA periods must be different`);
         return;
+      }
+      if (c.type === "macd_val") {
+        const lo = parseOptNum(c.macdValMin);
+        const hi = parseOptNum(c.macdValMax);
+        if (Number.isNaN(lo) || Number.isNaN(hi) || (lo === null && hi === null)) {
+          showToast(isZh() ? `条件 #${i + 1}：请填写有效的 MACD 最小值或最大值` : `Criteria #${i + 1}: Enter a valid Min and/or Max MACD value`);
+          return;
+        }
+        if (lo !== null && hi !== null && lo > hi) {
+          showToast(isZh() ? `条件 #${i + 1}：最小值不能大于最大值` : `Criteria #${i + 1}: Min value must be \u2264 Max value`);
+          return;
+        }
+      }
+      if (c.type === "mtv") {
+        const lo = parseOptNum(c.mtvMin);
+        const hi = parseOptNum(c.mtvMax);
+        if (Number.isNaN(lo) || Number.isNaN(hi) || (lo === null && hi === null)) {
+          showToast(isZh() ? `条件 #${i + 1}：请填写有效的月成交额范围` : `Criteria #${i + 1}: Enter a valid Min and/or Max monthly value`);
+          return;
+        }
+        if ((lo !== null && lo < 0) || (hi !== null && hi < 0)) {
+          showToast(isZh() ? `条件 #${i + 1}：月成交额不能为负数` : `Criteria #${i + 1}: Monthly value cannot be negative`);
+          return;
+        }
+        if (lo !== null && hi !== null && lo > hi) {
+          showToast(isZh() ? `条件 #${i + 1}：最小值不能大于最大值` : `Criteria #${i + 1}: Min value must be \u2264 Max value`);
+          return;
+        }
       }
     }
     for (let i = 0; i < crits.length; i++) {
@@ -1270,7 +1825,8 @@
     const tfSummary = summarizeScanTfs(crits);
     const distinctTfs = [];
     for (let i = 0; i < crits.length; i++) {
-      if (!distinctTfs.includes(crits[i].tf)) distinctTfs.push(crits[i].tf);
+      const tag = crits[i].type === "mtv" ? "30D" : crits[i].tf;
+      if (!distinctTfs.includes(tag)) distinctTfs.push(tag);
     }
     const multiTf = distinctTfs.length > 1;
     const allClausesHourlyOnly = isUniverseHourlyOnly(crits);
@@ -1357,7 +1913,7 @@
 
     const effectiveCacheOnly = Boolean(cacheOnlyPref || scope === "synced_cache");
     const indKeySet = storeStats.indicatorKeys || new Set();
-    const hasAnyCacheableCrit = typeof evalMacdFromCachedTf === "function" && crits.some((c) => c.type === "macd" || c.maPair !== "custom");
+    const hasAnyCacheableCrit = typeof evalMacdFromCachedTf === "function" && crits.some(isCritCacheable);
     let indCacheHits = 0;
     let ohlcFallbacks = 0;
     const fallbackItems = []; // { sym, preHits, preMeta }
@@ -1383,8 +1939,11 @@
         }
         critHits.push({
           critIdx: idx,
-          tf: c.tf,
+          tf: c.type === "mtv" ? "30D" : c.tf,
+          chartTf: c.type === "mtv" ? "1D" : c.tf,
           kind: best.kind,
+          subkind: best.subkind || best.kind,
+          neutral: Boolean(best.neutral),
           pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
           bull: best.bull,
           barsAgo: best.barsAgo,
@@ -1393,21 +1952,27 @@
         });
       }
       if (!critHits.length) return;
-      // Pick primary hit: lowest barsAgo first, then first criterion order
+      // Pick primary hit: prefer chart-TF non-mtv hit if available, then lowest barsAgo, then criterion order
       let primary = critHits[0];
       for (let i = 1; i < critHits.length; i++) {
-        if (critHits[i].barsAgo < primary.barsAgo) primary = critHits[i];
+        const aMtv = primary.subkind === "mtv";
+        const bMtv = critHits[i].subkind === "mtv";
+        if (aMtv && !bMtv) primary = critHits[i];
+        else if (aMtv === bMtv && critHits[i].barsAgo < primary.barsAgo) primary = critHits[i];
       }
       const chgPct = Number.isFinite(bestPrice) && Number.isFinite(bestPrev) && bestPrev > 0
         ? ((bestPrice - bestPrev) / bestPrev) * 100
         : NaN;
       const detText = critHits.length === 1
         ? primary.detail
-        : critHits.map((ch) => `${ch.tf}: ${ch.detail}`).join(" \u00b7 ");
+        : critHits.map((ch) => (ch.subkind === "mtv" ? ch.detail : `${ch.tf}: ${ch.detail}`)).join(" \u00b7 ");
       insertMatch({
         sym,
         tf: primary.tf,
+        chartTf: primary.chartTf,
         kind: primary.kind,
+        subkind: primary.subkind,
+        neutral: primary.neutral,
         pairLabel: primary.pairLabel,
         bull: primary.bull,
         barsAgo: primary.barsAgo,
@@ -1421,9 +1986,32 @@
     };
 
     const evalOneCritFromIndRec = (crit, indRec, sym, divInfo) => {
+      if (crit.type === "mtv") {
+        if (!indRec || typeof indRec.mtv !== "number" || !Number.isFinite(indRec.mtv)) return { resolved: false };
+        if (!isCachedIndicatorTfFresh(indRec, sym, "1D", divInfo)) return { resolved: false };
+        const metaSavedMs = Number((indRec.dMeta && indRec.dMeta.savedMs) || indRec.savedMs || 0);
+        if (!effectiveCacheOnly && !(metaSavedMs > 0 && (nowMs - metaSavedMs) <= 12 * 3600 * 1000)) {
+          return { resolved: false };
+        }
+        const mult = SCAN_MTV_UNITS[crit.mtvUnit] || 1e6;
+        const lo = parseOptNum(crit.mtvMin);
+        const hi = parseOptNum(crit.mtvMax);
+        const minRaw = lo !== null ? lo * mult : null;
+        const maxRaw = hi !== null ? hi * mult : null;
+        const d1 = indRec.tfs && indRec.tfs["1D"];
+        const hits = evalMtvRange(indRec.mtv, sym, minRaw, maxRaw, d1 ? d1.lastDay : "");
+        let px = d1 ? d1.lastClose : NaN;
+        const prevClose = d1 ? d1.prevClose : NaN;
+        const liveQ = wlQuotes.get(sym.id);
+        if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0 && Number.isFinite(px) && Math.abs(px - liveQ.px) / Math.max(1e-9, px) < 0.35) {
+          px = liveQ.px;
+        }
+        return { resolved: true, hits, price: px, prevClose };
+      }
+
       const hr = isHourly(crit.tf);
       if (hr && !hasHourlyData(sym)) return { resolved: true, hits: [] };
-      if (crit.type === "ma" && crit.maPair === "custom") return { resolved: false };
+      if (!isCritCacheable(crit)) return { resolved: false };
       if (!indRec || !isCachedIndicatorTfFresh(indRec, sym, crit.tf, divInfo)) return { resolved: false };
       const maxAgeMs = hr ? 60 * 60 * 1000 : 12 * 3600 * 1000;
       const metaSavedMs = hr
@@ -1434,6 +2022,7 @@
       }
       let tfObj = indRec.tfs[crit.tf];
       if (!tfObj || tfObj.n < 4) return { resolved: true, hits: [] };
+      const needsMacdEma = crit.type === "macd" || crit.type === "macd_val";
       if (!hr) {
         const liveQ = wlQuotes.get(sym.id);
         if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0 && tfObj.lastDay) {
@@ -1443,15 +2032,24 @@
               return { resolved: false };
             }
             if ((!liveDate || liveDate === tfObj.lastDay) && tfObj.lastDay >= yestIso) {
-              if (crit.type === "macd" && !tfObj.emaPrev) return { resolved: false };
+              if (needsMacdEma && !tfObj.emaPrev) return { resolved: false };
               tfObj = patchCachedTfWithLivePx(tfObj, liveQ.px);
             }
           }
         }
       }
-      const hits = crit.type === "macd"
-        ? evalMacdFromCachedTf(tfObj, crit.macdPair, crit.dir, crit.barWin)
-        : evalMaFromCachedTf(tfObj, sym, crit.maPair, crit.dir, crit.barWin);
+      let hits;
+      if (crit.type === "macd") {
+        hits = evalMacdFromCachedTf(tfObj, crit.macdPair, crit.dir, crit.barWin);
+      } else if (crit.type === "ma") {
+        hits = evalMaFromCachedTf(tfObj, sym, crit.maPair, crit.dir, crit.barWin);
+      } else if (crit.type === "ma_dir") {
+        hits = evalMaDirFromCachedTf(tfObj, sym, crit.maDirLine, crit.maDirSlope, maDirStepsFromWin(crit.barWin));
+      } else if (crit.type === "macd_val") {
+        hits = evalMacdValFromCachedTf(tfObj, crit.macdValLine, parseOptNum(crit.macdValMin), parseOptNum(crit.macdValMax));
+      } else {
+        hits = [];
+      }
       return { resolved: true, hits, price: tfObj.lastClose, prevClose: tfObj.prevClose };
     };
 
@@ -1518,7 +2116,7 @@
           let anyFromInd = false;
           for (let ci = 0; ci < crits.length; ci++) {
             const c = crits[ci];
-            const hr = isHourly(c.tf);
+            const hr = isCritHourly(c);
             if (hr && !hasHourlyData(sym)) {
               hitsByIdx[ci] = [];
               continue;
@@ -1538,7 +2136,7 @@
           if (effectiveCacheOnly) {
             for (let ci = 0; ci < crits.length; ci++) {
               if (hitsByIdx[ci] !== null) continue;
-              if (isGranCachedForSym(sym, isHourly(crits[ci].tf))) anyUnresolvedLocal = true;
+              if (isGranCachedForSym(sym, isCritHourly(crits[ci]))) anyUnresolvedLocal = true;
               else hitsByIdx[ci] = [];
             }
           }
@@ -1697,16 +2295,32 @@
               const ci = cl[j];
               if (hitsByIdx[ci] !== null) continue;
               const c = crits[ci];
-              const bars = await getBarsForTf(c.tf);
+              const reqTf = c.type === "mtv" ? "1D" : c.tf;
+              const bars = await getBarsForTf(reqTf);
               if (myGen !== scanGen || bars === null) return;
-              if (!bars.length || bars.length < 4) {
+              const minBars = c.type === "mtv" ? 1 : 4;
+              if (!bars.length || bars.length < minBars) {
                 hitsByIdx[ci] = [];
                 clDead = true;
                 break; // short-circuit AND clause immediately!
               }
-              const hits = c.type === "macd"
-                ? scanEvalMacd(bars, c.macdPair, c.dir, c.barWin)
-                : scanEvalMa(bars, sym, c.tf, c.maPair, c.maFast, c.maSlow, c.dir, c.barWin);
+              let hits;
+              if (c.type === "macd") {
+                hits = scanEvalMacd(bars, c.macdPair, c.dir, c.barWin);
+              } else if (c.type === "ma") {
+                hits = scanEvalMa(bars, sym, c.tf, c.maPair, c.maFast, c.maSlow, c.dir, c.barWin);
+              } else if (c.type === "ma_dir") {
+                hits = scanEvalMaDir(bars, sym, c.tf, c.maDirLine, c.maDirPeriod, c.maDirSlope, maDirStepsFromWin(c.barWin));
+              } else if (c.type === "macd_val") {
+                hits = scanEvalMacdVal(bars, c.macdValLine, parseOptNum(c.macdValMin), parseOptNum(c.macdValMax));
+              } else if (c.type === "mtv") {
+                const mult = SCAN_MTV_UNITS[c.mtvUnit] || 1e6;
+                const lo = parseOptNum(c.mtvMin);
+                const hi = parseOptNum(c.mtvMax);
+                hits = scanEvalMtv(bars, sym, lo !== null ? lo * mult : null, hi !== null ? hi * mult : null);
+              } else {
+                hits = [];
+              }
               hitsByIdx[ci] = hits;
               const lastBar = bars[bars.length - 1];
               const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
@@ -1842,6 +2456,9 @@
   // Expose pure evaluators for automated testing / verification
   window.__mtgScanEvalMacd = scanEvalMacd;
   window.__mtgScanEvalMa = scanEvalMa;
+  window.__mtgScanEvalMaDir = scanEvalMaDir;
+  window.__mtgScanEvalMacdVal = scanEvalMacdVal;
+  window.__mtgScanEvalMtv = scanEvalMtv;
   window.__mtgEvalCriteriaLogic = evaluateCriteriaLogic;
   window.__mtgFormatCriteriaExpr = formatCriteriaExpr;
   window.__mtgOpenScreener = openScanModal;
@@ -1894,9 +2511,11 @@
   if (scanTypeSeg) {
     scanTypeSeg.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-stype]");
-      if (!b) return;
+      if (!b || !SCAN_CRIT_TYPE_SET.has(b.dataset.stype)) return;
+      const wasHr = isUniverseHourlyOnly(scanState.criteria);
       primaryScanCrit().type = b.dataset.stype;
       saveScanPrefs();
+      if (wasHr !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
       syncScanControlsUi();
     });
   }
@@ -1926,6 +2545,66 @@
       const v = Math.max(3, Math.min(1000, Math.round(Number(scanMaSlowIn.value) || 50)));
       primaryScanCrit().maSlow = v;
       scanMaSlowIn.value = String(v);
+      saveScanPrefs();
+    });
+  }
+  if (scanMaDirLineSel) {
+    scanMaDirLineSel.addEventListener("change", () => {
+      primaryScanCrit().maDirLine = scanMaDirLineSel.value;
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanMaDirPIn) {
+    scanMaDirPIn.addEventListener("change", () => {
+      const v = Math.max(2, Math.min(1000, Math.round(Number(scanMaDirPIn.value) || 20)));
+      primaryScanCrit().maDirPeriod = v;
+      scanMaDirPIn.value = String(v);
+      saveScanPrefs();
+    });
+  }
+  if (scanMaDirSeg) {
+    scanMaDirSeg.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-smd]");
+      if (!b) return;
+      primaryScanCrit().maDirSlope = b.dataset.smd === "down" ? "down" : "up";
+      saveScanPrefs();
+      syncScanControlsUi();
+    });
+  }
+  if (scanMacdValLineSel) {
+    scanMacdValLineSel.addEventListener("change", () => {
+      primaryScanCrit().macdValLine = scanMacdValLineSel.value;
+      saveScanPrefs();
+    });
+  }
+  if (scanMacdValMinIn) {
+    scanMacdValMinIn.addEventListener("change", () => {
+      primaryScanCrit().macdValMin = scanMacdValMinIn.value.trim();
+      saveScanPrefs();
+    });
+  }
+  if (scanMacdValMaxIn) {
+    scanMacdValMaxIn.addEventListener("change", () => {
+      primaryScanCrit().macdValMax = scanMacdValMaxIn.value.trim();
+      saveScanPrefs();
+    });
+  }
+  if (scanMtvMinIn) {
+    scanMtvMinIn.addEventListener("change", () => {
+      primaryScanCrit().mtvMin = scanMtvMinIn.value.trim();
+      saveScanPrefs();
+    });
+  }
+  if (scanMtvMaxIn) {
+    scanMtvMaxIn.addEventListener("change", () => {
+      primaryScanCrit().mtvMax = scanMtvMaxIn.value.trim();
+      saveScanPrefs();
+    });
+  }
+  if (scanMtvUnitSel) {
+    scanMtvUnitSel.addEventListener("change", () => {
+      primaryScanCrit().mtvUnit = Object.prototype.hasOwnProperty.call(SCAN_MTV_UNITS, scanMtvUnitSel.value) ? scanMtvUnitSel.value : "M";
       saveScanPrefs();
     });
   }

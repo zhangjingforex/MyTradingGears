@@ -1769,13 +1769,154 @@ def run_all(shots_dir=None):
         }))()""")
         assert promo_chk == {"extraHidden": True, "logicHidden": True, "c1Type": "macd"}, f"Removing criteria #1 did not promote #2 cleanly: {promo_chk}"
 
-        if or_ui["ids"]:
-            cdp.eval("document.querySelector('#scan-results .scan-row')?.click()")
-            time.sleep(0.35)
-            jumped = cdp.eval("({ modalHidden: document.getElementById('scan-modal')?.hidden, sym: document.getElementById('sym-label')?.textContent, tf: document.querySelector('.tf-strip button.active')?.dataset?.tf })")
-            assert jumped["modalHidden"] and jumped["tf"] == "1W", f"Clicking screener match did not jump to chart: {jumped}"
-        else:
-            cdp.eval("document.getElementById('scan-close')?.click()")
+        # 8k-4. New Screener constraints: 1) Monthly Trading Value range, 2) MA Upward/Downward Trend, 3) MACD/Signal Value Range
+        new_eval_chk = cdp.eval("""(() => {
+          const mkRows = (fn, n = 90) => {
+            const out = [];
+            const t0 = Date.UTC(2026, 0, 1);
+            for (let i = 0; i < n; i++) {
+              const d = new Date(t0 + i * 86400000).toISOString().slice(0, 10);
+              const px = fn(i);
+              out.push([d, px, px * 1.01, px * 0.99, px, 100000]);
+            }
+            return out;
+          };
+          const symStock = { id: 'US:SYNUP', label: 'SYNUP', provider: 'cnbc', kind: 'stock', group: 'us' };
+          const symMcap = { id: 'TOTAL', label: 'TOTAL', provider: 'index', kind: 'mcap', group: 'crypto' };
+          const upRows = mkRows((i) => 50 + i * 1.5);
+          const dnRows = mkRows((i) => 300 - i * 1.5);
+          const upInd = window.__mtgComputeDailyIndicators(symStock, upRows);
+          const dnInd = window.__mtgComputeDailyIndicators(symStock, dnRows);
+          const up1D = upInd.tfs['1D'];
+          const dn1D = dnInd.tfs['1D'];
+
+          // 1) Monthly Trading Value (trailing 30 calendar days: exact sum of close*vol for stocks, vol for mcap)
+          const expStockMtv = upRows.slice(-30).reduce((acc, r) => acc + r[4] * r[5], 0);
+          const gotStockMtv = window.__mtgComputeMtv(upRows, symStock);
+          const gotMcapMtv = window.__mtgComputeMtv(upRows, symMcap);
+          const mtvIn = window.__mtgEvalMtvRange(gotStockMtv, symStock, expStockMtv * 0.9, expStockMtv * 1.1, upRows[upRows.length - 1][0]);
+          const mtvOutLo = window.__mtgEvalMtvRange(gotStockMtv, symStock, expStockMtv * 1.1, null, '');
+          const mtvOutHi = window.__mtgEvalMtvRange(gotStockMtv, symStock, null, expStockMtv * 0.9, '');
+          const mtvZero = window.__mtgEvalMtvRange(0, symStock, null, 1e9, '');
+
+          // 2) MA Upward / Downward (1 bar, 3 consecutive bars, custom period, cached vs OHLC parity)
+          const maUp1 = window.__mtgScanEvalMaDir(upRows, symStock, '1D', '0', 20, 'up', 1);
+          const maUp3 = window.__mtgScanEvalMaDir(upRows, symStock, '1D', '0', 20, 'up', 3);
+          const maUpFailDn = window.__mtgScanEvalMaDir(upRows, symStock, '1D', '0', 20, 'down', 1);
+          const maDn3 = window.__mtgScanEvalMaDir(dnRows, symStock, '1D', '0', 20, 'down', 3);
+          const maCust = window.__mtgScanEvalMaDir(upRows, symStock, '1D', 'custom', 10, 'up', 2);
+          const maUpCached = window.__mtgEvalMaDirCached(up1D, symStock, '0', 'up', 3);
+          const maDnCached = window.__mtgEvalMaDirCached(dn1D, symStock, '0', 'down', 3);
+
+          // 3) MACD / Signal / Histogram Value Range (cached vs OHLC parity, negative & positive bounds)
+          const macdUpBoth = window.__mtgScanEvalMacdVal(upRows, 'both', 0, null);
+          const macdUpBothCached = window.__mtgEvalMacdValCached(up1D, 'both', 0, null);
+          const macdUpNegFail = window.__mtgScanEvalMacdVal(upRows, 'macd', null, 0);
+          const macdDnSig = window.__mtgScanEvalMacdVal(dnRows, 'sig', -1000, 0);
+          const macdDnBothCached = window.__mtgEvalMacdValCached(dn1D, 'both', -1000, 0);
+          const macdHist = window.__mtgScanEvalMacdVal(upRows, 'hist', -100, 100);
+
+          return {
+            mtvStockEq: Math.abs(gotStockMtv - expStockMtv) < 1e-3 && Math.abs(upInd.mtv - expStockMtv) < 1e-3,
+            mtvMcapEq: Math.abs(gotMcapMtv - 30 * 100000) < 1e-3,
+            mtvBounds: mtvIn.length === 1 && mtvIn[0].subkind === 'mtv' && mtvOutLo.length === 0 && mtvOutHi.length === 0 && mtvZero.length === 0,
+            maDirOk: maUp1.length === 1 && maUp3.length === 1 && maUpFailDn.length === 0 && maDn3.length === 1 && maCust.length === 1 && maCust[0].pairLabel.includes('MA(10)'),
+            maDirCacheParity: maUpCached.length === 1 && maUpCached[0].pairLabel === maUp3[0].pairLabel && maDnCached.length === 1 && maDnCached[0].pairLabel === maDn3[0].pairLabel,
+            macdValOk: macdUpBoth.length === 1 && macdUpNegFail.length === 0 && macdDnSig.length === 1 && macdHist.length === 1,
+            macdValCacheParity: macdUpBothCached.length === 1 && macdUpBothCached[0].pairLabel === macdUpBoth[0].pairLabel && macdDnBothCached.length === 1,
+          };
+        })()""")
+        assert all(new_eval_chk.values()), f"New screener evaluators failed: {new_eval_chk}"
+
+        # Live UI multi-criteria scan combining all 3 new constraints:
+        # #1 Monthly Value >= 10 M  AND  #2 MA Trend (MA1 Upward, 1W, 1 bar)  AND  #3 MACD Value (MACD & Signal in [-1e6, 1e6], 1W)
+        cdp.eval("""(() => {
+          document.querySelector('#scan-type-seg button[data-stype="mtv"]')?.click();
+          const minIn = document.getElementById('scan-mtv-min');
+          minIn.value = '10';
+          minIn.dispatchEvent(new Event('change', { bubbles: true }));
+          const maxIn = document.getElementById('scan-mtv-max');
+          maxIn.value = '';
+          maxIn.dispatchEvent(new Event('change', { bubbles: true }));
+        })()""")
+        time.sleep(0.1)
+        mtv_ui_vis = cdp.eval("""(() => ({
+          mtvVisible: !document.getElementById('scan-mtv-grp')?.hidden,
+          tfHidden: Boolean(document.getElementById('scan-tf-grp')?.hidden),
+          dirHidden: Boolean(document.getElementById('scan-dir-grp')?.hidden),
+          winHidden: Boolean(document.getElementById('scan-win-grp')?.hidden),
+        }))()""")
+        assert all(mtv_ui_vis.values()), f"Monthly Value UI visibility mismatch: {mtv_ui_vis}"
+
+        cdp.eval("""(() => {
+          // Add #2: MA Trend (MA1 Upward, 1W)
+          document.getElementById('scan-add-crit-btn')?.click();
+          const r2 = document.querySelector('#scan-extra-crits .scan-crit-row[data-crit-idx="1"]');
+          const t2 = r2.querySelector('.scan-c-type');
+          t2.value = 'ma_dir';
+          t2.dispatchEvent(new Event('change', { bubbles: true }));
+          // Add #3: MACD Value (MACD & Signal in [-100000, 100000], 1W)
+          document.getElementById('scan-add-crit-btn')?.click();
+          const r3 = document.querySelector('#scan-extra-crits .scan-crit-row[data-crit-idx="2"]');
+          const t3 = r3.querySelector('.scan-c-type');
+          t3.value = 'macd_val';
+          t3.dispatchEvent(new Event('change', { bubbles: true }));
+          const r3b = document.querySelector('#scan-extra-crits .scan-crit-row[data-crit-idx="2"]');
+          const l3 = r3b.querySelector('.scan-c-pair');
+          l3.value = 'both';
+          l3.dispatchEvent(new Event('change', { bubbles: true }));
+          const lo3 = r3b.querySelector('.scan-c-min');
+          lo3.value = '-100000';
+          lo3.dispatchEvent(new Event('change', { bubbles: true }));
+          const hi3 = r3b.querySelector('.scan-c-max');
+          hi3.value = '100000';
+          hi3.dispatchEvent(new Event('change', { bubbles: true }));
+          document.getElementById('scan-run-btn')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && window.__mtgLastScanStats?.criteriaCount === 3 && window.__mtgLastScanStats?.expr === '#1 AND #2 AND #3'", 30, "3-constraint new screener scan")
+        time.sleep(0.2)
+        new_ui = cdp.eval("""(() => {
+          const rows = Array.from(document.querySelectorAll('#scan-results .scan-row'));
+          const firstPills = rows.length ? Array.from(rows[0].querySelectorAll('.scan-pill')).map(p => p.textContent.trim()) : [];
+          return {
+            expr: document.getElementById('scan-expr-pill')?.textContent?.trim(),
+            status: document.getElementById('scan-status-txt')?.textContent?.trim(),
+            count: rows.length,
+            firstPills,
+          };
+        })()""")
+        assert new_ui["expr"] == "#1 AND #2 AND #3", f"Unexpected 3-constraint expr: {new_ui}"
+        # Even if market is in a bear phase where few/no coins have MA1 upward, test Downward if Upward had 0 matches so we always verify rendered pills!
+        if new_ui["count"] == 0:
+            cdp.eval("""(() => {
+              const r2 = document.querySelector('#scan-extra-crits .scan-crit-row[data-crit-idx="1"]');
+              const d2 = r2.querySelector('.scan-c-dir');
+              d2.value = 'down';
+              d2.dispatchEvent(new Event('change', { bubbles: true }));
+              document.getElementById('scan-run-btn')?.click();
+            })()""")
+            wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 30, "3-constraint downward fallback scan")
+            time.sleep(0.2)
+            new_ui = cdp.eval("""(() => {
+              const rows = Array.from(document.querySelectorAll('#scan-results .scan-row'));
+              const firstPills = rows.length ? Array.from(rows[0].querySelectorAll('.scan-pill')).map(p => p.textContent.trim()) : [];
+              return {
+                expr: document.getElementById('scan-expr-pill')?.textContent?.trim(),
+                status: document.getElementById('scan-status-txt')?.textContent?.trim(),
+                count: rows.length,
+                firstPills,
+              };
+            })()""")
+        assert new_ui["count"] >= 1 and len(new_ui["firstPills"]) == 3, f"Expected >=1 match with 3 semantic pills for new constraints: {new_ui}"
+        assert any("1M Val " in p for p in new_ui["firstPills"]) and not any("Cross " in p for p in new_ui["firstPills"]), f"Unexpected pill formatting for new constraints: {new_ui}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "23f_screener_new_constraints.png")
+
+        # Click first match from new constraints scan -> closes modal and jumps to 1W chart cleanly
+        cdp.eval("document.querySelector('#scan-results .scan-row')?.click()")
+        time.sleep(0.35)
+        jumped = cdp.eval("({ modalHidden: document.getElementById('scan-modal')?.hidden, sym: document.getElementById('sym-label')?.textContent, tf: document.querySelector('.tf-strip button.active')?.dataset?.tf })")
+        assert jumped["modalHidden"] and jumped["tf"] == "1W", f"Clicking new-constraints screener match did not jump to 1W chart: {jumped}"
 
         # Restore original watchlists cleanly so 8l starts with unmodified default watchlists
         if orig_wls_raw is not None:
@@ -1789,6 +1930,7 @@ def run_all(shots_dir=None):
             "chained_ma_matches": ma_ui["rows"],
             "multi_and_matches": len(and_ui["ids"]),
             "multi_or_matches": len(or_ui["ids"]),
+            "new_constraints_matches": new_ui["count"],
             "wl_export_and_rescan": "PASS",
         }
 
