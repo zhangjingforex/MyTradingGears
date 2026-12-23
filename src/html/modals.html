@@ -268,7 +268,8 @@
         </div>
       </div>
       <div class="scan-ctrl-wrap">
-        <div class="corr-ctrl-bar scan-ctrl-row">
+        <div class="corr-ctrl-bar scan-ctrl-row scan-crit-primary">
+          <span class="scan-crit-idx" id="scan-c1-idx" hidden>#1</span>
           <div class="corr-grp">
             <span class="corr-lbl">Criteria</span>
             <div class="corr-seg" id="scan-type-seg">
@@ -302,8 +303,9 @@
               <button type="button" data-sdir="bear">Bear &darr;</button>
             </div>
           </div>
+          <button type="button" class="scan-crit-rm" id="scan-c1-rm" title="Remove criteria #1" aria-label="Remove criteria #1" hidden>&times;</button>
         </div>
-        <div class="corr-ctrl-bar scan-ctrl-row">
+        <div class="corr-ctrl-bar scan-ctrl-row scan-crit-primary-sub">
           <div class="corr-grp">
             <span class="corr-lbl">TF</span>
             <div class="corr-seg" id="scan-tf-seg">
@@ -324,6 +326,12 @@
               <button type="button" data-swin="4">&le; 5 bars</button>
             </div>
           </div>
+          <div class="corr-grp scan-add-grp">
+            <button type="button" class="db-btn scan-add-btn" id="scan-add-crit-btn" title="Add another criterion combined with AND / OR">+ Add Criteria</button>
+          </div>
+        </div>
+        <div class="scan-extra-crits" id="scan-extra-crits" hidden></div>
+        <div class="corr-ctrl-bar scan-ctrl-row scan-scope-row">
           <div class="corr-grp scan-scope-grp">
             <span class="corr-lbl">Symbols</span>
             <select id="scan-scope-sel" class="scan-sel" aria-label="Symbol universe"></select>
@@ -331,6 +339,13 @@
               <input type="checkbox" id="scan-cache-only">
               <span>Cached only</span>
             </label>
+          </div>
+          <div class="corr-grp scan-logic-bar" id="scan-logic-bar" hidden>
+            <span class="scan-expr-pill" id="scan-expr-pill"></span>
+            <div class="corr-seg scan-logic-quick" id="scan-logic-quick" title="Set logical operator between all criteria">
+              <button type="button" data-slogic="and">All AND</button>
+              <button type="button" data-slogic="or">All OR</button>
+            </div>
           </div>
         </div>
       </div>

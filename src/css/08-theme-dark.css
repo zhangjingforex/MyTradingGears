@@ -166,6 +166,12 @@
     .scan-pill.bull { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
     .scan-pill.bear { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
     .scan-pill.cur { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+    .scan-pill.tf-tag { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+    .scan-add-btn { background: rgba(56, 189, 248, 0.14) !important; border-color: rgba(56, 189, 248, 0.4) !important; color: #7dd3fc !important; }
+    .scan-add-btn:hover { background: rgba(56, 189, 248, 0.24) !important; border-color: rgba(56, 189, 248, 0.6) !important; }
+    .scan-op-seg button.active.op-and { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+    .scan-op-seg button.active.op-or { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+    .scan-crit-rm:hover { background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
     .scan-chk input[type="checkbox"] { accent-color: #38bdf8; }
     .scan-more-btn { color: #7dd3fc; }
     .scan-act-btn.active,

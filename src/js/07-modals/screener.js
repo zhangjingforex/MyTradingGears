@@ -19,6 +19,13 @@
   const scanTfSeg = document.getElementById("scan-tf-seg");
   const scanTfSel = document.getElementById("scan-tf-sel");
   const scanWinSeg = document.getElementById("scan-win-seg");
+  const scanAddCritBtn = document.getElementById("scan-add-crit-btn");
+  const scanC1IdxEl = document.getElementById("scan-c1-idx");
+  const scanC1RmBtn = document.getElementById("scan-c1-rm");
+  const scanExtraCritsEl = document.getElementById("scan-extra-crits");
+  const scanLogicBarEl = document.getElementById("scan-logic-bar");
+  const scanExprPillEl = document.getElementById("scan-expr-pill");
+  const scanLogicQuickEl = document.getElementById("scan-logic-quick");
   const scanScopeSel = document.getElementById("scan-scope-sel");
   const scanCacheOnlyChk = document.getElementById("scan-cache-only");
   const scanProgTrack = document.getElementById("scan-prog-track");
@@ -41,6 +48,13 @@
   const SCAN_NET_CONCURRENCY = 6;
   const SCAN_WORKER_COUNT = 8;
   const SCAN_RENDER_PAGE = 200;
+  const SCAN_MAX_CRITERIA = 8;
+  const SCAN_MACD_PAIRS = [
+    ["macd_zero", "MACD \u00d7 Zero (0)"],
+    ["macd_sig", "MACD \u00d7 Signal"],
+    ["sig_zero", "Signal \u00d7 Zero (0)"],
+    ["any", "Any MACD Cross"],
+  ];
   const SCAN_MA_PAIRS = [
     ["any", "Any Chart MA Cross"],
     ["0_1", "MA1 \u00d7 MA2"],
@@ -53,16 +67,25 @@
     ["custom", "Custom MA pair\u2026"],
   ];
 
+  function normalizeScanCriterion(raw, fallbackOp = "and") {
+    const p = raw && typeof raw === "object" ? raw : {};
+    const c = {
+      op: p.op === "or" ? "or" : (p.op === "and" ? "and" : fallbackOp),
+      type: p.type === "ma" ? "ma" : "macd",
+      macdPair: ["macd_zero", "macd_sig", "sig_zero", "any"].includes(p.macdPair) ? p.macdPair : "macd_zero",
+      maPair: typeof p.maPair === "string" && SCAN_MA_PAIRS.some((x) => x[0] === p.maPair) ? p.maPair : "any",
+      maFast: Number.isFinite(Number(p.maFast)) && Number(p.maFast) >= 2 ? Math.min(500, Math.round(Number(p.maFast))) : 20,
+      maSlow: Number.isFinite(Number(p.maSlow)) && Number(p.maSlow) >= 3 ? Math.min(1000, Math.round(Number(p.maSlow))) : 50,
+      dir: ["both", "bull", "bear"].includes(p.dir) ? p.dir : "both",
+      tf: typeof p.tf === "string" && TF_META[p.tf] ? p.tf : "1W",
+      barWin: [0, 1, 2, 4].includes(Number(p.barWin)) ? Number(p.barWin) : 0,
+    };
+    return c;
+  }
+
   let scanState = (() => {
     const def = {
-      type: "macd",         // "macd" | "ma"
-      macdPair: "macd_zero",// "macd_zero" | "macd_sig" | "sig_zero" | "any"
-      maPair: "any",        // "any" | "0_1" | ... | "custom"
-      maFast: 20,
-      maSlow: 50,
-      dir: "both",          // "both" | "bull" | "bear"
-      tf: "1W",
-      barWin: 0,            // 0 = current bar, 1 = last 2 bars, etc.
+      criteria: [normalizeScanCriterion({})],
       scope: "all_wl",
       cacheOnly: false,
     };
@@ -71,14 +94,12 @@
       if (raw) {
         const p = JSON.parse(raw);
         if (p && typeof p === "object") {
-          if (p.type === "macd" || p.type === "ma") def.type = p.type;
-          if (["macd_zero", "macd_sig", "sig_zero", "any"].includes(p.macdPair)) def.macdPair = p.macdPair;
-          if (typeof p.maPair === "string" && SCAN_MA_PAIRS.some((x) => x[0] === p.maPair)) def.maPair = p.maPair;
-          if (Number.isFinite(Number(p.maFast)) && Number(p.maFast) >= 2) def.maFast = Math.min(500, Math.round(Number(p.maFast)));
-          if (Number.isFinite(Number(p.maSlow)) && Number(p.maSlow) >= 3) def.maSlow = Math.min(1000, Math.round(Number(p.maSlow)));
-          if (["both", "bull", "bear"].includes(p.dir)) def.dir = p.dir;
-          if (typeof p.tf === "string" && TF_META[p.tf]) def.tf = p.tf;
-          if ([0, 1, 2, 4].includes(Number(p.barWin))) def.barWin = Number(p.barWin);
+          if (Array.isArray(p.criteria) && p.criteria.length > 0) {
+            def.criteria = p.criteria.slice(0, SCAN_MAX_CRITERIA).map((item, idx) => normalizeScanCriterion(item, idx === 0 ? "and" : "and"));
+            def.criteria[0].op = "and";
+          } else {
+            def.criteria = [normalizeScanCriterion(p, "and")];
+          }
           if (typeof p.scope === "string" && p.scope) def.scope = p.scope;
           if (typeof p.cacheOnly === "boolean") def.cacheOnly = p.cacheOnly;
         }
@@ -87,13 +108,135 @@
     return def;
   })();
 
+  function primaryScanCrit() {
+    if (!Array.isArray(scanState.criteria) || !scanState.criteria.length) {
+      scanState.criteria = [normalizeScanCriterion({})];
+    }
+    return scanState.criteria[0];
+  }
+
   function saveScanPrefs() {
     try {
-      const toSave = scanState.scope === "scan_matches"
-        ? { ...scanState, scope: scanPrevScope || "all_wl" }
-        : scanState;
+      const c0 = primaryScanCrit();
+      const toSave = {
+        ...c0,
+        criteria: scanState.criteria.map((c, idx) => ({ ...c, op: idx === 0 ? "and" : (c.op === "or" ? "or" : "and") })),
+        scope: scanState.scope === "scan_matches" ? (scanPrevScope || "all_wl") : scanState.scope,
+        cacheOnly: Boolean(scanState.cacheOnly),
+      };
       window.localStorage.setItem(SCAN_PREFS_KEY, JSON.stringify(toSave));
     } catch (_) {}
+  }
+
+  // Standard Boolean precedence: AND binds tighter than OR -> OR-of-AND clauses
+  function buildCriteriaClauses(criteria) {
+    const clauses = [];
+    let cur = [];
+    for (let i = 0; i < criteria.length; i++) {
+      if (i > 0 && criteria[i].op === "or") {
+        if (cur.length) clauses.push(cur);
+        cur = [i];
+      } else {
+        cur.push(i);
+      }
+    }
+    if (cur.length) clauses.push(cur);
+    return clauses;
+  }
+
+  function formatCriteriaExpr(criteria) {
+    if (!Array.isArray(criteria) || criteria.length < 2) return "";
+    const clauses = buildCriteriaClauses(criteria);
+    const multiClause = clauses.length > 1;
+    return clauses.map((cl) => {
+      const inner = cl.map((idx) => `#${idx + 1}`).join(" AND ");
+      return multiClause && cl.length > 1 ? `(${inner})` : inner;
+    }).join(" OR ");
+  }
+
+  // 3-valued Boolean evaluator:
+  // hitsByIdx[i]: null/undefined = unresolved, [] = false (no hit), [hit, ...] = true
+  function evaluateCriteriaLogic(criteria, hitsByIdx) {
+    const clauses = buildCriteriaClauses(criteria);
+    let anyTrue = false;
+    let anyUnknown = false;
+    const matchedIdxSet = new Set();
+    for (let ci = 0; ci < clauses.length; ci++) {
+      const cl = clauses[ci];
+      let clFalse = false;
+      let clUnknown = false;
+      for (let j = 0; j < cl.length; j++) {
+        const res = hitsByIdx[cl[j]];
+        if (!Array.isArray(res)) {
+          clUnknown = true;
+        } else if (res.length === 0) {
+          clFalse = true;
+          break;
+        }
+      }
+      if (clFalse) continue;
+      if (clUnknown) {
+        anyUnknown = true;
+      } else {
+        anyTrue = true;
+        for (let j = 0; j < cl.length; j++) matchedIdxSet.add(cl[j]);
+      }
+    }
+    let allResolved = true;
+    for (let i = 0; i < criteria.length; i++) {
+      if (!Array.isArray(hitsByIdx[i])) { allResolved = false; break; }
+    }
+    const state = anyTrue ? "true" : (anyUnknown ? "unknown" : "false");
+    const matchedIdx = Array.from(matchedIdxSet).sort((a, b) => a - b);
+    return { state, allResolved, matchedIdx, clauses };
+  }
+
+  function isUniverseHourlyOnly(criteria) {
+    const clauses = buildCriteriaClauses(criteria);
+    if (!clauses.length) return false;
+    return clauses.every((cl) => cl.some((idx) => isHourly(criteria[idx].tf)));
+  }
+
+  function describeSingleCriterion(c) {
+    const dirSym = c.dir === "bull" ? " \u2191" : c.dir === "bear" ? " \u2193" : "";
+    let lbl = "";
+    if (c.type === "macd") {
+      const map = { macd_zero: "MACD \u00d7 0", macd_sig: "MACD \u00d7 Sig", sig_zero: "Sig \u00d7 0", any: "MACD" };
+      lbl = map[c.macdPair] || "MACD";
+    } else if (c.maPair === "custom") {
+      lbl = `MA(${c.maFast})\u00d7MA(${c.maSlow})`;
+    } else if (c.maPair === "any") {
+      lbl = "MA Cross";
+    } else if (/^\d_\d$/.test(c.maPair)) {
+      const [a, b] = c.maPair.split("_").map(Number);
+      lbl = `MA${a + 1}\u00d7MA${b + 1}`;
+    } else {
+      lbl = "MA";
+    }
+    return `${lbl}${dirSym} (${c.tf})`;
+  }
+
+  function describeScanCriteria(critsOrState = scanState) {
+    const crits = Array.isArray(critsOrState)
+      ? critsOrState
+      : (critsOrState && Array.isArray(critsOrState.criteria) ? critsOrState.criteria : [primaryScanCrit()]);
+    if (crits.length === 1) return describeSingleCriterion(crits[0]);
+    const clauses = buildCriteriaClauses(crits);
+    const multiClause = clauses.length > 1;
+    return clauses.map((cl) => {
+      const inner = cl.map((idx) => describeSingleCriterion(crits[idx])).join(" AND ");
+      return multiClause && cl.length > 1 ? `(${inner})` : inner;
+    }).join(" OR ");
+  }
+
+  function summarizeScanTfs(crits) {
+    const list = Array.isArray(crits) && crits.length ? crits : [primaryScanCrit()];
+    if (list.length === 1) return list[0].tf;
+    const uniq = [];
+    for (let i = 0; i < list.length; i++) {
+      if (!uniq.includes(list[i].tf)) uniq.push(list[i].tf);
+    }
+    return uniq.length === 1 ? `${uniq[0]} \u00b7 ${list.length}` : uniq.join("/");
   }
 
   let scanGen = 0;
@@ -110,25 +253,6 @@
   let scanLastRunCriteria = "";
   let scanWlBarOpen = false;
 
-  function describeScanCriteria(cfg = scanState) {
-    const dirSym = cfg.dir === "bull" ? " \u2191" : cfg.dir === "bear" ? " \u2193" : "";
-    let lbl = "";
-    if (cfg.type === "macd") {
-      const map = { macd_zero: "MACD \u00d7 0", macd_sig: "MACD \u00d7 Sig", sig_zero: "Sig \u00d7 0", any: "MACD" };
-      lbl = map[cfg.macdPair] || "MACD";
-    } else if (cfg.maPair === "custom") {
-      lbl = `MA(${cfg.maFast})\u00d7MA(${cfg.maSlow})`;
-    } else if (cfg.maPair === "any") {
-      lbl = "MA Cross";
-    } else if (/^\d_\d$/.test(cfg.maPair)) {
-      const [a, b] = cfg.maPair.split("_").map(Number);
-      lbl = `MA${a + 1}\u00d7MA${b + 1}`;
-    } else {
-      lbl = "MA";
-    }
-    return `${lbl}${dirSym} (${cfg.tf})`;
-  }
-
   function suggestScanWlName() {
     const dt = utcTodayIso().slice(5); // MM-DD
     const base = (scanLastRunCriteria || describeScanCriteria(scanState)).replace(/\s+/g, " ").trim();
@@ -141,7 +265,10 @@
     return scanMatches.filter((m) =>
       m.sym.label.toLowerCase().includes(q) ||
       (m.sym.desc && m.sym.desc.toLowerCase().includes(q)) ||
-      m.pairLabel.toLowerCase().includes(q)
+      m.pairLabel.toLowerCase().includes(q) ||
+      (Array.isArray(m.critHits) && m.critHits.some((ch) =>
+        ch.pairLabel.toLowerCase().includes(q) || ch.tf.toLowerCase().includes(q)
+      ))
     );
   }
 
@@ -166,13 +293,13 @@
       o.textContent = tf;
       scanTfSel.appendChild(o);
     }
-    scanTfSel.value = scanState.tf;
+    scanTfSel.value = primaryScanCrit().tf;
   }
 
-  function populateScanMaPairs() {
-    if (!scanMaPairSel) return;
-    const refPeriods = getMaPeriods(scanState.tf, activeSymbol);
-    scanMaPairSel.textContent = "";
+  function populateMaPairOptions(selEl, tf, curVal) {
+    if (!selEl) return;
+    const refPeriods = getMaPeriods(tf, activeSymbol);
+    selEl.textContent = "";
     for (const [val, baseLbl] of SCAN_MA_PAIRS) {
       const o = document.createElement("option");
       o.value = val;
@@ -183,14 +310,19 @@
       } else {
         o.textContent = t(baseLbl);
       }
-      scanMaPairSel.appendChild(o);
+      selEl.appendChild(o);
     }
-    scanMaPairSel.value = scanState.maPair;
+    selEl.value = curVal;
+  }
+
+  function populateScanMaPairs() {
+    const c0 = primaryScanCrit();
+    populateMaPairOptions(scanMaPairSel, c0.tf, c0.maPair);
   }
 
   function getScannerUniverse(scope) {
     if (scope === "scan_matches") return scanPinnedSyms.slice();
-    return getMarketUniverse(scope, { hourlyOnly: isHourly(scanState.tf) });
+    return getMarketUniverse(scope, { hourlyOnly: isUniverseHourlyOnly(scanState.criteria) });
   }
 
   function populateScanScopes() {
@@ -205,7 +337,7 @@
     if (scanPinnedSyms.length > 0) {
       addOpt("scan_matches", `${t("Matched Symbols")} (${scanPinnedSyms.length.toLocaleString()})`);
     }
-    const hrOnly = isHourly(scanState.tf);
+    const hrOnly = isUniverseHourlyOnly(scanState.criteria);
     const allWlCnt = getMarketUniverseCount("all_wl");
     addOpt("all_wl", `${t("All Watchlists")} (${allWlCnt.toLocaleString()})`);
     for (const wl of (watchlists || [])) {
@@ -415,34 +547,292 @@
     if (scanModal && !scanModal.hidden) populateScanScopes();
   }
 
+  function addScanCriterion() {
+    if (scanState.criteria.length >= SCAN_MAX_CRITERIA) {
+      showToast(isZh() ? `最多支持 ${SCAN_MAX_CRITERIA} 个筛选条件` : `Up to ${SCAN_MAX_CRITERIA} criteria supported`);
+      return;
+    }
+    const prev = scanState.criteria[scanState.criteria.length - 1] || primaryScanCrit();
+    const nextOp = scanState.criteria.length >= 2 ? prev.op : "and";
+    const nextType = prev.type === "macd" ? "ma" : "macd";
+    const wasHrOnly = isUniverseHourlyOnly(scanState.criteria);
+    scanState.criteria.push(normalizeScanCriterion({
+      op: nextOp,
+      type: nextType,
+      macdPair: "macd_zero",
+      maPair: "any",
+      maFast: 20,
+      maSlow: 50,
+      dir: prev.dir,
+      tf: prev.tf,
+      barWin: prev.barWin,
+    }, nextOp));
+    saveScanPrefs();
+    if (wasHrOnly !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
+    syncScanControlsUi();
+  }
+
+  function removeScanCriterion(idx) {
+    if (scanState.criteria.length <= 1 || idx < 0 || idx >= scanState.criteria.length) return;
+    const wasHrOnly = isUniverseHourlyOnly(scanState.criteria);
+    scanState.criteria.splice(idx, 1);
+    scanState.criteria[0].op = "and";
+    saveScanPrefs();
+    if (wasHrOnly !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
+    syncScanControlsUi();
+  }
+
+  function setAllCriteriaLogic(op) {
+    const val = op === "or" ? "or" : "and";
+    const wasHrOnly = isUniverseHourlyOnly(scanState.criteria);
+    for (let i = 1; i < scanState.criteria.length; i++) scanState.criteria[i].op = val;
+    saveScanPrefs();
+    if (wasHrOnly !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
+    syncScanControlsUi();
+  }
+
+  function renderExtraCriteriaRows() {
+    if (!scanExtraCritsEl) return;
+    const crits = scanState.criteria;
+    const multi = crits.length > 1;
+    scanExtraCritsEl.hidden = !multi;
+    scanExtraCritsEl.textContent = "";
+    if (!multi) return;
+
+    const frag = document.createDocumentFragment();
+    for (let i = 1; i < crits.length; i++) {
+      const c = crits[i];
+      const row = document.createElement("div");
+      row.className = "scan-crit-row";
+      row.dataset.critIdx = String(i);
+
+      // Logical connector [AND | OR]
+      const opSeg = document.createElement("div");
+      opSeg.className = "scan-op-seg";
+      const andBtn = document.createElement("button");
+      andBtn.type = "button";
+      andBtn.dataset.cop = "and";
+      andBtn.className = "op-and" + (c.op !== "or" ? " active" : "");
+      andBtn.textContent = "AND";
+      andBtn.title = isZh() ? "逻辑与：同时满足前后条件" : "Logical AND (must match both)";
+      const orBtn = document.createElement("button");
+      orBtn.type = "button";
+      orBtn.dataset.cop = "or";
+      orBtn.className = "op-or" + (c.op === "or" ? " active" : "");
+      orBtn.textContent = "OR";
+      orBtn.title = isZh() ? "逻辑或：满足任一条件即可" : "Logical OR (matches either)";
+      opSeg.append(andBtn, orBtn);
+      opSeg.addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-cop]");
+        if (!b) return;
+        const wasHrOnly = isUniverseHourlyOnly(scanState.criteria);
+        c.op = b.dataset.cop === "or" ? "or" : "and";
+        saveScanPrefs();
+        if (wasHrOnly !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
+        syncScanControlsUi();
+      });
+
+      const idxBadge = document.createElement("span");
+      idxBadge.className = "scan-crit-idx";
+      idxBadge.textContent = `#${i + 1}`;
+
+      // Type select (MACD / MA)
+      const typeSel = document.createElement("select");
+      typeSel.className = "scan-sel scan-c-type";
+      typeSel.setAttribute("aria-label", `Criteria #${i + 1} type`);
+      for (const [val, lbl] of [["macd", "MACD"], ["ma", "MA"]]) {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = lbl;
+        typeSel.appendChild(o);
+      }
+      typeSel.value = c.type;
+      typeSel.addEventListener("change", () => {
+        c.type = typeSel.value === "ma" ? "ma" : "macd";
+        saveScanPrefs();
+        syncScanControlsUi();
+      });
+
+      // Pair select (MACD cross pair or MA pair)
+      const pairSel = document.createElement("select");
+      pairSel.className = "scan-sel scan-c-pair";
+      pairSel.setAttribute("aria-label", `Criteria #${i + 1} pair`);
+      if (c.type === "macd") {
+        for (const [val, lbl] of SCAN_MACD_PAIRS) {
+          const o = document.createElement("option");
+          o.value = val;
+          o.textContent = t(lbl);
+          pairSel.appendChild(o);
+        }
+        pairSel.value = c.macdPair;
+      } else {
+        populateMaPairOptions(pairSel, c.tf, c.maPair);
+      }
+      pairSel.addEventListener("change", () => {
+        if (c.type === "macd") c.macdPair = pairSel.value;
+        else c.maPair = pairSel.value;
+        saveScanPrefs();
+        syncScanControlsUi();
+      });
+
+      row.append(opSeg, idxBadge, typeSel, pairSel);
+
+      if (c.type === "ma" && c.maPair === "custom") {
+        const custWrap = document.createElement("span");
+        custWrap.className = "scan-ma-custom";
+        const fIn = document.createElement("input");
+        fIn.type = "number";
+        fIn.className = "corr-win-in scan-c-fast";
+        fIn.min = "2";
+        fIn.max = "500";
+        fIn.step = "1";
+        fIn.value = String(c.maFast);
+        fIn.setAttribute("aria-label", `Criteria #${i + 1} fast MA`);
+        const xSpan = document.createElement("span");
+        xSpan.className = "corr-vs";
+        xSpan.textContent = "\u00d7";
+        const sIn = document.createElement("input");
+        sIn.type = "number";
+        sIn.className = "corr-win-in scan-c-slow";
+        sIn.min = "3";
+        sIn.max = "1000";
+        sIn.step = "1";
+        sIn.value = String(c.maSlow);
+        sIn.setAttribute("aria-label", `Criteria #${i + 1} slow MA`);
+        fIn.addEventListener("change", () => {
+          const v = Math.max(2, Math.min(500, Math.round(Number(fIn.value) || 20)));
+          c.maFast = v;
+          fIn.value = String(v);
+          saveScanPrefs();
+        });
+        sIn.addEventListener("change", () => {
+          const v = Math.max(3, Math.min(1000, Math.round(Number(sIn.value) || 50)));
+          c.maSlow = v;
+          sIn.value = String(v);
+          saveScanPrefs();
+        });
+        custWrap.append(fIn, xSpan, sIn);
+        row.appendChild(custWrap);
+      }
+
+      // Direction select
+      const dirSel = document.createElement("select");
+      dirSel.className = "scan-sel scan-c-dir";
+      dirSel.setAttribute("aria-label", `Criteria #${i + 1} direction`);
+      for (const [val, lbl] of [["both", t("Both")], ["bull", t("Bull \u2191")], ["bear", t("Bear \u2193")]]) {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = lbl;
+        dirSel.appendChild(o);
+      }
+      dirSel.value = c.dir;
+      dirSel.addEventListener("change", () => {
+        c.dir = dirSel.value;
+        saveScanPrefs();
+      });
+
+      // Timeframe select
+      const tfSel = document.createElement("select");
+      tfSel.className = "scan-sel mono scan-c-tf";
+      tfSel.setAttribute("aria-label", `Criteria #${i + 1} timeframe`);
+      for (const tf of ALL_TFS) {
+        const o = document.createElement("option");
+        o.value = tf;
+        o.textContent = tf;
+        tfSel.appendChild(o);
+      }
+      tfSel.value = c.tf;
+      tfSel.addEventListener("change", () => {
+        if (!TF_META[tfSel.value]) return;
+        const wasHrOnly = isUniverseHourlyOnly(scanState.criteria);
+        c.tf = tfSel.value;
+        saveScanPrefs();
+        if (wasHrOnly !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
+        syncScanControlsUi();
+      });
+
+      // Bar window select
+      const winSel = document.createElement("select");
+      winSel.className = "scan-sel scan-c-win";
+      winSel.setAttribute("aria-label", `Criteria #${i + 1} bar window`);
+      for (const [val, lbl] of [["0", t("Current bar")], ["1", t("\u2264 2 bars")], ["2", t("\u2264 3 bars")], ["4", t("\u2264 5 bars")]]) {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = lbl;
+        winSel.appendChild(o);
+      }
+      winSel.value = String(c.barWin);
+      winSel.addEventListener("change", () => {
+        c.barWin = Number(winSel.value) || 0;
+        saveScanPrefs();
+      });
+
+      // Remove button
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "scan-crit-rm";
+      rmBtn.textContent = "\u00d7";
+      rmBtn.title = isZh() ? `移除条件 #${i + 1}` : `Remove criteria #${i + 1}`;
+      rmBtn.setAttribute("aria-label", rmBtn.title);
+      rmBtn.addEventListener("click", () => removeScanCriterion(i));
+
+      row.append(dirSel, tfSel, winSel, rmBtn);
+      frag.appendChild(row);
+    }
+    scanExtraCritsEl.appendChild(frag);
+  }
+
   function syncScanControlsUi() {
+    const c0 = primaryScanCrit();
+    const multi = scanState.criteria.length > 1;
+    if (scanC1IdxEl) scanC1IdxEl.hidden = !multi;
+    if (scanC1RmBtn) scanC1RmBtn.hidden = !multi;
     if (scanTypeSeg) {
       scanTypeSeg.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("active", b.dataset.stype === scanState.type);
+        b.classList.toggle("active", b.dataset.stype === c0.type);
       });
     }
-    if (scanMacdGrp) scanMacdGrp.hidden = scanState.type !== "macd";
-    if (scanMaGrp) scanMaGrp.hidden = scanState.type !== "ma";
-    if (scanMacdPairSel) scanMacdPairSel.value = scanState.macdPair;
+    if (scanMacdGrp) scanMacdGrp.hidden = c0.type !== "macd";
+    if (scanMaGrp) scanMaGrp.hidden = c0.type !== "ma";
+    if (scanMacdPairSel) scanMacdPairSel.value = c0.macdPair;
     populateScanMaPairs();
-    if (scanMaCustomWrap) scanMaCustomWrap.hidden = scanState.type !== "ma" || scanState.maPair !== "custom";
-    if (scanMaFastIn) scanMaFastIn.value = String(scanState.maFast);
-    if (scanMaSlowIn) scanMaSlowIn.value = String(scanState.maSlow);
+    if (scanMaCustomWrap) scanMaCustomWrap.hidden = c0.type !== "ma" || c0.maPair !== "custom";
+    if (scanMaFastIn) scanMaFastIn.value = String(c0.maFast);
+    if (scanMaSlowIn) scanMaSlowIn.value = String(c0.maSlow);
     if (scanDirSeg) {
       scanDirSeg.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("active", b.dataset.sdir === scanState.dir);
+        b.classList.toggle("active", b.dataset.sdir === c0.dir);
       });
     }
     if (scanTfSeg) {
       scanTfSeg.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("active", b.dataset.stf === scanState.tf);
+        b.classList.toggle("active", b.dataset.stf === c0.tf);
       });
     }
-    if (scanTfSel) scanTfSel.value = scanState.tf;
+    if (scanTfSel) scanTfSel.value = c0.tf;
     if (scanWinSeg) {
       scanWinSeg.querySelectorAll("button").forEach((b) => {
-        b.classList.toggle("active", Number(b.dataset.swin) === scanState.barWin);
+        b.classList.toggle("active", Number(b.dataset.swin) === c0.barWin);
       });
+    }
+    if (scanAddCritBtn) {
+      scanAddCritBtn.disabled = scanState.criteria.length >= SCAN_MAX_CRITERIA;
+      scanAddCritBtn.textContent = t("+ Add Criteria");
+    }
+    renderExtraCriteriaRows();
+    if (scanLogicBarEl) {
+      scanLogicBarEl.hidden = !multi;
+      if (multi) {
+        if (scanExprPillEl) scanExprPillEl.textContent = formatCriteriaExpr(scanState.criteria);
+        if (scanLogicQuickEl) {
+          const ops = scanState.criteria.slice(1).map((c) => c.op);
+          const allAnd = ops.every((o) => o === "and");
+          const allOr = ops.every((o) => o === "or");
+          scanLogicQuickEl.querySelectorAll("button").forEach((b) => {
+            b.classList.toggle("active", (b.dataset.slogic === "and" && allAnd) || (b.dataset.slogic === "or" && allOr));
+          });
+        }
+      }
     }
     if (scanCacheOnlyChk) scanCacheOnlyChk.checked = Boolean(scanState.cacheOnly);
     if (scanRunBtn) scanRunBtn.hidden = scanRunning;
@@ -662,8 +1052,9 @@
     if (!m || !m.sym) return;
     closeScanModal();
     if (replayActive || replayPicking) exitReplay();
-    if (m.kind === "macd" && !showMacd) toggleMacd();
-    if (m.kind === "ma" && !showMa) toggleMa();
+    const list = Array.isArray(m.critHits) && m.critHits.length ? m.critHits : [m];
+    if (list.some((x) => x.kind === "macd") && !showMacd) toggleMacd();
+    if (list.some((x) => x.kind === "ma") && !showMa) toggleMa();
     if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
       setAndroidTab("chart");
     }
@@ -671,7 +1062,10 @@
     if (timeframe !== m.tf && TF_META[m.tf]) {
       setTimeframe(m.tf);
     }
-    showToast(`${m.sym.label} (${m.tf}) \u00b7 ${m.pairLabel}`);
+    const toastSummary = list.length > 1
+      ? list.map((x) => `${x.tf} ${x.pairLabel}`).join(" + ")
+      : `${m.tf} \u00b7 ${m.pairLabel}`;
+    showToast(`${m.sym.label} (${toastSummary})`);
   }
 
   function renderScanResults() {
@@ -732,22 +1126,43 @@
       const symSpan = document.createElement("span");
       symSpan.className = "scan-sym";
       symSpan.textContent = m.sym.label;
+      symLine.appendChild(symSpan);
 
-      const dirPill = document.createElement("span");
-      dirPill.className = "scan-pill " + (m.bull ? "bull" : "bear");
-      dirPill.textContent = (m.bull ? "\u2191 " : "\u2193 ") + t(m.bull ? "Cross Above" : "Cross Below");
+      const critList = Array.isArray(m.critHits) && m.critHits.length ? m.critHits : [m];
+      const showTfTag = Boolean(m.multiTf || critList.length > 1);
+      if (critList.length === 1) {
+        if (showTfTag) {
+          const tfPill = document.createElement("span");
+          tfPill.className = "scan-pill tf-tag";
+          tfPill.textContent = m.tf;
+          symLine.appendChild(tfPill);
+        }
+        const dirPill = document.createElement("span");
+        dirPill.className = "scan-pill " + (m.bull ? "bull" : "bear");
+        dirPill.textContent = (m.bull ? "\u2191 " : "\u2193 ") + t(m.bull ? "Cross Above" : "Cross Below");
 
-      const kindPill = document.createElement("span");
-      kindPill.className = "scan-pill kind";
-      kindPill.textContent = m.pairLabel;
+        const kindPill = document.createElement("span");
+        kindPill.className = "scan-pill kind";
+        kindPill.textContent = m.pairLabel;
 
-      const barPill = document.createElement("span");
-      barPill.className = "scan-pill" + (m.barsAgo === 0 ? " cur" : "");
-      barPill.textContent = m.barsAgo === 0
-        ? t("Current bar")
-        : (m.barsAgo === 1 ? t("1 bar ago") : t(`${m.barsAgo} bars ago`));
+        const barPill = document.createElement("span");
+        barPill.className = "scan-pill" + (m.barsAgo === 0 ? " cur" : "");
+        barPill.textContent = m.barsAgo === 0
+          ? t("Current bar")
+          : (m.barsAgo === 1 ? t("1 bar ago") : t(`${m.barsAgo} bars ago`));
 
-      symLine.append(symSpan, dirPill, kindPill, barPill);
+        symLine.append(dirPill, kindPill, barPill);
+      } else {
+        for (let ci = 0; ci < critList.length; ci++) {
+          const ch = critList[ci];
+          const pill = document.createElement("span");
+          pill.className = "scan-pill " + (ch.bull ? "bull" : "bear");
+          const barTag = ch.barsAgo === 0 ? t("Cur") : `${ch.barsAgo}b`;
+          pill.textContent = `${ch.tf} ${ch.bull ? "\u2191" : "\u2193"} ${ch.pairLabel} \u00b7 ${barTag}`;
+          pill.title = `${ch.tf} \u00b7 ${ch.detail} (${ch.barLabel})`;
+          symLine.appendChild(pill);
+        }
+      }
       symBlock.appendChild(symLine);
 
       const descTxt = m.sym.desc && m.sym.desc !== m.sym.label ? m.sym.desc : (m.sym.exchange || "");
@@ -822,22 +1237,47 @@
 
   async function runSignalScan() {
     const myGen = ++scanGen;
-    const cfg = { ...scanState };
-    if (cfg.type === "ma" && cfg.maPair === "custom") {
-      const f = Math.max(2, Math.min(500, Math.round(Number(scanMaFastIn ? scanMaFastIn.value : cfg.maFast) || 20)));
-      const s = Math.max(2, Math.min(1000, Math.round(Number(scanMaSlowIn ? scanMaSlowIn.value : cfg.maSlow) || 50)));
-      if (f === s) {
-        showToast("Fast and Slow MA periods must be different");
+    const c0 = primaryScanCrit();
+    // Sync primary custom inputs before snapshotting
+    if (c0.type === "ma" && c0.maPair === "custom") {
+      if (scanMaFastIn) c0.maFast = Math.max(2, Math.min(500, Math.round(Number(scanMaFastIn.value) || 20)));
+      if (scanMaSlowIn) c0.maSlow = Math.max(3, Math.min(1000, Math.round(Number(scanMaSlowIn.value) || 50)));
+    }
+    const crits = scanState.criteria.map((c, idx) => {
+      const copy = { ...c, op: idx === 0 ? "and" : (c.op === "or" ? "or" : "and") };
+      if (copy.type === "ma" && copy.maPair === "custom") {
+        const f = Math.max(2, Math.min(500, Math.round(Number(copy.maFast) || 20)));
+        const s = Math.max(2, Math.min(1000, Math.round(Number(copy.maSlow) || 50)));
+        copy.maFast = Math.min(f, s);
+        copy.maSlow = Math.max(f, s);
+      }
+      return copy;
+    });
+    for (let i = 0; i < crits.length; i++) {
+      if (crits[i].type === "ma" && crits[i].maPair === "custom" && crits[i].maFast === crits[i].maSlow) {
+        showToast(isZh() ? `条件 #${i + 1} 的快慢均线周期必须不同` : `Criteria #${i + 1}: Fast and Slow MA periods must be different`);
         return;
       }
-      cfg.maFast = Math.min(f, s);
-      cfg.maSlow = Math.max(f, s);
-      scanState.maFast = cfg.maFast;
-      scanState.maSlow = cfg.maSlow;
     }
+    for (let i = 0; i < crits.length; i++) {
+      if (crits[i].type === "ma" && crits[i].maPair === "custom") {
+        scanState.criteria[i].maFast = crits[i].maFast;
+        scanState.criteria[i].maSlow = crits[i].maSlow;
+      }
+    }
+    const scope = scanState.scope;
+    const cacheOnlyPref = Boolean(scanState.cacheOnly);
+    const tfSummary = summarizeScanTfs(crits);
+    const distinctTfs = [];
+    for (let i = 0; i < crits.length; i++) {
+      if (!distinctTfs.includes(crits[i].tf)) distinctTfs.push(crits[i].tf);
+    }
+    const multiTf = distinctTfs.length > 1;
+    const allClausesHourlyOnly = isUniverseHourlyOnly(crits);
+
     saveScanPrefs();
     closeScanWlBar();
-    scanLastRunCriteria = describeScanCriteria(cfg);
+    scanLastRunCriteria = describeScanCriteria(crits);
 
     scanAbortCtrl = new AbortController();
     scanMatches = [];
@@ -852,26 +1292,24 @@
     if (scanProgFill) scanProgFill.style.width = "0%";
     renderScanResults();
 
-    if ((cfg.scope === "all_avail" || cfg.scope === "crypto_all") && productsFetchState === "idle" && typeof loadCoinbaseProducts === "function") {
+    if ((scope === "all_avail" || scope === "crypto_all") && productsFetchState === "idle" && typeof loadCoinbaseProducts === "function") {
       try { await loadCoinbaseProducts(); } catch (_) {}
       if (myGen !== scanGen) return;
     }
     const storeStats = await refreshSyncCacheStats();
     if (myGen !== scanGen) return;
 
-    const hrTf = isHourly(cfg.tf);
-    const cachedKeySet = hrTf ? storeStats.hourlyKeys : storeStats.dailyKeys;
-    const syms = cfg.scope === "scan_matches"
+    const syms = scope === "scan_matches"
       ? scanPinnedSyms.slice()
-      : getMarketUniverse(cfg.scope, { hourlyOnly: hrTf });
+      : getMarketUniverse(scope, { hourlyOnly: allClausesHourlyOnly });
 
     const total = syms.length;
     if (!total) {
       scanRunning = false;
       scanAbortCtrl = null;
-      scanLastSummary = { done: 0, total: 0, tf: cfg.tf, skipped: 0, cancelled: false };
+      scanLastSummary = { done: 0, total: 0, tf: tfSummary, skipped: 0, cancelled: false };
       syncScanControlsUi();
-      updateScanStatusLine(0, 0, cfg.tf, 0, false);
+      updateScanStatusLine(0, 0, tfSummary, 0, false);
       renderScanResults();
       return;
     }
@@ -881,7 +1319,7 @@
     let done = 0;
     let skipped = 0;
     let lastRenderMs = 0;
-    updateScanStatusLine(0, total, cfg.tf, 0, false, startMs);
+    updateScanStatusLine(0, total, tfSummary, 0, false, startMs);
 
     // Semaphore caps live network fetches while allowing locally cached IDB reads to fly at full speed
     let netInFlight = 0;
@@ -908,53 +1346,117 @@
       scanMatchesVer++;
     };
 
-    const isLocallyCachedSym = (sym) => {
-      if (!hrTf && sym.provider === "index") return true;
-      if (activeSymbol && sym.id === activeSymbol.id && (hrTf ? HOURLY.length >= 200 : (DAILY.length > 0 && dailyFullyLoaded))) return true;
+    const isGranCachedForSym = (sym, hr) => {
+      if (!hr && sym.provider === "index") return true;
+      if (hr && !hasHourlyData(sym)) return false;
+      if (activeSymbol && sym.id === activeSymbol.id && (hr ? HOURLY.length >= 200 : (DAILY.length > 0 && dailyFullyLoaded))) return true;
       const st = symbolCache.get(sym.id);
-      if (st && (hrTf ? (st.hourly && st.hourly.length >= 200) : (st.daily && st.daily.length > 0 && st.dailyFullyLoaded))) return true;
-      return cachedKeySet.has(sym.id);
+      if (st && (hr ? (st.hourly && st.hourly.length >= 200) : (st.daily && st.daily.length > 0 && st.dailyFullyLoaded))) return true;
+      return hr ? storeStats.hourlyKeys.has(sym.id) : storeStats.dailyKeys.has(sym.id);
     };
 
-    const effectiveCacheOnly = Boolean(cfg.cacheOnly || cfg.scope === "synced_cache");
-    const maxAgeMs = hrTf ? 60 * 60 * 1000 : 12 * 3600 * 1000;
-    const fetchOpts = {
-      cacheOnly: effectiveCacheOnly,
-      saveToIdb: true,
-      deepHistory: true,
-      maxAgeMs,
-      signal: scanAbortCtrl.signal,
-    };
-
-    const canUseIndCache = (cfg.type === "macd" || cfg.maPair !== "custom") && typeof evalMacdFromCachedTf === "function";
+    const effectiveCacheOnly = Boolean(cacheOnlyPref || scope === "synced_cache");
     const indKeySet = storeStats.indicatorKeys || new Set();
+    const hasAnyCacheableCrit = typeof evalMacdFromCachedTf === "function" && crits.some((c) => c.type === "macd" || c.maPair !== "custom");
     let indCacheHits = 0;
     let ohlcFallbacks = 0;
-    const fallbackSyms = [];
+    const fallbackItems = []; // { sym, preHits, preMeta }
     const nowMs = Date.now();
     const todayIso = utcTodayIso();
     const yestIso = addDaysIso(todayIso, -1);
 
-    const pushScanHits = (sym, hits, price, prevClose) => {
-      if (!hits || !hits.length) return;
-      const chgPct = prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : NaN;
-      const best = hits[0];
+    const buildAndInsertMultiMatch = (sym, matchedIdx, hitsByIdx, metaByIdx) => {
+      if (!matchedIdx || !matchedIdx.length) return;
+      const critHits = [];
+      let bestPrice = NaN;
+      let bestPrev = NaN;
+      for (let i = 0; i < matchedIdx.length; i++) {
+        const idx = matchedIdx[i];
+        const hits = hitsByIdx[idx];
+        if (!Array.isArray(hits) || !hits.length) continue;
+        const c = crits[idx];
+        const best = hits[0];
+        const meta = metaByIdx[idx];
+        if (!Number.isFinite(bestPrice) && meta && Number.isFinite(meta.price)) {
+          bestPrice = meta.price;
+          bestPrev = meta.prevClose;
+        }
+        critHits.push({
+          critIdx: idx,
+          tf: c.tf,
+          kind: best.kind,
+          pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
+          bull: best.bull,
+          barsAgo: best.barsAgo,
+          barLabel: best.barLabel,
+          detail: best.detail,
+        });
+      }
+      if (!critHits.length) return;
+      // Pick primary hit: lowest barsAgo first, then first criterion order
+      let primary = critHits[0];
+      for (let i = 1; i < critHits.length; i++) {
+        if (critHits[i].barsAgo < primary.barsAgo) primary = critHits[i];
+      }
+      const chgPct = Number.isFinite(bestPrice) && Number.isFinite(bestPrev) && bestPrev > 0
+        ? ((bestPrice - bestPrev) / bestPrev) * 100
+        : NaN;
+      const detText = critHits.length === 1
+        ? primary.detail
+        : critHits.map((ch) => `${ch.tf}: ${ch.detail}`).join(" \u00b7 ");
       insertMatch({
         sym,
-        tf: cfg.tf,
-        kind: best.kind,
-        pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
-        bull: best.bull,
-        barsAgo: best.barsAgo,
-        barLabel: best.barLabel,
-        detail: best.detail,
-        price,
+        tf: primary.tf,
+        kind: primary.kind,
+        pairLabel: primary.pairLabel,
+        bull: primary.bull,
+        barsAgo: primary.barsAgo,
+        barLabel: primary.barLabel,
+        detail: detText,
+        price: bestPrice,
         chgPct,
+        critHits,
+        multiTf,
       });
     };
 
-    // --- Phase A: Fast Batched Precomputed Indicator Cache Scan (zero OHLC reads, 100% full-history exact) ---
-    if (canUseIndCache && indKeySet.size > 0) {
+    const evalOneCritFromIndRec = (crit, indRec, sym, divInfo) => {
+      const hr = isHourly(crit.tf);
+      if (hr && !hasHourlyData(sym)) return { resolved: true, hits: [] };
+      if (crit.type === "ma" && crit.maPair === "custom") return { resolved: false };
+      if (!indRec || !isCachedIndicatorTfFresh(indRec, sym, crit.tf, divInfo)) return { resolved: false };
+      const maxAgeMs = hr ? 60 * 60 * 1000 : 12 * 3600 * 1000;
+      const metaSavedMs = hr
+        ? Number((indRec.hMeta && indRec.hMeta.savedMs) || indRec.savedMs || 0)
+        : Number((indRec.dMeta && indRec.dMeta.savedMs) || indRec.savedMs || 0);
+      if (!effectiveCacheOnly && !(metaSavedMs > 0 && (nowMs - metaSavedMs) <= maxAgeMs)) {
+        return { resolved: false };
+      }
+      let tfObj = indRec.tfs[crit.tf];
+      if (!tfObj || tfObj.n < 4) return { resolved: true, hits: [] };
+      if (!hr) {
+        const liveQ = wlQuotes.get(sym.id);
+        if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0 && tfObj.lastDay) {
+          const liveDate = typeof liveQ.regDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(liveQ.regDate) ? liveQ.regDate : "";
+          if (Math.abs(tfObj.lastClose - liveQ.px) / Math.max(1e-9, tfObj.lastClose) < 0.35) {
+            if (liveDate && liveDate > tfObj.lastDay && bucketKey(liveDate, crit.tf) > tfObj.lastKey) {
+              return { resolved: false };
+            }
+            if ((!liveDate || liveDate === tfObj.lastDay) && tfObj.lastDay >= yestIso) {
+              if (crit.type === "macd" && !tfObj.emaPrev) return { resolved: false };
+              tfObj = patchCachedTfWithLivePx(tfObj, liveQ.px);
+            }
+          }
+        }
+      }
+      const hits = crit.type === "macd"
+        ? evalMacdFromCachedTf(tfObj, crit.macdPair, crit.dir, crit.barWin)
+        : evalMaFromCachedTf(tfObj, sym, crit.maPair, crit.dir, crit.barWin);
+      return { resolved: true, hits, price: tfObj.lastClose, prevClose: tfObj.prevClose };
+    };
+
+    // --- Phase A: Fast Batched Precomputed Indicator Cache Scan (1 IDB read covers ALL 20 TFs!) ---
+    if (hasAnyCacheableCrit && indKeySet.size > 0) {
       const BATCH = 64;
       for (let bi = 0; bi < total; bi += BATCH) {
         if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
@@ -963,7 +1465,6 @@
         const candDivIds = [];
         for (let i = 0; i < slice.length; i++) {
           const sym = slice[i];
-          if (hrTf && !hasHourlyData(sym)) continue;
           if (activeSymbol && sym.id === activeSymbol.id) continue;
           if (symbolCache.has(sym.id)) continue;
           if (indKeySet.has(sym.id)) {
@@ -1000,139 +1501,259 @@
 
         for (let i = 0; i < slice.length; i++) {
           const sym = slice[i];
-          if (hrTf && !hasHourlyData(sym)) {
-            skipped++;
-            done++;
-            continue;
-          }
           const isAct = Boolean(activeSymbol && sym.id === activeSymbol.id);
           const indRec = (!isAct && !symbolCache.has(sym.id)) ? indMap.get(sym.id) : null;
-          let usedCache = false;
-          if (indRec) {
-            let divInfo = null;
-            if (adjDiv && needsDivAdjust(sym)) {
-              const dr = divMap.get(sym.id);
-              if (dr && Array.isArray(dr.dividends) && dr.dividends.length) {
-                const norm = typeof normalizeDividends === "function" ? normalizeDividends(dr.dividends) : dr.dividends;
-                if (norm.length) divInfo = { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
-              }
+          const hitsByIdx = new Array(crits.length).fill(null);
+          const metaByIdx = new Array(crits.length).fill(null);
+
+          let divInfo = null;
+          if (indRec && adjDiv && needsDivAdjust(sym)) {
+            const dr = divMap.get(sym.id);
+            if (dr && Array.isArray(dr.dividends) && dr.dividends.length) {
+              const norm = typeof normalizeDividends === "function" ? normalizeDividends(dr.dividends) : dr.dividends;
+              if (norm.length) divInfo = { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
             }
-            if (isCachedIndicatorTfFresh(indRec, sym, cfg.tf, divInfo)) {
-              const metaSavedMs = hrTf
-                ? Number((indRec.hMeta && indRec.hMeta.savedMs) || indRec.savedMs || 0)
-                : Number((indRec.dMeta && indRec.dMeta.savedMs) || indRec.savedMs || 0);
-              const ageOk = effectiveCacheOnly || (metaSavedMs > 0 && (nowMs - metaSavedMs) <= maxAgeMs);
-              if (ageOk) {
-                let tfObj = indRec.tfs[cfg.tf];
-                let canEval = Boolean(tfObj && tfObj.n >= 4);
-                // Exact O(1) live-quote forming-bar patch on daily+ TFs without touching OHLC
-                if (canEval && !hrTf) {
-                  const liveQ = wlQuotes.get(sym.id);
-                  if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0 && tfObj.lastDay) {
-                    const liveDate = typeof liveQ.regDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(liveQ.regDate) ? liveQ.regDate : "";
-                    if (Math.abs(tfObj.lastClose - liveQ.px) / Math.max(1e-9, tfObj.lastClose) < 0.35) {
-                      if (liveDate && liveDate > tfObj.lastDay && bucketKey(liveDate, cfg.tf) > tfObj.lastKey) {
-                        canEval = false;
-                      } else if ((!liveDate || liveDate === tfObj.lastDay) && tfObj.lastDay >= yestIso) {
-                        if (cfg.type === "macd" && !tfObj.emaPrev) canEval = false;
-                        else tfObj = patchCachedTfWithLivePx(tfObj, liveQ.px);
-                      }
-                    }
-                  }
-                }
-                if (canEval) {
-                  const hits = cfg.type === "macd"
-                    ? evalMacdFromCachedTf(tfObj, cfg.macdPair, cfg.dir, cfg.barWin)
-                    : evalMaFromCachedTf(tfObj, sym, cfg.maPair, cfg.dir, cfg.barWin);
-                  pushScanHits(sym, hits, tfObj.lastClose, tfObj.prevClose);
-                  usedCache = true;
-                  indCacheHits++;
-                  done++;
-                }
+          }
+
+          let anyFromInd = false;
+          for (let ci = 0; ci < crits.length; ci++) {
+            const c = crits[ci];
+            const hr = isHourly(c.tf);
+            if (hr && !hasHourlyData(sym)) {
+              hitsByIdx[ci] = [];
+              continue;
+            }
+            if (indRec) {
+              const r = evalOneCritFromIndRec(c, indRec, sym, divInfo);
+              if (r.resolved) {
+                hitsByIdx[ci] = r.hits;
+                metaByIdx[ci] = { price: r.price, prevClose: r.prevClose };
+                anyFromInd = true;
               }
             }
           }
-          if (!usedCache) {
-            if (effectiveCacheOnly && !isLocallyCachedSym(sym)) {
-              skipped++;
-              done++;
-            } else {
-              fallbackSyms.push(sym);
+
+          // In cacheOnly mode, mark any unresolved criteria whose OHLC is also uncached as impossible ([])
+          let anyUnresolvedLocal = false;
+          if (effectiveCacheOnly) {
+            for (let ci = 0; ci < crits.length; ci++) {
+              if (hitsByIdx[ci] !== null) continue;
+              if (isGranCachedForSym(sym, isHourly(crits[ci].tf))) anyUnresolvedLocal = true;
+              else hitsByIdx[ci] = [];
             }
+          }
+
+          const ev = evaluateCriteriaLogic(crits, hitsByIdx);
+          if (ev.state === "false") {
+            if (anyFromInd) indCacheHits++;
+            else skipped++;
+            done++;
+          } else if (ev.state === "true" && (ev.allResolved || (effectiveCacheOnly && !anyUnresolvedLocal))) {
+            buildAndInsertMultiMatch(sym, ev.matchedIdx, hitsByIdx, metaByIdx);
+            if (anyFromInd) indCacheHits++;
+            done++;
+          } else {
+            fallbackItems.push({ sym, preHits: hitsByIdx, preMeta: metaByIdx });
           }
         }
+
         const now = performance.now();
         if (done === total || now - lastRenderMs > 150) {
           lastRenderMs = now;
-          updateScanStatusLine(done, total, cfg.tf, skipped, false, startMs);
+          updateScanStatusLine(done, total, tfSummary, skipped, false, startMs);
           if (scanRenderedVer !== scanMatchesVer) renderScanResults();
         }
         if (bi + BATCH < total) await sleep(0);
       }
     } else {
-      for (let i = 0; i < total; i++) fallbackSyms.push(syms[i]);
+      for (let i = 0; i < total; i++) {
+        fallbackItems.push({
+          sym: syms[i],
+          preHits: new Array(crits.length).fill(null),
+          preMeta: new Array(crits.length).fill(null),
+        });
+      }
     }
 
-    // --- Phase B: Per-Symbol Full-History OHLC Workers (active chart, cache misses, stale symbols, custom MA) ---
-    const fbTotal = fallbackSyms.length;
+    // --- Phase B: Per-Symbol Full-History OHLC Workers (with AND/OR short-circuiting & per-symbol memoization) ---
+    const fbTotal = fallbackItems.length;
     const worker = async () => {
       while (myGen === scanGen) {
         const idx = nextIdx++;
         if (idx >= fbTotal) return;
-        const sym = fallbackSyms[idx];
-        const hasLocal = isLocallyCachedSym(sym);
-        if (effectiveCacheOnly && !hasLocal) {
-          skipped++;
-          done++;
-        } else if (hrTf && !hasHourlyData(sym)) {
-          skipped++;
-          done++;
-        } else {
+        const item = fallbackItems[idx];
+        const sym = item.sym;
+        const hitsByIdx = item.preHits.slice();
+        const metaByIdx = item.preMeta.slice();
+        const barsByTf = new Map();
+        let symRawDaily = undefined;
+        let symRawHourly = undefined;
+        let loadedAnyOhlc = false;
+        let hadError = false;
+
+        const getBarsForTf = async (tf) => {
+          if (barsByTf.has(tf)) return barsByTf.get(tf);
+          const hr = isHourly(tf);
+          if (hr && !hasHourlyData(sym)) { barsByTf.set(tf, []); return []; }
+          const hasLocal = isGranCachedForSym(sym, hr);
+          if (effectiveCacheOnly && !hasLocal) { barsByTf.set(tf, []); return []; }
+
           let heldNet = false;
           try {
-            if (!effectiveCacheOnly && !hasLocal) {
-              await acquireNet();
-              heldNet = true;
-              if (myGen !== scanGen) { releaseNet(); heldNet = false; return; }
+            if (activeSymbol && sym.id === activeSymbol.id && ((hr && HOURLY.length >= 200) || (!hr && DAILY.length > 0 && dailyFullyLoaded))) {
+              const b = resampleActive(tf);
+              barsByTf.set(tf, b);
+              loadedAnyOhlc = true;
+              return b;
             }
-            const bars = await fetchScanBarsForSymbol(sym, cfg.tf, fetchOpts);
-            if (heldNet) { releaseNet(); heldNet = false; }
-            if (myGen !== scanGen) return;
-            ohlcFallbacks++;
-            if (!bars || bars.length < 4) {
-              skipped++;
-            } else {
-              const hits = cfg.type === "macd"
-                ? scanEvalMacd(bars, cfg.macdPair, cfg.dir, cfg.barWin)
-                : scanEvalMa(bars, sym, cfg.tf, cfg.maPair, cfg.maFast, cfg.maSlow, cfg.dir, cfg.barWin);
-              if (hits.length) {
-                const lastBar = bars[bars.length - 1];
-                const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
-                pushScanHits(sym, hits, lastBar[4], prevBar[4]);
-              }
-              if (canUseIndCache && hasLocal && isSpotSymbol(sym) && !(activeSymbol && sym.id === activeSymbol.id)) {
-                const storeNm = hrTf ? "hourly" : "daily";
-                idbGetRecord(storeNm, sym.id).then((rawRec) => {
-                  if (!rawRec || !Array.isArray(rawRec.rows) || !rawRec.rows.length) return;
-                  if (hrTf) saveHourlyIndicatorsForSymbol(sym, rawRec.rows).catch(() => {});
-                  else {
-                    const afMap = Array.isArray(rawRec.altFixes) && rawRec.altFixes.length ? new Map(rawRec.altFixes) : null;
-                    saveDailyIndicatorsForSymbol(sym, rawRec.rows, afMap).catch(() => {});
+            if (hr) {
+              if (symRawHourly === undefined) {
+                if (!effectiveCacheOnly && !hasLocal) {
+                  await acquireNet();
+                  heldNet = true;
+                  if (myGen !== scanGen) { releaseNet(); heldNet = false; return null; }
+                }
+                const fOpts = { cacheOnly: effectiveCacheOnly, saveToIdb: true, deepHistory: true, maxAgeMs: 60 * 60 * 1000, signal: scanAbortCtrl.signal };
+                const raw = await fetchVolHourlyRows(sym, fOpts);
+                if (heldNet) { releaseNet(); heldNet = false; }
+                if (myGen !== scanGen) return null;
+                let divTbl = null;
+                if (raw && raw.length && adjDiv && needsDivAdjust(sym)) {
+                  const cachedSt = symbolCache.get(sym.id);
+                  if (cachedSt && cachedSt.daily && cachedSt.daily.length && Array.isArray(cachedSt.dividends) && cachedSt.dividends.length) {
+                    divTbl = getDivFactorTable(cachedSt, sym);
+                  } else if (typeof loadCachedDivInfoForSymbol === "function") {
+                    const divInfo = await loadCachedDivInfoForSymbol(sym);
+                    if (divInfo && divInfo.dividends && divInfo.dividends.length) {
+                      const dRec = await idbGetRecord("daily", sym.id);
+                      if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
+                        divTbl = computeDivFactorTable(dRec.rows, sym, divInfo.dividends, divInfo.tz || "");
+                      }
+                    }
                   }
-                }).catch(() => {});
+                }
+                symRawHourly = { rows: raw || [], divTbl };
               }
+              const b = symRawHourly.rows.length ? resampleHourly(symRawHourly.rows, tf, symRawHourly.divTbl) : [];
+              barsByTf.set(tf, b);
+              if (b.length) loadedAnyOhlc = true;
+              return b;
+            } else {
+              if (symRawDaily === undefined) {
+                if (!effectiveCacheOnly && !hasLocal) {
+                  await acquireNet();
+                  heldNet = true;
+                  if (myGen !== scanGen) { releaseNet(); heldNet = false; return null; }
+                }
+                const fOpts = { cacheOnly: effectiveCacheOnly, saveToIdb: true, deepHistory: true, maxAgeMs: 12 * 3600 * 1000, signal: scanAbortCtrl.signal };
+                let src = await fetchCorrDailyRows(sym, fOpts);
+                if (heldNet) { releaseNet(); heldNet = false; }
+                if (myGen !== scanGen) return null;
+                if (src && src.length) {
+                  const liveQ = wlQuotes.get(sym.id);
+                  if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0) {
+                    const last = src[src.length - 1];
+                    const liveDate = typeof liveQ.regDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(liveQ.regDate) ? liveQ.regDate : "";
+                    if (Math.abs(last[4] - liveQ.px) / Math.max(1e-9, last[4]) < 0.35) {
+                      if (liveDate && liveDate > last[0] && liveDate <= addDaysIso(last[0], 4)) {
+                        src = src.concat([[liveDate, last[4], Math.max(last[4], liveQ.px), Math.min(last[4], liveQ.px), liveQ.px, 0]]);
+                      } else if ((!liveDate || liveDate === last[0]) && last[0] >= yestIso) {
+                        src = src.slice();
+                        src[src.length - 1] = [last[0], last[1], Math.max(last[2], liveQ.px), Math.min(last[3], liveQ.px), liveQ.px, last[5]];
+                      }
+                    }
+                  }
+                }
+                symRawDaily = src || [];
+              }
+              const b = symRawDaily.length ? resampleDaily(symRawDaily, tf) : [];
+              barsByTf.set(tf, b);
+              if (b.length) loadedAnyOhlc = true;
+              return b;
             }
           } catch (_) {
             if (heldNet) { releaseNet(); heldNet = false; }
+            if (myGen !== scanGen) return null;
+            hadError = true;
+            barsByTf.set(tf, []);
+            return [];
+          }
+        };
+
+        try {
+          const clauses = buildCriteriaClauses(crits);
+          for (let clIdx = 0; clIdx < clauses.length; clIdx++) {
             if (myGen !== scanGen) return;
+            const cl = clauses[clIdx];
+            // Check if this AND-clause is already dead (false)
+            let clDead = false;
+            for (let j = 0; j < cl.length; j++) {
+              const r = hitsByIdx[cl[j]];
+              if (Array.isArray(r) && r.length === 0) { clDead = true; break; }
+            }
+            if (clDead) continue;
+
+            for (let j = 0; j < cl.length; j++) {
+              const ci = cl[j];
+              if (hitsByIdx[ci] !== null) continue;
+              const c = crits[ci];
+              const bars = await getBarsForTf(c.tf);
+              if (myGen !== scanGen || bars === null) return;
+              if (!bars.length || bars.length < 4) {
+                hitsByIdx[ci] = [];
+                clDead = true;
+                break; // short-circuit AND clause immediately!
+              }
+              const hits = c.type === "macd"
+                ? scanEvalMacd(bars, c.macdPair, c.dir, c.barWin)
+                : scanEvalMa(bars, sym, c.tf, c.maPair, c.maFast, c.maSlow, c.dir, c.barWin);
+              hitsByIdx[ci] = hits;
+              const lastBar = bars[bars.length - 1];
+              const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
+              metaByIdx[ci] = { price: lastBar[4], prevClose: prevBar[4] };
+              if (!hits.length) {
+                clDead = true;
+                break; // short-circuit AND clause immediately!
+              }
+            }
+          }
+
+          if (myGen !== scanGen) return;
+          if (loadedAnyOhlc) ohlcFallbacks++;
+          const anyEval = loadedAnyOhlc || item.preHits.some((h) => Array.isArray(h));
+          const ev = evaluateCriteriaLogic(crits, hitsByIdx);
+          if (ev.state === "true") {
+            buildAndInsertMultiMatch(sym, ev.matchedIdx, hitsByIdx, metaByIdx);
+          } else if (!anyEval || hadError) {
             skipped++;
           }
-          done++;
+
+          // Background-populate indicator cache for locally cached OHLC symbols that missed Phase A
+          if (hasAnyCacheableCrit && loadedAnyOhlc && isSpotSymbol(sym) && !(activeSymbol && sym.id === activeSymbol.id)) {
+            if (symRawDaily !== undefined && isGranCachedForSym(sym, false)) {
+              idbGetRecord("daily", sym.id).then((rawRec) => {
+                if (!rawRec || !Array.isArray(rawRec.rows) || !rawRec.rows.length) return;
+                const afMap = Array.isArray(rawRec.altFixes) && rawRec.altFixes.length ? new Map(rawRec.altFixes) : null;
+                saveDailyIndicatorsForSymbol(sym, rawRec.rows, afMap).catch(() => {});
+              }).catch(() => {});
+            }
+            if (symRawHourly !== undefined && isGranCachedForSym(sym, true)) {
+              idbGetRecord("hourly", sym.id).then((rawRec) => {
+                if (!rawRec || !Array.isArray(rawRec.rows) || !rawRec.rows.length) return;
+                saveHourlyIndicatorsForSymbol(sym, rawRec.rows).catch(() => {});
+              }).catch(() => {});
+            }
+          }
+        } catch (_) {
+          if (myGen !== scanGen) return;
+          skipped++;
         }
+
+        done++;
         const now = performance.now();
         if (done === total || now - lastRenderMs > 150) {
           lastRenderMs = now;
-          updateScanStatusLine(done, total, cfg.tf, skipped, false, startMs);
+          updateScanStatusLine(done, total, tfSummary, skipped, false, startMs);
           if (scanRenderedVer !== scanMatchesVer) renderScanResults();
         }
       }
@@ -1146,12 +1767,20 @@
     }
 
     if (myGen !== scanGen) return;
-    window.__mtgLastScanStats = { indCacheHits, ohlcFallbacks, total, matches: scanMatches.length, tf: cfg.tf };
+    window.__mtgLastScanStats = {
+      indCacheHits,
+      ohlcFallbacks,
+      total,
+      matches: scanMatches.length,
+      tf: tfSummary,
+      criteriaCount: crits.length,
+      expr: formatCriteriaExpr(crits),
+    };
     scanRunning = false;
     scanAbortCtrl = null;
-    scanLastSummary = { done, total, tf: cfg.tf, skipped, cancelled: false };
+    scanLastSummary = { done, total, tf: tfSummary, skipped, cancelled: false };
     syncScanControlsUi();
-    updateScanStatusLine(done, total, cfg.tf, skipped, false, startMs);
+    updateScanStatusLine(done, total, tfSummary, skipped, false, startMs);
     scanRenderedVer = -1;
     renderScanResults();
     refreshSyncCacheStats();
@@ -1165,7 +1794,7 @@
       try { scanAbortCtrl.abort(); } catch (_) {}
       scanAbortCtrl = null;
     }
-    scanLastSummary = { done: 0, total: 0, tf: scanState.tf, skipped: 0, cancelled: true };
+    scanLastSummary = { done: 0, total: 0, tf: summarizeScanTfs(scanState.criteria), skipped: 0, cancelled: true };
     syncScanControlsUi();
     if (scanStatusTxt) scanStatusTxt.textContent = t("Scan cancelled.");
     scanRenderedVer = -1;
@@ -1199,7 +1828,7 @@
   function syncScreenerLangUi() {
     if (!scanModal) return;
     populateScanScopes();
-    populateScanMaPairs();
+    syncScanControlsUi();
     if (scanWlBarOpen) populateScanWlTarget();
     syncScanActionBtns();
     if (!scanModal.hidden) {
@@ -1213,6 +1842,8 @@
   // Expose pure evaluators for automated testing / verification
   window.__mtgScanEvalMacd = scanEvalMacd;
   window.__mtgScanEvalMa = scanEvalMa;
+  window.__mtgEvalCriteriaLogic = evaluateCriteriaLogic;
+  window.__mtgFormatCriteriaExpr = formatCriteriaExpr;
   window.__mtgOpenScreener = openScanModal;
 
   if (scanBtn) scanBtn.addEventListener("click", (e) => { e.stopPropagation(); openScanModal(false); });
@@ -1251,24 +1882,33 @@
       if (e.target === scanModal) closeScanModal();
     });
   }
+  if (scanAddCritBtn) scanAddCritBtn.addEventListener("click", addScanCriterion);
+  if (scanC1RmBtn) scanC1RmBtn.addEventListener("click", () => removeScanCriterion(0));
+  if (scanLogicQuickEl) {
+    scanLogicQuickEl.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-slogic]");
+      if (!b) return;
+      setAllCriteriaLogic(b.dataset.slogic);
+    });
+  }
   if (scanTypeSeg) {
     scanTypeSeg.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-stype]");
       if (!b) return;
-      scanState.type = b.dataset.stype;
+      primaryScanCrit().type = b.dataset.stype;
       saveScanPrefs();
       syncScanControlsUi();
     });
   }
   if (scanMacdPairSel) {
     scanMacdPairSel.addEventListener("change", () => {
-      scanState.macdPair = scanMacdPairSel.value;
+      primaryScanCrit().macdPair = scanMacdPairSel.value;
       saveScanPrefs();
     });
   }
   if (scanMaPairSel) {
     scanMaPairSel.addEventListener("change", () => {
-      scanState.maPair = scanMaPairSel.value;
+      primaryScanCrit().maPair = scanMaPairSel.value;
       saveScanPrefs();
       syncScanControlsUi();
     });
@@ -1276,7 +1916,7 @@
   if (scanMaFastIn) {
     scanMaFastIn.addEventListener("change", () => {
       const v = Math.max(2, Math.min(500, Math.round(Number(scanMaFastIn.value) || 20)));
-      scanState.maFast = v;
+      primaryScanCrit().maFast = v;
       scanMaFastIn.value = String(v);
       saveScanPrefs();
     });
@@ -1284,7 +1924,7 @@
   if (scanMaSlowIn) {
     scanMaSlowIn.addEventListener("change", () => {
       const v = Math.max(3, Math.min(1000, Math.round(Number(scanMaSlowIn.value) || 50)));
-      scanState.maSlow = v;
+      primaryScanCrit().maSlow = v;
       scanMaSlowIn.value = String(v);
       saveScanPrefs();
     });
@@ -1293,7 +1933,7 @@
     scanDirSeg.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-sdir]");
       if (!b) return;
-      scanState.dir = b.dataset.sdir;
+      primaryScanCrit().dir = b.dataset.sdir;
       saveScanPrefs();
       syncScanControlsUi();
     });
@@ -1302,20 +1942,20 @@
     scanTfSeg.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-stf]");
       if (!b || !TF_META[b.dataset.stf]) return;
-      const wasHr = isHourly(scanState.tf);
-      scanState.tf = b.dataset.stf;
+      const wasHr = isUniverseHourlyOnly(scanState.criteria);
+      primaryScanCrit().tf = b.dataset.stf;
       saveScanPrefs();
-      if (wasHr !== isHourly(scanState.tf)) populateScanScopes();
+      if (wasHr !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
       syncScanControlsUi();
     });
   }
   if (scanTfSel) {
     scanTfSel.addEventListener("change", () => {
       if (!TF_META[scanTfSel.value]) return;
-      const wasHr = isHourly(scanState.tf);
-      scanState.tf = scanTfSel.value;
+      const wasHr = isUniverseHourlyOnly(scanState.criteria);
+      primaryScanCrit().tf = scanTfSel.value;
       saveScanPrefs();
-      if (wasHr !== isHourly(scanState.tf)) populateScanScopes();
+      if (wasHr !== isUniverseHourlyOnly(scanState.criteria)) populateScanScopes();
       syncScanControlsUi();
     });
   }
@@ -1323,7 +1963,7 @@
     scanWinSeg.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-swin]");
       if (!b) return;
-      scanState.barWin = Number(b.dataset.swin);
+      primaryScanCrit().barWin = Number(b.dataset.swin);
       saveScanPrefs();
       syncScanControlsUi();
     });

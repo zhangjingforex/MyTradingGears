@@ -1678,11 +1678,102 @@ def run_all(shots_dir=None):
         time.sleep(0.1)
         assert cdp.eval("document.getElementById('scan-chain-bar')?.hidden === true && document.getElementById('scan-scope-sel')?.value === 'crypto'"), "Clearing pinned matches did not restore previous scope"
 
-        if ma_ui["rows"] > 0:
+        # 8k-3. Multi-criteria logical operations (AND, OR, mixed precedence, multi-TF, remove #1 promotion)
+        logic_math = cdp.eval("""(() => {
+          const hit = [{ kind: 'macd', pair: 1, pairLabel: 'MACD x 0', bull: true, barsAgo: 0, barLabel: '2026-12-21', detail: 'ok' }];
+          const cAnd = [{ op: 'and' }, { op: 'and' }];
+          const cOr = [{ op: 'and' }, { op: 'or' }];
+          const cMix = [{ op: 'and' }, { op: 'and' }, { op: 'or' }]; // (#1 AND #2) OR #3
+          const cMix2 = [{ op: 'and' }, { op: 'or' }, { op: 'and' }]; // #1 OR (#2 AND #3)
+          return {
+            andTT: window.__mtgEvalCriteriaLogic(cAnd, [hit, hit]).state === 'true',
+            andTF: window.__mtgEvalCriteriaLogic(cAnd, [hit, []]).state === 'false',
+            andShortF: window.__mtgEvalCriteriaLogic(cAnd, [[], null]).state === 'false',
+            orTF: window.__mtgEvalCriteriaLogic(cOr, [hit, []]).state === 'true',
+            orFF: window.__mtgEvalCriteriaLogic(cOr, [[], []]).state === 'false',
+            mixPrec1: window.__mtgEvalCriteriaLogic(cMix, [hit, [], hit]).state === 'true',
+            mixPrec1Idx: JSON.stringify(window.__mtgEvalCriteriaLogic(cMix, [hit, [], hit]).matchedIdx) === '[2]',
+            mixPrec2: window.__mtgEvalCriteriaLogic(cMix2, [[], hit, []]).state === 'false',
+            mixPrec2T: window.__mtgEvalCriteriaLogic(cMix2, [[], hit, hit]).state === 'true',
+            exprAnd: window.__mtgFormatCriteriaExpr(cAnd) === '#1 AND #2',
+            exprOr: window.__mtgFormatCriteriaExpr(cOr) === '#1 OR #2',
+            exprMix1: window.__mtgFormatCriteriaExpr(cMix) === '(#1 AND #2) OR #3',
+            exprMix2: window.__mtgFormatCriteriaExpr(cMix2) === '#1 OR (#2 AND #3)',
+          };
+        })()""")
+        assert all(logic_math.values()), f"Multi-criteria Boolean logic/precedence failed: {logic_math}"
+
+        # Baseline single MA scan on Crypto & Indices 1W (<= 5 bars) -> set B; we already have MACD set A = macd_ui['ids']
+        cdp.eval("""(() => {
+          document.querySelector('#scan-type-seg button[data-stype="ma"]')?.click();
+          document.getElementById('scan-run-btn')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 25, "Baseline MA 1W scan")
+        ma_only_ids = set(cdp.eval("Array.from(document.querySelectorAll('#scan-results .scan-row')).map(r => r.dataset.scanSym)"))
+        macd_only_ids = set(macd_ui["ids"])
+
+        # Now add Criterion #2 (MACD Any, 1W, <= 5 bars) combined with AND -> matches MUST equal exact intersection (A ∩ B)!
+        cdp.eval("""(() => {
+          document.getElementById('scan-add-crit-btn')?.click();
+          const row2 = document.querySelector('#scan-extra-crits .scan-crit-row[data-crit-idx="1"]');
+          const typeSel = row2.querySelector('.scan-c-type');
+          typeSel.value = 'macd';
+          typeSel.dispatchEvent(new Event('change', { bubbles: true }));
+          const row2b = document.querySelector('#scan-extra-crits .scan-crit-row[data-crit-idx="1"]');
+          const pairSel = row2b.querySelector('.scan-c-pair');
+          pairSel.value = 'any';
+          pairSel.dispatchEvent(new Event('change', { bubbles: true }));
+          document.getElementById('scan-run-btn')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && window.__mtgLastScanStats?.criteriaCount === 2 && window.__mtgLastScanStats?.expr === '#1 AND #2'", 30, "Multi-criteria AND scan")
+        time.sleep(0.15)
+        and_ui = cdp.eval("""(() => ({
+          expr: document.getElementById('scan-expr-pill')?.textContent?.trim(),
+          ids: Array.from(document.querySelectorAll('#scan-results .scan-row')).map(r => r.dataset.scanSym),
+          firstPills: document.querySelectorAll('#scan-results .scan-row:first-child .scan-pill').length,
+        }))()""")
+        assert and_ui["expr"] == "#1 AND #2" and set(and_ui["ids"]) == (macd_only_ids & ma_only_ids), (
+            f"Multi-criteria AND mismatch: got={sorted(and_ui['ids'])}, expected={sorted(macd_only_ids & ma_only_ids)}"
+        )
+        if and_ui["ids"]:
+            assert and_ui["firstPills"] >= 2, f"Expected >=2 matched-criterion pills on AND match row: {and_ui}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "23d_screener_multi_and.png")
+
+        # Toggle Criterion #2 operator to OR -> matches MUST equal exact union (A ∪ B)!
+        cdp.eval("""(() => {
+          const row2 = document.querySelector('#scan-extra-crits .scan-crit-row[data-crit-idx="1"]');
+          row2.querySelector('button[data-cop="or"]')?.click();
+          document.getElementById('scan-run-btn')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && window.__mtgLastScanStats?.criteriaCount === 2 && window.__mtgLastScanStats?.expr === '#1 OR #2'", 30, "Multi-criteria OR scan")
+        time.sleep(0.15)
+        or_ui = cdp.eval("""(() => ({
+          expr: document.getElementById('scan-expr-pill')?.textContent?.trim(),
+          ids: Array.from(document.querySelectorAll('#scan-results .scan-row')).map(r => r.dataset.scanSym),
+        }))()""")
+        assert or_ui["expr"] == "#1 OR #2" and set(or_ui["ids"]) == (macd_only_ids | ma_only_ids), (
+            f"Multi-criteria OR mismatch: got={len(or_ui['ids'])}, expected={len(macd_only_ids | ma_only_ids)}"
+        )
+        assert len(or_ui["ids"]) >= len(and_ui["ids"]), f"OR union should be >= AND intersection: or={len(or_ui['ids'])}, and={len(and_ui['ids'])}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "23e_screener_multi_or.png")
+
+        # Remove Criterion #1 -> Criterion #2 (MACD) promotes cleanly to #1 and extra-crits collapses
+        cdp.eval("document.getElementById('scan-c1-rm')?.click()")
+        time.sleep(0.1)
+        promo_chk = cdp.eval("""(() => ({
+          extraHidden: Boolean(document.getElementById('scan-extra-crits')?.hidden),
+          logicHidden: Boolean(document.getElementById('scan-logic-bar')?.hidden),
+          c1Type: document.querySelector('#scan-type-seg button.active')?.dataset?.stype,
+        }))()""")
+        assert promo_chk == {"extraHidden": True, "logicHidden": True, "c1Type": "macd"}, f"Removing criteria #1 did not promote #2 cleanly: {promo_chk}"
+
+        if or_ui["ids"]:
             cdp.eval("document.querySelector('#scan-results .scan-row')?.click()")
             time.sleep(0.35)
             jumped = cdp.eval("({ modalHidden: document.getElementById('scan-modal')?.hidden, sym: document.getElementById('sym-label')?.textContent, tf: document.querySelector('.tf-strip button.active')?.dataset?.tf })")
-            assert jumped["modalHidden"] and jumped["sym"] == ma_ui["firstSym"] and jumped["tf"] == "1W", f"Clicking screener match did not jump to chart: {jumped}"
+            assert jumped["modalHidden"] and jumped["tf"] == "1W", f"Clicking screener match did not jump to chart: {jumped}"
         else:
             cdp.eval("document.getElementById('scan-close')?.click()")
 
@@ -1696,6 +1787,8 @@ def run_all(shots_dir=None):
             "status": "PASS",
             "macd_matches": macd_ui["rows"],
             "chained_ma_matches": ma_ui["rows"],
+            "multi_and_matches": len(and_ui["ids"]),
+            "multi_or_matches": len(or_ui["ids"]),
             "wl_export_and_rescan": "PASS",
         }
 
