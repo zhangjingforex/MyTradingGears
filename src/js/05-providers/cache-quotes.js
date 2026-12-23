@@ -1621,6 +1621,7 @@
       syncProjUi(false);
     }
     if (_onActiveQuoteFlushed) _onActiveQuoteFlushed(q);
+    if (typeof syncAndroidOverviewLiveQuote === "function") syncAndroidOverviewLiveQuote(q);
   }
 
   function flushActiveQuoteDisplay() {
@@ -1829,6 +1830,10 @@
     if (pendingFocusNote && typeof focusPendingNote === "function") focusPendingNote();
     if (pendingFocusTrade && typeof focusPendingTrade === "function") focusPendingTrade();
     if (activeReviewTradeId && typeof syncActiveTradePopLive === "function") syncActiveTradePopLive();
+    if (typeof renderAndroidOverviewStats === "function" && typeof isAndroidApp === "function" && isAndroidApp()) {
+      const ovEl = document.getElementById("tv-ov-view");
+      if (ovEl && !ovEl.hidden) renderAndroidOverviewStats();
+    }
     scheduleDraw();
   }
 

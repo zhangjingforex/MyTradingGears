@@ -1854,8 +1854,13 @@
       row.addEventListener("click", () => {
         if (wlJustDragged || wlLpFired) { wlLpFired = false; return; }
         hideWlHoverPop();
+        if (isAndroidRow && typeof shouldOpenAndroidOverview === "function" && shouldOpenAndroidOverview() && typeof openAndroidOverview === "function") {
+          openAndroidOverview(it.sym);
+          return;
+        }
         setSymbol(it.sym.id);
         if (isAndroidRow && typeof setAndroidTab === "function") {
+          if (typeof setAndroidChartFromOverview === "function") setAndroidChartFromOverview(false);
           setAndroidTab("chart");
         }
       });

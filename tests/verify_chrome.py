@@ -1339,9 +1339,36 @@ def run_all(shots_dir=None):
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "19_android_tv_watchlist.png")
 
-            # 2) Tap Watchlist item (AAPL) -> jumps to full-width TradingView Mobile Chart with bottom action strip
+            # 2) Tap Watchlist item (AAPL) -> jumps to TradingView-style Symbol Overview / Intraday Chart (1D) FIRST!
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
-            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('side-panel')?.hidden === true && document.getElementById('readout')?.innerText.includes('Vol')", 20, "Watchlist item click jumps to AAPL chart")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'US:AAPL' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 5", 20, "Watchlist tap opens AAPL Intraday Overview")
+            time.sleep(0.35)
+            ov_ui = cdp.eval("""(() => {
+              const st = window.__mtgAndroidOverviewState();
+              return {
+                ...st,
+                panelHidden: Boolean(document.getElementById('side-panel')?.hidden),
+                cbHidden: Boolean(document.getElementById('tv-chart-bar')?.hidden),
+                statCells: document.querySelectorAll('#tv-ov-stats-grid .tv-ov-stat').length,
+                rangeBtns: document.querySelectorAll('#tv-ov-ranges button').length,
+                hasToChart: Boolean(document.getElementById('tv-ov-to-chart') && !document.getElementById('tv-ov-to-chart').hidden),
+                hasExpand: Boolean(document.getElementById('tv-ov-expand') && !document.getElementById('tv-ov-expand').hidden),
+              };
+            })()""")
+            assert ov_ui["visible"] and ov_ui["panelHidden"] and ov_ui["cbHidden"] and ov_ui["range"] == "1D" and ov_ui["isIntraday"] and ov_ui["ptsCount"] >= 5, f"Android Intraday Overview check failed: {ov_ui}"
+            assert ov_ui["statCells"] >= 6 and ov_ui["rangeBtns"] == 8 and ov_ui["hasToChart"] and ov_ui["hasExpand"], f"Android Overview UI elements missing: {ov_ui}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "19b_android_tv_overview_1d.png")
+
+            # Test range switching inside Overview (1D -> 1M -> 1D)
+            cdp.eval("document.querySelector('#tv-ov-ranges button[data-ovrng=\"1M\"]')?.click()")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.range === '1M' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 15", 15, "Overview switch to 1M")
+            cdp.eval("document.querySelector('#tv-ov-ranges button[data-ovrng=\"1D\"]')?.click()")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.range === '1D' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 5", 15, "Overview switch back to 1D")
+
+            # 2b) Tap "See on Bar Chart" inside Overview -> switches to full-width TradingView Mobile Bar Chart
+            cdp.eval("document.getElementById('tv-ov-to-chart')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('tv-ov-view')?.hidden === true && document.getElementById('side-panel')?.hidden === true && document.getElementById('readout')?.innerText.includes('Vol')", 20, "Overview switches to AAPL bar chart")
             time.sleep(0.45)
             chart_ui = cdp.eval("""(() => ({
               cbVisible: !document.getElementById('tv-chart-bar')?.hidden,
@@ -1418,11 +1445,13 @@ def run_all(shots_dir=None):
             cdp.eval("document.getElementById('sym-close-btn')?.click()")
             time.sleep(0.15)
 
-            # Switch symbol AAPL -> BTC/USD -> NVDA (async CNBC load!) -> actual visible bar count stays preserved across symbols!
+            # Switch symbol AAPL -> BTC/USD -> NVDA (via Overview -> Bar Chart, including async CNBC load!) -> actual visible bar count stays preserved across symbols!
             cdp.eval("document.getElementById('tv-nav-wl')?.click()")
             time.sleep(0.2)
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'BTC/USD')?.click()")
-            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BTC/USD' && document.getElementById('side-panel')?.hidden === true", 15, "Switch to BTC/USD keeping zoom")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'BTC-USD' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 20", 15, "BTC/USD Intraday Overview loaded")
+            cdp.eval("document.getElementById('tv-ov-expand')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BTC/USD' && document.getElementById('tv-ov-view')?.hidden === true && document.getElementById('side-panel')?.hidden === true", 15, "Switch to BTC/USD bar chart keeping zoom")
             time.sleep(0.25)
             bars_btc = cdp.eval("window.__mtgVisibleBars()")
             assert abs(bars_btc - target_bars) <= 2.5, f"BTC/USD did not keep zoomed bar count: target={target_bars}, got={bars_btc}"
@@ -1430,7 +1459,9 @@ def run_all(shots_dir=None):
             cdp.eval("document.getElementById('tv-nav-wl')?.click()")
             time.sleep(0.2)
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'NVDA')?.click()")
-            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'NVDA' && document.getElementById('side-panel')?.hidden === true && document.getElementById('readout')?.innerText.includes('Vol')", 20, "Switch to async NVDA keeping zoom")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'US:NVDA'", 15, "NVDA Intraday Overview opened")
+            cdp.eval("document.getElementById('tv-ov-full-top')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'NVDA' && document.getElementById('tv-ov-view')?.hidden === true && document.getElementById('side-panel')?.hidden === true && document.getElementById('readout')?.innerText.includes('Vol')", 20, "Switch to async NVDA keeping zoom")
             time.sleep(0.3)
             bars_nvda = cdp.eval("window.__mtgVisibleBars()")
             assert abs(bars_nvda - target_bars) <= 2.5, f"Async-loaded NVDA did not keep zoomed bar count: target={target_bars}, got={bars_nvda}"
@@ -1443,7 +1474,9 @@ def run_all(shots_dir=None):
             cdp.eval("document.getElementById('tv-nav-wl')?.click()")
             time.sleep(0.15)
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
-            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('side-panel')?.hidden === true", 15, "Return to AAPL 1D")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'US:AAPL'", 15, "Return to AAPL Overview")
+            cdp.eval("document.getElementById('tv-ov-to-chart')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('tv-ov-view')?.hidden === true && document.getElementById('side-panel')?.hidden === true", 15, "Return to AAPL 1D bar chart")
             time.sleep(0.2)
             cdp.eval("localStorage.removeItem('tv.androidZoomBars')")
 
@@ -1483,13 +1516,16 @@ def run_all(shots_dir=None):
             back_exit = cdp.eval("window.__mtgHandleBack()")
             assert back_exit is False, f"Back on Watchlist home should return false to exit, got {back_exit}"
 
-            # 7) Click already-selected symbol (AAPL) -> jumps to bar chart, then sweep left from right edge -> returns to Watchlist!
+            # 7) Click already-selected symbol (AAPL) -> opens Intraday Overview -> tap Chart -> swipe left from right edge -> returns to Overview -> Back returns to Watchlist!
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
             time.sleep(0.25)
-            assert cdp.eval("document.getElementById('side-panel')?.hidden === true && !document.getElementById('tv-chart-bar')?.hidden"), "Clicking already-selected watchlist item should jump to chart"
+            assert cdp.eval("window.__mtgAndroidOverviewState()?.visible === true && document.getElementById('side-panel')?.hidden === true"), "Clicking already-selected watchlist item should open Intraday Overview"
+            cdp.eval("document.getElementById('tv-ov-to-chart')?.click()")
+            time.sleep(0.2)
+            assert cdp.eval("document.getElementById('tv-ov-view')?.hidden === true && document.getElementById('side-panel')?.hidden === true && !document.getElementById('tv-chart-bar')?.hidden"), "Switching from Overview to Bar Chart failed"
 
-            # Simulate touch swipe left from right edge (x: 404 -> 330, y: 420) across the chart's right price axis
-            swipe_res = cdp.eval("""(() => {
+            # Simulate touch swipe left from right edge (x: 404 -> 330, y: 420) across the chart's right price axis -> returns to Intraday Overview!
+            swipe_to_ov = cdp.eval("""(() => {
               const cv = document.getElementById('chart');
               const down = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: 404, clientY: 420 });
               const move1 = new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 77, pointerType: 'touch', isPrimary: true, clientX: 375, clientY: 422 });
@@ -1500,12 +1536,15 @@ def run_all(shots_dir=None):
               cv.dispatchEvent(move2);
               cv.dispatchEvent(up);
               return {
-                panelVisible: !document.getElementById('side-panel')?.hidden,
-                nav: document.querySelector('#tv-nav .tv-nav-btn.active')?.dataset?.tvtab,
+                ovVisible: window.__mtgAndroidOverviewState()?.visible === true,
                 autoBtnActive: document.getElementById('auto-btn')?.classList.contains('active'),
               };
             })()""")
-            assert swipe_res["panelVisible"] is True and swipe_res["nav"] == "wl" and swipe_res["autoBtnActive"] is True, f"Right-edge swipe-left should open Watchlist without disabling Auto scale: {swipe_res}"
+            assert swipe_to_ov["ovVisible"] is True and swipe_to_ov["autoBtnActive"] is True, f"Right-edge swipe-left from Bar Chart should return to Intraday Overview without disabling Auto scale: {swipe_to_ov}"
+
+            # Android Back from Overview -> returns to Watchlist!
+            back_from_ov = cdp.eval("({ handled: window.__mtgHandleBack(), panelVisible: !document.getElementById('side-panel')?.hidden, ovHidden: Boolean(document.getElementById('tv-ov-view')?.hidden) })")
+            assert back_from_ov == {"handled": True, "panelVisible": True, "ovHidden": True}, f"Back from Overview should return to Watchlist: {back_from_ov}"
         finally:
             cdp.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": bridge_init_id})
             cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False})

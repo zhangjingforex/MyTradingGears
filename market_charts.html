@@ -3990,6 +3990,11 @@
   .tv-chart-bar[hidden],
   .tv-nav[hidden],
   .tv-menu-view[hidden],
+  .tv-ov-view[hidden],
+  .tv-ov-base-card[hidden],
+  .tv-ov-loading[hidden],
+  .tv-ov-status[hidden],
+  .tv-ov-ext-row[hidden],
   .tv-sheet-backdrop[hidden],
   .tv-draw-banner[hidden],
   body.android-app .sym-pop[hidden],
@@ -4793,6 +4798,488 @@
     color: #0369a1;
   }
 
+  /* TradingView-style Android Symbol Overview / Intraday Chart View */
+  .tv-ov-view {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: var(--tv-nav-h, 54px);
+    z-index: 52;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    animation: mtgPanelSlideIn 140ms ease-out;
+  }
+  .tv-ov-hdr {
+    min-height: 52px;
+    padding: 4px 10px 4px 6px;
+    border-bottom: 1px solid var(--grid);
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .tv-ov-back {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .tv-ov-back svg {
+    width: 22px;
+    height: 22px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-ov-back:active { background: var(--btn-hover); }
+  .tv-ov-id {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .tv-ov-av {
+    width: 32px;
+    height: 32px;
+    font-size: 9.5px;
+  }
+  .tv-ov-id-txt {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 1px;
+  }
+  .tv-ov-sym-line {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+  }
+  .tv-ov-sym {
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tv-ov-exch {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 0 4px;
+    line-height: 15px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .tv-ov-name {
+    font-size: 11.5px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.2;
+  }
+  .tv-ov-hdr-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .tv-ov-ico {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .tv-ov-ico svg {
+    width: 19px;
+    height: 19px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-ov-ico.starred {
+    color: #d97706;
+  }
+  .tv-ov-ico.starred svg {
+    fill: #d97706;
+  }
+  .tv-ov-ico:active { background: var(--btn-hover); }
+  .tv-ov-full-btn {
+    appearance: none;
+    border: 1px solid #bae6fd;
+    background: #e0f2fe;
+    color: #0369a1;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 16px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    margin-left: 2px;
+    white-space: nowrap;
+  }
+  .tv-ov-full-btn svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-ov-full-btn:active { opacity: 0.85; }
+  .tv-ov-scroll {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 22px;
+  }
+  .tv-ov-hero {
+    padding: 12px 16px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tv-ov-px-row {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .tv-ov-px {
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+    color: var(--text);
+  }
+  .tv-ov-ccy {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .tv-ov-status {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .tv-ov-status.live {
+    background: rgba(8, 153, 129, 0.12);
+    border-color: rgba(8, 153, 129, 0.35);
+    color: #089981;
+  }
+  .tv-ov-status.ext {
+    background: rgba(217, 119, 6, 0.12);
+    border-color: rgba(217, 119, 6, 0.35);
+    color: #b45309;
+  }
+  .tv-ov-chg-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .tv-ov-chg {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+  .tv-ov-chg.up { color: var(--up); }
+  .tv-ov-chg.down { color: var(--down); }
+  .tv-ov-period {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .tv-ov-ext-row {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .tv-ov-ext-row .up { color: var(--up); font-weight: 600; }
+  .tv-ov-ext-row .down { color: var(--down); font-weight: 600; }
+  .tv-ov-chart-wrap {
+    position: relative;
+    width: 100%;
+    height: 236px;
+    background: var(--bg);
+    user-select: none;
+    touch-action: pan-y;
+  }
+  .tv-ov-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .tv-ov-loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255, 255, 255, 0.72);
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .tv-ov-expand {
+    position: absolute;
+    right: 60px;
+    bottom: 28px;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.92);
+    color: var(--text);
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    z-index: 2;
+  }
+  .tv-ov-expand svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-ov-expand:active { background: var(--btn-hover); }
+  .tv-ov-ranges {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 3px;
+    padding: 6px 12px 10px;
+    border-bottom: 1px solid var(--grid);
+  }
+  .tv-ov-ranges button {
+    appearance: none;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    height: 32px;
+    padding: 0;
+    cursor: pointer;
+  }
+  .tv-ov-ranges button.active {
+    background: #e0f2fe;
+    color: #0369a1;
+    font-weight: 700;
+  }
+  .tv-ov-ranges button:disabled {
+    opacity: 0.34;
+    pointer-events: none;
+  }
+  .tv-ov-cta-wrap {
+    padding: 12px 14px 4px;
+  }
+  .tv-ov-cta {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    border-radius: 12px;
+    background: #0284c7;
+    color: #ffffff;
+    height: 44px;
+    padding: 0 16px;
+    font-family: var(--sans);
+    font-size: 14.5px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(2, 132, 199, 0.24);
+  }
+  .tv-ov-cta svg {
+    width: 18px;
+    height: 18px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.85;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .tv-ov-cta:active { background: #0369a1; }
+  .tv-ov-base-card {
+    margin: 10px 14px 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid #bae6fd;
+    background: #f0f9ff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .tv-ov-base-txt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .tv-ov-base-k {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: #0369a1;
+  }
+  .tv-ov-base-v {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .tv-ov-base-btn {
+    appearance: none;
+    border: 1px solid #0284c7;
+    border-radius: 8px;
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 10px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .tv-ov-stats-card {
+    margin: 12px 14px 0;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .tv-ov-sec-title {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .tv-ov-range-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .tv-ov-rb-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tv-ov-rb-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .tv-ov-rb-vals {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .tv-ov-rb-track {
+    position: relative;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--border);
+  }
+  .tv-ov-rb-fill {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-radius: 3px;
+    background: #0284c7;
+  }
+  .tv-ov-rb-dot {
+    position: absolute;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #0284c7;
+    border: 2px solid var(--bg);
+    transform: translate(-50%, -50%);
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.28);
+  }
+  .tv-ov-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+  }
+  .tv-ov-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 8px;
+    border-top: 1px solid var(--grid);
+  }
+  .tv-ov-stat-k {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .tv-ov-stat-v {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
   /* Landscape phone mode: maximize chart height just like TradingView Android */
   @media (orientation: landscape) and (max-height: 520px) {
     body.android-app.tv-tab-chart .tv-nav {
@@ -4828,6 +5315,25 @@
     body.android-app .tv-sheet {
       box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.58);
     }
+    body.android-app .tv-ov-full-btn,
+    body.android-app .tv-ov-ranges button.active {
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #7dd3fc;
+    }
+    body.android-app .tv-ov-loading {
+      background: rgba(15, 23, 42, 0.72);
+    }
+    body.android-app .tv-ov-expand {
+      background: rgba(30, 41, 59, 0.92);
+      border-color: #334155;
+      color: #f8fafc;
+    }
+    body.android-app .tv-ov-base-card {
+      background: rgba(56, 189, 248, 0.12);
+      border-color: rgba(56, 189, 248, 0.42);
+    }
+    body.android-app .tv-ov-base-k { color: #7dd3fc; }
   }
 
 </style>
@@ -6223,6 +6729,78 @@
       <span class="tv-menu-sub" id="tv-menu-sub">MyTradingGears</span>
     </div>
     <div class="tv-menu-scroll" id="tv-menu-scroll"></div>
+  </div>
+  <div class="tv-ov-view" id="tv-ov-view" hidden aria-label="Symbol Overview">
+    <div class="tv-ov-hdr">
+      <button type="button" class="tv-ov-back" id="tv-ov-back" title="Back to Watchlist" aria-label="Back">
+        <svg viewBox="0 0 22 22"><path d="M13.5 5.5 8 11l5.5 5.5"/></svg>
+      </button>
+      <div class="tv-ov-id">
+        <span class="wl-avatar tv-ov-av" id="tv-ov-av">BTC</span>
+        <div class="tv-ov-id-txt">
+          <div class="tv-ov-sym-line">
+            <span class="tv-ov-sym" id="tv-ov-sym">BTC/USD</span>
+            <span class="tv-ov-exch" id="tv-ov-exch">Coinbase</span>
+          </div>
+          <span class="tv-ov-name" id="tv-ov-name">Bitcoin</span>
+        </div>
+      </div>
+      <div class="tv-ov-hdr-acts">
+        <button type="button" class="tv-ov-ico" id="tv-ov-star" title="Watchlist" aria-label="Toggle Watchlist">
+          <svg viewBox="0 0 20 20"><path d="m10 2.5 2.35 4.76 5.25.76-3.8 3.7.9 5.23L10 14.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.76L10 2.5Z"/></svg>
+        </button>
+        <button type="button" class="tv-ov-ico" id="tv-ov-info" title="Symbol Info" aria-label="Symbol Info">
+          <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v4.5M10 6.5h.01"/></svg>
+        </button>
+        <button type="button" class="tv-ov-full-btn" id="tv-ov-full-top" title="Open Bar Chart">
+          <svg viewBox="0 0 18 18"><path d="M5.5 3v2.5m0 7V15M4 5.5h3v7H4zM12.5 4v2m0 5.5V14M11 6h3v5.5h-3z"/></svg>
+          <span id="tv-ov-full-top-lbl">Chart</span>
+        </button>
+      </div>
+    </div>
+    <div class="tv-ov-scroll" id="tv-ov-scroll">
+      <div class="tv-ov-hero">
+        <div class="tv-ov-px-row">
+          <span class="tv-ov-px mono" id="tv-ov-px">&mdash;</span>
+          <span class="tv-ov-ccy" id="tv-ov-ccy">USD</span>
+          <span class="tv-ov-status" id="tv-ov-status" hidden></span>
+        </div>
+        <div class="tv-ov-chg-row">
+          <span class="tv-ov-chg mono" id="tv-ov-chg">&mdash;</span>
+          <span class="tv-ov-period" id="tv-ov-period">Today</span>
+        </div>
+        <div class="tv-ov-ext-row mono" id="tv-ov-ext" hidden></div>
+      </div>
+      <div class="tv-ov-chart-wrap" id="tv-ov-chart-wrap">
+        <canvas id="tv-ov-canvas" class="tv-ov-canvas"></canvas>
+        <div class="tv-ov-loading" id="tv-ov-loading" hidden>Loading intraday data&hellip;</div>
+        <button type="button" class="tv-ov-expand" id="tv-ov-expand" title="Open Full Bar Chart" aria-label="Open Full Bar Chart">
+          <svg viewBox="0 0 20 20"><path d="M12.5 3.5H16.5v4M7.5 16.5H3.5v-4M16.5 3.5l-5 5M3.5 16.5l5-5"/></svg>
+        </button>
+      </div>
+      <div class="tv-ov-ranges" id="tv-ov-ranges" role="tablist" aria-label="Chart range">
+        <button type="button" class="active" data-ovrng="1D">1D</button>
+        <button type="button" data-ovrng="5D">5D</button>
+        <button type="button" data-ovrng="1M">1M</button>
+        <button type="button" data-ovrng="6M">6M</button>
+        <button type="button" data-ovrng="YTD">YTD</button>
+        <button type="button" data-ovrng="1Y">1Y</button>
+        <button type="button" data-ovrng="5Y">5Y</button>
+        <button type="button" data-ovrng="ALL">All</button>
+      </div>
+      <div class="tv-ov-cta-wrap">
+        <button type="button" class="tv-ov-cta" id="tv-ov-to-chart">
+          <svg viewBox="0 0 20 20"><path d="M6 3v3m0 8v3M4.5 6h3v8h-3zM14 4.5v2.5m0 6v2.5M12.5 7h3v6h-3z"/></svg>
+          <span id="tv-ov-to-chart-lbl">See on Bar Chart</span>
+        </button>
+      </div>
+      <div class="tv-ov-base-card" id="tv-ov-base-card" hidden></div>
+      <div class="tv-ov-stats-card">
+        <div class="tv-ov-sec-title" id="tv-ov-stats-title">Key Stats</div>
+        <div class="tv-ov-range-bars" id="tv-ov-range-bars"></div>
+        <div class="tv-ov-stats-grid" id="tv-ov-stats-grid"></div>
+      </div>
+    </div>
   </div>
   <div class="tv-chart-bar" id="tv-chart-bar" hidden role="toolbar" aria-label="Chart controls">
     <div class="tv-cb-left">
@@ -32041,6 +32619,34 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Daily+ only": "仅支持日线及以上",
     "Chart History": "历史K线范围",
     "Aliases": "别名",
+    "See on Bar Chart": "查看完整K线图",
+    "Open Bar Chart": "打开K线图",
+    "Open Full Bar Chart": "打开完整K线图",
+    "Back to Watchlist": "返回自选列表",
+    "Loading intraday data\u2026": "正在加载分时数据…",
+    "Key Stats": "关键数据",
+    "Day's Range": "当日区间",
+    "52W Range": "52周区间",
+    "Prev Close": "昨收",
+    "Day High": "最高",
+    "Day Low": "最低",
+    "52W High": "52周最高",
+    "52W Low": "52周最低",
+    "30D Value": "30日成交额",
+    "Today": "今日",
+    "Past 5 Days": "近5日",
+    "Past Month": "近1月",
+    "Past 6 Months": "近6月",
+    "Year to Date": "年初至今",
+    "Past Year": "近1年",
+    "Past 5 Years": "近5年",
+    "All Time": "全部历史",
+    "All": "全部",
+    "Market Open": "交易中",
+    "Market Closed": "已休市",
+    "24/7 Live": "24/7 实时",
+    "Intraday Overview on Tap": "点击自选先看分时概览",
+    "No intraday data available": "暂无分时数据",
 
     // Common tooltips
     "Switch symbol or index (/)": "切换标的或指数 (/)",
@@ -32228,6 +32834,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-layer-lbl", "db-lock-lbl",
     "db-fs-val", "note-pop-meta", "note-fs-val", "note-pop-lock-lbl", "note-pop-alert-lbl", "note-al-title",
     "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-draw-banner-txt", "tv-sheet-title",
+    "tv-ov-av", "tv-ov-sym", "tv-ov-exch", "tv-ov-name", "tv-ov-px", "tv-ov-ccy", "tv-ov-status", "tv-ov-chg", "tv-ov-period", "tv-ov-ext", "tv-ov-loading", "tv-ov-full-top-lbl", "tv-ov-to-chart-lbl", "tv-ov-stats-title",
     "scan-match-badge", "scan-status-txt", "scan-refine-btn", "scan-wl-open-btn", "scan-wl-save-btn", "scan-chain-txt", "scan-expr-pill", "scan-c1-idx", "scan-win-lbl",
     "syminfo-ticker", "syminfo-badges", "syminfo-body", "syminfo-desc-text", "syminfo-open-base-btn", "syminfo-corr-base-btn",
     "sync-badge", "sync-stat-daily", "sync-stat-hourly", "sync-stat-storage", "sync-status-txt", "sync-resume-txt", "sync-mini-pill", "state-sync-meta", "sync-retry-btn", "sync-pause-btn",
@@ -46067,6 +46674,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       syncProjUi(false);
     }
     if (_onActiveQuoteFlushed) _onActiveQuoteFlushed(q);
+    if (typeof syncAndroidOverviewLiveQuote === "function") syncAndroidOverviewLiveQuote(q);
   }
 
   function flushActiveQuoteDisplay() {
@@ -46275,6 +46883,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (pendingFocusNote && typeof focusPendingNote === "function") focusPendingNote();
     if (pendingFocusTrade && typeof focusPendingTrade === "function") focusPendingTrade();
     if (activeReviewTradeId && typeof syncActiveTradePopLive === "function") syncActiveTradePopLive();
+    if (typeof renderAndroidOverviewStats === "function" && typeof isAndroidApp === "function" && isAndroidApp()) {
+      const ovEl = document.getElementById("tv-ov-view");
+      if (ovEl && !ovEl.hidden) renderAndroidOverviewStats();
+    }
     scheduleDraw();
   }
 
@@ -55734,8 +56346,13 @@ ZYN|PTL LTD (Class A)|Q</script>
       row.addEventListener("click", () => {
         if (wlJustDragged || wlLpFired) { wlLpFired = false; return; }
         hideWlHoverPop();
+        if (isAndroidRow && typeof shouldOpenAndroidOverview === "function" && shouldOpenAndroidOverview() && typeof openAndroidOverview === "function") {
+          openAndroidOverview(it.sym);
+          return;
+        }
         setSymbol(it.sym.id);
         if (isAndroidRow && typeof setAndroidTab === "function") {
+          if (typeof setAndroidChartFromOverview === "function") setAndroidChartFromOverview(false);
           setAndroidTab("chart");
         }
       });
@@ -69726,24 +70343,43 @@ ZYN|PTL LTD (Class A)|Q</script>
     measure: "Measure",
   };
 
+  const ANDROID_OVERVIEW_PREF_KEY = "tv.androidOverviewOnTap";
+  let androidOverviewOnTap = (() => {
+    try {
+      const v = window.localStorage.getItem(ANDROID_OVERVIEW_PREF_KEY);
+      return v === "0" || v === "false" ? false : true;
+    } catch (_) { return true; }
+  })();
+  let androidChartFromOverview = false;
+
+  function shouldOpenAndroidOverview() {
+    return isAndroidApp() && Boolean(androidOverviewOnTap);
+  }
+  function setAndroidChartFromOverview(flag) {
+    androidChartFromOverview = Boolean(flag);
+  }
+
   var androidUiReady = false;
-  let androidActiveTab = "wl"; // "wl" | "chart" | "nl" | "th" | "menu"
+  let androidActiveTab = "wl"; // "wl" | "overview" | "chart" | "nl" | "th" | "menu"
   let tvActiveSheet = null; // null | "tf" | "draw" | "ind" | "more"
   let tvSheetOpenedAt = 0;
 
   function syncAndroidNavState(tab) {
     if (!androidUiReady || !isAndroidApp()) return;
     androidActiveTab = tab;
-    document.body.classList.remove("tv-tab-wl", "tv-tab-chart", "tv-tab-nl", "tv-tab-th", "tv-tab-menu");
+    document.body.classList.remove("tv-tab-wl", "tv-tab-overview", "tv-tab-chart", "tv-tab-nl", "tv-tab-th", "tv-tab-menu");
     document.body.classList.add(`tv-tab-${tab}`);
+    const navHighlight = tab === "overview" ? "wl" : tab;
     if (tvNavEl) {
       tvNavEl.hidden = false;
       tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.tvtab === tab);
+        b.classList.toggle("active", b.dataset.tvtab === navHighlight);
       });
     }
     if (tvChartBarEl) tvChartBarEl.hidden = tab !== "chart";
     if (tvMenuViewEl) tvMenuViewEl.hidden = tab !== "menu";
+    const ovEl = document.getElementById("tv-ov-view");
+    if (ovEl) ovEl.hidden = tab !== "overview";
     syncAndroidChartBar();
   }
 
@@ -69751,10 +70387,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (!isAndroidApp() || IS_EMBED) return;
     closeTvSheet();
     closeAllPopovers();
+    if (tab !== "chart") androidChartFromOverview = false;
     if (tab === "wl" || tab === "nl" || tab === "th") {
       if (tvMenuViewEl) tvMenuViewEl.hidden = true;
       openSidePanel(tab, false, false);
       syncAndroidNavState(tab);
+    } else if (tab === "overview") {
+      if (tvMenuViewEl) tvMenuViewEl.hidden = true;
+      if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
+      syncAndroidNavState("overview");
     } else if (tab === "menu") {
       if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
       syncAndroidNavState("menu");
@@ -70167,6 +70808,16 @@ ZYN|PTL LTD (Class A)|Q</script>
     ]);
 
     addSection("Preferences & Help", [
+      {
+        label: "Intraday Overview on Tap",
+        val: androidOverviewOnTap ? "ON" : "OFF",
+        on: androidOverviewOnTap,
+        onClick: () => {
+          androidOverviewOnTap = !androidOverviewOnTap;
+          try { window.localStorage.setItem(ANDROID_OVERVIEW_PREF_KEY, androidOverviewOnTap ? "1" : "0"); } catch (_) {}
+          renderTvMenuView();
+        },
+      },
       { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
       { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
     ]);
@@ -70184,6 +70835,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     if (symCloseBtn) symCloseBtn.textContent = t("Close");
     syncAndroidChartBar();
+    if (typeof syncAndroidOverviewLangUi === "function") syncAndroidOverviewLangUi();
   }
 
   // Vertical swipe helper for TradingView's bottom Symbol & Timeframe pills.
@@ -70247,7 +70899,11 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   if (tvNavEl) {
     tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
-      b.addEventListener("click", () => setAndroidTab(b.dataset.tvtab || "wl"));
+      b.addEventListener("click", () => {
+        const tab = b.dataset.tvtab || "wl";
+        if (tab === "chart") setAndroidChartFromOverview(androidActiveTab === "overview");
+        setAndroidTab(tab);
+      });
     });
   }
   attachVerticalSwipe(
@@ -70408,7 +71064,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   let androidEdgeSwipe = null;
 
   function canStartAndroidEdgeSwipe() {
-    if (!isAndroidApp() || IS_EMBED || androidActiveTab !== "chart") return false;
+    if (!isAndroidApp() || IS_EMBED || (androidActiveTab !== "chart" && androidActiveTab !== "overview")) return false;
     if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden) return false;
     if (nlConfirmModal && !nlConfirmModal.hidden) return false;
     if (corrModal && !corrModal.hidden) return false;
@@ -70448,7 +71104,12 @@ ZYN|PTL LTD (Class A)|Q</script>
       sw.triggered = true;
       androidEdgeSwipe = null;
       if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag();
-      setAndroidTab("wl");
+      if (androidActiveTab === "chart" && androidChartFromOverview && activeSymbol && typeof openAndroidOverview === "function") {
+        androidChartFromOverview = false;
+        openAndroidOverview(activeSymbol);
+      } else {
+        setAndroidTab("wl");
+      }
       try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
     }
   }
@@ -70565,6 +71226,11 @@ ZYN|PTL LTD (Class A)|Q</script>
           setActiveTool("select");
           return true;
         }
+        if (androidActiveTab === "chart" && androidChartFromOverview && activeSymbol && typeof openAndroidOverview === "function") {
+          androidChartFromOverview = false;
+          openAndroidOverview(activeSymbol);
+          return true;
+        }
         if (androidActiveTab !== "wl") {
           setAndroidTab("wl");
           return true;
@@ -70581,6 +71247,1251 @@ ZYN|PTL LTD (Class A)|Q</script>
       return false;
     }
   };
+
+// === 06-ui/android-overview.js ===
+  // --- TradingView-style Android Symbol Overview & Intraday Chart ---
+  const tvOvViewEl = document.getElementById("tv-ov-view");
+  const tvOvBackBtn = document.getElementById("tv-ov-back");
+  const tvOvAvEl = document.getElementById("tv-ov-av");
+  const tvOvSymEl = document.getElementById("tv-ov-sym");
+  const tvOvExchEl = document.getElementById("tv-ov-exch");
+  const tvOvNameEl = document.getElementById("tv-ov-name");
+  const tvOvStarBtn = document.getElementById("tv-ov-star");
+  const tvOvInfoBtn = document.getElementById("tv-ov-info");
+  const tvOvFullTopBtn = document.getElementById("tv-ov-full-top");
+  const tvOvFullTopLbl = document.getElementById("tv-ov-full-top-lbl");
+  const tvOvScrollEl = document.getElementById("tv-ov-scroll");
+  const tvOvPxEl = document.getElementById("tv-ov-px");
+  const tvOvCcyEl = document.getElementById("tv-ov-ccy");
+  const tvOvStatusEl = document.getElementById("tv-ov-status");
+  const tvOvChgEl = document.getElementById("tv-ov-chg");
+  const tvOvPeriodEl = document.getElementById("tv-ov-period");
+  const tvOvExtEl = document.getElementById("tv-ov-ext");
+  const tvOvChartWrapEl = document.getElementById("tv-ov-chart-wrap");
+  const tvOvCanvas = document.getElementById("tv-ov-canvas");
+  const tvOvLoadingEl = document.getElementById("tv-ov-loading");
+  const tvOvExpandBtn = document.getElementById("tv-ov-expand");
+  const tvOvRangesEl = document.getElementById("tv-ov-ranges");
+  const tvOvToChartBtn = document.getElementById("tv-ov-to-chart");
+  const tvOvToChartLbl = document.getElementById("tv-ov-to-chart-lbl");
+  const tvOvBaseCardEl = document.getElementById("tv-ov-base-card");
+  const tvOvStatsTitleEl = document.getElementById("tv-ov-stats-title");
+  const tvOvRangeBarsEl = document.getElementById("tv-ov-range-bars");
+  const tvOvStatsGridEl = document.getElementById("tv-ov-stats-grid");
+
+  const QQ_MINUTE_API = "https://web.ifzq.gtimg.cn/appstock/app/minute/query";
+  const OV_CACHE_TTL_MS = 45 * 1000;
+  const OV_RANGE_LABELS = {
+    "1D": "Today",
+    "5D": "Past 5 Days",
+    "1M": "Past Month",
+    "6M": "Past 6 Months",
+    "YTD": "Year to Date",
+    "1Y": "Past Year",
+    "5Y": "Past 5 Years",
+    "ALL": "All Time",
+  };
+
+  const ovSeriesCache = new Map(); // `${symId}|${rng}` -> { ts, series }
+  let ovSym = null;
+  let ovRange = "1D";
+  let ovGen = 0;
+  let ovAbort = null;
+  let ovSeries = null; // { pts: [{ ts, px, vol, ext, dateIso, timeLbl }], refPx, isIntraday, sessDate, openPx, highPx, lowPx, totalVol }
+  let ovScrubIdx = -1;
+  let ovScrubActive = false;
+  let ovPointerState = null;
+  let ovDrawRaf = 0;
+
+  function ovSupportsIntraday(sym) {
+    if (!sym) return false;
+    if (sym.provider === "index" || sym.provider === "fng") return false;
+    if (sym.cnbcDailyOnly || sym.noHourly) return false;
+    return true;
+  }
+
+  function ovCurrencyCode(sym) {
+    if (!sym) return "";
+    if (sym.kind === "pct") return "%";
+    if (sym.kind === "fng" || sym.id === "ALTSEASON") return "0\u2013100";
+    if (sym.currency) return sym.currency;
+    if (sym.quote) return sym.quote;
+    if (sym.market === "hk") return "HKD";
+    if (sym.market === "cn") return "CNY";
+    if (sym.provider === "coinbase" || sym.market === "us" || sym.kind === "mcap") return "USD";
+    return "";
+  }
+
+  function ovFormatLocalTime(tsSec, tz, withDate = false) {
+    if (!Number.isFinite(tsSec)) return "";
+    try {
+      const dt = new Date(tsSec * 1000);
+      if (withDate) {
+        return new Intl.DateTimeFormat("en-US", {
+          timeZone: tz || undefined,
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+          hour12: false,
+        }).format(dt);
+      }
+      return new Intl.DateTimeFormat("en-US", {
+        timeZone: tz || undefined,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(dt);
+    } catch (_) {
+      const d = new Date(tsSec * 1000);
+      const hm = `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+      return withDate ? `${d.toISOString().slice(5, 10)} ${hm}` : hm;
+    }
+  }
+
+  function ovExchDateAndHm(tsSec, tz) {
+    try {
+      const parts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).formatToParts(new Date(tsSec * 1000));
+      let y = "", mo = "", d = "", h = "00", mi = "00";
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (p.type === "year") y = p.value;
+        else if (p.type === "month") mo = p.value;
+        else if (p.type === "day") d = p.value;
+        else if (p.type === "hour") h = p.value === "24" ? "00" : p.value;
+        else if (p.type === "minute") mi = p.value;
+      }
+      return { dateIso: `${y}-${mo}-${d}`, hm: `${h}:${mi}` };
+    } catch (_) {
+      const iso = new Date(tsSec * 1000).toISOString();
+      return { dateIso: iso.slice(0, 10), hm: iso.slice(11, 16) };
+    }
+  }
+
+  function ovIsExtendedHm(sym, hm) {
+    if (!sym || !hm) return false;
+    if (sym.kind !== "stock") return false;
+    if (sym.market === "us") return hm < "09:30" || hm >= "16:00";
+    if (sym.market === "hk") return hm < "09:30" || hm >= "16:00";
+    return false;
+  }
+
+  function ovGetBestLiveQuote(sym) {
+    if (!sym) return null;
+    if (activeSymbol && activeSymbol.id === sym.id && displayedActiveQuote && displayedActiveQuote.symId === sym.id) {
+      return {
+        px: displayedActiveQuote.price,
+        prevClose: displayedActiveQuote.prevClose,
+        chgPct: displayedActiveQuote.pct,
+        ext: displayedActiveQuote.ext || null,
+        status: displayedActiveQuote.status || "",
+      };
+    }
+    const wq = typeof wlQuotes !== "undefined" ? wlQuotes.get(sym.id) : null;
+    if (wq && Number.isFinite(wq.px)) {
+      return {
+        px: wq.px,
+        prevClose: Number.isFinite(wq.prevClose) ? wq.prevClose : NaN,
+        chgPct: Number.isFinite(wq.chgPct) ? wq.chgPct : NaN,
+        ext: wq.ext || null,
+        status: wq.status || "",
+      };
+    }
+    return null;
+  }
+
+  function ovBuildStatsFromPts(pts, refPx, isIntraday, sessDate = "") {
+    let openPx = NaN, highPx = -Infinity, lowPx = Infinity, totalVol = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (!Number.isFinite(p.px)) continue;
+      if (Number.isNaN(openPx)) openPx = Number.isFinite(p.o) ? p.o : p.px;
+      const hi = Number.isFinite(p.h) ? p.h : p.px;
+      const lo = Number.isFinite(p.l) ? p.l : p.px;
+      if (hi > highPx) highPx = hi;
+      if (lo < lowPx) lowPx = lo;
+      if (Number.isFinite(p.vol) && p.vol > 0) totalVol += p.vol;
+    }
+    if (!Number.isFinite(highPx)) highPx = NaN;
+    if (!Number.isFinite(lowPx)) lowPx = NaN;
+    const validRef = Number.isFinite(refPx) && refPx > 0 ? refPx : (pts.length ? pts[0].px : NaN);
+    return { pts, refPx: validRef, isIntraday, sessDate, openPx, highPx, lowPx, totalVol };
+  }
+
+  async function fetchOvIntraday1D(sym, signal) {
+    const liveQ = ovGetBestLiveQuote(sym);
+    const exTz = exchangeTzFor(sym);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    if (sym.provider === "cnbc") {
+      const sTs = nowSec - 5 * DAY_SEC;
+      const eTs = nowSec + 2 * HOUR_SEC;
+      const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "5M", formatCnbcTs(sTs, true), formatCnbcTs(eTs, true), "UTC", signal);
+      if (signal && signal.aborted) return null;
+      const parsed = [];
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        const ms = Number(b && b.tradeTimeinMills);
+        const c = parseCnbcNum(b && b.close);
+        if (!Number.isFinite(ms) || !Number.isFinite(c) || c <= 0) continue;
+        const ts = Math.floor(ms / 1000);
+        const oRaw = parseCnbcNum(b.open), hRaw = parseCnbcNum(b.high), lRaw = parseCnbcNum(b.low), vRaw = parseCnbcNum(b.volume);
+        const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : c;
+        const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+        const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+        const vol = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+        parsed.push({ ts, o, h, l, px: c, vol });
+      }
+      parsed.sort((a, b) => a.ts - b.ts);
+      if (!parsed.length) return null;
+
+      const is24h = sym.kind === "fx" || sym.kind === "fut" || Boolean(sym.crypto7d);
+      if (is24h) {
+        const cutTs = parsed[parsed.length - 1].ts - DAY_SEC;
+        const slice = parsed.filter((p) => p.ts >= cutTs);
+        const pts = slice.map((p) => ({
+          ...p,
+          ext: false,
+          dateIso: new Date(p.ts * 1000).toISOString().slice(0, 10),
+          timeLbl: ovFormatLocalTime(p.ts, undefined, false),
+        }));
+        const refPx = (liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0)
+          ? liveQ.prevClose
+          : (pts.length ? pts[0].o : NaN);
+        return ovBuildStatsFromPts(pts, refPx, true, pts.length ? pts[pts.length - 1].dateIso : "");
+      }
+
+      // Group by exchange local calendar date and take the latest trading session
+      const byDay = new Map();
+      for (let i = 0; i < parsed.length; i++) {
+        const p = parsed[i];
+        const info = ovExchDateAndHm(p.ts, exTz);
+        p.dateIso = info.dateIso;
+        p.hm = info.hm;
+        p.ext = ovIsExtendedHm(sym, info.hm);
+        p.timeLbl = info.hm;
+        let arr = byDay.get(info.dateIso);
+        if (!arr) { arr = []; byDay.set(info.dateIso, arr); }
+        arr.push(p);
+      }
+      const days = Array.from(byDay.keys()).sort();
+      let pickIdx = days.length - 1;
+      // If a brand-new pre-market day only has 1 bar, keep it unless empty; if previous day exists use its close as prevClose
+      const sessDay = days[pickIdx];
+      const sessPts = byDay.get(sessDay) || [];
+      let prevDayClose = NaN;
+      if (pickIdx > 0) {
+        const prevArr = byDay.get(days[pickIdx - 1]) || [];
+        // Prefer regular-session close of prior day
+        for (let i = prevArr.length - 1; i >= 0; i--) {
+          if (!prevArr[i].ext) { prevDayClose = prevArr[i].px; break; }
+        }
+        if (!Number.isFinite(prevDayClose) && prevArr.length) prevDayClose = prevArr[prevArr.length - 1].px;
+      }
+      const refPx = (liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0)
+        ? liveQ.prevClose
+        : (Number.isFinite(prevDayClose) ? prevDayClose : (sessPts.length ? sessPts[0].o : NaN));
+      return ovBuildStatsFromPts(sessPts, refPx, true, sessDay);
+    }
+
+    if (sym.provider === "qq") {
+      const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
+      const resp = await fetchWithTimeout(`${QQ_MINUTE_API}?code=${encodeURIComponent(sym.qqSym)}`, { cache: "no-store", signal }, 8000);
+      if (signal && signal.aborted) return null;
+      if (resp.ok) {
+        const j = await resp.json();
+        const sd = j && j.data && typeof j.data === "object" ? j.data[sym.qqSym] : null;
+        const rawArr = sd && sd.data && Array.isArray(sd.data.data) ? sd.data.data : [];
+        const rawDate = String((sd && sd.data && sd.data.date) || "").replace(/\D/g, "");
+        const dateIso = rawDate.length === 8
+          ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+          : utcTodayIso();
+        const qtArr = sd && sd.qt && Array.isArray(sd.qt[sym.qqSym]) ? sd.qt[sym.qqSym] : null;
+        const qtPrevClose = qtArr ? Number(qtArr[4]) : NaN;
+        const y = Number(dateIso.slice(0, 4)), mo = Number(dateIso.slice(5, 7)), d = Number(dateIso.slice(8, 10));
+        const pts = [];
+        let prevCum = 0;
+        for (let i = 0; i < rawArr.length; i++) {
+          const parts = String(rawArr[i] || "").trim().split(/\s+/);
+          if (parts.length < 2) continue;
+          const hhmm = parts[0].replace(/\D/g, "");
+          if (hhmm.length < 4) continue;
+          const px = Number(parts[1]);
+          if (!Number.isFinite(px) || px <= 0) continue;
+          const cumVol = Number(parts[2]);
+          const dv = Number.isFinite(cumVol) && cumVol >= prevCum ? (cumVol - prevCum) * vm : 0;
+          if (Number.isFinite(cumVol) && cumVol >= 0) prevCum = cumVol;
+          const H = Number(hhmm.slice(0, 2)), M = Number(hhmm.slice(2, 4));
+          const ts = Math.floor((Date.UTC(y, mo - 1, d, H, M) - 8 * 3600 * 1000) / 1000);
+          pts.push({
+            ts,
+            o: px,
+            h: px,
+            l: px,
+            px,
+            vol: dv,
+            ext: false,
+            dateIso,
+            timeLbl: `${hhmm.slice(0, 2)}:${hhmm.slice(2, 4)}`,
+          });
+        }
+        if (pts.length) {
+          const refPx = Number.isFinite(qtPrevClose) && qtPrevClose > 0
+            ? qtPrevClose
+            : ((liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0) ? liveQ.prevClose : pts[0].px);
+          return ovBuildStatsFromPts(pts, refPx, true, dateIso);
+        }
+      }
+      return null;
+    }
+
+    if (sym.provider === "coinbase") {
+      let raw = null;
+      const startTs = nowSec - DAY_SEC;
+      try {
+        raw = await fetchCoinbaseCandlesRaw(sym.id, 300, startTs, nowSec, signal);
+      } catch (e) {
+        if (signal && signal.aborted) return null;
+      }
+      const pts = [];
+      if (Array.isArray(raw) && raw.length) {
+        const sorted = raw.slice().sort((a, b) => a[0] - b[0]);
+        for (let i = 0; i < sorted.length; i++) {
+          const item = sorted[i];
+          if (!Array.isArray(item) || item.length < 6) continue;
+          const [ts, lo, hi, op, cl, vol] = item.map(Number);
+          if (!Number.isFinite(ts) || !Number.isFinite(cl) || cl <= 0) continue;
+          pts.push({
+            ts,
+            o: Number.isFinite(op) && op > 0 ? op : cl,
+            h: Number.isFinite(hi) && hi > 0 ? hi : cl,
+            l: Number.isFinite(lo) && lo > 0 ? lo : cl,
+            px: cl,
+            vol: Number.isFinite(vol) && vol > 0 ? vol : 0,
+            ext: false,
+            dateIso: new Date(ts * 1000).toISOString().slice(0, 10),
+            timeLbl: ovFormatLocalTime(ts, undefined, false),
+          });
+        }
+      }
+      // Fallback to Binance Vision 5m or cached 1H candles if Coinbase 5m unavailable
+      if (pts.length < 3) {
+        const base = sym.id.split("-")[0];
+        try {
+          const r = await fetchWithTimeout(
+            `${BINANCE_VISION_API}/klines?symbol=${encodeURIComponent(base + "USDT")}&interval=5m&limit=288`,
+            { signal },
+            7000
+          );
+          if (r.ok) {
+            const list = await r.json();
+            if (Array.isArray(list)) {
+              for (let i = 0; i < list.length; i++) {
+                const it = list[i];
+                if (!Array.isArray(it) || it.length < 6) continue;
+                const ts = Math.floor(Number(it[0]) / 1000);
+                const op = Number(it[1]), hi = Number(it[2]), lo = Number(it[3]), cl = Number(it[4]), vol = Number(it[5]);
+                if (!Number.isFinite(cl) || cl <= 0) continue;
+                pts.push({
+                  ts,
+                  o: op > 0 ? op : cl,
+                  h: hi > 0 ? hi : cl,
+                  l: lo > 0 ? lo : cl,
+                  px: cl,
+                  vol: Number.isFinite(vol) && vol > 0 ? vol : 0,
+                  ext: false,
+                  dateIso: new Date(ts * 1000).toISOString().slice(0, 10),
+                  timeLbl: ovFormatLocalTime(ts, undefined, false),
+                });
+              }
+            }
+          }
+        } catch (e) {
+          if (signal && signal.aborted) return null;
+        }
+      }
+      if (pts.length < 2) {
+        const hrRows = await fetchVolHourlyRows(sym, { signal });
+        if (hrRows && hrRows.length) {
+          const slice = hrRows.slice(-24);
+          for (let i = 0; i < slice.length; i++) {
+            const r = slice[i];
+            pts.push({
+              ts: r[0], o: r[1], h: r[2], l: r[3], px: r[4], vol: r[5] || 0,
+              ext: false,
+              dateIso: new Date(r[0] * 1000).toISOString().slice(0, 10),
+              timeLbl: ovFormatLocalTime(r[0], undefined, false),
+            });
+          }
+        }
+      }
+      if (!pts.length) return null;
+      const cbPrev = typeof getCoinbaseDailyPrevClose === "function" ? getCoinbaseDailyPrevClose(sym.id, true) : NaN;
+      const refPx = Number.isFinite(cbPrev) && cbPrev > 0
+        ? cbPrev
+        : ((liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0) ? liveQ.prevClose : pts[0].o);
+      return ovBuildStatsFromPts(pts, refPx, true, pts[pts.length - 1].dateIso);
+    }
+
+    return null;
+  }
+
+  async function fetchOvIntraday5D(sym, signal) {
+    const exTz = exchangeTzFor(sym);
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (sym.provider === "cnbc") {
+      const sTs = nowSec - 10 * DAY_SEC;
+      const eTs = nowSec + 2 * HOUR_SEC;
+      const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "15M", formatCnbcTs(sTs, true), formatCnbcTs(eTs, true), "UTC", signal);
+      if (signal && signal.aborted) return null;
+      const parsed = [];
+      for (let i = 0; i < bars.length; i++) {
+        const b = bars[i];
+        const ms = Number(b && b.tradeTimeinMills);
+        const c = parseCnbcNum(b && b.close);
+        if (!Number.isFinite(ms) || !Number.isFinite(c) || c <= 0) continue;
+        const ts = Math.floor(ms / 1000);
+        const info = ovExchDateAndHm(ts, exTz);
+        const vRaw = parseCnbcNum(b.volume);
+        parsed.push({
+          ts,
+          o: parseCnbcNum(b.open) || c,
+          h: parseCnbcNum(b.high) || c,
+          l: parseCnbcNum(b.low) || c,
+          px: c,
+          vol: Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0,
+          ext: false,
+          dateIso: info.dateIso,
+          timeLbl: ovFormatLocalTime(ts, exTz, true),
+        });
+      }
+      parsed.sort((a, b) => a.ts - b.ts);
+      if (!parsed.length) return null;
+      const uniqDays = [];
+      for (let i = 0; i < parsed.length; i++) {
+        if (!uniqDays.length || uniqDays[uniqDays.length - 1] !== parsed[i].dateIso) uniqDays.push(parsed[i].dateIso);
+      }
+      const keepDays = new Set(uniqDays.slice(-5));
+      const pts = parsed.filter((p) => keepDays.has(p.dateIso));
+      if (!pts.length) return null;
+      return ovBuildStatsFromPts(pts, pts[0].o, true, pts[pts.length - 1].dateIso);
+    }
+
+    if (sym.provider === "coinbase" || sym.provider === "qq") {
+      const hrRows = await fetchVolHourlyRows(sym, { signal });
+      if (signal && signal.aborted) return null;
+      if (!hrRows || !hrRows.length) return null;
+      const cutTs = hrRows[hrRows.length - 1][0] - 5 * DAY_SEC;
+      const slice = hrRows.filter((r) => r[0] >= cutTs);
+      const pts = slice.map((r) => ({
+        ts: r[0], o: r[1], h: r[2], l: r[3], px: r[4], vol: r[5] || 0,
+        ext: false,
+        dateIso: new Date(r[0] * 1000).toISOString().slice(0, 10),
+        timeLbl: ovFormatLocalTime(r[0], sym.provider === "qq" ? exTz : undefined, true),
+      }));
+      if (!pts.length) return null;
+      return ovBuildStatsFromPts(pts, pts[0].o, true, pts[pts.length - 1].dateIso);
+    }
+    return null;
+  }
+
+  async function fetchOvDailyRange(sym, rng, signal) {
+    let rows = [];
+    if (activeSymbol && activeSymbol.id === sym.id && DAILY.length > 0) {
+      const divInfo = await loadCachedDivInfoForSymbol(sym);
+      rows = corrApplyCleanDailyRows(sym, DAILY, null, null, divInfo);
+    }
+    if (!rows.length) {
+      rows = await fetchCorrDailyRows(sym, { deepHistory: rng === "5Y" || rng === "ALL", signal });
+    }
+    if (signal && signal.aborted) return null;
+    if (!rows || !rows.length) return null;
+
+    const lastDate = String(rows[rows.length - 1][0] || "");
+    let cutoff = "";
+    if (rng === "1M") cutoff = addDaysIso(lastDate, -31);
+    else if (rng === "6M") cutoff = addDaysIso(lastDate, -183);
+    else if (rng === "YTD") cutoff = `${lastDate.slice(0, 4)}-01-01`;
+    else if (rng === "1Y") cutoff = addDaysIso(lastDate, -366);
+    else if (rng === "5Y") cutoff = addDaysIso(lastDate, -1827);
+    else if (rng === "5D") cutoff = addDaysIso(lastDate, -7);
+    else if (rng === "1D") cutoff = addDaysIso(lastDate, -31);
+
+    let startIdx = 0;
+    if (cutoff) {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i][0] < cutoff) { startIdx = i + 1; break; }
+      }
+    }
+    if (rows.length - startIdx < 2) startIdx = Math.max(0, rows.length - 2);
+    const refPx = startIdx > 0 ? rows[startIdx - 1][4] : rows[startIdx][1];
+    const slice = rows.slice(startIdx);
+    const pts = slice.map((r) => ({
+      ts: tsFromDateIso(r[0]),
+      o: r[1],
+      h: r[2],
+      l: r[3],
+      px: r[4],
+      vol: r[5] || 0,
+      ext: false,
+      dateIso: r[0],
+      timeLbl: r[0],
+    }));
+    return ovBuildStatsFromPts(pts, refPx, false, lastDate);
+  }
+
+  function renderAndroidOverviewHero() {
+    if (!ovSym) return;
+    const sym = ovSym;
+    const liveQ = ovGetBestLiveQuote(sym);
+    const pts = ovSeries && Array.isArray(ovSeries.pts) ? ovSeries.pts : [];
+    const scrubbing = ovScrubActive && ovScrubIdx >= 0 && ovScrubIdx < pts.length;
+    let curPx = NaN;
+    let refPx = NaN;
+    let periodTxt = t(OV_RANGE_LABELS[ovRange] || ovRange);
+
+    if (scrubbing) {
+      const pt = pts[ovScrubIdx];
+      curPx = pt.px;
+      refPx = ovSeries.refPx;
+      periodTxt = pt.timeLbl || pt.dateIso || "";
+    } else if (ovRange === "1D" && liveQ && Number.isFinite(liveQ.px)) {
+      curPx = liveQ.px;
+      refPx = Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0
+        ? liveQ.prevClose
+        : (ovSeries && Number.isFinite(ovSeries.refPx) ? ovSeries.refPx : NaN);
+    } else if (pts.length) {
+      curPx = pts[pts.length - 1].px;
+      refPx = ovSeries.refPx;
+    } else if (liveQ && Number.isFinite(liveQ.px)) {
+      curPx = liveQ.px;
+      refPx = liveQ.prevClose;
+    }
+
+    if (tvOvPxEl) tvOvPxEl.textContent = Number.isFinite(curPx) ? fmtWlPrice(sym, curPx) : "\u2014";
+    if (tvOvCcyEl) tvOvCcyEl.textContent = ovCurrencyCode(sym);
+
+    let diff = NaN, pct = NaN;
+    if (Number.isFinite(curPx) && Number.isFinite(refPx) && refPx > 0) {
+      diff = curPx - refPx;
+      pct = (diff / refPx) * 100;
+    } else if (!scrubbing && ovRange === "1D" && liveQ && Number.isFinite(liveQ.chgPct)) {
+      pct = liveQ.chgPct;
+    }
+    if (tvOvChgEl) {
+      if (Number.isFinite(pct)) {
+        const sign = pct > 0 ? "+" : "";
+        const dec = typeof priceDecimalsFor === "function" ? priceDecimalsFor(sym, curPx) : 2;
+        const absDiffStr = Number.isFinite(diff) ? Math.abs(diff).toFixed(dec) : "";
+        const signedDiff = absDiffStr ? `${diff > 0 ? "+" : diff < 0 ? "-" : ""}${absDiffStr}` : "";
+        tvOvChgEl.textContent = signedDiff ? `${signedDiff} (${sign}${pct.toFixed(2)}%)` : `${sign}${pct.toFixed(2)}%`;
+        tvOvChgEl.className = "tv-ov-chg mono " + (pct > 0 ? "up" : pct < 0 ? "down" : "");
+      } else {
+        tvOvChgEl.textContent = "\u2014";
+        tvOvChgEl.className = "tv-ov-chg mono";
+      }
+    }
+    if (tvOvPeriodEl) tvOvPeriodEl.textContent = periodTxt;
+
+    if (tvOvStatusEl) {
+      let stTxt = "";
+      let stCls = "";
+      if (sym.provider === "coinbase") {
+        stTxt = t("24/7 Live");
+        stCls = "live";
+      } else if (liveQ && liveQ.status) {
+        if (liveQ.status === "REG_MKT") { stTxt = t("Market Open"); stCls = "live"; }
+        else if (liveQ.status === "PRE_MKT") { stTxt = t("Pre-Mkt"); stCls = "ext"; }
+        else if (liveQ.status === "POST_MKT") { stTxt = t("After-Hrs"); stCls = "ext"; }
+        else { stTxt = t("Market Closed"); stCls = ""; }
+      }
+      tvOvStatusEl.hidden = !stTxt;
+      tvOvStatusEl.textContent = stTxt;
+      tvOvStatusEl.className = "tv-ov-status" + (stCls ? ` ${stCls}` : "");
+    }
+
+    if (tvOvExtEl) {
+      const ext = !scrubbing && liveQ && liveQ.ext && Number.isFinite(liveQ.ext.px) ? liveQ.ext : null;
+      if (ext) {
+        const sess = ext.tag === "PM" ? t("Pre-Mkt") : t("After-Hrs");
+        const ePx = fmtWlPrice(sym, ext.px);
+        const ePct = Number.isFinite(ext.chgPct) ? fmtPctChange(ext.chgPct) : "";
+        const eCls = Number.isFinite(ext.chgPct) ? (ext.chgPct > 0 ? "up" : ext.chgPct < 0 ? "down" : "") : "";
+        tvOvExtEl.textContent = "";
+        const lblSp = document.createElement("span");
+        lblSp.textContent = `${sess}: ${ePx} `;
+        tvOvExtEl.appendChild(lblSp);
+        if (ePct) {
+          const pSp = document.createElement("span");
+          pSp.className = eCls;
+          pSp.textContent = `(${ePct})`;
+          tvOvExtEl.appendChild(pSp);
+        }
+        tvOvExtEl.hidden = false;
+      } else {
+        tvOvExtEl.hidden = true;
+      }
+    }
+  }
+
+  function renderAndroidOverviewStats() {
+    if (!ovSym || !tvOvStatsGridEl || !tvOvRangeBarsEl) return;
+    const sym = ovSym;
+    const liveQ = ovGetBestLiveQuote(sym);
+    const isAct = Boolean(activeSymbol && activeSymbol.id === sym.id && DAILY.length > 0);
+    const lastDaily = isAct ? DAILY[DAILY.length - 1] : null;
+    const prevDaily = isAct && DAILY.length >= 2 ? DAILY[DAILY.length - 2] : null;
+    const curPx = liveQ && Number.isFinite(liveQ.px)
+      ? liveQ.px
+      : (ovSeries && ovSeries.pts.length ? ovSeries.pts[ovSeries.pts.length - 1].px : (lastDaily ? lastDaily[4] : NaN));
+
+    const prevClose = (liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0)
+      ? liveQ.prevClose
+      : (ovRange === "1D" && ovSeries && Number.isFinite(ovSeries.refPx) ? ovSeries.refPx : (prevDaily ? prevDaily[4] : NaN));
+    const sameSessDaily = Boolean(lastDaily && ovSeries && ovSeries.sessDate && lastDaily[0] === ovSeries.sessDate);
+    let regOpen = NaN;
+    if (ovRange === "1D" && ovSeries && Array.isArray(ovSeries.pts)) {
+      for (let i = 0; i < ovSeries.pts.length; i++) {
+        if (!ovSeries.pts[i].ext) { regOpen = Number.isFinite(ovSeries.pts[i].o) ? ovSeries.pts[i].o : ovSeries.pts[i].px; break; }
+      }
+    }
+    const dayOpen = sameSessDaily
+      ? lastDaily[1]
+      : (Number.isFinite(regOpen) ? regOpen : ((ovRange === "1D" && ovSeries && Number.isFinite(ovSeries.openPx)) ? ovSeries.openPx : (lastDaily ? lastDaily[1] : NaN)));
+    const dayHigh = sameSessDaily
+      ? lastDaily[2]
+      : ((ovRange === "1D" && ovSeries && Number.isFinite(ovSeries.highPx)) ? ovSeries.highPx : (lastDaily ? lastDaily[2] : NaN));
+    const dayLow = sameSessDaily
+      ? lastDaily[3]
+      : ((ovRange === "1D" && ovSeries && Number.isFinite(ovSeries.lowPx)) ? ovSeries.lowPx : (lastDaily ? lastDaily[3] : NaN));
+    const dayVol = sameSessDaily && lastDaily[5] > 0
+      ? lastDaily[5]
+      : ((ovRange === "1D" && ovSeries && ovSeries.totalVol > 0) ? ovSeries.totalVol : (lastDaily ? lastDaily[5] : NaN));
+
+    let hi52 = -Infinity, lo52 = Infinity;
+    let mtv30 = NaN;
+    if (isAct && DAILY.length >= 2) {
+      const lastD = DAILY[DAILY.length - 1][0];
+      const cut52 = addDaysIso(lastD, -365);
+      for (let i = DAILY.length - 1; i >= 0; i--) {
+        const r = DAILY[i];
+        if (r[0] < cut52) break;
+        if (r[2] > hi52) hi52 = r[2];
+        if (r[3] < lo52) lo52 = r[3];
+      }
+      if (typeof computeMonthlyTradingValue === "function") {
+        const v = computeMonthlyTradingValue(DAILY, sym);
+        if (Number.isFinite(v) && v > 0) mtv30 = v;
+      }
+    }
+    if (!Number.isFinite(hi52)) hi52 = NaN;
+    if (!Number.isFinite(lo52)) lo52 = NaN;
+
+    // Range bars (Day's Range + 52W Range)
+    tvOvRangeBarsEl.textContent = "";
+    const addRangeBar = (label, lo, hi, cur) => {
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo || !Number.isFinite(cur)) return;
+      const pct = Math.max(0, Math.min(100, ((cur - lo) / (hi - lo)) * 100));
+      const item = document.createElement("div");
+      item.className = "tv-ov-rb-item";
+      const head = document.createElement("div");
+      head.className = "tv-ov-rb-head";
+      head.textContent = t(label);
+      const track = document.createElement("div");
+      track.className = "tv-ov-rb-track";
+      const fill = document.createElement("div");
+      fill.className = "tv-ov-rb-fill";
+      fill.style.width = `${pct.toFixed(1)}%`;
+      const dot = document.createElement("div");
+      dot.className = "tv-ov-rb-dot";
+      dot.style.left = `${pct.toFixed(1)}%`;
+      track.append(fill, dot);
+      const vals = document.createElement("div");
+      vals.className = "tv-ov-rb-vals";
+      const sLo = document.createElement("span");
+      sLo.textContent = fmtWlPrice(sym, lo);
+      const sHi = document.createElement("span");
+      sHi.textContent = fmtWlPrice(sym, hi);
+      vals.append(sLo, sHi);
+      item.append(head, track, vals);
+      tvOvRangeBarsEl.appendChild(item);
+    };
+    addRangeBar("Day's Range", dayLow, dayHigh, curPx);
+    addRangeBar("52W Range", lo52, hi52, curPx);
+
+    // Key Stats 2-column grid
+    tvOvStatsGridEl.textContent = "";
+    const addStat = (k, v) => {
+      const box = document.createElement("div");
+      box.className = "tv-ov-stat";
+      const ke = document.createElement("span");
+      ke.className = "tv-ov-stat-k";
+      ke.textContent = t(k);
+      const ve = document.createElement("span");
+      ve.className = "tv-ov-stat-v";
+      ve.textContent = v;
+      box.append(ke, ve);
+      tvOvStatsGridEl.appendChild(box);
+    };
+    addStat("Open", Number.isFinite(dayOpen) ? fmtWlPrice(sym, dayOpen) : "\u2014");
+    addStat("Prev Close", Number.isFinite(prevClose) ? fmtWlPrice(sym, prevClose) : "\u2014");
+    addStat("Day High", Number.isFinite(dayHigh) ? fmtWlPrice(sym, dayHigh) : "\u2014");
+    addStat("Day Low", Number.isFinite(dayLow) ? fmtWlPrice(sym, dayLow) : "\u2014");
+    if (Number.isFinite(hi52) && Number.isFinite(lo52)) {
+      addStat("52W High", fmtWlPrice(sym, hi52));
+      addStat("52W Low", fmtWlPrice(sym, lo52));
+    }
+    const volTxt = Number.isFinite(dayVol) && dayVol > 0 ? fmtCompact(dayVol, false, "", "full") : "\u2014";
+    addStat("Volume", volTxt);
+    if (Number.isFinite(mtv30) && mtv30 > 0) {
+      const pfx = currencyPrefix(sym) || "$";
+      addStat("30D Value", fmtCompact(mtv30, false, pfx, "full"));
+    }
+
+    // ETF / Underlying asset quick-link card (reusing resolveSymbolProfile from symbol-info.js)
+    if (tvOvBaseCardEl) {
+      const prof = typeof resolveSymbolProfile === "function" ? resolveSymbolProfile(sym, null) : null;
+      const bi = prof && prof.baseInfo && prof.baseInfo.baseId ? prof.baseInfo : null;
+      if (bi) {
+        tvOvBaseCardEl.textContent = "";
+        const left = document.createElement("div");
+        left.className = "tv-ov-base-txt";
+        const ke = document.createElement("span");
+        ke.className = "tv-ov-base-k";
+        ke.textContent = bi.kind === "etf" ? t("Base / Underlying Ticker") : t("Related Underlying Asset");
+        const ve = document.createElement("span");
+        ve.className = "tv-ov-base-v";
+        ve.textContent = `${bi.baseLabel}${bi.exposure ? ` \u00b7 ${bi.exposure}` : ""}`;
+        left.append(ke, ve);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "tv-ov-base-btn";
+        btn.textContent = `${bi.baseLabel} \u2192`;
+        btn.addEventListener("click", () => {
+          const bSym = resolveInitialSymbol(bi.baseId);
+          if (bSym) {
+            setSymbol(bSym.id);
+            openAndroidOverview(bSym);
+          }
+        });
+        tvOvBaseCardEl.append(left, btn);
+        tvOvBaseCardEl.hidden = false;
+      } else {
+        tvOvBaseCardEl.hidden = true;
+      }
+    }
+  }
+
+  function scheduleAndroidOverviewDraw() {
+    if (ovDrawRaf) return;
+    ovDrawRaf = requestAnimationFrame(() => {
+      ovDrawRaf = 0;
+      drawAndroidOverviewChart();
+    });
+  }
+
+  function drawAndroidOverviewChart() {
+    if (!tvOvCanvas || !tvOvChartWrapEl || !tvOvViewEl || tvOvViewEl.hidden) return;
+    const rect = tvOvChartWrapEl.getBoundingClientRect();
+    const cssW = Math.max(100, Math.floor(rect.width));
+    const cssH = Math.max(140, Math.floor(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const pxW = Math.round(cssW * dpr);
+    const pxH = Math.round(cssH * dpr);
+    if (tvOvCanvas.width !== pxW || tvOvCanvas.height !== pxH) {
+      tvOvCanvas.width = pxW;
+      tvOvCanvas.height = pxH;
+    }
+    const ctx = tvOvCanvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const cs = getComputedStyle(document.documentElement);
+    const bgCol = cs.getPropertyValue("--bg").trim() || "#ffffff";
+    const gridCol = cs.getPropertyValue("--grid").trim() || "#e2e8f0";
+    const mutedCol = cs.getPropertyValue("--muted").trim() || "#64748b";
+    const textCol = cs.getPropertyValue("--text").trim() || "#0f172a";
+    const isDark = Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+
+    ctx.fillStyle = bgCol;
+    ctx.fillRect(0, 0, cssW, cssH);
+
+    const pts = ovSeries && Array.isArray(ovSeries.pts) ? ovSeries.pts : [];
+    if (!pts.length) {
+      if (tvOvLoadingEl && tvOvLoadingEl.hidden) {
+        ctx.fillStyle = mutedCol;
+        ctx.font = "600 12.5px var(--sans), system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(t("No intraday data available"), cssW / 2, cssH / 2);
+      }
+      return;
+    }
+
+    const padL = 8;
+    const padR = 54;
+    const padT = 18;
+    const padB = 22;
+    const plotW = Math.max(40, cssW - padL - padR);
+    const plotH = Math.max(60, cssH - padT - padB);
+
+    const refPx = ovSeries.refPx;
+    const lastPx = pts[pts.length - 1].px;
+    const isUp = Number.isFinite(refPx) ? lastPx >= refPx : true;
+    const strokeCol = isUp ? "#089981" : "#f23645";
+    const gradTop = isUp
+      ? (isDark ? "rgba(16, 185, 129, 0.28)" : "rgba(8, 153, 129, 0.20)")
+      : (isDark ? "rgba(239, 68, 68, 0.28)" : "rgba(242, 54, 69, 0.18)");
+    const gradBot = isUp ? "rgba(8, 153, 129, 0)" : "rgba(242, 54, 69, 0)";
+
+    let minP = Infinity, maxP = -Infinity, maxVol = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i].px;
+      if (p < minP) minP = p;
+      if (p > maxP) maxP = p;
+      if (pts[i].vol > maxVol) maxVol = pts[i].vol;
+    }
+    if (ovRange === "1D" && Number.isFinite(refPx) && refPx > 0) {
+      if (refPx < minP) minP = refPx;
+      if (refPx > maxP) maxP = refPx;
+    }
+    let span = maxP - minP;
+    if (!(span > 0)) {
+      const pad = Math.max(Math.abs(maxP) * 0.01, 1e-6);
+      minP -= pad;
+      maxP += pad;
+    } else {
+      minP -= span * 0.12;
+      maxP += span * 0.08;
+    }
+    span = maxP - minP;
+
+    const xOf = (i) => padL + (pts.length === 1 ? plotW * 0.5 : (i / (pts.length - 1)) * plotW);
+    const yOf = (v) => padT + ((maxP - v) / span) * plotH;
+
+    // 1. Extended-hours subtle shaded zones on 1D
+    if (ovRange === "1D") {
+      ctx.fillStyle = isDark ? "rgba(251, 191, 36, 0.07)" : "rgba(217, 119, 6, 0.055)";
+      let extStart = -1;
+      for (let i = 0; i <= pts.length; i++) {
+        const isExt = i < pts.length && Boolean(pts[i].ext);
+        if (isExt && extStart < 0) extStart = i;
+        else if (!isExt && extStart >= 0) {
+          const x0 = xOf(extStart);
+          const x1 = xOf(i - 1);
+          ctx.fillRect(x0, padT, Math.max(2, x1 - x0), plotH);
+          extStart = -1;
+        }
+      }
+    }
+
+    // 2. Horizontal grid lines & compact right price axis labels
+    const ticks = 4;
+    ctx.strokeStyle = gridCol;
+    ctx.lineWidth = 1;
+    ctx.font = "600 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = mutedCol;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    for (let k = 0; k < ticks; k++) {
+      const frac = k / (ticks - 1);
+      const v = maxP - frac * span;
+      const y = Math.round(padT + frac * plotH) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+      ctx.fillText(fmtWlPrice(ovSym, v), padL + plotW + 5, y);
+    }
+
+    // 3. Subtle bottom volume mini-bars (12% height)
+    if (maxVol > 0) {
+      const volH = plotH * 0.14;
+      const barW = Math.max(1.2, Math.min(4, (plotW / Math.max(1, pts.length)) * 0.65));
+      ctx.fillStyle = isDark ? "rgba(148, 163, 184, 0.22)" : "rgba(148, 163, 184, 0.28)";
+      for (let i = 0; i < pts.length; i++) {
+        const v = pts[i].vol;
+        if (!(v > 0)) continue;
+        const h = Math.max(1, (v / maxVol) * volH);
+        ctx.fillRect(xOf(i) - barW / 2, padT + plotH - h, barW, h);
+      }
+    }
+
+    // 4. Dotted previous-close reference line on 1D
+    if (ovRange === "1D" && Number.isFinite(refPx) && refPx >= minP && refPx <= maxP) {
+      const ry = Math.round(yOf(refPx)) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = mutedCol;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(padL, ry);
+      ctx.lineTo(padL + plotW, ry);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Area gradient fill + crisp price line
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const x = xOf(i), y = yOf(pts[i].px);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    ctx.lineTo(xOf(pts.length - 1), padT + plotH);
+    ctx.lineTo(xOf(0), padT + plotH);
+    ctx.closePath();
+    const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+    grad.addColorStop(0, gradTop);
+    grad.addColorStop(1, gradBot);
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    // 6. Live price badge on right axis & glowing end dot (when not scrubbing)
+    const activeIdx = ovScrubActive && ovScrubIdx >= 0 && ovScrubIdx < pts.length ? ovScrubIdx : (pts.length - 1);
+    const activePt = pts[activeIdx];
+    const ax = xOf(activeIdx);
+    const ay = yOf(activePt.px);
+
+    if (ovScrubActive) {
+      ctx.save();
+      ctx.strokeStyle = "#0284c7";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(ax, padT);
+      ctx.lineTo(ax, padT + plotH);
+      ctx.stroke();
+      ctx.restore();
+
+      // Floating timestamp pill at top
+      const tLbl = activePt.timeLbl || activePt.dateIso || "";
+      if (tLbl) {
+        ctx.font = "700 10.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+        const tw = ctx.measureText(tLbl).width + 12;
+        const tx = Math.max(padL, Math.min(padL + plotW - tw, ax - tw / 2));
+        ctx.fillStyle = "#0f172a";
+        ctx.beginPath();
+        ctx.roundRect(tx, 2, tw, 15, 4);
+        ctx.fill();
+        ctx.fillStyle = "#f8fafc";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(tLbl, tx + tw / 2, 9.5);
+      }
+    }
+
+    // Highlighted dot
+    ctx.beginPath();
+    ctx.arc(ax, ay, 4, 0, Math.PI * 2);
+    ctx.fillStyle = ovScrubActive ? "#0284c7" : strokeCol;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = bgCol;
+    ctx.stroke();
+
+    // Active price tag on right axis
+    const tagTxt = fmtWlPrice(ovSym, activePt.px);
+    const tagY = Math.max(padT + 8, Math.min(padT + plotH - 8, ay));
+    ctx.fillStyle = ovScrubActive ? "#0284c7" : strokeCol;
+    ctx.beginPath();
+    ctx.roundRect(padL + plotW + 2, tagY - 8, padR - 4, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "700 9.5px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tagTxt, padL + plotW + 5, tagY);
+
+    // 7. Bottom time axis labels (4 evenly spaced)
+    ctx.fillStyle = mutedCol;
+    ctx.font = "500 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.textBaseline = "top";
+    const xTicks = Math.min(4, pts.length);
+    for (let k = 0; k < xTicks; k++) {
+      const idx = xTicks === 1 ? 0 : Math.round((k / (xTicks - 1)) * (pts.length - 1));
+      const p = pts[idx];
+      let lbl = "";
+      if (ovRange === "1D") lbl = p.timeLbl || "";
+      else if (ovRange === "5D") lbl = (p.dateIso || "").slice(5);
+      else if (ovRange === "5Y" || ovRange === "ALL") lbl = (p.dateIso || "").slice(0, 4);
+      else lbl = (p.dateIso || "").slice(2, 7);
+      const x = xOf(idx);
+      ctx.textAlign = k === 0 ? "left" : (k === xTicks - 1 ? "right" : "center");
+      ctx.fillText(lbl, x, padT + plotH + 5);
+    }
+    void textCol;
+  }
+
+  function syncAndroidOverviewHeader() {
+    if (!ovSym) return;
+    const sym = ovSym;
+    if (tvOvAvEl) {
+      const av = typeof tvSymbolAvatar === "function" ? tvSymbolAvatar(sym) : { txt: sym.label.slice(0, 3), bg: "#0284c7" };
+      tvOvAvEl.textContent = av.txt;
+      tvOvAvEl.style.background = av.bg;
+    }
+    if (tvOvSymEl) tvOvSymEl.textContent = sym.label;
+    if (tvOvExchEl) {
+      const ex = sym.exchange || sym.source || "";
+      tvOvExchEl.textContent = ex;
+      tvOvExchEl.hidden = !ex;
+    }
+    if (tvOvNameEl) {
+      const nm = sym.desc && sym.desc !== sym.label ? sym.desc : (sym.source || "");
+      tvOvNameEl.textContent = nm;
+      tvOvNameEl.hidden = !nm;
+    }
+    if (tvOvStarBtn) {
+      const inWl = Boolean(Array.isArray(watchlist) && watchlist.includes(sym.id));
+      tvOvStarBtn.classList.toggle("starred", inWl);
+      tvOvStarBtn.title = inWl ? t("Remove from Watchlist") : t("Add to Watchlist");
+    }
+    if (tvOvFullTopLbl) tvOvFullTopLbl.textContent = t("Chart");
+    if (tvOvToChartLbl) tvOvToChartLbl.textContent = t("See on Bar Chart");
+    if (tvOvStatsTitleEl) tvOvStatsTitleEl.textContent = t("Key Stats");
+    if (tvOvRangesEl) {
+      const canIntra = ovSupportsIntraday(sym);
+      tvOvRangesEl.querySelectorAll("button[data-ovrng]").forEach((b) => {
+        const r = b.dataset.ovrng;
+        b.disabled = !canIntra && (r === "1D" || r === "5D");
+        b.classList.toggle("active", r === ovRange);
+        if (r === "ALL") b.textContent = t("All");
+      });
+    }
+  }
+
+  async function loadAndroidOverviewSeries(sym, rng, force = false) {
+    if (!sym) return;
+    if (ovAbort) { try { ovAbort.abort(); } catch (_) {} ovAbort = null; }
+    const myGen = ++ovGen;
+    const controller = new AbortController();
+    ovAbort = controller;
+    ovScrubActive = false;
+    ovScrubIdx = -1;
+
+    const ck = `${sym.id}|${rng}`;
+    const hit = !force ? ovSeriesCache.get(ck) : null;
+    if (hit && Date.now() - hit.ts < OV_CACHE_TTL_MS && hit.series && hit.series.pts.length) {
+      ovSeries = hit.series;
+      if (tvOvLoadingEl) tvOvLoadingEl.hidden = true;
+      renderAndroidOverviewHero();
+      renderAndroidOverviewStats();
+      scheduleAndroidOverviewDraw();
+      return;
+    }
+
+    if (tvOvLoadingEl) {
+      tvOvLoadingEl.textContent = t("Loading intraday data\u2026");
+      tvOvLoadingEl.hidden = false;
+    }
+    ovSeries = null;
+    scheduleAndroidOverviewDraw();
+
+    let series = null;
+    try {
+      if (rng === "1D" && ovSupportsIntraday(sym)) {
+        series = await fetchOvIntraday1D(sym, controller.signal);
+      } else if (rng === "5D" && ovSupportsIntraday(sym)) {
+        series = await fetchOvIntraday5D(sym, controller.signal);
+      }
+      if (!series && !(controller.signal.aborted)) {
+        series = await fetchOvDailyRange(sym, rng, controller.signal);
+      }
+    } catch (_) {}
+
+    if (myGen !== ovGen || controller.signal.aborted) return;
+    if (ovAbort === controller) ovAbort = null;
+    if (tvOvLoadingEl) tvOvLoadingEl.hidden = true;
+    ovSeries = series;
+    if (series && series.pts.length) {
+      ovSeriesCache.set(ck, { ts: Date.now(), series });
+      if (ovSeriesCache.size > 30) {
+        ovSeriesCache.delete(ovSeriesCache.keys().next().value);
+      }
+    }
+    renderAndroidOverviewHero();
+    renderAndroidOverviewStats();
+    scheduleAndroidOverviewDraw();
+  }
+
+  function openAndroidOverview(symOrId, rng = null) {
+    if (!isAndroidApp() || IS_EMBED || !tvOvViewEl) return;
+    const sym = typeof symOrId === "string" ? (SYMBOL_BY_ID.get(symOrId) || resolveInitialSymbol(symOrId)) : symOrId;
+    if (!sym) return;
+    ovSym = sym;
+    ovRange = rng || (ovSupportsIntraday(sym) ? "1D" : "1M");
+    ovScrubActive = false;
+    ovScrubIdx = -1;
+    if (tvOvScrollEl) tvOvScrollEl.scrollTop = 0;
+
+    // Warm the full candlestick chart in the background so switching to Bar Chart is instantaneous
+    if (!activeSymbol || activeSymbol.id !== sym.id) {
+      setSymbol(sym.id, false);
+    }
+    setAndroidTab("overview");
+    syncAndroidOverviewHeader();
+    renderAndroidOverviewHero();
+    renderAndroidOverviewStats();
+    loadAndroidOverviewSeries(sym, ovRange, false);
+  }
+
+  function syncAndroidOverviewLiveQuote(q) {
+    if (!isAndroidApp() || !ovSym || !tvOvViewEl || tvOvViewEl.hidden) return;
+    if (!q || q.symId !== ovSym.id) return;
+    if (ovRange === "1D" && ovSeries && Array.isArray(ovSeries.pts) && ovSeries.pts.length && Number.isFinite(q.price) && q.price > 0) {
+      const last = ovSeries.pts[ovSeries.pts.length - 1];
+      if (Math.abs(last.px - q.price) > 1e-12) {
+        last.px = q.price;
+        if (q.price > ovSeries.highPx) ovSeries.highPx = q.price;
+        if (q.price < ovSeries.lowPx) ovSeries.lowPx = q.price;
+        scheduleAndroidOverviewDraw();
+      }
+    }
+    if (!ovScrubActive) {
+      renderAndroidOverviewHero();
+      renderAndroidOverviewStats();
+    }
+  }
+
+  function syncAndroidOverviewLangUi() {
+    if (!isAndroidApp() || !ovSym) return;
+    syncAndroidOverviewHeader();
+    renderAndroidOverviewHero();
+    renderAndroidOverviewStats();
+    scheduleAndroidOverviewDraw();
+  }
+
+  function ovSwitchToBarChart() {
+    if (!ovSym) { setAndroidTab("chart"); return; }
+    if (!activeSymbol || activeSymbol.id !== ovSym.id) {
+      setSymbol(ovSym.id, false);
+    }
+    if (typeof setAndroidChartFromOverview === "function") setAndroidChartFromOverview(true);
+    setAndroidTab("chart");
+  }
+
+  // Interactive touch/pointer crosshair scrub on the intraday chart canvas
+  if (tvOvCanvas) {
+    const updateScrubFromX = (clientX) => {
+      const pts = ovSeries && Array.isArray(ovSeries.pts) ? ovSeries.pts : [];
+      if (!pts.length) return;
+      const rect = tvOvCanvas.getBoundingClientRect();
+      const padL = 8, padR = 54;
+      const plotW = Math.max(40, rect.width - padL - padR);
+      const frac = Math.max(0, Math.min(1, (clientX - rect.left - padL) / plotW));
+      const idx = Math.round(frac * (pts.length - 1));
+      if (idx !== ovScrubIdx || !ovScrubActive) {
+        ovScrubIdx = idx;
+        ovScrubActive = true;
+        renderAndroidOverviewHero();
+        scheduleAndroidOverviewDraw();
+      }
+    };
+    tvOvCanvas.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      // Leave right-edge 44px free for edge-swipe-back gesture
+      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+      if (e.pointerType === "touch" && vw > 0 && e.clientX >= vw - 44) return;
+      ovPointerState = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: e.pointerType === "mouse" ? "scrub" : "pending" };
+      if (e.pointerType === "mouse") {
+        try { tvOvCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+        updateScrubFromX(e.clientX);
+      }
+    });
+    tvOvCanvas.addEventListener("pointermove", (e) => {
+      const st = ovPointerState;
+      if (!st || e.pointerId !== st.id) return;
+      if (st.mode === "pending") {
+        const dx = Math.abs(e.clientX - st.x);
+        const dy = Math.abs(e.clientY - st.y);
+        if (dy > 14 && dy > dx * 1.2) {
+          ovPointerState = null; // vertical page scroll
+          return;
+        }
+        if (dx >= 8) {
+          st.mode = "scrub";
+          try { tvOvCanvas.setPointerCapture(e.pointerId); } catch (_) {}
+        } else {
+          return;
+        }
+      }
+      if (st.mode === "scrub") {
+        e.preventDefault();
+        updateScrubFromX(e.clientX);
+      }
+    });
+    const endScrub = (e) => {
+      if (ovPointerState && e.pointerId === ovPointerState.id) {
+        ovPointerState = null;
+      }
+      if (ovScrubActive) {
+        ovScrubActive = false;
+        ovScrubIdx = -1;
+        renderAndroidOverviewHero();
+        scheduleAndroidOverviewDraw();
+      }
+    };
+    tvOvCanvas.addEventListener("pointerup", endScrub);
+    tvOvCanvas.addEventListener("pointercancel", endScrub);
+  }
+
+  if (tvOvBackBtn) tvOvBackBtn.addEventListener("click", () => setAndroidTab("wl"));
+  if (tvOvFullTopBtn) tvOvFullTopBtn.addEventListener("click", ovSwitchToBarChart);
+  if (tvOvExpandBtn) tvOvExpandBtn.addEventListener("click", ovSwitchToBarChart);
+  if (tvOvToChartBtn) tvOvToChartBtn.addEventListener("click", ovSwitchToBarChart);
+  if (tvOvStarBtn) {
+    tvOvStarBtn.addEventListener("click", () => {
+      if (!ovSym) return;
+      toggleSymbolInWatchlist(ovSym.id);
+      syncAndroidOverviewHeader();
+    });
+  }
+  if (tvOvInfoBtn) {
+    tvOvInfoBtn.addEventListener("click", () => {
+      if (ovSym && typeof openSymbolInfoModal === "function") openSymbolInfoModal(ovSym);
+    });
+  }
+  if (tvOvRangesEl) {
+    tvOvRangesEl.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-ovrng]");
+      if (!b || b.disabled || !ovSym) return;
+      const nextRng = b.dataset.ovrng;
+      if (nextRng === ovRange) return;
+      ovRange = nextRng;
+      syncAndroidOverviewHeader();
+      loadAndroidOverviewSeries(ovSym, ovRange, false);
+    });
+  }
+  window.addEventListener("resize", () => {
+    if (tvOvViewEl && !tvOvViewEl.hidden) scheduleAndroidOverviewDraw();
+  });
+
+  window.__mtgAndroidOverviewState = () => ({
+    visible: Boolean(tvOvViewEl && !tvOvViewEl.hidden),
+    symId: ovSym ? ovSym.id : null,
+    symLabel: ovSym ? ovSym.label : null,
+    range: ovRange,
+    ptsCount: ovSeries && Array.isArray(ovSeries.pts) ? ovSeries.pts.length : 0,
+    isIntraday: Boolean(ovSeries && ovSeries.isIntraday),
+    pxTxt: tvOvPxEl ? tvOvPxEl.textContent : "",
+    chgTxt: tvOvChgEl ? tvOvChgEl.textContent : "",
+    loading: Boolean(tvOvLoadingEl && !tvOvLoadingEl.hidden),
+  });
 
 // === 99-boot.js ===
 

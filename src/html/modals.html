@@ -546,6 +546,78 @@
     </div>
     <div class="tv-menu-scroll" id="tv-menu-scroll"></div>
   </div>
+  <div class="tv-ov-view" id="tv-ov-view" hidden aria-label="Symbol Overview">
+    <div class="tv-ov-hdr">
+      <button type="button" class="tv-ov-back" id="tv-ov-back" title="Back to Watchlist" aria-label="Back">
+        <svg viewBox="0 0 22 22"><path d="M13.5 5.5 8 11l5.5 5.5"/></svg>
+      </button>
+      <div class="tv-ov-id">
+        <span class="wl-avatar tv-ov-av" id="tv-ov-av">BTC</span>
+        <div class="tv-ov-id-txt">
+          <div class="tv-ov-sym-line">
+            <span class="tv-ov-sym" id="tv-ov-sym">BTC/USD</span>
+            <span class="tv-ov-exch" id="tv-ov-exch">Coinbase</span>
+          </div>
+          <span class="tv-ov-name" id="tv-ov-name">Bitcoin</span>
+        </div>
+      </div>
+      <div class="tv-ov-hdr-acts">
+        <button type="button" class="tv-ov-ico" id="tv-ov-star" title="Watchlist" aria-label="Toggle Watchlist">
+          <svg viewBox="0 0 20 20"><path d="m10 2.5 2.35 4.76 5.25.76-3.8 3.7.9 5.23L10 14.48l-4.7 2.47.9-5.23-3.8-3.7 5.25-.76L10 2.5Z"/></svg>
+        </button>
+        <button type="button" class="tv-ov-ico" id="tv-ov-info" title="Symbol Info" aria-label="Symbol Info">
+          <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v4.5M10 6.5h.01"/></svg>
+        </button>
+        <button type="button" class="tv-ov-full-btn" id="tv-ov-full-top" title="Open Bar Chart">
+          <svg viewBox="0 0 18 18"><path d="M5.5 3v2.5m0 7V15M4 5.5h3v7H4zM12.5 4v2m0 5.5V14M11 6h3v5.5h-3z"/></svg>
+          <span id="tv-ov-full-top-lbl">Chart</span>
+        </button>
+      </div>
+    </div>
+    <div class="tv-ov-scroll" id="tv-ov-scroll">
+      <div class="tv-ov-hero">
+        <div class="tv-ov-px-row">
+          <span class="tv-ov-px mono" id="tv-ov-px">&mdash;</span>
+          <span class="tv-ov-ccy" id="tv-ov-ccy">USD</span>
+          <span class="tv-ov-status" id="tv-ov-status" hidden></span>
+        </div>
+        <div class="tv-ov-chg-row">
+          <span class="tv-ov-chg mono" id="tv-ov-chg">&mdash;</span>
+          <span class="tv-ov-period" id="tv-ov-period">Today</span>
+        </div>
+        <div class="tv-ov-ext-row mono" id="tv-ov-ext" hidden></div>
+      </div>
+      <div class="tv-ov-chart-wrap" id="tv-ov-chart-wrap">
+        <canvas id="tv-ov-canvas" class="tv-ov-canvas"></canvas>
+        <div class="tv-ov-loading" id="tv-ov-loading" hidden>Loading intraday data&hellip;</div>
+        <button type="button" class="tv-ov-expand" id="tv-ov-expand" title="Open Full Bar Chart" aria-label="Open Full Bar Chart">
+          <svg viewBox="0 0 20 20"><path d="M12.5 3.5H16.5v4M7.5 16.5H3.5v-4M16.5 3.5l-5 5M3.5 16.5l5-5"/></svg>
+        </button>
+      </div>
+      <div class="tv-ov-ranges" id="tv-ov-ranges" role="tablist" aria-label="Chart range">
+        <button type="button" class="active" data-ovrng="1D">1D</button>
+        <button type="button" data-ovrng="5D">5D</button>
+        <button type="button" data-ovrng="1M">1M</button>
+        <button type="button" data-ovrng="6M">6M</button>
+        <button type="button" data-ovrng="YTD">YTD</button>
+        <button type="button" data-ovrng="1Y">1Y</button>
+        <button type="button" data-ovrng="5Y">5Y</button>
+        <button type="button" data-ovrng="ALL">All</button>
+      </div>
+      <div class="tv-ov-cta-wrap">
+        <button type="button" class="tv-ov-cta" id="tv-ov-to-chart">
+          <svg viewBox="0 0 20 20"><path d="M6 3v3m0 8v3M4.5 6h3v8h-3zM14 4.5v2.5m0 6v2.5M12.5 7h3v6h-3z"/></svg>
+          <span id="tv-ov-to-chart-lbl">See on Bar Chart</span>
+        </button>
+      </div>
+      <div class="tv-ov-base-card" id="tv-ov-base-card" hidden></div>
+      <div class="tv-ov-stats-card">
+        <div class="tv-ov-sec-title" id="tv-ov-stats-title">Key Stats</div>
+        <div class="tv-ov-range-bars" id="tv-ov-range-bars"></div>
+        <div class="tv-ov-stats-grid" id="tv-ov-stats-grid"></div>
+      </div>
+    </div>
+  </div>
   <div class="tv-chart-bar" id="tv-chart-bar" hidden role="toolbar" aria-label="Chart controls">
     <div class="tv-cb-left">
       <button type="button" class="tv-cb-pill sym" id="tv-cb-sym" title="Switch symbol (swipe up/down for next/prev in watchlist)">

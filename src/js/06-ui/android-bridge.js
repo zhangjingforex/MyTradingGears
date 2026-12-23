@@ -97,24 +97,43 @@
     measure: "Measure",
   };
 
+  const ANDROID_OVERVIEW_PREF_KEY = "tv.androidOverviewOnTap";
+  let androidOverviewOnTap = (() => {
+    try {
+      const v = window.localStorage.getItem(ANDROID_OVERVIEW_PREF_KEY);
+      return v === "0" || v === "false" ? false : true;
+    } catch (_) { return true; }
+  })();
+  let androidChartFromOverview = false;
+
+  function shouldOpenAndroidOverview() {
+    return isAndroidApp() && Boolean(androidOverviewOnTap);
+  }
+  function setAndroidChartFromOverview(flag) {
+    androidChartFromOverview = Boolean(flag);
+  }
+
   var androidUiReady = false;
-  let androidActiveTab = "wl"; // "wl" | "chart" | "nl" | "th" | "menu"
+  let androidActiveTab = "wl"; // "wl" | "overview" | "chart" | "nl" | "th" | "menu"
   let tvActiveSheet = null; // null | "tf" | "draw" | "ind" | "more"
   let tvSheetOpenedAt = 0;
 
   function syncAndroidNavState(tab) {
     if (!androidUiReady || !isAndroidApp()) return;
     androidActiveTab = tab;
-    document.body.classList.remove("tv-tab-wl", "tv-tab-chart", "tv-tab-nl", "tv-tab-th", "tv-tab-menu");
+    document.body.classList.remove("tv-tab-wl", "tv-tab-overview", "tv-tab-chart", "tv-tab-nl", "tv-tab-th", "tv-tab-menu");
     document.body.classList.add(`tv-tab-${tab}`);
+    const navHighlight = tab === "overview" ? "wl" : tab;
     if (tvNavEl) {
       tvNavEl.hidden = false;
       tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
-        b.classList.toggle("active", b.dataset.tvtab === tab);
+        b.classList.toggle("active", b.dataset.tvtab === navHighlight);
       });
     }
     if (tvChartBarEl) tvChartBarEl.hidden = tab !== "chart";
     if (tvMenuViewEl) tvMenuViewEl.hidden = tab !== "menu";
+    const ovEl = document.getElementById("tv-ov-view");
+    if (ovEl) ovEl.hidden = tab !== "overview";
     syncAndroidChartBar();
   }
 
@@ -122,10 +141,15 @@
     if (!isAndroidApp() || IS_EMBED) return;
     closeTvSheet();
     closeAllPopovers();
+    if (tab !== "chart") androidChartFromOverview = false;
     if (tab === "wl" || tab === "nl" || tab === "th") {
       if (tvMenuViewEl) tvMenuViewEl.hidden = true;
       openSidePanel(tab, false, false);
       syncAndroidNavState(tab);
+    } else if (tab === "overview") {
+      if (tvMenuViewEl) tvMenuViewEl.hidden = true;
+      if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
+      syncAndroidNavState("overview");
     } else if (tab === "menu") {
       if (sidePanel && !sidePanel.hidden) closeSidePanel(false);
       syncAndroidNavState("menu");
@@ -538,6 +562,16 @@
     ]);
 
     addSection("Preferences & Help", [
+      {
+        label: "Intraday Overview on Tap",
+        val: androidOverviewOnTap ? "ON" : "OFF",
+        on: androidOverviewOnTap,
+        onClick: () => {
+          androidOverviewOnTap = !androidOverviewOnTap;
+          try { window.localStorage.setItem(ANDROID_OVERVIEW_PREF_KEY, androidOverviewOnTap ? "1" : "0"); } catch (_) {}
+          renderTvMenuView();
+        },
+      },
       { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
       { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
     ]);
@@ -555,6 +589,7 @@
     }
     if (symCloseBtn) symCloseBtn.textContent = t("Close");
     syncAndroidChartBar();
+    if (typeof syncAndroidOverviewLangUi === "function") syncAndroidOverviewLangUi();
   }
 
   // Vertical swipe helper for TradingView's bottom Symbol & Timeframe pills.
@@ -618,7 +653,11 @@
 
   if (tvNavEl) {
     tvNavEl.querySelectorAll(".tv-nav-btn").forEach((b) => {
-      b.addEventListener("click", () => setAndroidTab(b.dataset.tvtab || "wl"));
+      b.addEventListener("click", () => {
+        const tab = b.dataset.tvtab || "wl";
+        if (tab === "chart") setAndroidChartFromOverview(androidActiveTab === "overview");
+        setAndroidTab(tab);
+      });
     });
   }
   attachVerticalSwipe(
@@ -779,7 +818,7 @@
   let androidEdgeSwipe = null;
 
   function canStartAndroidEdgeSwipe() {
-    if (!isAndroidApp() || IS_EMBED || androidActiveTab !== "chart") return false;
+    if (!isAndroidApp() || IS_EMBED || (androidActiveTab !== "chart" && androidActiveTab !== "overview")) return false;
     if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden) return false;
     if (nlConfirmModal && !nlConfirmModal.hidden) return false;
     if (corrModal && !corrModal.hidden) return false;
@@ -819,7 +858,12 @@
       sw.triggered = true;
       androidEdgeSwipe = null;
       if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag();
-      setAndroidTab("wl");
+      if (androidActiveTab === "chart" && androidChartFromOverview && activeSymbol && typeof openAndroidOverview === "function") {
+        androidChartFromOverview = false;
+        openAndroidOverview(activeSymbol);
+      } else {
+        setAndroidTab("wl");
+      }
       try { e.preventDefault(); e.stopPropagation(); } catch (_) {}
     }
   }
@@ -934,6 +978,11 @@
       if (isAndroidApp()) {
         if (androidActiveTab === "chart" && activeTool && activeTool !== "select") {
           setActiveTool("select");
+          return true;
+        }
+        if (androidActiveTab === "chart" && androidChartFromOverview && activeSymbol && typeof openAndroidOverview === "function") {
+          androidChartFromOverview = false;
+          openAndroidOverview(activeSymbol);
           return true;
         }
         if (androidActiveTab !== "wl") {

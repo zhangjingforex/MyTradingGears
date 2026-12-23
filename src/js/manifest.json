@@ -44,5 +44,6 @@
   "06-ui/trade-history.js",
   "07-modals/symbol-info.js",
   "06-ui/android-bridge.js",
+  "06-ui/android-overview.js",
   "99-boot.js"
 ]
