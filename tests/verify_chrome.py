@@ -2137,6 +2137,97 @@ def run_all(shots_dir=None):
             "aapl_name": aapl_info["name"],
         }
 
+        # 8n. Chart right-click menu & Watchlist item right-click menu -> Add ticker to any existing watchlist
+        orig_wls_8n = cdp.eval("localStorage.getItem('tv.watchlists')")
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BITU"})
+        wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BITU' && document.getElementById('readout')?.innerText.includes('Vol')", 25, "BITU load for add-to-any-watchlist ctx test")
+        time.sleep(0.3)
+
+        # 1) Candle bar chart right-click -> Add BITU to watchlist... -> Commodities
+        rect_cwl = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {l: r.left, t: r.top, w: r.width, h: r.height}; })()")
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {rect_cwl['l'] + rect_cwl['w'] * 0.4}, clientY: {rect_cwl['t'] + rect_cwl['h'] * 0.35} }}))")
+        time.sleep(0.15)
+        cdp.eval("document.querySelector('#ctx-menu [data-ctx-action=\"add-to-any-wl\"]')?.click()")
+        time.sleep(0.15)
+        chart_sub = cdp.eval("""(() => {
+          const sm = document.querySelector('#ctx-menu .ctx-submenu');
+          if (!sm || sm.hidden) return { open: false };
+          const r = sm.getBoundingClientRect();
+          const items = Array.from(sm.querySelectorAll('.ctx-sub-item')).map(b => ({
+            id: b.dataset.wlTargetId,
+            name: b.querySelector('.ctx-sub-name')?.textContent?.trim(),
+            disabled: b.disabled,
+            chk: b.querySelector('.ctx-sub-chk')?.textContent?.trim(),
+          }));
+          return { open: true, inViewport: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight, items };
+        })()""")
+        assert chart_sub["open"] and chart_sub["inViewport"] and len(chart_sub["items"]) >= 4, f"Chart add-to-watchlist submenu failed: {chart_sub}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "27_ctx_chart_add_wl.png")
+        cdp.eval("document.querySelector('#ctx-menu .ctx-sub-item[data-wl-target-id=\"wl_commodities\"]')?.click()")
+        time.sleep(0.2)
+        comm_has_bitu = cdp.eval("((JSON.parse(localStorage.getItem('tv.watchlists') || '{}').lists || []).find(l => l.id === 'wl_commodities')?.items || []).includes('US:BITU')")
+        assert comm_has_bitu and cdp.eval("document.getElementById('ctx-menu')?.hidden === true"), "Chart ctx menu did not add US:BITU to Commodities watchlist"
+
+        # Re-open chart ctx submenu -> Commodities must now show checkmark & be disabled
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {rect_cwl['l'] + rect_cwl['w'] * 0.4}, clientY: {rect_cwl['t'] + rect_cwl['h'] * 0.35} }}))")
+        time.sleep(0.12)
+        cdp.eval("document.querySelector('#ctx-menu [data-ctx-action=\"add-to-any-wl\"]')?.click()")
+        time.sleep(0.12)
+        comm_checked = cdp.eval("""(() => {
+          const b = document.querySelector('#ctx-menu .ctx-sub-item[data-wl-target-id="wl_commodities"]');
+          return { disabled: Boolean(b?.disabled), chk: b?.querySelector('.ctx-sub-chk')?.textContent?.trim() || '' };
+        })()""")
+        assert comm_checked["disabled"] and comm_checked["chk"] == "\u2713", f"Already-added watchlist item not marked with checkmark: {comm_checked}"
+        cdp.eval("document.getElementById('ctx-menu').hidden = true;")
+
+        # 2) Watchlist item right-click -> Add AAPL to watchlist... -> Crypto (verifies left-flip inside viewport on right sidebar!)
+        cdp.eval("if (document.getElementById('side-panel')?.hidden) document.getElementById('panel-btn')?.click(); document.querySelector('[data-stab=\"wl\"]')?.click();")
+        wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).some(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')", 15, "AAPL row in watchlist")
+        time.sleep(0.2)
+        cdp.eval("""(() => {
+          const row = Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL');
+          const r = row.getBoundingClientRect();
+          row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 30, clientY: r.top + 10 }));
+        })()""")
+        time.sleep(0.15)
+        cdp.eval("document.querySelector('#ctx-menu [data-ctx-action=\"add-to-any-wl\"]')?.click()")
+        time.sleep(0.15)
+        wl_sub = cdp.eval("""(() => {
+          const sm = document.querySelector('#ctx-menu .ctx-submenu');
+          if (!sm || sm.hidden) return { open: false };
+          const r = sm.getBoundingClientRect();
+          const defBtn = sm.querySelector('.ctx-sub-item[data-wl-target-id="wl_default"]');
+          const crBtn = sm.querySelector('.ctx-sub-item[data-wl-target-id="wl_crypto"]');
+          return {
+            open: true,
+            inViewport: r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight,
+            defDisabled: Boolean(defBtn?.disabled),
+            defChk: defBtn?.querySelector('.ctx-sub-chk')?.textContent?.trim() || '',
+            cryptoEnabled: Boolean(crBtn && !crBtn.disabled),
+          };
+        })()""")
+        assert wl_sub["open"] and wl_sub["inViewport"] and wl_sub["defDisabled"] and wl_sub["defChk"] == "\u2713" and wl_sub["cryptoEnabled"], f"Watchlist row add-to-watchlist submenu failed: {wl_sub}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "28_ctx_wl_add_wl.png")
+        cdp.eval("document.querySelector('#ctx-menu .ctx-sub-item[data-wl-target-id=\"wl_crypto\"]')?.click()")
+        time.sleep(0.2)
+        crypto_has_aapl = cdp.eval("((JSON.parse(localStorage.getItem('tv.watchlists') || '{}').lists || []).find(l => l.id === 'wl_crypto')?.items || []).includes('US:AAPL')")
+        assert crypto_has_aapl and cdp.eval("document.getElementById('ctx-menu')?.hidden === true"), "Watchlist row ctx menu did not add US:AAPL to Crypto watchlist"
+
+        if orig_wls_8n is not None:
+            cdp.eval(f"localStorage.setItem('tv.watchlists', {json.dumps(orig_wls_8n)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.watchlists' }}));")
+        else:
+            cdp.eval("localStorage.removeItem('tv.watchlists'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.watchlists' }));")
+        results["ctx_add_to_any_watchlist"] = {
+            "status": "PASS",
+            "chart_added_bitu_to_commodities": comm_has_bitu,
+            "wl_added_aapl_to_crypto": crypto_has_aapl,
+            "wl_submenu_in_viewport": wl_sub["inViewport"],
+        }
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

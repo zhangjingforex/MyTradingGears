@@ -151,6 +151,9 @@
         addItem(inWl ? `Remove ${activeSymbol.label} from ${wlTarget}` : `Add ${activeSymbol.label} to ${wlTarget}`, () => {
           toggleSymbolInWatchlist(activeSymbol.id);
         });
+        if (typeof appendAddToWatchlistCtxItem === "function") {
+          appendAddToWatchlistCtxItem(ctxMenu, activeSymbol);
+        }
         addItem(`Open ${activeSymbol.label} in new tab`, () => {
           const base = window.location.href.split("#")[0].split("?")[0];
           window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(activeSymbol)).replace(/%3A/gi, ":")}`, "_blank", "noopener,noreferrer");

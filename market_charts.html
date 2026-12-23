@@ -1528,6 +1528,67 @@
     z-index: 40;
   }
   .ctx-menu[hidden] { display: none; }
+  .ctx-sub-wrap { position: relative; }
+  .ctx-sub-trigger.open { background: var(--btn-hover); }
+  .ctx-sub-arrow { font-size: 10px; color: var(--muted); margin-left: 10px; flex-shrink: 0; }
+  .ctx-submenu {
+    position: fixed;
+    min-width: 192px;
+    max-width: 264px;
+    max-height: min(320px, 65vh);
+    overflow-y: auto;
+    background: var(--bg);
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-shadow: 0 10px 26px rgba(15, 23, 42, 0.18);
+    padding: 4px 0;
+    z-index: 42;
+  }
+  .ctx-submenu[hidden] { display: none; }
+  .ctx-sub-item {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 12px;
+    padding: 6px 10px;
+    text-align: left;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ctx-sub-item:hover:not(:disabled) { background: var(--btn-hover); }
+  .ctx-sub-item:disabled { opacity: 0.58; cursor: default; }
+  .ctx-sub-item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .ctx-sub-chk {
+    width: 12px;
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+    color: #0284c7;
+    text-align: center;
+  }
+  .ctx-sub-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ctx-sub-cnt {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    flex-shrink: 0;
+  }
 
   .toast-wrap {
     position: absolute;
@@ -2862,6 +2923,7 @@
     .sym-pop,
     .pop-menu,
     .ctx-menu,
+    .ctx-submenu,
     .nl-confirm-card {
       border-color: #3f4754;
       box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
@@ -31965,6 +32027,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     [/^Copy price \((.+)\)$/, (_, p) => `复制价格 (${p})`],
     [/^Copied (.+)$/, (_, p) => `已复制 ${p}`],
     [/^Add (.+) to "(.+)"$/, (_, s, w) => `将 ${s} 添加到“${ZH_EXACT[w] || w}”`],
+    [/^Add (.+) to watchlist\u2026$/, (_, s) => `将 ${s} 添加到指定自选列表…`],
     [/^Add (.+) to watchlist$/, (_, s) => `将 ${s} 添加到自选列表`],
     [/^Remove (.+) from "(.+)"$/, (_, s, w) => `从“${ZH_EXACT[w] || w}”移除 ${s}`],
     [/^Remove (.+) from watchlist$/, (_, s) => `从自选列表移除 ${s}`],
@@ -54326,7 +54389,8 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (wl.items.some((x) => wlItemMatches(x, sid))) {
           skipped++;
         } else {
-          wl.items.push(sid);
+          if (cfg.prepend) wl.items.unshift(sid);
+          else wl.items.push(sid);
           added++;
         }
       }
@@ -54837,6 +54901,145 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (wlListEl) wlListEl.scrollTop = prevScroll;
   }
 
+  function appendAddToWatchlistCtxItem(menuEl, sym) {
+    if (!menuEl || !sym || !sym.id || !Array.isArray(watchlists) || !watchlists.length) return;
+    const wrap = document.createElement("div");
+    wrap.className = "ctx-sub-wrap";
+
+    const trig = document.createElement("button");
+    trig.type = "button";
+    trig.className = "pop-item ctx-sub-trigger";
+    trig.dataset.ctxAction = "add-to-any-wl";
+    const lblSpan = document.createElement("span");
+    lblSpan.textContent = t(`Add ${sym.label} to watchlist\u2026`);
+    const arrow = document.createElement("span");
+    arrow.className = "ctx-sub-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.textContent = "\u25b8";
+    trig.append(lblSpan, arrow);
+
+    const sub = document.createElement("div");
+    sub.className = "ctx-submenu";
+    sub.hidden = true;
+    sub.setAttribute("role", "menu");
+    sub.setAttribute("aria-label", isZh() ? "选择目标自选列表" : "Select target watchlist");
+
+    const hdr = document.createElement("div");
+    hdr.className = "pop-hdr";
+    hdr.textContent = t("Watchlists");
+    sub.appendChild(hdr);
+
+    for (let i = 0; i < watchlists.length; i++) {
+      const wl = watchlists[i];
+      if (!wl || !wl.id) continue;
+      const alreadyIn = Array.isArray(wl.items) && wl.items.some((x) => wlItemMatches(x, sym.id));
+      const itemBtn = document.createElement("button");
+      itemBtn.type = "button";
+      itemBtn.className = "ctx-sub-item";
+      itemBtn.dataset.wlTargetId = wl.id;
+      if (alreadyIn) {
+        itemBtn.disabled = true;
+        itemBtn.title = isZh()
+          ? `${sym.label} 已在“${t(wl.name)}”中`
+          : `${sym.label} is already in "${wl.name}"`;
+      }
+      const left = document.createElement("span");
+      left.className = "ctx-sub-item-left";
+      const chk = document.createElement("span");
+      chk.className = "ctx-sub-chk";
+      chk.textContent = alreadyIn ? "\u2713" : "";
+      const nameEl = document.createElement("span");
+      nameEl.className = "ctx-sub-name";
+      nameEl.textContent = t(wl.name);
+      left.append(chk, nameEl);
+
+      const cntEl = document.createElement("span");
+      cntEl.className = "ctx-sub-cnt";
+      cntEl.textContent = String(Array.isArray(wl.items) ? wl.items.length : 0);
+
+      itemBtn.append(left, cntEl);
+      if (!alreadyIn) {
+        itemBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          menuEl.hidden = true;
+          const res = addSymbolsToWatchlist(wl.id, [sym.id], { prepend: true });
+          if (res && res.ok && res.added > 0) {
+            showToast(isZh()
+              ? `已将 ${sym.label} 添加到“${t(res.wlName)}”`
+              : `Added ${sym.label} to "${res.wlName}"`);
+          } else {
+            showToast(isZh()
+              ? `${sym.label} 已在“${t(wl.name)}”中`
+              : `${sym.label} is already in "${wl.name}"`);
+          }
+        });
+      }
+      sub.appendChild(itemBtn);
+    }
+
+    let closeTimer = null;
+    const cancelClose = () => { if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; } };
+    const hideSub = () => {
+      cancelClose();
+      sub.hidden = true;
+      trig.classList.remove("open");
+    };
+    const showSub = () => {
+      cancelClose();
+      if (!sub.hidden) return;
+      sub.hidden = false;
+      trig.classList.add("open");
+      const tr = trig.getBoundingClientRect();
+      const sw = sub.offsetWidth || 200;
+      const sh = sub.offsetHeight || 160;
+      const spaceRight = window.innerWidth - tr.right - 6;
+      const left = spaceRight >= sw
+        ? tr.right + 2
+        : Math.max(6, tr.left - sw - 2);
+      const top = Math.max(6, Math.min(window.innerHeight - sh - 6, tr.top - 4));
+      sub.style.left = `${Math.round(left)}px`;
+      sub.style.top = `${Math.round(top)}px`;
+    };
+    const scheduleClose = () => {
+      cancelClose();
+      closeTimer = setTimeout(hideSub, 180);
+    };
+
+    trig.addEventListener("pointerenter", (ev) => {
+      if (ev.pointerType !== "touch") showSub();
+    });
+    trig.addEventListener("pointerleave", (ev) => {
+      if (ev.pointerType !== "touch") scheduleClose();
+    });
+    trig.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (sub.hidden) showSub();
+      else hideSub();
+    });
+    sub.addEventListener("pointerenter", cancelClose);
+    sub.addEventListener("pointerleave", (ev) => {
+      if (ev.pointerType !== "touch") scheduleClose();
+    });
+    // Single delegated listener on menuEl hides any open submenu when hovering sibling items (no listener leak)
+    if (!menuEl._ctxSubOverBound) {
+      menuEl._ctxSubOverBound = true;
+      menuEl.addEventListener("pointerover", (ev) => {
+        if (ev.pointerType === "touch") return;
+        menuEl.querySelectorAll(".ctx-sub-wrap").forEach((w) => {
+          if (!w.contains(ev.target)) {
+            const sm = w.querySelector(".ctx-submenu");
+            const tg = w.querySelector(".ctx-sub-trigger");
+            if (sm && !sm.hidden) sm.hidden = true;
+            if (tg) tg.classList.remove("open");
+          }
+        });
+      });
+    }
+
+    wrap.append(trig, sub);
+    menuEl.appendChild(wrap);
+  }
+
   function openWatchlistRowContextMenu(e, it, idx, total) {
     e.preventDefault();
     e.stopPropagation();
@@ -54871,6 +55074,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (!replayBlind && typeof openSymbolInfoModal === "function") {
       addItem(`Symbol Info (${it.sym.label})\u2026`, () => openSymbolInfoModal(it.sym));
     }
+    appendAddToWatchlistCtxItem(ctxMenu, it.sym);
     const wlName = activeWatchlist().name;
     addItem(`Remove ${it.sym.label} from "${wlName}"`, () => {
       removeSymbolFromWatchlistConfirmed(it.sym.id, null);
@@ -57728,6 +57932,9 @@ ZYN|PTL LTD (Class A)|Q</script>
         addItem(inWl ? `Remove ${activeSymbol.label} from ${wlTarget}` : `Add ${activeSymbol.label} to ${wlTarget}`, () => {
           toggleSymbolInWatchlist(activeSymbol.id);
         });
+        if (typeof appendAddToWatchlistCtxItem === "function") {
+          appendAddToWatchlistCtxItem(ctxMenu, activeSymbol);
+        }
         addItem(`Open ${activeSymbol.label} in new tab`, () => {
           const base = window.location.href.split("#")[0].split("?")[0];
           window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(activeSymbol)).replace(/%3A/gi, ":")}`, "_blank", "noopener,noreferrer");
