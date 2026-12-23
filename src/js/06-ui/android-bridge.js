@@ -100,6 +100,7 @@
   var androidUiReady = false;
   let androidActiveTab = "wl"; // "wl" | "chart" | "nl" | "th" | "menu"
   let tvActiveSheet = null; // null | "tf" | "draw" | "ind" | "more"
+  let tvSheetOpenedAt = 0;
 
   function syncAndroidNavState(tab) {
     if (!androidUiReady || !isAndroidApp()) return;
@@ -211,6 +212,7 @@
     if (!tvSheetBackdropEl || !tvSheetBodyEl) return;
     closeAllPopovers();
     tvActiveSheet = kind;
+    tvSheetOpenedAt = performance.now();
     renderTvSheet(kind);
     tvSheetBackdropEl.hidden = false;
   }
@@ -555,10 +557,13 @@
     syncAndroidChartBar();
   }
 
-  // Vertical swipe helper for TradingView's bottom Symbol & Timeframe pills
+  // Vertical swipe helper for TradingView's bottom Symbol & Timeframe pills.
+  // Trigger onTap ONLY in `click` (never in `pointerup`) so overlays opened on tap
+  // cannot receive the browser's delayed compatibility `click` at the same coordinates!
   function attachVerticalSwipe(el, onSwipeUp, onSwipeDown, onTap) {
     if (!el) return;
     let st = null;
+    let suppressClickUntil = 0;
     el.addEventListener("pointerdown", (e) => {
       st = { id: e.pointerId, y: e.clientY, swiped: false };
     });
@@ -567,20 +572,24 @@
       const dy = e.clientY - st.y;
       if (Math.abs(dy) >= 26) {
         st.swiped = true;
+        suppressClickUntil = performance.now() + 450;
         if (dy < 0) onSwipeUp();
         else onSwipeDown();
       }
     });
     el.addEventListener("pointerup", (e) => {
       if (!st || e.pointerId !== st.id) return;
-      const didSwipe = st.swiped;
+      if (st.swiped) suppressClickUntil = performance.now() + 450;
       st = null;
-      if (!didSwipe && onTap) onTap();
     });
     el.addEventListener("pointercancel", () => { st = null; });
     el.addEventListener("click", (e) => {
-      // Keyboard / synthetic .click() fallback when no pointerdown occurred
-      if (e.detail === 0 && onTap) onTap();
+      if (performance.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (onTap) onTap();
     });
   }
 
@@ -631,6 +640,13 @@
   if (tvDrawBannerDone) tvDrawBannerDone.addEventListener("click", () => setActiveTool("select"));
   if (tvSheetCloseBtn) tvSheetCloseBtn.addEventListener("click", closeTvSheet);
   if (tvSheetBackdropEl) {
+    // Defense-in-depth ghost-click shield on touchscreens immediately after sheet opens
+    tvSheetBackdropEl.addEventListener("click", (e) => {
+      if (e.isTrusted && performance.now() - tvSheetOpenedAt < 250) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
     tvSheetBackdropEl.addEventListener("click", (e) => {
       if (e.target === tvSheetBackdropEl) closeTvSheet();
     });

@@ -433,18 +433,21 @@
     const rate = st.done / elapsedSec;
     const rem = Math.max(0, st.total - st.done);
     const etaStr = rate > 0.05 && rem > 0 ? fmtDurationShort(rem / rate) : "";
+    const anomPart = st.anomalies > 0
+      ? (isZh() ? ` · 修复 ${st.anomalies} 处异常` : ` \u00b7 ${st.anomalies} anom fixed`)
+      : "";
     if (syncRunning) {
       const stateLbl = syncPaused ? (isZh() ? "已暂停" : "Paused") : (isZh() ? "正在同步" : "Syncing");
       const ratePart = rate >= 0.1 ? ` \u00b7 ${rate.toFixed(1)}/s` : "";
       const etaPart = etaStr ? (isZh() ? ` · 预计剩余 ${etaStr}` : ` \u00b7 ETA ${etaStr}`) : "";
       syncStatusTxt.textContent = isZh()
-        ? `${stateLbl} ${st.done.toLocaleString()}/${st.total.toLocaleString()} (${pct}%) · 已更新 ${st.synced} · 已最新 ${st.fresh} · 失败 ${st.failed}${ratePart}${etaPart}`
-        : `${stateLbl} ${st.done.toLocaleString()}/${st.total.toLocaleString()} (${pct}%) \u00b7 Synced ${st.synced} \u00b7 Up-to-date ${st.fresh} \u00b7 Failed ${st.failed}${ratePart}${etaPart}`;
+        ? `${stateLbl} ${st.done.toLocaleString()}/${st.total.toLocaleString()} (${pct}%) · 已更新 ${st.synced} · 已最新 ${st.fresh}${anomPart} · 失败 ${st.failed}${ratePart}${etaPart}`
+        : `${stateLbl} ${st.done.toLocaleString()}/${st.total.toLocaleString()} (${pct}%) \u00b7 Synced ${st.synced} \u00b7 Up-to-date ${st.fresh}${anomPart} \u00b7 Failed ${st.failed}${ratePart}${etaPart}`;
     } else {
       const verb = st.cancelled ? (isZh() ? "已停止" : "Stopped") : (isZh() ? "同步完成" : "Completed");
       syncStatusTxt.textContent = isZh()
-        ? `${verb} ${st.done.toLocaleString()}/${st.total.toLocaleString()} · 已更新 ${st.synced} · 已最新 ${st.fresh} · 失败 ${st.failed} · 用时 ${fmtDurationShort(elapsedSec)}`
-        : `${verb} ${st.done.toLocaleString()}/${st.total.toLocaleString()} \u00b7 Synced ${st.synced} \u00b7 Up-to-date ${st.fresh} \u00b7 Failed ${st.failed} \u00b7 ${fmtDurationShort(elapsedSec)}`;
+        ? `${verb} ${st.done.toLocaleString()}/${st.total.toLocaleString()} · 已更新 ${st.synced} · 已最新 ${st.fresh}${anomPart} · 失败 ${st.failed} · 用时 ${fmtDurationShort(elapsedSec)}`
+        : `${verb} ${st.done.toLocaleString()}/${st.total.toLocaleString()} \u00b7 Synced ${st.synced} \u00b7 Up-to-date ${st.fresh}${anomPart} \u00b7 Failed ${st.failed} \u00b7 ${fmtDurationShort(elapsedSec)}`;
     }
     updateSyncMiniPill();
   }
@@ -502,7 +505,7 @@
   async function syncSingleSymbol(sym, tfMode, forceRefresh, signal) {
     const wantDaily = tfMode === "all" || tfMode === "daily";
     const wantHourly = (tfMode === "all" || tfMode === "hourly") && hasHourlyData(sym);
-    const dailyMeta = { fromCache: false };
+    const dailyMeta = { fromCache: false, anomEvents: 0, anomBars: 0, staleRuns: 0 };
     const hourlyMeta = { fromCache: false };
     let dBars = 0;
     let hBars = 0;
@@ -512,7 +515,8 @@
 
     if (wantDaily) {
       if (sym.provider === "index") {
-        dBars = buildIndexRows(sym.id).length;
+        const rows = corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, dailyMeta);
+        dBars = rows.length;
         dailyMeta.fromCache = true;
         dOk = dBars > 0;
       } else {
@@ -521,7 +525,7 @@
             forceRefresh,
             maxAgeMs: 12 * 3600 * 1000,
             saveToIdb: true,
-            deepHistory: forceRefresh,
+            deepHistory: true,
             signal,
             metaOut: dailyMeta,
           });
@@ -554,16 +558,21 @@
 
     const ok = wantDaily && wantHourly ? (dOk || hOk) : (wantDaily ? dOk : hOk);
     const allFresh = ok && (!wantDaily || dailyMeta.fromCache) && (!wantHourly || hourlyMeta.fromCache);
+    const anomEvents = Number(dailyMeta.anomEvents) || 0;
     const parts = [];
     if (wantDaily) parts.push(`1D:${dBars}`);
     if (wantHourly) parts.push(`1H:${hBars}`);
     else if (tfMode !== "daily") parts.push("1H:n/a");
+    if (anomEvents > 0 && anomalyFixEnabled) {
+      parts.push(isZh() ? `${anomEvents}处异常已修复` : `${anomEvents} anom fixed`);
+    }
     if (!ok && errMsg) parts.push(errMsg);
     return {
       status: !ok ? "fail" : (allFresh ? "fresh" : "ok"),
       detail: parts.join(" \u00b7 "),
       dBars,
       hBars,
+      anomalies: anomalyFixEnabled ? anomEvents : 0,
     };
   }
 
@@ -589,6 +598,7 @@
       synced: 0,
       fresh: 0,
       failed: 0,
+      anomalies: 0,
       startMs: Date.now(),
       scope,
       tfMode,
@@ -649,6 +659,7 @@
             syncProgressState.failed++;
             syncFailedSyms.push(sym);
           }
+          if (res.anomalies > 0) syncProgressState.anomalies += res.anomalies;
           if (res.dBars > 0 && isSpotSymbol(sym)) cachedStoreStats.dailyKeys.add(sym.id);
           if (res.hBars > 0 && isSpotSymbol(sym)) cachedStoreStats.hourlyKeys.add(sym.id);
           pushLog(sym, res);

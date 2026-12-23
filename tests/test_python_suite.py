@@ -363,6 +363,7 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
                     "id": "BTC-USD",
                     "gran": "daily",
                     "rows": [["2026-12-21", 90000, 92000, 89500, 91500, 5000]],
+                    "altFixes": [["2026-12-21", [90000, 92100, 89400, 91600, 5100, "Binance"]]],
                     "fullyLoaded": True,
                 }).encode("utf-8")
                 req = urllib.request.Request(
@@ -375,6 +376,11 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
                     self.assertEqual(r.status, 200)
                     self.assertTrue(json.loads(r.read().decode("utf-8")).get("ok"))
 
+                with opener.open(f"{base}/api/candles?id=BTC-USD&gran=daily", timeout=5) as r:
+                    rec_btc = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(len(rec_btc.get("altFixes") or []), 1)
+                    self.assertEqual(rec_btc["altFixes"][0][1][5], "Binance")
+
                 with opener.open(f"{base}/api/candles/stats", timeout=5) as r:
                     st = json.loads(r.read().decode("utf-8"))
                     self.assertEqual(st["countDaily"], 2)
@@ -382,6 +388,44 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
             finally:
                 httpd.shutdown()
                 httpd.server_close()
+
+    def test_non_destructive_stale_run_alt_fixes(self):
+        start = dt.date(2021, 1, 1)
+        rows = []
+        for i in range(15):
+            d = (start + dt.timedelta(days=i)).isoformat()
+            px = 0.25 + i * 0.005
+            rows.append([d, px, px + 0.02, px - 0.01, px + 0.003, 50000000.0])
+        for i in range(15, 20):
+            d = (start + dt.timedelta(days=i)).isoformat()
+            rows.append([d, 0.30, 0.30, 0.30, 0.30, 0.0])
+        for i in range(20, 23):
+            d = (start + dt.timedelta(days=i)).isoformat()
+            rows.append([d, 0.35, 0.38, 0.34, 0.37, 60000000.0])
+
+        raw_snapshot = [r[:] for r in rows]
+
+        def fake_alt(_pair, s_dt, e_dt):
+            out = []
+            cur = s_dt
+            while cur <= e_dt:
+                out.append({
+                    "date": cur.isoformat(),
+                    "open": "0.31", "high": "0.34", "low": "0.29", "close": "0.33", "volume": "75000000",
+                })
+                cur += dt.timedelta(days=1)
+            return out, "Binance"
+
+        alt_fixes, stale_runs = data_sync.collect_coinbase_stale_alt_fixes(
+            "XRP-USD", rows, alt_fetcher=fake_alt
+        )
+        self.assertEqual(stale_runs, 1)
+        self.assertEqual(rows, raw_snapshot, "Raw rows must remain untouched for non-destructive toggle")
+        af_by_d = {k: v for k, v in alt_fixes}
+        self.assertIn("2021-01-16", af_by_d)
+        self.assertIn("2021-01-20", af_by_d)
+        self.assertEqual(af_by_d["2021-01-18"][3], 0.33)
+        self.assertEqual(af_by_d["2021-01-18"][5], "Binance")
 
 
 if __name__ == "__main__":

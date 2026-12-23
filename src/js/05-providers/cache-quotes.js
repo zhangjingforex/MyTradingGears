@@ -329,6 +329,7 @@
         id: rec.id,
         gran: storeName,
         rows: rec.rows,
+        altFixes: Array.isArray(rec.altFixes) && rec.altFixes.length ? rec.altFixes : undefined,
         fullyLoaded: Boolean(rec.fullyLoaded),
         exhausted: Boolean(rec.exhausted),
         earliestTs: rec.earliestTs,

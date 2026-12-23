@@ -782,10 +782,13 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid candle payload"})
         return
       try:
+        raw_af = body.get("altFixes")
+        alt_fixes = raw_af if isinstance(raw_af, list) else None
         cnt = self.server.candles.put(
             sym_id,
             gran,
             rows,
+            alt_fixes=alt_fixes,
             fully_loaded=bool(body.get("fullyLoaded", True)),
             exhausted=bool(body.get("exhausted", False)),
             hist_ver=int(body.get("histVer") or 2),

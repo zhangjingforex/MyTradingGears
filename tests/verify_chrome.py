@@ -1230,6 +1230,7 @@ def run_all(shots_dir=None):
         cdp.call("Emulation.setDeviceMetricsOverride", {
             "width": 412, "height": 915, "deviceScaleFactor": 2, "mobile": True
         })
+        cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
         bridge_init_id = cdp.call("Page.addScriptToEvaluateOnNewDocument", {
             "source": """
               window.__ANDROID_CALLS = { alerts: [], guides: [], saves: [] };
@@ -1331,10 +1332,13 @@ def run_all(shots_dir=None):
             assert pinch_chk["bars"] < bars_before_pinch * 0.65 and abs(pinch_chk["savedZoom"] - pinch_chk["bars"]) < 2.0, f"Pinch zoom failed: before={bars_before_pinch}, after={pinch_chk}"
             target_bars = pinch_chk["bars"]
 
-            # Switch timeframe 1D -> 1W via Timeframe sheet -> actual visible bar count stays preserved!
-            cdp.eval("document.getElementById('tv-cb-tf')?.click()")
-            time.sleep(0.2)
-            assert cdp.eval("!document.getElementById('tv-sheet-backdrop')?.hidden && document.getElementById('tv-sheet-title')?.textContent === 'Timeframe'"), "Timeframe bottom sheet failed to open"
+            # Switch timeframe 1D -> 1W via REAL touch tap on #tv-cb-tf (regression check: must open Timeframe sheet, NOT ghost-click 2M!)
+            tf_pt = cdp.eval("(() => { const r = document.getElementById('tv-cb-tf').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": tf_pt["x"], "y": tf_pt["y"], "id": 1}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.35)
+            tf_after_tap = cdp.eval("({ sheetOpen: !document.getElementById('tv-sheet-backdrop')?.hidden, title: document.getElementById('tv-sheet-title')?.textContent, tf: document.getElementById('tv-cb-tf')?.textContent?.trim() })")
+            assert tf_after_tap == {"sheetOpen": True, "title": "Timeframe", "tf": "1D"}, f"Touch tap on #tv-cb-tf failed or ghost-clicked another timeframe: {tf_after_tap}"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "21_android_tv_tf_sheet.png")
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim() === '1W')?.click()")
@@ -1342,6 +1346,16 @@ def run_all(shots_dir=None):
             bars_1w = cdp.eval("window.__mtgVisibleBars()")
             assert cdp.eval("document.getElementById('tv-cb-tf')?.textContent?.trim() === '1W' && document.getElementById('tv-sheet-backdrop')?.hidden"), "Selecting 1W in Timeframe sheet failed"
             assert abs(bars_1w - target_bars) <= 2.5, f"1W timeframe did not keep zoomed bar count: target={target_bars}, got={bars_1w}"
+
+            # Also verify REAL touch tap on #tv-cb-sym opens Symbol Search cleanly without ghost-clicking a row underneath
+            sym_pt = cdp.eval("(() => { const r = document.getElementById('tv-cb-sym').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": sym_pt["x"], "y": sym_pt["y"], "id": 2}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.35)
+            sym_after_tap = cdp.eval("({ symPopOpen: !document.getElementById('sym-pop')?.hidden, sym: document.getElementById('sym-label')?.textContent })")
+            assert sym_after_tap == {"symPopOpen": True, "sym": "AAPL"}, f"Touch tap on #tv-cb-sym failed or ghost-clicked a symbol: {sym_after_tap}"
+            cdp.eval("document.getElementById('sym-close-btn')?.click()")
+            time.sleep(0.15)
 
             # Switch symbol AAPL -> BTC/USD -> NVDA (async CNBC load!) -> actual visible bar count stays preserved across symbols!
             cdp.eval("document.getElementById('tv-nav-wl')?.click()")
@@ -1433,6 +1447,7 @@ def run_all(shots_dir=None):
             assert swipe_res["panelVisible"] is True and swipe_res["nav"] == "wl" and swipe_res["autoBtnActive"] is True, f"Right-edge swipe-left should open Watchlist without disabling Auto scale: {swipe_res}"
         finally:
             cdp.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": bridge_init_id})
+            cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
             cdp.call("Emulation.setDeviceMetricsOverride", {
                 "width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": False
             })
@@ -1571,18 +1586,33 @@ def run_all(shots_dir=None):
           }
           document.getElementById('sync-start-btn')?.click();
         })()""")
-        wait_for(cdp, "document.getElementById('sync-stop-btn')?.hidden === true && (document.getElementById('sync-status-txt')?.textContent || '').startsWith('Completed ')", 60, "Market Data Sync completion")
+        wait_for(cdp, "document.getElementById('sync-stop-btn')?.hidden === true && (document.getElementById('sync-status-txt')?.textContent || '').startsWith('Completed ')", 90, "Market Data Sync completion")
         time.sleep(0.3)
         sync_done = cdp.eval("""(async () => {
           const st = await window.__mtgSyncCacheStats();
+          const xrpRec = await new Promise((resolve) => {
+            const req = indexedDB.open('tv_candles_v1', 1);
+            req.onsuccess = () => {
+              const tx = req.result.transaction('daily', 'readonly');
+              const g = tx.objectStore('daily').get('XRP-USD');
+              g.onsuccess = () => resolve(g.result || null);
+              g.onerror = () => resolve(null);
+            };
+            req.onerror = () => resolve(null);
+          });
           return {
             status: document.getElementById('sync-status-txt')?.textContent,
             dailyCount: st.dailyCount,
             hourlyCount: st.hourlyCount,
             logRows: document.querySelectorAll('#sync-log .sync-log-row').length,
+            xrpRows: xrpRec?.rows?.length || 0,
+            xrpEarliest: xrpRec?.rows?.[0]?.[0] || '',
+            xrpAltFixes: xrpRec?.altFixes?.length || 0,
           };
         })()""", await_promise=True)
         assert sync_done["dailyCount"] >= 3 and sync_done["hourlyCount"] >= 3 and sync_done["logRows"] >= 3, f"Market Data Sync did not cache daily+hourly series: {sync_done}"
+        assert sync_done["xrpRows"] >= 3000 and sync_done["xrpEarliest"] <= "2018-06-01", f"XRP-USD sync should include full pre-2021 history + healed suspension gap: {sync_done}"
+        assert "anom fixed" in (sync_done["status"] or ""), f"Expected anomaly-fix summary in sync status: {sync_done}"
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "24_market_data_sync.png")
         cdp.eval("document.getElementById('sync-close')?.click()")

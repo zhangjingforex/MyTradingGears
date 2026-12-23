@@ -118,13 +118,35 @@
     return { n, r, r2, beta, alpha };
   }
 
-  function corrApplyCleanDailyRows(sym, rawRows) {
+  function corrApplyCleanDailyRows(sym, rawRows, extraAltFixes = null, metaOut = null) {
     if (!sym || !Array.isArray(rawRows) || !rawRows.length) return [];
     const wantAnom = Boolean(anomalyFixEnabled);
     const cachedSt = symbolCache.get(sym.id);
-    const altFixes = cachedSt && cachedSt.dailyAltFixes && cachedSt.dailyAltFixes.size ? cachedSt.dailyAltFixes : null;
-    const anomInfo = wantAnom ? detectBaseAnomalies(rawRows, sym, false, altFixes) : null;
+    let altFixes = null;
+    if (extraAltFixes && extraAltFixes.size) {
+      altFixes = extraAltFixes;
+    }
+    if (cachedSt && cachedSt.dailyAltFixes && cachedSt.dailyAltFixes.size) {
+      if (!altFixes) altFixes = cachedSt.dailyAltFixes;
+      else {
+        const merged = new Map(altFixes);
+        for (const [k, v] of cachedSt.dailyAltFixes) merged.set(k, v);
+        altFixes = merged;
+      }
+    }
+    const anomInfo = (wantAnom || metaOut) ? detectBaseAnomalies(rawRows, sym, false, altFixes) : null;
     const anomByIdx = anomInfo && anomInfo.byIdx && anomInfo.byIdx.size > 0 ? anomInfo.byIdx : null;
+    if (metaOut && anomByIdx) {
+      const staleRuns = new Set();
+      let pointAnoms = 0;
+      for (const rec of anomByIdx.values()) {
+        if (rec.staleRun && rec.staleRun.runId) staleRuns.add(rec.staleRun.runId);
+        else pointAnoms++;
+      }
+      metaOut.anomEvents = pointAnoms + staleRuns.size;
+      metaOut.anomBars = anomByIdx.size;
+      metaOut.staleRuns = staleRuns.size;
+    }
     let facs = null;
     if (adjDiv && needsDivAdjust(sym)) {
       const targetSt = (activeSymbol && sym.id === activeSymbol.id) ? activeState : cachedSt;
@@ -133,11 +155,12 @@
         if (dt && dt.factors && dt.factors.length === rawRows.length) facs = dt.factors;
       }
     }
+    if (!wantAnom && !facs) return rawRows;
     if (!anomByIdx && !facs) return rawRows;
     const out = new Array(rawRows.length);
     for (let i = 0; i < rawRows.length; i++) {
       const r = rawRows[i];
-      const rec = anomByIdx ? anomByIdx.get(i) : null;
+      const rec = wantAnom && anomByIdx ? anomByIdx.get(i) : null;
       const useFix = rec && isBaseAnomalyFixed(sym.id, false, rec.key);
       const f = facs ? facs[i] : 1;
       if (useFix) {
@@ -149,6 +172,34 @@
       }
     }
     return out;
+  }
+
+  async function ensureCoinbaseStaleAltFixes(sym, rows, altFixesMap, forceRefresh, signal) {
+    if (!sym || !isCoinbaseSymbol(sym) || !Array.isArray(rows) || rows.length < 5) return false;
+    const staleRuns = findStaleFlatRuns(rows, false);
+    if (!staleRuns.length) return false;
+    const today = utcTodayIso();
+    let changed = false;
+    for (const run of staleRuns) {
+      const loIdx = Math.max(0, run.start - 1);
+      const hiIdx = Math.min(rows.length - 1, run.end + 1);
+      let needAlt = forceRefresh;
+      if (!needAlt) {
+        for (let k = loIdx; k <= hiIdx; k++) {
+          if (!altFixesMap.has(rows[k][0])) { needAlt = true; break; }
+        }
+      }
+      if (!needAlt) continue;
+      const alt = await fetchAltCryptoCandles(sym.id, DAY_SEC, tsFromDateIso(rows[loIdx][0]), tsFromDateIso(rows[hiIdx][0]), signal || null);
+      if (alt && alt.rows && alt.rows.length) {
+        const srcLabel = SPOT_SOURCE_LABEL[alt.source] || alt.source || "alt source";
+        for (const ar of parseDailyPayload(alt.rows, today)) {
+          altFixesMap.set(ar[0], [ar[1], ar[2], ar[3], ar[4], ar[5], srcLabel]);
+          changed = true;
+        }
+      }
+    }
+    return changed;
   }
 
   function isDailyCacheRecordFresh(rec, maxAgeMs = 12 * 3600 * 1000) {
@@ -168,15 +219,17 @@
     const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 12 * 3600 * 1000;
 
     if (sym.provider === "index") {
-      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id));
+      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut);
     }
     if (!forceRefresh) {
       if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
-        return corrApplyCleanDailyRows(sym, DAILY);
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
+        return corrApplyCleanDailyRows(sym, DAILY, null, cfg.metaOut);
       }
       const cachedSt = symbolCache.get(sym.id);
       if (cachedSt && cachedSt.daily.length > 0 && cachedSt.dailyFullyLoaded) {
-        return corrApplyCleanDailyRows(sym, cachedSt.daily);
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
+        return corrApplyCleanDailyRows(sym, cachedSt.daily, cachedSt.dailyAltFixes, cfg.metaOut);
       }
     }
     const today = utcTodayIso();
@@ -185,7 +238,8 @@
       const hit = corrDailyCache.get(cacheKey);
       corrDailyCache.delete(cacheKey);
       corrDailyCache.set(cacheKey, hit);
-      return corrApplyCleanDailyRows(sym, hit);
+      if (cfg.metaOut) cfg.metaOut.fromCache = true;
+      return corrApplyCleanDailyRows(sym, hit.rows || hit, hit.altFixes || null, cfg.metaOut);
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL providers
@@ -201,26 +255,30 @@
       }
     } catch (_) {}
 
-    let idbRows = (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) ? idbRec.rows : [];
-    const idbAltMap = (idbRec && Array.isArray(idbRec.altFixes) && idbRec.altFixes.length) ? new Map(idbRec.altFixes) : null;
-    if (idbRows.length > 0 && idbAltMap) {
-      idbRows = idbRows.map((r) => {
-        const af = idbAltMap.get(r[0]);
-        return af ? [r[0], af[0], af[1], af[2], af[3], af[4]] : r;
-      });
-    }
+    const idbRows = (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) ? idbRec.rows : [];
+    const altFixesMap = new Map(
+      idbRec && Array.isArray(idbRec.altFixes) && idbRec.altFixes.length ? idbRec.altFixes : []
+    );
     const idbFull = Boolean(idbRec && (idbRec.fullyLoaded || sym.provider === "fng") && idbRows.length > 0);
     if (cacheOnly) {
-      return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows) : [];
+      return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut) : [];
     }
     if (!forceRefresh && idbFull && isDailyCacheRecordFresh(idbRec, maxAgeMs)) {
-      corrDailyCache.set(cacheKey, idbRows);
+      if (isCoinbaseSymbol(sym)) {
+        const addedAlt = await ensureCoinbaseStaleAltFixes(sym, idbRows, altFixesMap, false, signal);
+        if (addedAlt && saveToIdb) {
+          const updatedRec = { ...idbRec, altFixes: Array.from(altFixesMap.entries()), savedMs: Date.now() };
+          await idbPutRawRecord("daily", updatedRec, false);
+          if (serverSyncEnabled) serverPutCandleRecord("daily", updatedRec);
+        }
+      }
+      corrDailyCache.set(cacheKey, { rows: idbRows, altFixes: altFixesMap.size ? altFixesMap : null });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;
         corrDailyCache.delete(oldest);
       }
       if (cfg.metaOut) cfg.metaOut.fromCache = true;
-      return corrApplyCleanDailyRows(sym, idbRows);
+      return corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut);
     }
 
     let rows = [];
@@ -311,32 +369,105 @@
       const idbLatest = !forceRefresh && idbRows.length ? idbRows[idbRows.length - 1][0] : "";
       const idbSpanDays = !forceRefresh && idbRows.length >= 2 ? (tsFromDateIso(idbLatest) - tsFromDateIso(idbRows[0][0])) / DAY_SEC : 0;
       const isDelta = !forceRefresh && (idbFull || idbSpanDays >= 1800) && idbLatest >= addDaysIso(today, -30);
+      const earliestIso = "2015-07-20";
       const maxChunks = isDelta ? 1 : (cfg.deepHistory ? 16 : 8);
       let cEnd = today;
+      let emptyStreak = 0;
+      let reachedStart = isDelta;
       for (let i = 0; i < maxChunks; i++) {
-        const cStart = addDaysIso(cEnd, -(MAX_CANDLES_PER_REQ - 1));
-        const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd), signal || null, { healStale: true });
+        if (cEnd < earliestIso) { reachedStart = true; break; }
+        const cStartRaw = addDaysIso(cEnd, -(MAX_CANDLES_PER_REQ - 1));
+        const cStart = cStartRaw < earliestIso ? earliestIso : cStartRaw;
+        const payload = await fetchCoinbaseCandles(sym.id, DAY_SEC, tsFromDateIso(cStart), tsFromDateIso(cEnd), signal || null, { healStale: false });
         const parsed = parseDailyPayload(payload, today);
-        if (!parsed.length) break;
-        for (const r of parsed) byDate.set(r[0], r);
+        if (parsed.length > 0) {
+          emptyStreak = 0;
+          for (const r of parsed) byDate.set(r[0], r);
+        } else {
+          emptyStreak++;
+          if (emptyStreak >= 2) { reachedStart = true; break; }
+        }
         cEnd = addDaysIso(cStart, -1);
+        if (cEnd < earliestIso) { reachedStart = true; break; }
         if (isDelta && cEnd <= idbLatest) break;
         if (i < maxChunks - 1) await sleep(60);
       }
-      rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
-      const corrStale = findStaleFlatRuns(rows, false);
-      if (corrStale.length) {
-        for (const run of corrStale) {
-          const sTs = tsFromDateIso(rows[Math.max(0, run.start - 1)][0]);
-          const eTs = tsFromDateIso(rows[Math.min(rows.length - 1, run.end + 1)][0]);
-          const alt = await fetchAltCryptoCandles(sym.id, DAY_SEC, sTs, eTs, signal || null);
-          if (alt && alt.rows && alt.rows.length) {
-            for (const ar of parseDailyPayload(alt.rows, today)) byDate.set(ar[0], ar);
+      // Pre-Coinbase / suspended history backfill (e.g. BTC-USD -> 2011-08-18, XRP-USD -> 2017-01-01)
+      const bfCfg = BITSTAMP_BACKFILL[sym.id];
+      let bfDone = !bfCfg;
+      if (bfCfg && byDate.size > 0 && (cfg.deepHistory || reachedStart)) {
+        let curEarliest = Array.from(byDate.keys()).sort()[0];
+        if (curEarliest <= bfCfg.earliestIso) {
+          bfDone = true;
+        } else {
+          const cutoffTs = tsFromDateIso(curEarliest);
+          // 1) Try Bitstamp first (deepest USD history: BTC 2011-08-18, XRP 2017-01-01)
+          let cursor = bfCfg.startTs;
+          try {
+            for (let step = 0; step < 8 && cursor < cutoffTs; step++) {
+              if (signal && signal.aborted) break;
+              const resp = await fetchWithTimeout(`${BITSTAMP_OHLC_API}/${bfCfg.pair}/?step=86400&limit=1000&start=${cursor}`, { signal }, SPOT_FETCH_TIMEOUT_MS);
+              if (!resp.ok) break;
+              const j = await resp.json();
+              const ohlc = j && j.data && Array.isArray(j.data.ohlc) ? j.data.ohlc : [];
+              if (!ohlc.length) break;
+              let maxTs = cursor - DAY_SEC;
+              for (let k = 0; k < ohlc.length; k++) {
+                const b = ohlc[k];
+                const ts = Number(b && b.timestamp);
+                if (!Number.isFinite(ts) || ts >= cutoffTs) continue;
+                const o = Number(b.open), h = Number(b.high), l = Number(b.low), c = Number(b.close), v = Number(b.volume);
+                if (![o, h, l, c].every(Number.isFinite) || o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+                const dk = new Date(ts * 1000).toISOString().slice(0, 10);
+                if (dk < curEarliest && !byDate.has(dk)) {
+                  byDate.set(dk, [dk, o, Math.max(o, h, l, c), Math.min(o, h, l, c), c, Number.isFinite(v) && v >= 0 ? v : 0]);
+                }
+                if (ts > maxTs) maxTs = ts;
+              }
+              const lastRawTs = Number(ohlc[ohlc.length - 1] && ohlc[ohlc.length - 1].timestamp);
+              if (!Number.isFinite(lastRawTs) || lastRawTs >= cutoffTs || ohlc.length < 1000) break;
+              cursor = Math.max(maxTs, lastRawTs) + DAY_SEC;
+            }
+          } catch (_) {}
+          curEarliest = Array.from(byDate.keys()).sort()[0];
+          if (curEarliest <= bfCfg.earliestIso) {
+            bfDone = true;
+          } else {
+            // 2) Fallback to Binance Vision / OKX / Kraken if Bitstamp blocked or incomplete
+            try {
+              const alt = await fetchAltCryptoCandles(sym.id, DAY_SEC, bfCfg.startTs, tsFromDateIso(curEarliest) - DAY_SEC, signal || null);
+              if (alt && alt.rows && alt.rows.length) {
+                for (const ar of parseDailyPayload(alt.rows, curEarliest)) {
+                  if (ar[0] < curEarliest && !byDate.has(ar[0])) byDate.set(ar[0], ar);
+                }
+                bfDone = true;
+              }
+            } catch (_) {}
           }
         }
-        rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
       }
-      didFull = rows.length > 0 && (isDelta || rows.length < maxChunks * MAX_CANDLES_PER_REQ || Boolean(cfg.deepHistory));
+      // Fill internal multi-day exchange-suspension gaps (e.g. XRP-USD 2021-01-20..2023-07-12)
+      if (byDate.size >= 2) {
+        const sortedDs = Array.from(byDate.keys()).sort();
+        for (let gi = 1; gi < sortedDs.length; gi++) {
+          const ts0 = tsFromDateIso(sortedDs[gi - 1]);
+          const ts1 = tsFromDateIso(sortedDs[gi]);
+          if ((ts1 - ts0) / DAY_SEC > 3) {
+            try {
+              const alt = await fetchAltCryptoCandles(sym.id, DAY_SEC, ts0 + DAY_SEC, ts1 - DAY_SEC, signal || null);
+              if (alt && alt.rows && alt.rows.length) {
+                for (const ar of parseDailyPayload(alt.rows, today)) {
+                  if (!byDate.has(ar[0])) byDate.set(ar[0], ar);
+                }
+              }
+            } catch (_) {}
+          }
+        }
+      }
+      rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+      // Keep raw Coinbase rows intact and store authentic alt-source repairs non-destructively in altFixesMap
+      await ensureCoinbaseStaleAltFixes(sym, rows, altFixesMap, forceRefresh, signal);
+      didFull = rows.length > 0 && (isDelta || (reachedStart && bfDone));
     }
 
     if (rows.length > 0) {
@@ -344,7 +475,7 @@
         const rec = {
           id: sym.id,
           rows,
-          altFixes: idbRec && Array.isArray(idbRec.altFixes) ? idbRec.altFixes : undefined,
+          altFixes: altFixesMap.size ? Array.from(altFixesMap.entries()) : undefined,
           fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)),
           histVer: DAILY_HIST_VERSION,
           savedMs: Date.now(),
@@ -352,13 +483,13 @@
         await idbPutRawRecord("daily", rec, forceRefresh);
         if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
       }
-      corrDailyCache.set(cacheKey, rows);
+      corrDailyCache.set(cacheKey, { rows, altFixes: altFixesMap.size ? altFixesMap : null });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;
         corrDailyCache.delete(oldest);
       }
     }
-    return corrApplyCleanDailyRows(sym, rows);
+    return corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut);
   }
 
   function corrCollapseToTf(rows, tf) {

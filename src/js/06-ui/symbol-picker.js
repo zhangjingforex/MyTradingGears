@@ -568,6 +568,8 @@
     });
   }
 
+  let symPopOpenedAt = 0;
+
   function openSymbolPicker() {
     if (pickerOpen) {
       symSearch.focus();
@@ -575,6 +577,7 @@
       return;
     }
     pickerOpen = true;
+    symPopOpenedAt = performance.now();
     symPop.hidden = false;
     symBtn.setAttribute("aria-expanded", "true");
     symSearch.value = "";
@@ -583,6 +586,15 @@
     }
     renderSymbolList();
     symSearch.focus();
+  }
+
+  if (symPop) {
+    symPop.addEventListener("click", (e) => {
+      if (e.isTrusted && performance.now() - symPopOpenedAt < 250) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
   }
 
   function closeSymbolPicker(restoreFocus = false) {

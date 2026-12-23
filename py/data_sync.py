@@ -22,6 +22,7 @@ import threading
 import time
 from urllib.parse import quote
 
+from py import crypto_feeds
 from py.http_utils import fetch_json
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -106,6 +107,7 @@ class CandleCacheStore:
           sym_id TEXT NOT NULL,
           gran TEXT NOT NULL CHECK(gran IN ('daily','hourly')),
           rows_json TEXT NOT NULL,
+          alt_fixes_json TEXT NOT NULL DEFAULT '',
           bar_count INTEGER NOT NULL DEFAULT 0,
           earliest TEXT NOT NULL DEFAULT '',
           latest TEXT NOT NULL DEFAULT '',
@@ -117,6 +119,9 @@ class CandleCacheStore:
         )
         """
     )
+    cols = {r[1] for r in self._conn.execute("PRAGMA table_info(candles)")}
+    if "alt_fixes_json" not in cols:
+      self._conn.execute("ALTER TABLE candles ADD COLUMN alt_fixes_json TEXT NOT NULL DEFAULT ''")
     self._conn.commit()
 
   def close(self) -> None:
@@ -131,7 +136,7 @@ class CandleCacheStore:
       return None
     with self._lock:
       cur = self._conn.execute(
-          "SELECT rows_json, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms "
+          "SELECT rows_json, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms, alt_fixes_json "
           "FROM candles WHERE sym_id=? AND gran=?",
           (sym_id, gran),
       )
@@ -152,6 +157,13 @@ class CandleCacheStore:
         "histVer": int(row[5]),
         "savedMs": int(row[6]),
     }
+    if row[7]:
+      try:
+        af = json.loads(row[7])
+        if isinstance(af, list) and af:
+          rec["altFixes"] = af
+      except Exception:
+        pass
     if gran == "hourly":
       try:
         rec["earliestTs"] = int(row[1]) if row[1] else int(rows[0][0])
@@ -188,6 +200,7 @@ class CandleCacheStore:
       gran: str,
       rows: list[list],
       *,
+      alt_fixes: list[list] | None = None,
       fully_loaded: bool = True,
       exhausted: bool = False,
       hist_ver: int | None = None,
@@ -202,36 +215,51 @@ class CandleCacheStore:
       final_rows = rows
       final_full = bool(fully_loaded)
       final_exh = bool(exhausted)
+      af_map: dict[object, list] = {}
       if not overwrite:
         cur = self._conn.execute(
-            "SELECT rows_json, fully_loaded, exhausted, hist_ver FROM candles WHERE sym_id=? AND gran=?",
+            "SELECT rows_json, fully_loaded, exhausted, hist_ver, alt_fixes_json FROM candles WHERE sym_id=? AND gran=?",
             (sym_id, gran),
         )
         prev = cur.fetchone()
-        if prev and int(prev[3]) == ver:
-          try:
-            old_rows = json.loads(prev[0])
-          except Exception:
-            old_rows = []
-          if isinstance(old_rows, list) and len(old_rows) > len(rows) and not fully_loaded and not exhausted:
-            merged = {r[0]: r for r in old_rows if isinstance(r, list) and len(r) >= 5}
-            for r in rows:
-              if isinstance(r, list) and len(r) >= 5:
-                merged[r[0]] = r
-            final_rows = [merged[k] for k in sorted(merged.keys())]
-            final_full = bool(prev[1]) or final_full
-            final_exh = bool(prev[2]) or final_exh
+        if prev:
+          if prev[4]:
+            try:
+              for pair in json.loads(prev[4]):
+                if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
+                  af_map[pair[0]] = pair[1]
+            except Exception:
+              pass
+          if int(prev[3]) == ver:
+            try:
+              old_rows = json.loads(prev[0])
+            except Exception:
+              old_rows = []
+            if isinstance(old_rows, list) and len(old_rows) > len(rows) and not fully_loaded and not exhausted:
+              merged = {r[0]: r for r in old_rows if isinstance(r, list) and len(r) >= 5}
+              for r in rows:
+                if isinstance(r, list) and len(r) >= 5:
+                  merged[r[0]] = r
+              final_rows = [merged[k] for k in sorted(merged.keys())]
+              final_full = bool(prev[1]) or final_full
+              final_exh = bool(prev[2]) or final_exh
+      if isinstance(alt_fixes, list):
+        for pair in alt_fixes:
+          if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
+            af_map[pair[0]] = pair[1]
       if gran == "hourly" and len(final_rows) > MAX_HOURLY_ROWS:
         final_rows = final_rows[-MAX_HOURLY_ROWS:]
       earliest = str(final_rows[0][0])
       latest = str(final_rows[-1][0])
       encoded = json.dumps(final_rows, separators=(",", ":"))
+      encoded_af = json.dumps([[k, af_map[k]] for k in sorted(af_map.keys())], separators=(",", ":")) if af_map else ""
       self._conn.execute(
           """
-          INSERT INTO candles (sym_id, gran, rows_json, bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO candles (sym_id, gran, rows_json, alt_fixes_json, bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           ON CONFLICT(sym_id, gran) DO UPDATE SET
             rows_json=excluded.rows_json,
+            alt_fixes_json=excluded.alt_fixes_json,
             bar_count=excluded.bar_count,
             earliest=excluded.earliest,
             latest=excluded.latest,
@@ -240,7 +268,7 @@ class CandleCacheStore:
             hist_ver=excluded.hist_ver,
             saved_ms=excluded.saved_ms
           """,
-          (sym_id, gran, encoded, len(final_rows), earliest, latest, int(final_full), int(final_exh), ver, now_ms),
+          (sym_id, gran, encoded, encoded_af, len(final_rows), earliest, latest, int(final_full), int(final_exh), ver, now_ms),
       )
       self._conn.commit()
     return len(final_rows)
@@ -625,34 +653,149 @@ def _fetch_qq_hourly(sym: dict[str, object], existing_rows: list[list], force: b
   return [by_ts[k] for k in sorted(by_ts.keys())]
 
 
-def _fetch_coinbase_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
-  today = _utc_today_iso()
+def collect_coinbase_stale_alt_fixes(
+    pair: str,
+    rows: list[list],
+    existing_alt_fixes: list[list] | None = None,
+    *,
+    force: bool = False,
+    alt_fetcher=None,
+) -> tuple[list[list], int]:
+  """Detect frozen zero-volume Coinbase flat runs and fetch authentic alt-exchange repairs non-destructively.
+
+  Returns (alt_fixes_entries, stale_run_count) where each entry is [date_iso, [o, h, l, c, v, src_label]].
+  Raw `rows` are never overwritten so the chart's raw/fixed anomaly toggle works identically to browser sync.
+  """
+  af_map: dict[str, list] = {}
+  if not force and isinstance(existing_alt_fixes, list):
+    for item in existing_alt_fixes:
+      if isinstance(item, list) and len(item) == 2 and isinstance(item[1], list):
+        af_map[str(item[0])] = item[1]
+  if len(rows) < 5:
+    return [[k, af_map[k]] for k in sorted(af_map)], 0
+
+  rows_by_d = {
+      str(r[0]): {
+          "date": str(r[0]),
+          "open": str(r[1]),
+          "high": str(r[2]),
+          "low": str(r[3]),
+          "close": str(r[4]),
+          "volume": str(r[5]),
+      }
+      for r in rows
+      if isinstance(r, list) and len(r) >= 6
+  }
+  runs = crypto_feeds.find_stale_flat_runs(rows_by_d, min_len=3)
+  if not runs:
+    return [[k, af_map[k]] for k in sorted(af_map)], 0
+
+  fetcher = alt_fetcher or crypto_feeds.fetch_alt_daily_candles
+  all_dates = sorted(rows_by_d.keys())
+  for run_start, run_end, prev_d, next_d in runs:
+    needed = force or any(d not in af_map for d in all_dates if prev_d <= d <= next_d)
+    if not needed:
+      continue
+    res = fetcher(pair, datetime.date.fromisoformat(prev_d), datetime.date.fromisoformat(next_d))
+    if not res:
+      continue
+    alt_rows, alt_src = res
+    for ar in alt_rows:
+      d_iso = str(ar.get("date") or "")[:10]
+      if len(d_iso) != 10:
+        continue
+      o = _parse_num(ar.get("open"))
+      h = _parse_num(ar.get("high"))
+      lo = _parse_num(ar.get("low"))
+      c = _parse_num(ar.get("close"))
+      v = _parse_num(ar.get("volume"))
+      if all(math.isfinite(x) and x > 0 for x in (o, h, lo, c)):
+        hi = max(o, h, lo, c)
+        lw = min(o, h, lo, c)
+        vol = v if (math.isfinite(v) and v >= 0) else 0.0
+        af_map[d_iso] = [o, hi, lw, c, vol, str(alt_src or "alt source")]
+  return [[k, af_map[k]] for k in sorted(af_map)], len(runs)
+
+
+BITSTAMP_BACKFILL_EARLIEST = {
+    "BTC-USD": datetime.date(2011, 8, 18),
+    "XRP-USD": datetime.date(2017, 1, 1),
+}
+
+
+def _fetch_coinbase_daily(
+    sym: dict[str, object],
+    existing_rows: list[list],
+    existing_alt_fixes: list[list] | None,
+    force: bool,
+) -> tuple[list[list], list[list], int]:
+  today_dt = datetime.datetime.now(datetime.timezone.utc).date()
+  pair = str(sym["id"])
   by_d: dict[str, list] = {} if force else {str(r[0]): r for r in existing_rows}
   is_delta = (not force) and len(by_d) >= 300
-  max_chunks = 1 if is_delta else 8
-  end_d = today
-  for i in range(max_chunks):
-    start_d = _add_days_iso(end_d, -299)
-    url = f"{CB_API}/products/{quote(str(sym['id']), safe='')}/candles?granularity=86400&start={start_d}T00:00:00Z&end={end_d}T00:00:00Z"
-    try:
-      arr = fetch_json(url, timeout=15)
-    except Exception:
-      break
-    if not isinstance(arr, list) or not arr:
-      break
-    for item in arr:
-      if not isinstance(item, list) or len(item) < 6:
-        continue
-      d_iso = datetime.datetime.fromtimestamp(int(item[0]), tz=datetime.timezone.utc).strftime("%Y-%m-%d")
-      if d_iso > today:
-        continue
-      lo, hi, op, cl, vol = float(item[1]), float(item[2]), float(item[3]), float(item[4]), float(item[5])
-      if cl > 0:
-        by_d[d_iso] = [d_iso, op, hi, lo, cl, max(0.0, vol)]
-    end_d = _add_days_iso(start_d, -1)
-    if i < max_chunks - 1:
-      time.sleep(0.08)
-  return [by_d[k] for k in sorted(by_d.keys())]
+  if is_delta:
+    latest_iso = max(by_d.keys())
+    start_dt = max(crypto_feeds.EARLIEST_DATE, datetime.date.fromisoformat(latest_iso) - datetime.timedelta(days=5))
+  else:
+    start_dt = crypto_feeds.EARLIEST_DATE
+
+  # Uses Coinbase primary with automatic Binance Vision / OKX / Kraken / Bitstamp failover;
+  # heal_stale=False preserves raw Coinbase rows so stale-run repairs are recorded non-destructively in altFixes.
+  fetched_map, _, _ = crypto_feeds.fetch_spot_daily_candles(
+      pair, start_dt, today_dt, delay=0.08, heal_stale=False
+  )
+  for d_iso, item in fetched_map.items():
+    o = _parse_num(item.get("open"))
+    h = _parse_num(item.get("high"))
+    lo = _parse_num(item.get("low"))
+    c = _parse_num(item.get("close"))
+    v = _parse_num(item.get("volume"))
+    if all(math.isfinite(x) and x > 0 for x in (o, h, lo, c)):
+      by_d[d_iso] = [d_iso, o, max(o, h, lo, c), min(o, h, lo, c), c, v if (math.isfinite(v) and v >= 0) else 0.0]
+
+  # Pre-Coinbase backfill (e.g. BTC-USD back to 2011-08-18, XRP-USD back to 2017-01-01)
+  bf_earliest = BITSTAMP_BACKFILL_EARLIEST.get(pair)
+  if bf_earliest and by_d:
+    cur_min = datetime.date.fromisoformat(min(by_d.keys()))
+    if cur_min > bf_earliest:
+      res = crypto_feeds.fetch_alt_daily_candles(pair, bf_earliest, cur_min - datetime.timedelta(days=1))
+      if res:
+        for item in res[0]:
+          d_iso = str(item.get("date") or "")[:10]
+          if len(d_iso) != 10 or d_iso in by_d:
+            continue
+          o = _parse_num(item.get("open"))
+          h = _parse_num(item.get("high"))
+          lo = _parse_num(item.get("low"))
+          c = _parse_num(item.get("close"))
+          v = _parse_num(item.get("volume"))
+          if all(math.isfinite(x) and x > 0 for x in (o, h, lo, c)):
+            by_d[d_iso] = [d_iso, o, max(o, h, lo, c), min(o, h, lo, c), c, v if (math.isfinite(v) and v >= 0) else 0.0]
+
+  # Fill internal multi-day exchange-suspension gaps (e.g. XRP-USD 2021-01-20..2023-07-12)
+  if len(by_d) >= 2:
+    sorted_ds = sorted(by_d.keys())
+    for i in range(1, len(sorted_ds)):
+      d0 = datetime.date.fromisoformat(sorted_ds[i - 1])
+      d1 = datetime.date.fromisoformat(sorted_ds[i])
+      if (d1 - d0).days > 3:
+        res = crypto_feeds.fetch_alt_daily_candles(pair, d0 + datetime.timedelta(days=1), d1 - datetime.timedelta(days=1))
+        if res:
+          for item in res[0]:
+            d_iso = str(item.get("date") or "")[:10]
+            if len(d_iso) != 10 or d_iso in by_d:
+              continue
+            o = _parse_num(item.get("open"))
+            h = _parse_num(item.get("high"))
+            lo = _parse_num(item.get("low"))
+            c = _parse_num(item.get("close"))
+            v = _parse_num(item.get("volume"))
+            if all(math.isfinite(x) and x > 0 for x in (o, h, lo, c)):
+              by_d[d_iso] = [d_iso, o, max(o, h, lo, c), min(o, h, lo, c), c, v if (math.isfinite(v) and v >= 0) else 0.0]
+
+  rows = [by_d[k] for k in sorted(by_d.keys())]
+  alt_fixes, stale_runs = collect_coinbase_stale_alt_fixes(pair, rows, existing_alt_fixes, force=force)
+  return rows, alt_fixes, stale_runs
 
 
 def _fetch_coinbase_hourly(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
@@ -743,6 +886,7 @@ def sync_symbol_to_store(
   h_fresh = False
   d_cnt = 0
   h_cnt = 0
+  stale_runs = 0
   err = ""
 
   if want_daily:
@@ -750,21 +894,32 @@ def sync_symbol_to_store(
     if (not force) and meta and meta["fullyLoaded"] and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
       d_fresh = True
       d_cnt = int(meta["barCount"])
+      if prov == "coinbase":
+        rec = store.get(sid, "daily") or {}
+        existing_rows = rec.get("rows") or []
+        existing_af = rec.get("altFixes") or []
+        new_af, stale_runs = collect_coinbase_stale_alt_fixes(sid, existing_rows, existing_af, force=False)
+        if len(new_af) > len(existing_af):
+          store.put(sid, "daily", existing_rows, alt_fixes=new_af, fully_loaded=True, overwrite=False)
+          d_fresh = False
     else:
-      existing = (store.get(sid, "daily") or {}).get("rows") or []
+      rec = store.get(sid, "daily") or {}
+      existing = rec.get("rows") or []
+      existing_af = rec.get("altFixes") or []
+      alt_fixes: list[list] | None = None
       try:
         if prov == "cnbc":
           rows = _fetch_cnbc_daily(sym, existing, force)
         elif prov == "qq":
           rows = _fetch_qq_daily(sym, existing, force)
         elif prov == "coinbase":
-          rows = _fetch_coinbase_daily(sym, existing, force)
+          rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, force)
         elif prov == "fng":
           rows = _fetch_fng_daily(sym)
         else:
           rows = []
         if rows:
-          d_cnt = store.put(sid, "daily", rows, fully_loaded=True, overwrite=force)
+          d_cnt = store.put(sid, "daily", rows, alt_fixes=alt_fixes, fully_loaded=True, overwrite=force)
       except Exception as exc:
         err = str(exc)
 
@@ -793,6 +948,8 @@ def sync_symbol_to_store(
   ok = (d_cnt > 0 if want_daily else False) or (h_cnt > 0 if want_hourly else False)
   all_fresh = ok and (not want_daily or d_fresh) and (not want_hourly or h_fresh)
   detail = f"1D:{d_cnt}" + (f" 1H:{h_cnt}" if want_hourly else "")
+  if stale_runs > 0:
+    detail += f" stale_healed:{stale_runs}"
   if not ok and err:
     detail += f" ({err[:60]})"
   return ("fresh" if all_fresh else ("ok" if ok else "fail"), detail)
