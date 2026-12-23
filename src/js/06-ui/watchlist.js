@@ -871,6 +871,77 @@
     return true;
   }
 
+  function addSymbolsToWatchlist(targetWlId, rawSymIds, opts = null) {
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const uniqueIds = [];
+    const seen = new Set();
+    if (Array.isArray(rawSymIds)) {
+      for (let i = 0; i < rawSymIds.length; i++) {
+        const raw = rawSymIds[i];
+        const sid = typeof raw === "string" ? raw.trim() : (raw && typeof raw.id === "string" ? raw.id.trim() : "");
+        if (!sid || seen.has(sid)) continue;
+        seen.add(sid);
+        uniqueIds.push(sid);
+      }
+    }
+    if (!uniqueIds.length) return { ok: false, reason: "empty_symbols", added: 0, skipped: 0, total: 0 };
+    if (wlDrag) finishWlDrag(false);
+
+    if (!targetWlId || targetWlId === "__new__") {
+      const name = String(cfg.newName || "").trim().slice(0, 40);
+      if (!name) return { ok: false, reason: "empty_name", added: 0, skipped: 0, total: 0 };
+      const wl = { id: newWlId(), name, items: uniqueIds.slice() };
+      const ok = mutateWatchlists((lists) => {
+        lists.push(wl);
+        return cfg.switchToNew !== false ? { activeId: wl.id } : undefined;
+      });
+      if (!ok) return { ok: false, reason: "mutate_failed", added: 0, skipped: 0, total: 0 };
+      syncWlSelectorLabel();
+      renderWatchlist();
+      syncWatchlistWs();
+      restoreCnbcPollIfWatchdog();
+      if (isWatchlistVisible()) refreshWatchlistQuotes(true);
+      if (typeof populateScanScopes === "function") populateScanScopes();
+      if (typeof populateSyncScopes === "function") populateSyncScopes();
+      return { ok: true, created: true, wlId: wl.id, wlName: wl.name, added: uniqueIds.length, skipped: 0, total: uniqueIds.length };
+    }
+
+    let wlName = "";
+    let added = 0;
+    let skipped = 0;
+    let total = 0;
+    let found = false;
+    mutateWatchlists((lists) => {
+      const wl = lists.find((w) => w.id === targetWlId);
+      if (!wl) return false;
+      found = true;
+      wlName = wl.name;
+      for (let i = 0; i < uniqueIds.length; i++) {
+        const sid = uniqueIds[i];
+        if (wl.items.some((x) => wlItemMatches(x, sid))) {
+          skipped++;
+        } else {
+          wl.items.push(sid);
+          added++;
+        }
+      }
+      total = wl.items.length;
+      if (added === 0) return false;
+    });
+    if (!found) return { ok: false, reason: "not_found", added: 0, skipped: 0, total: 0 };
+    if (added > 0) {
+      if (targetWlId === activeWlId) {
+        renderWatchlist();
+        syncWatchlistWs();
+        restoreCnbcPollIfWatchdog();
+        if (isWatchlistVisible()) refreshWatchlistQuotes(true);
+      }
+      if (typeof populateScanScopes === "function") populateScanScopes();
+      if (typeof populateSyncScopes === "function") populateSyncScopes();
+    }
+    return { ok: true, created: false, wlId: targetWlId, wlName, added, skipped, total };
+  }
+
   function renameWatchlist(id, rawName) {
     const name = String(rawName || "").trim().slice(0, 40);
     if (!name) return false;

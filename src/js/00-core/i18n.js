@@ -523,6 +523,13 @@
     "SL price": "止损价",
     "TP price": "止盈价",
     "None": "无",
+    "Save to": "保存到",
+    "Scan Matches": "继续筛选匹配",
+    "+ Watchlist\u2026": "+ 添加到自选…",
+    "New watchlist name": "新自选列表名称",
+    "Matched Symbols": "已匹配标的",
+    "Use matching symbols as the input universe for a new criteria scan": "以当前匹配标的作为范围，使用新条件继续筛选",
+    "Add all matching symbols to an existing or new watchlist": "将全部匹配标的添加到现有或新建自选列表",
 
     // Common tooltips
     "Switch symbol or index (/)": "切换标的或指数 (/)",
@@ -708,7 +715,7 @@
     "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-layer-lbl", "db-lock-lbl",
     "db-fs-val", "note-pop-meta", "note-fs-val", "note-pop-lock-lbl", "note-pop-alert-lbl", "note-al-title",
     "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-draw-banner-txt", "tv-sheet-title",
-    "scan-match-badge", "scan-status-txt",
+    "scan-match-badge", "scan-status-txt", "scan-refine-btn", "scan-wl-open-btn", "scan-wl-save-btn", "scan-chain-txt",
     "sync-badge", "sync-stat-daily", "sync-stat-hourly", "sync-stat-storage", "sync-status-txt", "sync-resume-txt", "sync-mini-pill", "state-sync-meta", "sync-retry-btn", "sync-pause-btn",
     "rp-date", "rp-play", "rp-badge", "wl-sel-name", "wl-add-btn", "stats-title",
     "nl-count", "nl-sort-btn", "nl-tab-cnt", "th-tab-cnt", "th-count", "th-san-bar",

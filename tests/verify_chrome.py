@@ -1578,24 +1578,106 @@ def run_all(shots_dir=None):
         macd_ui = cdp.eval("""(() => ({
           status: document.getElementById('scan-status-txt')?.textContent,
           rows: document.querySelectorAll('#scan-results .scan-row').length,
+          ids: Array.from(document.querySelectorAll('#scan-results .scan-row')).map(r => r.dataset.scanSym),
           firstSym: document.querySelector('#scan-results .scan-row .scan-sym')?.textContent?.trim() || null,
+          refineVisible: !document.getElementById('scan-refine-btn')?.hidden,
+          refineTxt: document.getElementById('scan-refine-btn')?.textContent?.trim() || '',
+          wlVisible: !document.getElementById('scan-wl-open-btn')?.hidden,
+          wlTxt: document.getElementById('scan-wl-open-btn')?.textContent?.trim() || '',
         }))()""")
-        assert "in 1W" in (macd_ui["status"] or ""), f"Unexpected MACD scan status: {macd_ui}"
+        assert "in 1W" in (macd_ui["status"] or "") and macd_ui["rows"] >= 2, f"Unexpected MACD scan status/rows: {macd_ui}"
+        assert macd_ui["refineVisible"] and f"({macd_ui['rows']})" in macd_ui["refineTxt"], f"Missing Scan Matches button: {macd_ui}"
+        assert macd_ui["wlVisible"] and f"({macd_ui['rows']})" in macd_ui["wlTxt"], f"Missing + Watchlist button: {macd_ui}"
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "23_signal_screener.png")
 
-        # Also run MA Intersection scan on 1W (instant from cache!)
+        # 8k-1. Add all matching symbols to a NEW watchlist AND to an EXISTING watchlist (with deduplication)
+        orig_wls_raw = cdp.eval("localStorage.getItem('tv.watchlists')")
+        cdp.eval("""(() => {
+          document.getElementById('scan-wl-open-btn')?.click();
+          const sel = document.getElementById('scan-wl-target');
+          sel.value = '__new__';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          const inp = document.getElementById('scan-wl-name');
+          inp.value = 'Screener Test WL';
+        })()""")
+        time.sleep(0.15)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "23b_screener_wl_bar.png")
+        cdp.eval("document.getElementById('scan-wl-save-btn')?.click()")
+        time.sleep(0.2)
+        new_wl_chk = cdp.eval("""(() => {
+          const st = JSON.parse(localStorage.getItem('tv.watchlists') || '{}');
+          const wl = (st.lists || []).find(l => l.name === 'Screener Test WL');
+          const hasScopeOpt = wl ? Boolean(document.querySelector(`#scan-scope-sel option[value="wl:${wl.id}"]`)) : false;
+          return {
+            barClosed: Boolean(document.getElementById('scan-wl-bar')?.hidden),
+            id: wl ? wl.id : null,
+            items: wl ? wl.items : [],
+            activeId: st.activeId,
+            hasScopeOpt,
+          };
+        })()""")
+        assert new_wl_chk["barClosed"] and new_wl_chk["items"] == macd_ui["ids"] and new_wl_chk["activeId"] == new_wl_chk["id"] and new_wl_chk["hasScopeOpt"], f"Create watchlist from screener matches failed: {new_wl_chk}"
+
+        # Add same matches to existing watchlist ("Screener Test WL" -> 0 duplicates) AND to default watchlist ("wl_default" -> appends missing without duplicates)
+        cdp.eval(f"""(() => {{
+          document.getElementById('scan-wl-open-btn')?.click();
+          const sel = document.getElementById('scan-wl-target');
+          sel.value = {json.dumps(new_wl_chk['id'])};
+          sel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          document.getElementById('scan-wl-save-btn')?.click();
+        }})()""")
+        time.sleep(0.15)
+        dup_cnt = cdp.eval(f"((JSON.parse(localStorage.getItem('tv.watchlists') || '{{}}').lists || []).find(l => l.id === {json.dumps(new_wl_chk['id'])})?.items || []).length")
+        assert dup_cnt == len(macd_ui["ids"]), f"Duplicate symbols added to existing watchlist: expected {len(macd_ui['ids'])}, got {dup_cnt}"
+
+        wl_def_before = cdp.eval("((JSON.parse(localStorage.getItem('tv.watchlists') || '{}').lists || []).find(l => l.id === 'wl_default')?.items || []).slice()")
+        cdp.eval("""(() => {
+          document.getElementById('scan-wl-open-btn')?.click();
+          const sel = document.getElementById('scan-wl-target');
+          sel.value = 'wl_default';
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          document.getElementById('scan-wl-save-btn')?.click();
+        })()""")
+        time.sleep(0.15)
+        wl_def_after = cdp.eval("((JSON.parse(localStorage.getItem('tv.watchlists') || '{}').lists || []).find(l => l.id === 'wl_default')?.items || []).slice()")
+        assert len(wl_def_after) == len(set(wl_def_after)) and set(macd_ui["ids"]).issubset(set(wl_def_after)) and len(wl_def_after) > len(wl_def_before), (
+            f"Append matches to existing wl_default failed: before={len(wl_def_before)}, after={len(wl_def_after)}"
+        )
+
+        # 8k-2. Scan matching symbols with NEW criteria (chained screening: MACD matches -> MA Intersection)
+        cdp.eval("document.getElementById('scan-refine-btn')?.click()")
+        time.sleep(0.15)
+        chain_chk = cdp.eval("""(() => ({
+          scopeVal: document.getElementById('scan-scope-sel')?.value,
+          chainVisible: !document.getElementById('scan-chain-bar')?.hidden,
+          chainTxt: document.getElementById('scan-chain-txt')?.textContent || '',
+        }))()""")
+        assert chain_chk["scopeVal"] == "scan_matches" and chain_chk["chainVisible"] and f"{macd_ui['rows']} matched" in chain_chk["chainTxt"], f"Pinning matches for re-scan failed: {chain_chk}"
+
         cdp.eval("""(() => {
           document.querySelector('#scan-type-seg button[data-stype="ma"]')?.click();
           document.getElementById('scan-run-btn')?.click();
         })()""")
-        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 20, "Screener MA scan completion")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 20, "Screener chained MA scan completion")
+        time.sleep(0.2)
         ma_ui = cdp.eval("""(() => ({
           status: document.getElementById('scan-status-txt')?.textContent,
           rows: document.querySelectorAll('#scan-results .scan-row').length,
+          ids: Array.from(document.querySelectorAll('#scan-results .scan-row')).map(r => r.dataset.scanSym),
           firstSym: document.querySelector('#scan-results .scan-row .scan-sym')?.textContent?.trim() || null,
         }))()""")
-        assert "in 1W" in (ma_ui["status"] or ""), f"Unexpected MA scan status: {ma_ui}"
+        assert f"Scanned {macd_ui['rows']}/{macd_ui['rows']} in 1W" in (ma_ui["status"] or ""), f"Chained scan did not scan strictly the pinned {macd_ui['rows']} matches: {ma_ui}"
+        assert set(ma_ui["ids"]).issubset(set(macd_ui["ids"])), f"Chained scan returned symbols outside pinned matches: {ma_ui['ids']}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "23c_screener_chained.png")
+
+        # Clear chained filter -> restores previous universe cleanly
+        cdp.eval("document.getElementById('scan-chain-clear-btn')?.click()")
+        time.sleep(0.1)
+        assert cdp.eval("document.getElementById('scan-chain-bar')?.hidden === true && document.getElementById('scan-scope-sel')?.value === 'crypto'"), "Clearing pinned matches did not restore previous scope"
+
         if ma_ui["rows"] > 0:
             cdp.eval("document.querySelector('#scan-results .scan-row')?.click()")
             time.sleep(0.35)
@@ -1603,8 +1685,19 @@ def run_all(shots_dir=None):
             assert jumped["modalHidden"] and jumped["sym"] == ma_ui["firstSym"] and jumped["tf"] == "1W", f"Clicking screener match did not jump to chart: {jumped}"
         else:
             cdp.eval("document.getElementById('scan-close')?.click()")
+
+        # Restore original watchlists cleanly so 8l starts with unmodified default watchlists
+        if orig_wls_raw is not None:
+            cdp.eval(f"localStorage.setItem('tv.watchlists', {json.dumps(orig_wls_raw)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.watchlists' }}));")
+        else:
+            cdp.eval("localStorage.removeItem('tv.watchlists'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.watchlists' }));")
         cdp.eval("localStorage.removeItem('tv.screenerPrefs')")
-        results["signal_screener"] = {"status": "PASS", "macd_matches": macd_ui["rows"], "ma_matches": ma_ui["rows"]}
+        results["signal_screener"] = {
+            "status": "PASS",
+            "macd_matches": macd_ui["rows"],
+            "chained_ma_matches": ma_ui["rows"],
+            "wl_export_and_rescan": "PASS",
+        }
 
         # 8l. All Available Symbols in Screener + Market Data Sync (all timeframes 1H-1Y -> IndexedDB)
         cdp.eval("document.getElementById('scan-btn')?.click()")

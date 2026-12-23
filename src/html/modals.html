@@ -338,9 +338,24 @@
         <div class="scan-prog-track" id="scan-prog-track" hidden>
           <div class="scan-prog-fill" id="scan-prog-fill"></div>
         </div>
+        <div class="scan-chain-bar" id="scan-chain-bar" hidden>
+          <span class="scan-chain-txt" id="scan-chain-txt"></span>
+          <button type="button" class="db-btn" id="scan-chain-clear-btn">Clear</button>
+        </div>
         <div class="scan-status-row">
           <span class="scan-status-txt" id="scan-status-txt">Choose criteria and click Scan to find matching ticker symbols.</span>
-          <input type="text" id="scan-filter-in" class="scan-filter-in" placeholder="Filter matches…" autocomplete="off" spellcheck="false" hidden>
+          <div class="scan-status-acts">
+            <button type="button" class="db-btn scan-act-btn" id="scan-refine-btn" title="Use matching symbols as the input universe for a new criteria scan" hidden>Scan Matches</button>
+            <button type="button" class="db-btn scan-act-btn" id="scan-wl-open-btn" title="Add all matching symbols to an existing or new watchlist" hidden>+ Watchlist&hellip;</button>
+            <input type="text" id="scan-filter-in" class="scan-filter-in" placeholder="Filter matches…" autocomplete="off" spellcheck="false" hidden>
+          </div>
+        </div>
+        <div class="scan-wl-bar" id="scan-wl-bar" hidden>
+          <span class="corr-lbl">Save to</span>
+          <select id="scan-wl-target" class="scan-sel scan-wl-target" aria-label="Target watchlist"></select>
+          <input type="text" id="scan-wl-name" class="scan-wl-name-in" maxlength="40" placeholder="New watchlist name" autocomplete="off" spellcheck="false" hidden>
+          <button type="button" class="db-btn primary scan-run-btn" id="scan-wl-save-btn">Add</button>
+          <button type="button" class="db-btn" id="scan-wl-cancel-btn">Cancel</button>
         </div>
       </div>
       <div class="scan-results" id="scan-results"></div>

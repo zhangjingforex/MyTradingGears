@@ -318,9 +318,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 8px 10px;
     padding: 6px 12px;
     min-height: 32px;
+    flex-wrap: wrap;
   }
   .scan-status-txt {
     font-family: var(--mono);
@@ -330,7 +331,70 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    flex: 1 1 200px;
   }
+  .scan-status-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .scan-act-btn {
+    height: 24px;
+    padding: 0 8px !important;
+    font-size: 11px !important;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .scan-act-btn[hidden] { display: none !important; }
+  .scan-act-btn.active {
+    background: #e0f2fe;
+    border-color: #7dd3fc;
+    color: #0369a1;
+  }
+  .scan-chain-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 5px 12px;
+    background: #e0f2fe;
+    border-bottom: 1px solid #7dd3fc;
+    color: #0369a1;
+    font-size: 11.5px;
+    font-weight: 500;
+  }
+  .scan-chain-bar[hidden] { display: none !important; }
+  .scan-chain-txt {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .scan-wl-bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    padding: 7px 12px;
+    background: var(--bg);
+    border-top: 1px solid var(--border);
+  }
+  .scan-wl-bar[hidden] { display: none !important; }
+  .scan-wl-target { max-width: 240px; }
+  .scan-wl-name-in {
+    width: 190px;
+    height: 25px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 0 7px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 11.5px;
+  }
+  .scan-wl-name-in:focus { outline: none; border-color: #0284c7; }
+  .scan-wl-name-in[hidden] { display: none !important; }
   .scan-filter-in {
     width: 168px;
     height: 24px;
@@ -514,6 +578,7 @@
     .scan-card { width: calc(100vw - 10px); height: calc(100vh - 14px); }
     .scan-row { padding: 10px 10px; gap: 8px; }
     .scan-filter-in { width: 118px; }
+    .scan-wl-name-in { width: 145px; }
     .sync-stats-grid { grid-template-columns: 1fr; }
     .sync-stats-grid .corr-stat { border-right: 0; border-bottom: 1px solid var(--border); }
     .sync-stats-grid .corr-stat:last-child { border-bottom: 0; }

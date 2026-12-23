@@ -23,8 +23,18 @@
   const scanCacheOnlyChk = document.getElementById("scan-cache-only");
   const scanProgTrack = document.getElementById("scan-prog-track");
   const scanProgFill = document.getElementById("scan-prog-fill");
+  const scanChainBar = document.getElementById("scan-chain-bar");
+  const scanChainTxt = document.getElementById("scan-chain-txt");
+  const scanChainClearBtn = document.getElementById("scan-chain-clear-btn");
   const scanStatusTxt = document.getElementById("scan-status-txt");
+  const scanRefineBtn = document.getElementById("scan-refine-btn");
+  const scanWlOpenBtn = document.getElementById("scan-wl-open-btn");
   const scanFilterIn = document.getElementById("scan-filter-in");
+  const scanWlBar = document.getElementById("scan-wl-bar");
+  const scanWlTargetSel = document.getElementById("scan-wl-target");
+  const scanWlNameIn = document.getElementById("scan-wl-name");
+  const scanWlSaveBtn = document.getElementById("scan-wl-save-btn");
+  const scanWlCancelBtn = document.getElementById("scan-wl-cancel-btn");
   const scanResultsEl = document.getElementById("scan-results");
 
   const SCAN_PREFS_KEY = "tv.screenerPrefs";
@@ -79,7 +89,10 @@
 
   function saveScanPrefs() {
     try {
-      window.localStorage.setItem(SCAN_PREFS_KEY, JSON.stringify(scanState));
+      const toSave = scanState.scope === "scan_matches"
+        ? { ...scanState, scope: scanPrevScope || "all_wl" }
+        : scanState;
+      window.localStorage.setItem(SCAN_PREFS_KEY, JSON.stringify(toSave));
     } catch (_) {}
   }
 
@@ -91,6 +104,58 @@
   let scanRenderedVer = -1;
   let scanRenderLimit = SCAN_RENDER_PAGE;
   let scanLastSummary = null; // { done, total, tf, skipped, cancelled, startMs }
+  let scanPinnedSyms = [];
+  let scanChainSteps = [];
+  let scanPrevScope = scanState.scope !== "scan_matches" ? scanState.scope : "all_wl";
+  let scanLastRunCriteria = "";
+  let scanWlBarOpen = false;
+
+  function describeScanCriteria(cfg = scanState) {
+    const dirSym = cfg.dir === "bull" ? " \u2191" : cfg.dir === "bear" ? " \u2193" : "";
+    let lbl = "";
+    if (cfg.type === "macd") {
+      const map = { macd_zero: "MACD \u00d7 0", macd_sig: "MACD \u00d7 Sig", sig_zero: "Sig \u00d7 0", any: "MACD" };
+      lbl = map[cfg.macdPair] || "MACD";
+    } else if (cfg.maPair === "custom") {
+      lbl = `MA(${cfg.maFast})\u00d7MA(${cfg.maSlow})`;
+    } else if (cfg.maPair === "any") {
+      lbl = "MA Cross";
+    } else if (/^\d_\d$/.test(cfg.maPair)) {
+      const [a, b] = cfg.maPair.split("_").map(Number);
+      lbl = `MA${a + 1}\u00d7MA${b + 1}`;
+    } else {
+      lbl = "MA";
+    }
+    return `${lbl}${dirSym} (${cfg.tf})`;
+  }
+
+  function suggestScanWlName() {
+    const dt = utcTodayIso().slice(5); // MM-DD
+    const base = (scanLastRunCriteria || describeScanCriteria(scanState)).replace(/\s+/g, " ").trim();
+    return `${base} ${dt}`.slice(0, 40);
+  }
+
+  function getFilteredScanMatches() {
+    const q = scanFilterIn ? scanFilterIn.value.trim().toLowerCase() : "";
+    if (!q) return scanMatches;
+    return scanMatches.filter((m) =>
+      m.sym.label.toLowerCase().includes(q) ||
+      (m.sym.desc && m.sym.desc.toLowerCase().includes(q)) ||
+      m.pairLabel.toLowerCase().includes(q)
+    );
+  }
+
+  function getUniqueMatchSyms(list) {
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const sym = list[i] && list[i].sym;
+      if (!sym || !sym.id || seen.has(sym.id)) continue;
+      seen.add(sym.id);
+      out.push(sym);
+    }
+    return out;
+  }
 
   function populateScanTfSelect() {
     if (!scanTfSel) return;
@@ -124,6 +189,7 @@
   }
 
   function getScannerUniverse(scope) {
+    if (scope === "scan_matches") return scanPinnedSyms.slice();
     return getMarketUniverse(scope, { hourlyOnly: isHourly(scanState.tf) });
   }
 
@@ -136,6 +202,9 @@
       o.textContent = text;
       scanScopeSel.appendChild(o);
     };
+    if (scanPinnedSyms.length > 0) {
+      addOpt("scan_matches", `${t("Matched Symbols")} (${scanPinnedSyms.length.toLocaleString()})`);
+    }
     const hrOnly = isHourly(scanState.tf);
     const allWlCnt = getMarketUniverseCount("all_wl");
     addOpt("all_wl", `${t("All Watchlists")} (${allWlCnt.toLocaleString()})`);
@@ -164,8 +233,182 @@
       addOpt(k, `${t(lbl)} (${cnt.toLocaleString()})`);
     }
     const valid = Array.from(scanScopeSel.options).some((o) => o.value === scanState.scope);
-    if (!valid) scanState.scope = "all_wl";
+    if (!valid) scanState.scope = scanPrevScope && Array.from(scanScopeSel.options).some((o) => o.value === scanPrevScope) ? scanPrevScope : "all_wl";
     scanScopeSel.value = scanState.scope;
+    renderScanChainBar();
+  }
+
+  function renderScanChainBar() {
+    if (!scanChainBar) return;
+    const active = scanState.scope === "scan_matches" && scanPinnedSyms.length > 0;
+    scanChainBar.hidden = !active;
+    if (!active || !scanChainTxt) return;
+    const n = scanPinnedSyms.length;
+    const steps = scanChainSteps.length ? scanChainSteps.join(" \u2192 ") : "";
+    scanChainTxt.textContent = isZh()
+      ? `正在基于 ${n} 个已匹配标的继续筛选${steps ? `（${steps}）` : ""} — 修改上方条件后点击“开始筛选”`
+      : `Refining ${n} matched symbol${n === 1 ? "" : "s"}${steps ? ` (${steps})` : ""} \u2014 set new criteria above and click Scan`;
+  }
+
+  function populateScanWlTarget() {
+    if (!scanWlTargetSel) return;
+    const prevVal = scanWlTargetSel.value;
+    scanWlTargetSel.textContent = "";
+    const newOpt = document.createElement("option");
+    newOpt.value = "__new__";
+    newOpt.textContent = t("+ New watchlist\u2026");
+    scanWlTargetSel.appendChild(newOpt);
+    for (const wl of (watchlists || [])) {
+      if (!wl || !wl.id) continue;
+      const o = document.createElement("option");
+      o.value = wl.id;
+      o.textContent = `${t(wl.name)} (${Array.isArray(wl.items) ? wl.items.length : 0})`;
+      scanWlTargetSel.appendChild(o);
+    }
+    const hasPrev = prevVal && Array.from(scanWlTargetSel.options).some((o) => o.value === prevVal);
+    if (hasPrev) {
+      scanWlTargetSel.value = prevVal;
+    } else if (activeWlId && Array.from(scanWlTargetSel.options).some((o) => o.value === activeWlId)) {
+      scanWlTargetSel.value = activeWlId;
+    } else {
+      scanWlTargetSel.value = "__new__";
+    }
+  }
+
+  function syncScanWlBarUi() {
+    if (!scanWlBar) return;
+    const targetSyms = getUniqueMatchSyms(getFilteredScanMatches());
+    const n = targetSyms.length;
+    if (!scanWlBarOpen || scanRunning || n === 0) {
+      scanWlBarOpen = false;
+      scanWlBar.hidden = true;
+      if (scanWlOpenBtn) scanWlOpenBtn.classList.remove("active");
+      return;
+    }
+    scanWlBar.hidden = false;
+    if (scanWlOpenBtn) scanWlOpenBtn.classList.add("active");
+    const isNew = scanWlTargetSel && scanWlTargetSel.value === "__new__";
+    if (scanWlNameIn) {
+      scanWlNameIn.hidden = !isNew;
+      if (isNew && !scanWlNameIn.value.trim()) {
+        scanWlNameIn.value = suggestScanWlName();
+      }
+    }
+    if (scanWlSaveBtn) {
+      scanWlSaveBtn.textContent = isNew
+        ? (isZh() ? `新建并添加 (${n})` : `Create & Add (${n})`)
+        : (isZh() ? `添加 (${n})` : `Add (${n})`);
+    }
+  }
+
+  function openScanWlBar() {
+    const targetSyms = getUniqueMatchSyms(getFilteredScanMatches());
+    if (scanRunning || !targetSyms.length) return;
+    if (scanWlBarOpen) {
+      closeScanWlBar();
+      return;
+    }
+    scanWlBarOpen = true;
+    populateScanWlTarget();
+    if (scanWlNameIn) scanWlNameIn.value = suggestScanWlName();
+    syncScanWlBarUi();
+    if (scanWlTargetSel && scanWlTargetSel.value === "__new__" && scanWlNameIn) {
+      scanWlNameIn.focus();
+      scanWlNameIn.select();
+    } else if (scanWlTargetSel) {
+      scanWlTargetSel.focus();
+    }
+  }
+
+  function closeScanWlBar() {
+    scanWlBarOpen = false;
+    if (scanWlBar) scanWlBar.hidden = true;
+    if (scanWlOpenBtn) scanWlOpenBtn.classList.remove("active");
+  }
+
+  function commitScanAddToWatchlist() {
+    const targetSyms = getUniqueMatchSyms(getFilteredScanMatches());
+    if (!targetSyms.length || typeof addSymbolsToWatchlist !== "function") return;
+    const targetVal = scanWlTargetSel ? scanWlTargetSel.value : "__new__";
+    const isNew = targetVal === "__new__";
+    const newName = isNew && scanWlNameIn ? scanWlNameIn.value.trim() : "";
+    if (isNew && !newName) {
+      if (scanWlNameIn) scanWlNameIn.focus();
+      showToast(isZh() ? "请输入新自选列表名称" : "Enter a name for the new watchlist");
+      return;
+    }
+    const res = addSymbolsToWatchlist(targetVal, targetSyms.map((s) => s.id), { newName, switchToNew: true });
+    if (!res || !res.ok) {
+      showToast(isZh() ? "添加到自选列表失败" : "Could not add symbols to watchlist");
+      return;
+    }
+    closeScanWlBar();
+    if (res.created) {
+      showToast(isZh()
+        ? `已创建自选列表“${res.wlName}”并添加 ${res.added} 个标的`
+        : `Created "${res.wlName}" with ${res.added} symbol${res.added === 1 ? "" : "s"}`);
+    } else if (res.added === 0) {
+      showToast(isZh()
+        ? `全部 ${res.skipped} 个匹配标的已在“${t(res.wlName)}”中`
+        : `All ${res.skipped} matching symbol${res.skipped === 1 ? " is" : "s are"} already in "${res.wlName}"`);
+    } else {
+      const skipPart = res.skipped > 0
+        ? (isZh() ? `（${res.skipped} 个已存在）` : ` (${res.skipped} already present)`)
+        : "";
+      showToast(isZh()
+        ? `已添加 ${res.added} 个标的到“${t(res.wlName)}”${skipPart}`
+        : `Added ${res.added} symbol${res.added === 1 ? "" : "s"} to "${res.wlName}"${skipPart}`);
+    }
+  }
+
+  function pinMatchesForRescan() {
+    const targetSyms = getUniqueMatchSyms(getFilteredScanMatches());
+    if (scanRunning || !targetSyms.length) return;
+    const stepLbl = scanLastRunCriteria || describeScanCriteria(scanState);
+    if (scanState.scope !== "scan_matches") {
+      scanPrevScope = scanState.scope || "all_wl";
+      scanChainSteps = [stepLbl];
+    } else if (!scanChainSteps.length || scanChainSteps[scanChainSteps.length - 1] !== stepLbl) {
+      scanChainSteps.push(stepLbl);
+    }
+    scanPinnedSyms = targetSyms;
+    scanState.scope = "scan_matches";
+    closeScanWlBar();
+    populateScanScopes();
+    syncScanControlsUi();
+    showToast(isZh()
+      ? `已将 ${targetSyms.length} 个匹配标的设为筛选范围 — 修改条件后点击“开始筛选”`
+      : `Loaded ${targetSyms.length} matched symbol${targetSyms.length === 1 ? "" : "s"} \u2014 set new criteria and click Scan`);
+  }
+
+  function clearPinnedScanMatches() {
+    scanPinnedSyms = [];
+    scanChainSteps = [];
+    if (scanState.scope === "scan_matches") {
+      scanState.scope = scanPrevScope || "all_wl";
+    }
+    saveScanPrefs();
+    populateScanScopes();
+    syncScanControlsUi();
+  }
+
+  function syncScanActionBtns() {
+    const targetSyms = getUniqueMatchSyms(getFilteredScanMatches());
+    const show = !scanRunning && targetSyms.length > 0;
+    const n = targetSyms.length;
+    if (scanRefineBtn) {
+      scanRefineBtn.hidden = !show;
+      if (show) {
+        scanRefineBtn.textContent = isZh() ? `继续筛选匹配 (${n})` : `Scan Matches (${n})`;
+      }
+    }
+    if (scanWlOpenBtn) {
+      scanWlOpenBtn.hidden = !show;
+      if (show) {
+        scanWlOpenBtn.textContent = isZh() ? `+ 添加到自选 (${n})` : `+ Watchlist (${n})`;
+      }
+    }
+    syncScanWlBarUi();
   }
 
   function syncScreenerCacheCounts() {
@@ -205,6 +448,8 @@
     if (scanRunBtn) scanRunBtn.hidden = scanRunning;
     if (scanStopBtn) scanStopBtn.hidden = !scanRunning;
     if (scanProgTrack) scanProgTrack.hidden = !scanRunning;
+    renderScanChainBar();
+    syncScanActionBtns();
   }
 
   // Pure evaluation functions (100% consistent with recomputeMacdCrosses / recomputeMaCrosses)
@@ -407,13 +652,7 @@
 
   function renderScanResults() {
     if (!scanResultsEl) return;
-    const q = scanFilterIn ? scanFilterIn.value.trim().toLowerCase() : "";
-    const filtered = q
-      ? scanMatches.filter((m) =>
-          m.sym.label.toLowerCase().includes(q) ||
-          (m.sym.desc && m.sym.desc.toLowerCase().includes(q)) ||
-          m.pairLabel.toLowerCase().includes(q))
-      : scanMatches;
+    const filtered = getFilteredScanMatches();
 
     if (scanMatchBadge) {
       if (scanMatches.length > 0) {
@@ -425,6 +664,7 @@
       }
     }
     if (scanFilterIn) scanFilterIn.hidden = scanMatches.length === 0;
+    syncScanActionBtns();
 
     scanResultsEl.textContent = "";
     if (!filtered.length) {
@@ -572,6 +812,8 @@
       scanState.maSlow = cfg.maSlow;
     }
     saveScanPrefs();
+    closeScanWlBar();
+    scanLastRunCriteria = describeScanCriteria(cfg);
 
     scanAbortCtrl = new AbortController();
     scanMatches = [];
@@ -595,7 +837,9 @@
 
     const hrTf = isHourly(cfg.tf);
     const cachedKeySet = hrTf ? storeStats.hourlyKeys : storeStats.dailyKeys;
-    const syms = getMarketUniverse(cfg.scope, { hourlyOnly: hrTf });
+    const syms = cfg.scope === "scan_matches"
+      ? scanPinnedSyms.slice()
+      : getMarketUniverse(cfg.scope, { hourlyOnly: hrTf });
 
     const total = syms.length;
     if (!total) {
@@ -770,6 +1014,7 @@
   function closeScanModal() {
     if (!scanModal || scanModal.hidden) return;
     if (scanRunning) stopSignalScan();
+    closeScanWlBar();
     scanModal.hidden = true;
     if (scanBtn) scanBtn.classList.remove("active");
   }
@@ -778,6 +1023,8 @@
     if (!scanModal) return;
     populateScanScopes();
     populateScanMaPairs();
+    if (scanWlBarOpen) populateScanWlTarget();
+    syncScanActionBtns();
     if (!scanModal.hidden) {
       if (scanLastSummary) {
         updateScanStatusLine(scanLastSummary.done, scanLastSummary.total, scanLastSummary.tf, scanLastSummary.skipped, scanLastSummary.cancelled);
@@ -795,9 +1042,29 @@
   if (scanCloseBtn) scanCloseBtn.addEventListener("click", closeScanModal);
   if (scanSyncBtn) {
     scanSyncBtn.addEventListener("click", () => {
-      const targetScope = scanState.scope === "synced_cache" ? "all_avail" : scanState.scope;
+      const targetScope = (scanState.scope === "synced_cache" || scanState.scope === "scan_matches") ? "all_avail" : scanState.scope;
       closeScanModal();
       openSyncModal(targetScope);
+    });
+  }
+  if (scanRefineBtn) scanRefineBtn.addEventListener("click", pinMatchesForRescan);
+  if (scanChainClearBtn) scanChainClearBtn.addEventListener("click", clearPinnedScanMatches);
+  if (scanWlOpenBtn) scanWlOpenBtn.addEventListener("click", openScanWlBar);
+  if (scanWlCancelBtn) scanWlCancelBtn.addEventListener("click", closeScanWlBar);
+  if (scanWlSaveBtn) scanWlSaveBtn.addEventListener("click", commitScanAddToWatchlist);
+  if (scanWlTargetSel) {
+    scanWlTargetSel.addEventListener("change", () => {
+      syncScanWlBarUi();
+      if (scanWlTargetSel.value === "__new__" && scanWlNameIn) {
+        scanWlNameIn.focus();
+        scanWlNameIn.select();
+      }
+    });
+  }
+  if (scanWlNameIn) {
+    scanWlNameIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); commitScanAddToWatchlist(); }
+      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeScanWlBar(); }
     });
   }
   if (scanRunBtn) scanRunBtn.addEventListener("click", () => runSignalScan());
@@ -887,7 +1154,9 @@
   if (scanScopeSel) {
     scanScopeSel.addEventListener("change", () => {
       scanState.scope = scanScopeSel.value;
+      if (scanState.scope !== "scan_matches") scanPrevScope = scanState.scope;
       saveScanPrefs();
+      renderScanChainBar();
     });
   }
   if (scanCacheOnlyChk) {
