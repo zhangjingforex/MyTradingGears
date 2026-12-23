@@ -961,6 +961,67 @@ def run_all(shots_dir=None):
             save_shot(cdp, Path(shots_dir) / "16_watchlist_ext_hours.png")
         results["wl_ext_hours"] = {"status": "PASS", "et": wl_ext_info["et"], "count": sum(1 for r in wl_ext_info["rows"] if r["tag"])}
 
+        # 8h2. Watchlist click CHG% stability: stale IndexedDB cache & embedded index bars must never flash on symbol switch
+        wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).filter(r => ['NVDA','ETH/USD','BTC.D'].includes(r.querySelector('.wl-sym')?.textContent?.trim()) && !r.querySelector('.wl-chg span')?.textContent?.includes('\u2014')).length === 3", 20, "NVDA/ETH/BTC.D watchlist quotes loaded")
+        cdp.eval("""(async () => {
+          await new Promise((resolve) => {
+            const req = indexedDB.open('tv_candles_v1', 1);
+            req.onsuccess = () => {
+              const tx = req.result.transaction('daily', 'readwrite');
+              const st = tx.objectStore('daily');
+              st.put({ id: 'US:NVDA', rows: [['2026-12-17', 120, 125, 119, 120, 1e7], ['2026-12-18', 120, 130, 119, 129.6, 1e7]], fullyLoaded: true, histVer: 2, savedMs: Date.now() - 86400000 });
+              st.put({ id: 'ETH-USD', rows: [['2026-12-18', 3000, 3100, 2950, 3000, 1e5], ['2026-12-19', 3000, 3300, 2990, 3270, 1e5]], fullyLoaded: true, histVer: 2, savedMs: Date.now() - 86400000 });
+              tx.oncomplete = () => resolve(true);
+            };
+          });
+          window.__WL_FLICKER = [];
+          const snap = () => {
+            const o = {};
+            document.querySelectorAll('#wl-list .wl-row').forEach(r => {
+              const s = r.querySelector('.wl-sym')?.textContent?.trim();
+              if (s) o[s] = { px: r.querySelector('.wl-px span')?.textContent?.trim(), chg: r.querySelector('.wl-chg span')?.textContent?.trim() };
+            });
+            return o;
+          };
+          window.__WL_PREV = snap();
+          window.__WL_OBS = new MutationObserver(() => {
+            const cur = snap();
+            for (const [s, v] of Object.entries(cur)) {
+              const p = window.__WL_PREV[s];
+              if (!p || p.chg !== v.chg || p.px !== v.px) window.__WL_FLICKER.push({ sym: s, from: p, to: v });
+            }
+            window.__WL_PREV = cur;
+          });
+          window.__WL_OBS.observe(document.getElementById('wl-list'), { subtree: true, childList: true, characterData: true });
+        })()""", await_promise=True)
+        for lbl, bad_chg in [("NVDA", "+8.00%"), ("ETH/USD", "+9.00%"), ("BTC.D", None)]:
+            cdp.eval("window.__WL_FLICKER.length = 0;")
+            before_chg = cdp.eval(f"window.__WL_PREV[{json.dumps(lbl)}]?.chg")
+            cdp.eval(f"Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === {json.dumps(lbl)})?.click()")
+            wait_for(cdp, f"document.getElementById('sym-label')?.textContent === {json.dumps(lbl)}", 15, f"switch to {lbl}")
+            time.sleep(1.2)
+            fl = cdp.eval(f"window.__WL_FLICKER.filter(x => x.sym === {json.dumps(lbl)})")
+            if bad_chg:
+                assert not any(x["to"]["chg"] == bad_chg for x in fl), f"Watchlist {lbl} flashed stale IDB CHG% {bad_chg}: {fl}"
+            else:
+                # BTC.D live quote should not bounce away and back on click
+                after_chg = cdp.eval(f"window.__WL_PREV[{json.dumps(lbl)}]?.chg")
+                bounced = len(fl) >= 2 and fl[0]["to"]["chg"] != before_chg and after_chg == before_chg
+                assert not bounced, f"Watchlist {lbl} CHG% flickered and reverted on click: {fl}"
+        cdp.eval("""(async () => {
+          window.__WL_OBS?.disconnect();
+          await new Promise((resolve) => {
+            const req = indexedDB.open('tv_candles_v1', 1);
+            req.onsuccess = () => {
+              const tx = req.result.transaction('daily', 'readwrite');
+              tx.objectStore('daily').delete('US:NVDA');
+              tx.objectStore('daily').delete('ETH-USD');
+              tx.oncomplete = () => resolve(true);
+            };
+          });
+        })()""", await_promise=True)
+        results["wl_chg_no_flicker"] = "PASS"
+
         # 8i. Note alerts: multiple alerts per note, default 11:00 AM, alert-time ordering in Notes panel, dismiss, lock & persistence
         cdp.call("Page.navigate", {"url": "about:blank"})
         time.sleep(0.1)
@@ -1613,6 +1674,70 @@ def run_all(shots_dir=None):
         assert sync_done["dailyCount"] >= 3 and sync_done["hourlyCount"] >= 3 and sync_done["logRows"] >= 3, f"Market Data Sync did not cache daily+hourly series: {sync_done}"
         assert sync_done["xrpRows"] >= 3000 and sync_done["xrpEarliest"] <= "2018-06-01", f"XRP-USD sync should include full pre-2021 history + healed suspension gap: {sync_done}"
         assert "anom fixed" in (sync_done["status"] or ""), f"Expected anomaly-fix summary in sync status: {sync_done}"
+
+        # Deterministic batch-quote daily delta applicator checks (lossless safety guards)
+        batch_math = cdp.eval("""(() => {
+          const base = [
+            ['2026-12-17', 98, 101, 97, 100, 1000],
+            ['2026-12-18', 100, 106, 99, 105, 2000],
+          ];
+          const sym = { id: 'US:TEST', provider: 'cnbc' };
+          const sameUpd = window.__mtgApplyBatchQuote(sym, base, { rawDate: '2026-12-18', px: 107, pc: 100, open: 100, high: 108, low: 99, vol: 2500, status: 'REG_MKT' });
+          const preKeep = window.__mtgApplyBatchQuote(sym, base, { rawDate: '2026-12-18', px: 105, pc: 105, open: 0, high: 0, low: 0, vol: 0, status: 'PRE_MKT' });
+          const preSplitRej = window.__mtgApplyBatchQuote(sym, base, { rawDate: '2026-12-18', px: 105, pc: 52.5, open: 0, high: 0, low: 0, vol: 0, status: 'PRE_MKT' });
+          const preChgRej = window.__mtgApplyBatchQuote(sym, base, { rawDate: '2026-12-18', px: 106.5, pc: 105, open: 0, high: 0, low: 0, vol: 0, status: 'PRE_MKT' });
+          const wkndApp = window.__mtgApplyBatchQuote(sym, base, { rawDate: '2026-12-21', px: 108, pc: 105, open: 106, high: 109, low: 105, vol: 3000, status: 'CLOSED' });
+          const splitRej = window.__mtgApplyBatchQuote(sym, base, { rawDate: '2026-12-21', px: 54, pc: 52.5, open: 53, high: 55, low: 52, vol: 6000, status: 'CLOSED' });
+          const gapRej = window.__mtgApplyBatchQuote(sym, base, { rawDate: '2026-12-23', px: 108, pc: 105, open: 106, high: 109, low: 105, vol: 3000, status: 'CLOSED' });
+          const closeOnly = window.__mtgApplyBatchQuote({ id: '.CO', closeOnly: true }, base, { rawDate: '2026-12-21', px: 108, pc: 105, open: 0, high: 0, low: 0, vol: 0, status: 'CLOSED' });
+          return {
+            sameUpd: sameUpd.ok && sameUpd.changed && sameUpd.rows.length === 2 && sameUpd.rows[1][4] === 107,
+            preKeep: preKeep.ok && !preKeep.changed && preKeep.rows.length === 2,
+            preSplitRej: !preSplitRej.ok,
+            preChgRej: !preChgRej.ok,
+            wkndApp: wkndApp.ok && wkndApp.changed && wkndApp.rows.length === 3 && wkndApp.rows[2][0] === '2026-12-21',
+            splitRej: !splitRej.ok,
+            gapRej: !gapRej.ok,
+            closeOnly: closeOnly.ok && closeOnly.changed && closeOnly.rows[2][1] === 105 && closeOnly.rows[2][4] === 108,
+          };
+        })()""")
+        assert all(batch_math.values()), f"Batch-quote safety unit assertions failed: {batch_math}"
+
+        # Live browser batch-quote fast-delta sync check: backdate daily savedMs by 24h, run Daily+ incremental sync, verify (batch) fast path
+        cdp.eval("""(async () => {
+          await new Promise((resolve) => {
+            const req = indexedDB.open('tv_candles_v1', 1);
+            req.onsuccess = () => {
+              const tx = req.result.transaction('daily', 'readwrite');
+              const st = tx.objectStore('daily');
+              const cur = st.openCursor();
+              const agedMs = Date.now() - 24 * 3600 * 1000;
+              cur.onsuccess = () => {
+                const c = cur.result;
+                if (c) {
+                  const v = c.value;
+                  v.savedMs = agedMs;
+                  c.update(v);
+                  c.continue();
+                }
+              };
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(false);
+            };
+            req.onerror = () => resolve(false);
+          });
+          document.querySelector('#sync-tf-seg button[data-synctf="daily"]')?.click();
+          document.getElementById('sync-start-btn')?.click();
+        })()""", await_promise=True)
+        t_batch0 = time.time()
+        wait_for(cdp, "document.getElementById('sync-stop-btn')?.hidden === true && (document.getElementById('sync-status-txt')?.textContent || '').startsWith('Completed ')", 30, "Batch-quote fast-delta sync completion")
+        batch_sync_sec = round(time.time() - t_batch0, 2)
+        batch_chk = cdp.eval("""(() => ({
+          status: document.getElementById('sync-status-txt')?.textContent || '',
+          batchRows: Array.from(document.querySelectorAll('#sync-log .sync-log-row .scan-detail')).filter(el => (el.textContent || '').includes('(batch)')).length,
+        }))()""")
+        assert batch_chk["batchRows"] >= 4 and "Failed 0" in batch_chk["status"], f"Expected >=4 live (batch) fast-delta updates with 0 failures: {batch_chk}"
+        cdp.eval("document.querySelector('#sync-tf-seg button[data-synctf=\"all\"]')?.click()")
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "24_market_data_sync.png")
         cdp.eval("document.getElementById('sync-close')?.click()")
@@ -1640,6 +1765,8 @@ def run_all(shots_dir=None):
             "all_available_count": avail_chk["allCount"],
             "synced_daily": sync_done["dailyCount"],
             "synced_hourly": sync_done["hourlyCount"],
+            "batch_daily_rows": batch_chk["batchRows"],
+            "batch_sync_sec": batch_sync_sec,
             "cached_24k_scan_sec": cached_scan_sec,
         }
 

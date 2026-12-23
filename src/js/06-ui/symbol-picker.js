@@ -835,6 +835,25 @@
     hourlyError = "";
     symbolInitialized = true;
 
+    // Preserve any fresh live quote already fetched for this symbol (e.g. in the watchlist)
+    // so synchronous bar/IDB hydration never flashes a stale CHG% before the active feed ticks.
+    if (!replayActive && !replaySwitchingSym && !replayBlind && _getWlLiveQuote) {
+      const seedQ = _getWlLiveQuote(sym.id);
+      if (seedQ) {
+        const seeded = buildActiveQuote(seedQ.px, seedQ.prevClose, {
+          pctOverride: Number.isFinite(seedQ.chgPct) ? seedQ.chgPct : undefined,
+          ext: seedQ.ext,
+          status: seedQ.status,
+          src: "api",
+          ts: seedQ.ts || Date.now(),
+        });
+        if (seeded) {
+          displayedActiveQuote = seeded;
+          lastQuoteFlushMs = Date.now();
+        }
+      }
+    }
+
     if (replayBlind || replaySwitchingSym) {
       symLabelEl.textContent = "HIDDEN";
       symBtn.title = "Hidden symbol (Blind Replay) \u2014 click Reveal or Exit to show";

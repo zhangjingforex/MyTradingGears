@@ -548,11 +548,25 @@
     wlPatchTimer = setTimeout(flushWlPatches, 200);
   }
 
+  const WL_LIVE_QUOTE_MAX_AGE_MS = 5 * 60 * 1000;
+
+  function isFreshLiveWlQuote(q, maxAgeMs = WL_LIVE_QUOTE_MAX_AGE_MS) {
+    if (!q || !Number.isFinite(q.px) || q.px <= 0) return false;
+    if (q.src !== "api" && q.src !== "ws" && q.src !== "stats") return false;
+    return !q.ts || (Date.now() - q.ts <= maxAgeMs);
+  }
+
+  function shouldUseActiveQuoteForWl(symId, storedQ) {
+    if (!activeSymbol || symId !== activeSymbol.id || !displayedActiveQuote || displayedActiveQuote.symId !== symId) return false;
+    if (displayedActiveQuote.src === "daily" && isFreshLiveWlQuote(storedQ)) return false;
+    return true;
+  }
+
   function patchWlRow(symId) {
     const ref = wlRowRefs.get(symId);
     if (!ref) return false;
-    const isAct = Boolean(activeSymbol && symId === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === symId);
     const storedQ = wlQuotes.get(symId);
+    const isAct = shouldUseActiveQuoteForWl(symId, storedQ);
     const q = isAct
       ? {
           px: displayedActiveQuote.price,
@@ -629,6 +643,8 @@
   _onActiveQuoteFlushed = (q) => {
     if (!q || !q.symId) return;
     const prevQ = wlQuotes.get(q.symId);
+    // Never let a bar-derived fallback quote ("daily") overwrite a fresher live API/WS quote in the watchlist
+    if (q.src === "daily" && isFreshLiveWlQuote(prevQ)) return;
     const ext = q.ext !== undefined ? q.ext : (prevQ ? prevQ.ext : null);
     const status = q.status !== undefined ? q.status : (prevQ ? prevQ.status : "");
     const isCbAct = Boolean(activeSymbol && activeSymbol.id === q.symId && isCoinbaseSymbol(activeSymbol));
@@ -696,6 +712,11 @@
     return q.prevClose;
   };
 
+  _getWlLiveQuote = (symId) => {
+    const q = wlQuotes.get(symId);
+    return isFreshLiveWlQuote(q) ? q : null;
+  };
+
   function scheduleWlCnbcPoll() {
     clearTimeout(wlTimer); wlTimer = null;
     if (!isWatchlistVisible()) return;
@@ -708,7 +729,7 @@
         for (const [sid, ref] of wlRowRefs) {
           if (!ref.sym || ref.sym.market !== "us") continue;
           const storedQ = wlQuotes.get(sid);
-          const isAct = Boolean(activeSymbol && sid === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === sid);
+          const isAct = shouldUseActiveQuoteForWl(sid, storedQ);
           const curQ = isAct
             ? {
                 ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
@@ -1389,8 +1410,8 @@
   }
 
   function getWlDisplayQuote(symId) {
-    const isAct = Boolean(activeSymbol && symId === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === symId);
     const storedQ = wlQuotes.get(symId);
+    const isAct = shouldUseActiveQuoteForWl(symId, storedQ);
     return isAct
       ? {
           px: displayedActiveQuote.price,
@@ -1508,9 +1529,11 @@
     wlListEl.innerHTML = "";
     wlRowRefs.clear();
     // Keep active symbol row locked to displayedActiveQuote (the single source of truth shared
-    // with the browser tab title and chart headline).
-    if (activeSymbol && displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id) {
-      const prevQ = wlQuotes.get(activeSymbol.id);
+    // with the browser tab title and chart headline), without letting a bar-derived fallback
+    // downgrade a fresh live API/WS quote.
+    const actPrevQ = activeSymbol ? wlQuotes.get(activeSymbol.id) : null;
+    if (activeSymbol && shouldUseActiveQuoteForWl(activeSymbol.id, actPrevQ)) {
+      const prevQ = actPrevQ;
       const isCbAct = isCoinbaseSymbol(activeSymbol);
       const prevCloseSrc = isCbAct && Number.isFinite(displayedActiveQuote.prevClose) && displayedActiveQuote.prevClose > 0
         ? (displayedActiveQuote.src === "api" && cbPrevCloseFailed.has(activeSymbol.id) ? "24h" : "utc")

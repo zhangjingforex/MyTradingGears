@@ -180,6 +180,54 @@
     });
   }
 
+  async function idbGetMany(storeName, ids) {
+    const out = new Map();
+    if (!Array.isArray(ids) || !ids.length) return out;
+    const db = await openCandleDb();
+    if (!db) return out;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readonly");
+        const store = tx.objectStore(storeName);
+        for (let i = 0; i < ids.length; i++) {
+          const id = ids[i];
+          const req = store.get(id);
+          req.onsuccess = () => { if (req.result) out.set(id, req.result); };
+        }
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => resolve(out);
+        tx.onabort = () => resolve(out);
+      } catch (_) {
+        resolve(out);
+      }
+    });
+  }
+
+  async function idbPutMany(storeName, recs) {
+    if (!Array.isArray(recs) || !recs.length) return 0;
+    const db = await openCandleDb();
+    if (!db) return 0;
+    return new Promise((resolve) => {
+      let wrote = 0;
+      try {
+        const tx = db.transaction(storeName, "readwrite");
+        const store = tx.objectStore(storeName);
+        for (let i = 0; i < recs.length; i++) {
+          const rec = recs[i];
+          if (rec && rec.id && Array.isArray(rec.rows) && rec.rows.length) {
+            store.put(rec);
+            wrote++;
+          }
+        }
+        tx.oncomplete = () => resolve(wrote);
+        tx.onerror = () => resolve(0);
+        tx.onabort = () => resolve(0);
+      } catch (_) {
+        resolve(0);
+      }
+    });
+  }
+
   async function idbPruneStore(db, storeName) {
     try {
       const cnt = await new Promise((resolve) => {
@@ -1327,8 +1375,10 @@
     if (q && Number.isFinite(q.prevClose) && q.prevClose > 0) return q.prevClose;
     if (DAILY.length >= 2) return DAILY[DAILY.length - 2][4];
     if (DAILY.length === 1) return DAILY[0][1];
-    if (REAL_N >= 2) return DATA[REAL_N - 2][4];
-    if (REAL_N === 1) return DATA[0][1];
+    if (timeframe === "1D") {
+      if (REAL_N >= 2) return DATA[REAL_N - 2][4];
+      if (REAL_N === 1) return DATA[0][1];
+    }
     return NaN;
   }
 
@@ -1433,12 +1483,12 @@
       : (displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id ? displayedActiveQuote : null);
 
     if (!opts.allowReplaceApi && existing && existing.src === "api") {
-      if (isPollSymbol() || isIndexSymbol()) {
+      if (isPollSymbol() || isIndexSymbol() || isFngSymbol()) {
         if (force) flushActiveQuoteDisplay();
         else syncActiveQuoteDom();
         return;
       }
-      if (isCoinbaseSymbol() && (!opts.syncStartedMs || existing.ts > opts.syncStartedMs)) {
+      if (isCoinbaseSymbol() && (!opts.syncStartedMs || existing.ts >= opts.syncStartedMs - 15000)) {
         const freshPc = getActiveDailyPrevClose(existing.prevClose, true);
         if (Number.isFinite(freshPc) && freshPc > 0 && freshPc !== existing.prevClose) {
           publishActiveQuote(existing.price, freshPc, { src: "api", ts: existing.ts, force: true });
@@ -1483,7 +1533,9 @@
       prevClose = DAILY.length >= 2 ? cleanRowClose(DAILY, DAILY.length - 2, false) : cleanRowOpen(DAILY, DAILY.length - 1, false);
     } else if (REAL_N > 0) {
       price = DATA[REAL_N - 1][4];
-      prevClose = REAL_N >= 2 ? DATA[REAL_N - 2][4] : DATA[0][1];
+      prevClose = timeframe === "1D"
+        ? (REAL_N >= 2 ? DATA[REAL_N - 2][4] : DATA[0][1])
+        : (_getWlPrevClose ? _getWlPrevClose(activeSymbol.id) : NaN);
     }
 
     if (!Number.isFinite(price) || price <= 0) {

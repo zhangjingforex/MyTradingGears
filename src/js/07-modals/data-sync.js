@@ -31,6 +31,10 @@
   const SYNC_PREFS_KEY = "tv.dataSyncPrefs";
   const SYNC_CHECKPOINT_KEY = "tv.dataSyncCheckpoint";
   const SYNC_LOG_MAX = 120;
+  const SYNC_CNBC_BATCH_SIZE = 50;
+  const SYNC_QQ_BATCH_SIZE = 60;
+  const SYNC_DAILY_TTL_MS = 12 * 3600 * 1000;
+  const SYNC_HOURLY_TTL_MS = 60 * 60 * 1000;
   const EMBEDDED_INDEX_COUNT = INDEX_DEFS.length + CRYPTO_BENCH_DEFS.length;
 
   let cachedStoreStats = {
@@ -502,6 +506,160 @@
     syncLogEl.appendChild(frag);
   }
 
+  // Lossless batch-quote daily delta applicator (CNBC 50/req & Tencent 60/req).
+  // Returns { ok: true, rows, changed } only when continuity, split/dividend safety, and OHLC validity all hold;
+  // otherwise returns { ok: false } so the caller falls back to full /bars delta sync cleanly.
+  function applyBatchQuoteToDailyRows(sym, existingRows, q) {
+    if (!sym || !Array.isArray(existingRows) || existingRows.length < 2 || !q) return { ok: false };
+    const rawDate = String(q.rawDate || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return { ok: false };
+    const c = Number(q.px);
+    if (!Number.isFinite(c) || c <= 0) return { ok: false };
+
+    const lastIdx = existingRows.length - 1;
+    const lastRow = existingRows[lastIdx];
+    const prevRow = existingRows[lastIdx - 1];
+    const lastDate = String(lastRow[0] || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDate) || rawDate < lastDate) return { ok: false };
+
+    const pc = Number(q.pc);
+    const o = Number(q.open);
+    const h = Number(q.high);
+    const l = Number(q.low);
+    const vRaw = Number(q.vol);
+    const v = Number.isFinite(vRaw) && vRaw >= 0 ? vRaw : 0;
+    const hasOhlc = Number.isFinite(o) && o > 0 && Number.isFinite(h) && h > 0 && Number.isFinite(l) && l > 0;
+    const isCloseOnly = Boolean(sym.closeOnly);
+    const isReg = isRegularMktStatus(q.status);
+
+    if (rawDate === lastDate) {
+      // Overnight PRE_MKT / CLOSED quote where CNBC clears O/H/L to 0.00 and rolls `pc` to `lastDate`'s close.
+      if (!isCloseOnly && !hasOhlc) {
+        if (!isReg && Math.abs(c - lastRow[4]) / Math.max(lastRow[4], 1e-9) <= 1e-5) {
+          const pcMatchesLast = !Number.isFinite(pc) || pc <= 0 || Math.abs(pc - lastRow[4]) / lastRow[4] <= 0.002;
+          const pcMatchesPrev = prevRow && Number.isFinite(prevRow[4]) && prevRow[4] > 0 && Math.abs(pc - prevRow[4]) / prevRow[4] <= 0.002;
+          if (pcMatchesLast || pcMatchesPrev) return { ok: true, rows: existingRows, changed: false };
+        }
+        return { ok: false };
+      }
+      // Split / Tencent qfq ex-dividend guard against prior cached close
+      if (Number.isFinite(pc) && pc > 0 && prevRow && Number.isFinite(prevRow[4]) && prevRow[4] > 0) {
+        if (Math.abs(pc - prevRow[4]) / prevRow[4] > 0.002) return { ok: false };
+      }
+      if (isCloseOnly) {
+        const no = lastRow[1];
+        const nh = Math.max(no, c, lastRow[2]);
+        const nl = Math.min(no, c, lastRow[3]);
+        const changed = nh !== lastRow[2] || nl !== lastRow[3] || c !== lastRow[4];
+        const nextRows = changed ? existingRows.slice() : existingRows;
+        if (changed) nextRows[lastIdx] = [rawDate, no, nh, nl, c, 0];
+        return { ok: true, rows: nextRows, changed };
+      }
+      const nh = Math.max(h, o, c, lastRow[2]);
+      const nl = Math.min(l, o, c, lastRow[3]);
+      const nv = Math.max(v, Number(lastRow[5]) || 0);
+      const changed = o !== lastRow[1] || nh !== lastRow[2] || nl !== lastRow[3] || c !== lastRow[4] || nv !== lastRow[5];
+      const nextRows = changed ? existingRows.slice() : existingRows;
+      if (changed) nextRows[lastIdx] = [rawDate, o, nh, nl, c, nv];
+      return { ok: true, rows: nextRows, changed };
+    }
+
+    // New trading day (rawDate > lastDate): require <= 4 calendar days (handles 3–4 day long weekends)
+    const dayDiff = Math.round((tsFromDateIso(rawDate) - tsFromDateIso(lastDate)) / DAY_SEC);
+    if (!Number.isFinite(dayDiff) || dayDiff < 1 || dayDiff > 4) return { ok: false };
+    // Continuity & split guard: previous_day_closing MUST match cached last close within 0.2%
+    if (!Number.isFinite(pc) || pc <= 0 || !Number.isFinite(lastRow[4]) || lastRow[4] <= 0) return { ok: false };
+    if (Math.abs(pc - lastRow[4]) / lastRow[4] > 0.002) return { ok: false };
+
+    if (isCloseOnly) {
+      const no = lastRow[4];
+      const nextRows = existingRows.concat([[rawDate, no, Math.max(no, c), Math.min(no, c), c, 0]]);
+      return { ok: true, rows: nextRows, changed: true };
+    }
+    if (!hasOhlc) return { ok: false };
+    const nextRows = existingRows.concat([[rawDate, o, Math.max(o, h, c), Math.min(o, l, c), c, v]]);
+    return { ok: true, rows: nextRows, changed: true };
+  }
+
+  async function fetchCnbcBatchDailyQuotes(syms, signal) {
+    const out = new Map();
+    if (!syms.length) return out;
+    const qs = syms.map((s) => s.cnbcSym || s.ticker).join("|");
+    const url = `${CNBC_QUOTE_API}?symbols=${encodeURIComponent(qs)}&output=json&exthrs=0`;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const resp = await fetch(url, { signal, cache: "no-store" });
+      if (resp.ok) {
+        const d = await resp.json();
+        const fqs = d && d.FormattedQuoteResult && d.FormattedQuoteResult.FormattedQuote;
+        const arr = Array.isArray(fqs) ? fqs : fqs ? [fqs] : [];
+        const byCnbc = new Map();
+        for (let i = 0; i < syms.length; i++) {
+          byCnbc.set(String(syms[i].cnbcSym || syms[i].ticker).toUpperCase(), syms[i]);
+        }
+        for (let i = 0; i < arr.length; i++) {
+          const fq = arr[i];
+          const parsed = parseCnbcQuote(fq);
+          if (!parsed) continue;
+          const sym = byCnbc.get(String(fq.symbol || "").toUpperCase());
+          if (!sym) continue;
+          const vRaw = parseCnbcNum(fq.volume);
+          const vol = (sym.kind === "stock_idx" && sym.market === "kr" && Number.isFinite(vRaw) && vRaw > 0 && vRaw < 1e7)
+            ? vRaw * 1000
+            : vRaw;
+          out.set(sym.id, {
+            rawDate: parsed.regDate || String(fq.last_time || "").slice(0, 10),
+            px: parsed.px,
+            pc: parsed.pc,
+            open: parseCnbcNum(fq.open),
+            high: parseCnbcNum(fq.high),
+            low: parseCnbcNum(fq.low),
+            vol,
+            status: parsed.status,
+          });
+        }
+        return out;
+      }
+      if ((resp.status !== 429 && resp.status < 500) || attempt === 2) break;
+      await sleep(500 * attempt);
+    }
+    return out;
+  }
+
+  async function fetchQqBatchDailyQuotes(syms, signal) {
+    const out = new Map();
+    if (!syms.length) return out;
+    const qs = syms.map((s) => encodeURIComponent(s.qqSym)).join(",");
+    const url = `${QQ_QUOTE_API}${qs}`;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const resp = await fetch(url, { signal, cache: "no-store" });
+      if (resp.ok) {
+        const text = await resp.text();
+        const qMap = parseQqQuoteMap(text);
+        const status = isCnMarketHours() ? "REG_MKT" : "CLOSED";
+        for (let i = 0; i < syms.length; i++) {
+          const sym = syms[i];
+          const p = qMap.get(String(sym.qqSym || "").toLowerCase());
+          if (!p) continue;
+          const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
+          out.set(sym.id, {
+            rawDate: p.rawDate,
+            px: p.px,
+            pc: p.pc,
+            open: p.open,
+            high: p.high,
+            low: p.low,
+            vol: Number.isFinite(p.vol) && p.vol >= 0 ? p.vol * vm : 0,
+            status,
+          });
+        }
+        return out;
+      }
+      if ((resp.status !== 429 && resp.status < 500) || attempt === 2) break;
+      await sleep(500 * attempt);
+    }
+    return out;
+  }
+
   async function syncSingleSymbol(sym, tfMode, forceRefresh, signal) {
     const wantDaily = tfMode === "all" || tfMode === "daily";
     const wantHourly = (tfMode === "all" || tfMode === "hourly") && hasHourlyData(sym);
@@ -633,7 +791,6 @@
       return;
     }
 
-    let nextIdx = startOffset;
     let lastUiMs = 0;
     let lastCpSaveMs = Date.now();
     let statsCounter = 0;
@@ -643,16 +800,188 @@
       if (syncLogEntries.length > SYNC_LOG_MAX) syncLogEntries.length = SYNC_LOG_MAX;
     };
 
+    // --- Fast-path Phase 1: Batch-Quote Daily Delta (CNBC 50/req & Tencent 60/req) ---
+    // For incremental syncs of already-cached CNBC/QQ symbols (<= 4 days since last bar),
+    // batch quotes update 50–60 symbols per HTTP request (~25x faster than per-symbol /bars)!
+    const wantDaily = tfMode === "all" || tfMode === "daily";
+    const wantHourly = tfMode === "all" || tfMode === "hourly";
+    const sliceSyms = allSyms.slice(startOffset);
+    const workQueue = []; // { sym, tfMode, dailyPreUpdated?, dailyBatch?, dailyChanged? }
+    let usedBatchPhase = false;
+
+    if (!forceRefresh && wantDaily && sliceSyms.length >= 2) {
+      const cachedDailyKeys = new Set(await idbGetAllKeys("daily"));
+      if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+
+      const cnbcBatchPool = [];
+      const qqBatchPool = [];
+      for (let i = 0; i < sliceSyms.length; i++) {
+        const sym = sliceSyms[i];
+        if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && cachedDailyKeys.has(sym.id)) {
+          cnbcBatchPool.push(sym);
+        } else if (sym.provider === "qq" && sym.qqSym && cachedDailyKeys.has(sym.id)) {
+          qqBatchPool.push(sym);
+        } else {
+          workQueue.push({ sym, tfMode });
+        }
+      }
+
+      const batches = [];
+      for (let i = 0; i < cnbcBatchPool.length; i += SYNC_CNBC_BATCH_SIZE) {
+        batches.push({ kind: "cnbc", syms: cnbcBatchPool.slice(i, i + SYNC_CNBC_BATCH_SIZE) });
+      }
+      for (let i = 0; i < qqBatchPool.length; i += SYNC_QQ_BATCH_SIZE) {
+        batches.push({ kind: "qq", syms: qqBatchPool.slice(i, i + SYNC_QQ_BATCH_SIZE) });
+      }
+
+      if (batches.length > 0) {
+        usedBatchPhase = true;
+        syncProgressState.usedBatchPhase = true;
+        const cutoffIso = addDaysIso(utcTodayIso(), -5);
+        let bNext = 0;
+
+        const batchWorker = async () => {
+          while (myGen === syncGen) {
+            if (syncPaused) await waitIfSyncPaused(myGen);
+            if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+            const bi = bNext++;
+            if (bi >= batches.length) return;
+            const batch = batches[bi];
+            const idList = batch.syms.map((s) => s.id);
+            const recMap = await idbGetMany("daily", idList);
+            if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+
+            const quoteCandidates = [];
+            for (let i = 0; i < batch.syms.length; i++) {
+              const sym = batch.syms[i];
+              const rec = recMap.get(sym.id);
+              const rows = rec && Array.isArray(rec.rows) ? rec.rows : null;
+              if (!rec || !rec.fullyLoaded || !rows || rows.length < 2) {
+                workQueue.push({ sym, tfMode });
+                continue;
+              }
+              if (isDailyCacheRecordFresh(rec, SYNC_DAILY_TTL_MS)) {
+                if (wantHourly && hasHourlyData(sym)) {
+                  workQueue.push({ sym, tfMode: "hourly", dailyPreUpdated: rows.length, dailyBatch: false, dailyChanged: false });
+                } else {
+                  const meta = { anomEvents: 0 };
+                  corrApplyCleanDailyRows(sym, rows, rec.altFixes || null, meta);
+                  const an = anomalyFixEnabled ? (meta.anomEvents || 0) : 0;
+                  if (an > 0) syncProgressState.anomalies += an;
+                  syncProgressState.fresh++;
+                  syncProgressState.done++;
+                  pushLog(sym, {
+                    status: "fresh",
+                    detail: `1D:${rows.length}` + (tfMode !== "daily" ? " \u00b7 1H:n/a" : "") + (an > 0 ? (isZh() ? ` · ${an}处异常已修复` : ` \u00b7 ${an} anom fixed`) : ""),
+                  });
+                }
+                continue;
+              }
+              const lastDate = String(rows[rows.length - 1][0] || "");
+              if (lastDate >= cutoffIso) {
+                quoteCandidates.push({ sym, rec });
+              } else {
+                workQueue.push({ sym, tfMode });
+              }
+            }
+
+            if (quoteCandidates.length > 0) {
+              let qMap = new Map();
+              try {
+                qMap = batch.kind === "cnbc"
+                  ? await fetchCnbcBatchDailyQuotes(quoteCandidates.map((x) => x.sym), syncAbortCtrl.signal)
+                  : await fetchQqBatchDailyQuotes(quoteCandidates.map((x) => x.sym), syncAbortCtrl.signal);
+              } catch (e) {
+                if (myGen !== syncGen || (syncAbortCtrl && syncAbortCtrl.signal.aborted)) return;
+              }
+              if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+
+              const toWrite = [];
+              const nowMs = Date.now();
+              const todayKey = utcTodayIso();
+              for (let i = 0; i < quoteCandidates.length; i++) {
+                const { sym, rec } = quoteCandidates[i];
+                const q = qMap.get(sym.id);
+                const applied = q ? applyBatchQuoteToDailyRows(sym, rec.rows, q) : { ok: false };
+                if (!applied.ok) {
+                  workQueue.push({ sym, tfMode });
+                  continue;
+                }
+                const nextRec = {
+                  ...rec,
+                  rows: applied.rows,
+                  histVer: DAILY_HIST_VERSION,
+                  savedMs: nowMs,
+                };
+                toWrite.push(nextRec);
+                if (serverSyncEnabled && applied.changed) serverPutCandleRecord("daily", nextRec);
+                // Keep in-memory correlation cache consistent if present
+                const ck = `${sym.id}|${todayKey}`;
+                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: rec.altFixes || null });
+
+                if (wantHourly && hasHourlyData(sym)) {
+                  // Daily already updated via fast batch quote — only hourly remains!
+                  workQueue.push({ sym, tfMode: "hourly", dailyPreUpdated: applied.rows.length, dailyBatch: true, dailyChanged: applied.changed });
+                } else {
+                  const meta = { anomEvents: 0 };
+                  corrApplyCleanDailyRows(sym, applied.rows, rec.altFixes || null, meta);
+                  const an = anomalyFixEnabled ? (meta.anomEvents || 0) : 0;
+                  if (an > 0) syncProgressState.anomalies += an;
+                  if (applied.changed) syncProgressState.synced++;
+                  else syncProgressState.fresh++;
+                  syncProgressState.done++;
+                  const badge = applied.changed ? "ok" : "fresh";
+                  pushLog(sym, {
+                    status: badge,
+                    detail: `1D:${applied.rows.length} (batch)` + (tfMode !== "daily" ? " \u00b7 1H:n/a" : "") + (an > 0 ? (isZh() ? ` · ${an}处异常已修复` : ` \u00b7 ${an} anom fixed`) : ""),
+                  });
+                }
+              }
+              if (toWrite.length > 0) {
+                await idbPutMany("daily", toWrite);
+              }
+            }
+
+            const now = Date.now();
+            if (now - lastUiMs > 150) {
+              lastUiMs = now;
+              updateSyncStatusText();
+              if (syncModal && !syncModal.hidden) renderSyncLog();
+            }
+          }
+        };
+
+        const nBatchWorkers = Math.min(concurrency, batches.length);
+        await Promise.all(Array.from({ length: nBatchWorkers }, () => batchWorker()));
+        if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+        updateSyncStatusText();
+        if (syncModal && !syncModal.hidden) renderSyncLog();
+      }
+    } else {
+      for (let i = 0; i < sliceSyms.length; i++) {
+        workQueue.push({ sym: sliceSyms[i], tfMode });
+      }
+    }
+
+    // --- Phase 2: Per-Symbol Workers (uncached symbols, Coinbase, hourly, and batch fallbacks) ---
+    let qIdx = 0;
     const worker = async () => {
       while (myGen === syncGen) {
         if (syncPaused) await waitIfSyncPaused(myGen);
         if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
-        const idx = nextIdx++;
-        if (idx >= total) return;
-        const sym = allSyms[idx];
+        const idx = qIdx++;
+        if (idx >= workQueue.length) return;
+        const item = workQueue[idx];
+        const sym = item.sym;
         try {
-          const res = await syncSingleSymbol(sym, tfMode, forceRefresh, syncAbortCtrl.signal);
+          const res = await syncSingleSymbol(sym, item.tfMode, forceRefresh, syncAbortCtrl.signal);
           if (myGen !== syncGen) return;
+          if (item.dailyPreUpdated) {
+            if (res.status === "fail") res.status = item.dailyChanged ? "ok" : "fresh";
+            else if (res.status === "fresh" && item.dailyChanged) res.status = "ok";
+            const dTag = item.dailyBatch ? `1D:${item.dailyPreUpdated} (batch)` : `1D:${item.dailyPreUpdated}`;
+            res.detail = `${dTag} \u00b7 ${res.detail}`;
+          }
           if (res.status === "ok") syncProgressState.synced++;
           else if (res.status === "fresh") syncProgressState.fresh++;
           else {
@@ -672,7 +1001,7 @@
         syncProgressState.done++;
         statsCounter++;
         const now = Date.now();
-        if (!cfg.customSyms && now - lastCpSaveMs > 2500) {
+        if (!cfg.customSyms && !usedBatchPhase && now - lastCpSaveMs > 2500) {
           lastCpSaveMs = now;
           saveSyncCheckpoint({ scope, tfMode, nextIdx: Math.min(total, syncProgressState.done), total, savedMs: now });
         }
@@ -688,10 +1017,12 @@
       }
     };
 
-    const nWorkers = Math.min(concurrency, total - startOffset);
-    const workers = [];
-    for (let w = 0; w < nWorkers; w++) workers.push(worker());
-    await Promise.all(workers);
+    if (workQueue.length > 0) {
+      const nWorkers = Math.min(concurrency, workQueue.length);
+      const workers = [];
+      for (let w = 0; w < nWorkers; w++) workers.push(worker());
+      await Promise.all(workers);
+    }
 
     if (myGen !== syncGen) return;
     syncRunning = false;
@@ -713,7 +1044,7 @@
     if (!syncRunning) return;
     syncPaused = !syncPaused;
     if (!syncPaused) releaseSyncPauseWaiters();
-    else if (syncProgressState) {
+    else if (syncProgressState && !syncProgressState.usedBatchPhase) {
       saveSyncCheckpoint({
         scope: syncProgressState.scope,
         tfMode: syncProgressState.tfMode,
@@ -729,13 +1060,15 @@
   function stopMarketSync() {
     if (!syncRunning) return;
     if (syncProgressState && syncProgressState.done > 0 && syncProgressState.done < syncProgressState.total) {
-      saveSyncCheckpoint({
-        scope: syncProgressState.scope,
-        tfMode: syncProgressState.tfMode,
-        nextIdx: syncProgressState.done,
-        total: syncProgressState.total,
-        savedMs: Date.now(),
-      });
+      if (!syncProgressState.usedBatchPhase) {
+        saveSyncCheckpoint({
+          scope: syncProgressState.scope,
+          tfMode: syncProgressState.tfMode,
+          nextIdx: syncProgressState.done,
+          total: syncProgressState.total,
+          savedMs: Date.now(),
+        });
+      }
       syncProgressState.cancelled = true;
     }
     syncGen++;
@@ -873,6 +1206,7 @@
   window.__mtgOpenDataSync = openSyncModal;
   window.__mtgSyncCacheStats = idbGetStoreStats;
   window.__mtgGetMarketUniverse = getMarketUniverse;
+  window.__mtgApplyBatchQuote = applyBatchQuoteToDailyRows;
 
   if (stateSyncDataBtn) stateSyncDataBtn.addEventListener("click", () => openSyncModal());
   if (syncMiniPill) syncMiniPill.addEventListener("click", () => openSyncModal());

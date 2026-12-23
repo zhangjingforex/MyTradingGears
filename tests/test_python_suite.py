@@ -315,10 +315,14 @@ class TestAndroidAssetSync(unittest.TestCase):
 class TestDataSyncAndCandleCacheApi(unittest.TestCase):
     def test_catalog_loader_includes_all_available_symbols(self):
         all_syms = data_sync.load_all_symbols(ROOT, scope="all", include_live_coinbase=False)
-        ids = {s["id"] for s in all_syms}
+        by_id = {s["id"]: s for s in all_syms}
         self.assertGreater(len(all_syms), 20000, f"Expected >20k symbols, got {len(all_syms)}")
         for expected in ("BTC-USD", "US:AAPL", ".SPX", "HK:0700", "SH:600519", "FUT:GC1!", "FX:EURUSD", ".BCOM"):
-            self.assertIn(expected, ids, f"Missing expected symbol {expected} from catalog")
+            self.assertIn(expected, by_id, f"Missing expected symbol {expected} from catalog")
+        self.assertEqual(by_id["HK:0700"]["cnbc_sym"], "700-HK", "HKEX CNBC symbol must strip leading zero")
+        self.assertEqual(by_id[".KS11"].get("kind"), "stock_idx")
+        self.assertEqual(by_id[".KS11"].get("market"), "kr")
+        self.assertTrue(by_id[".CMBI10"].get("cnbc_daily_only"))
 
     def test_candle_cache_store_and_server_endpoints(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -426,6 +430,105 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
         self.assertIn("2021-01-20", af_by_d)
         self.assertEqual(af_by_d["2021-01-18"][3], 0.33)
         self.assertEqual(af_by_d["2021-01-18"][5], "Binance")
+
+    def test_batch_quote_daily_delta_rules_and_batch_store(self):
+        base_rows = [
+            ["2026-12-17", 98.0, 101.0, 97.0, 100.0, 1000.0],
+            ["2026-12-18", 100.0, 106.0, 99.0, 105.0, 2000.0],
+        ]
+        sym = {"id": "US:TEST", "provider": "cnbc"}
+
+        # 1) Same-day OHLCV update
+        ok, rows, chg = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-18", "px": 107.0, "pc": 100.0,
+            "open": 100.0, "high": 108.0, "low": 99.0, "vol": 2500.0, "status": "REG_MKT",
+        })
+        self.assertTrue(ok and chg and len(rows) == 2 and rows[-1] == ["2026-12-18", 100.0, 108.0, 99.0, 107.0, 2500.0])
+
+        # 2) Same-day overnight PRE_MKT with O/H/L=0.00 and rolled pc == last close (even when last close moved +5% vs prev)
+        ok, rows, chg = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-18", "px": 105.0, "pc": 105.0,
+            "open": 0.0, "high": 0.0, "low": 0.0, "vol": 0.0, "status": "PRE_MKT",
+        })
+        self.assertTrue(ok and (not chg) and rows == base_rows)
+
+        # 2b) Same-day overnight PRE_MKT with split-adjusted pc (neither prev nor last close) -> reject
+        ok, _, _ = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-18", "px": 105.0, "pc": 52.5,
+            "open": 0.0, "high": 0.0, "low": 0.0, "vol": 0.0, "status": "PRE_MKT",
+        })
+        self.assertFalse(ok)
+
+        # 3) Same-day PRE_MKT with O/H/L=0.00 and CHANGED close -> reject (fallback to /bars)
+        ok, _, _ = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-18", "px": 106.5, "pc": 100.0,
+            "open": 0.0, "high": 0.0, "low": 0.0, "vol": 0.0, "status": "PRE_MKT",
+        })
+        self.assertFalse(ok)
+
+        # 4) Next trading day across a 3-day weekend (Fri -> Mon) with matching previous_day_closing
+        ok, rows, chg = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-21", "px": 108.0, "pc": 105.0,
+            "open": 106.0, "high": 109.0, "low": 105.0, "vol": 3000.0, "status": "CLOSED",
+        })
+        self.assertTrue(ok and chg and len(rows) == 3 and rows[-1] == ["2026-12-21", 106.0, 109.0, 105.0, 108.0, 3000.0])
+
+        # 5) Split / dividend pc mismatch (>0.2%) on new day -> reject
+        ok, _, _ = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-21", "px": 54.0, "pc": 52.5,
+            "open": 53.0, "high": 55.0, "low": 52.0, "vol": 6000.0, "status": "CLOSED",
+        })
+        self.assertFalse(ok)
+
+        # 6) Same-day split / qfq ex-dividend pc mismatch (>0.2%) -> reject
+        ok, _, _ = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-18", "px": 105.0, "pc": 98.0,
+            "open": 100.0, "high": 106.0, "low": 99.0, "vol": 2000.0, "status": "CLOSED",
+        })
+        self.assertFalse(ok)
+
+        # 7) Gap > 4 calendar days -> reject
+        ok, _, _ = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-23", "px": 108.0, "pc": 105.0,
+            "open": 106.0, "high": 109.0, "low": 105.0, "vol": 3000.0, "status": "CLOSED",
+        })
+        self.assertFalse(ok)
+
+        # 8) New day with missing OHLC (0.00) on normal symbol -> reject
+        ok, _, _ = data_sync.apply_batch_quote_to_daily_rows(sym, base_rows, {
+            "rawDate": "2026-12-21", "px": 108.0, "pc": 105.0,
+            "open": 0.0, "high": 0.0, "low": 0.0, "vol": 0.0, "status": "PRE_MKT",
+        })
+        self.assertFalse(ok)
+
+        # 9) Close-only symbol appends cleanly without OHLC
+        ok, rows, chg = data_sync.apply_batch_quote_to_daily_rows({"id": ".CO", "close_only": True}, base_rows, {
+            "rawDate": "2026-12-21", "px": 108.0, "pc": 105.0,
+            "open": 0.0, "high": 0.0, "low": 0.0, "vol": 0.0, "status": "CLOSED",
+        })
+        self.assertTrue(ok and chg and rows[-1] == ["2026-12-21", 105.0, 108.0, 105.0, 108.0, 0])
+
+        # 10) SQLite batch read/write helpers preserve altFixes and support timestamp-only bumps
+        with tempfile.TemporaryDirectory() as tmp:
+            cs = data_sync.CandleCacheStore(Path(tmp) / "batch.sqlite")
+            try:
+                cs.put("US:A", "daily", base_rows, alt_fixes=[["2026-12-17", [98, 101, 97, 100, 1000, "Alt"]]], saved_ms=1000)
+                cs.put("US:B", "daily", base_rows, saved_ms=1000)
+                meta = cs.get_all_meta("daily")
+                self.assertEqual(set(meta.keys()), {"US:A", "US:B"})
+                got = cs.get_many(["US:A", "US:B"], "daily")
+                self.assertEqual(len(got), 2)
+                updated_a = base_rows + [["2026-12-21", 106.0, 109.0, 105.0, 108.0, 3000.0]]
+                self.assertEqual(cs.put_many_daily([("US:A", updated_a, 9999), ("US:B", None, 8888)]), 2)
+                rec_a = cs.get("US:A", "daily")
+                rec_b = cs.get("US:B", "daily")
+                self.assertEqual(len(rec_a["rows"]), 3)
+                self.assertEqual(rec_a["savedMs"], 9999)
+                self.assertEqual(len(rec_a.get("altFixes") or []), 1)
+                self.assertEqual(len(rec_b["rows"]), 2)
+                self.assertEqual(rec_b["savedMs"], 8888)
+            finally:
+                cs.close()
 
 
 if __name__ == "__main__":

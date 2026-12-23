@@ -75,6 +75,7 @@
   let _onActiveQuoteFlushed = null;
   let _isWatchlistOwnedCnbc = null;
   let _getWlPrevClose = null;
+  let _getWlLiveQuote = null;
   let _onCbPrevCloseUpdated = null;
   let _onNotesChanged = null;
   let _onNoteActiveChanged = null;
