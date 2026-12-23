@@ -1729,7 +1729,7 @@
     scanRenderedVer = scanMatchesVer;
   }
 
-  function updateScanStatusLine(done, total, tf, skipped, cancelled, startMs = 0) {
+  function updateScanStatusLine(done, total, tf, skipped, cancelled, startMs = 0, filtered = 0) {
     if (!scanStatusTxt) return;
     if (scanRunning) {
       let etaPart = "";
@@ -1745,6 +1745,7 @@
     } else {
       const tailParts = [];
       if (skipped > 0) tailParts.push(isZh() ? `跳过 ${skipped}` : `${skipped} skipped`);
+      if (filtered > 0) tailParts.push(isZh() ? `校验过滤 ${filtered}` : `${filtered} filtered`);
       if (cancelled) tailParts.push(isZh() ? "已停止" : "stopped");
       const tail = tailParts.length ? ` (${tailParts.join(", ")})` : "";
       scanStatusTxt.textContent = t(`Scanned ${done}/${total} in ${tf} \u00b7 ${scanMatches.length} match${scanMatches.length === 1 ? "" : "es"}${tail}`);
@@ -1921,8 +1922,24 @@
     const todayIso = utcTodayIso();
     const yestIso = addDaysIso(todayIso, -1);
 
-    const buildAndInsertMultiMatch = (sym, matchedIdx, hitsByIdx, metaByIdx) => {
-      if (!matchedIdx || !matchedIdx.length) return;
+    const evalSingleCritOnOhlc = (c, sym, bars) => {
+      const minBars = c.type === "mtv" ? 1 : 4;
+      if (!Array.isArray(bars) || bars.length < minBars) return [];
+      if (c.type === "macd") return scanEvalMacd(bars, c.macdPair, c.dir, c.barWin);
+      if (c.type === "ma") return scanEvalMa(bars, sym, c.tf, c.maPair, c.maFast, c.maSlow, c.dir, c.barWin);
+      if (c.type === "ma_dir") return scanEvalMaDir(bars, sym, c.tf, c.maDirLine, c.maDirPeriod, c.maDirSlope, maDirStepsFromWin(c.barWin));
+      if (c.type === "macd_val") return scanEvalMacdVal(bars, c.macdValLine, parseOptNum(c.macdValMin), parseOptNum(c.macdValMax));
+      if (c.type === "mtv") {
+        const mult = SCAN_MTV_UNITS[c.mtvUnit] || 1e6;
+        const lo = parseOptNum(c.mtvMin);
+        const hi = parseOptNum(c.mtvMax);
+        return scanEvalMtv(bars, sym, lo !== null ? lo * mult : null, hi !== null ? hi * mult : null);
+      }
+      return [];
+    };
+
+    const buildMultiMatchObj = (sym, matchedIdx, hitsByIdx, metaByIdx) => {
+      if (!matchedIdx || !matchedIdx.length) return null;
       const critHits = [];
       let bestPrice = NaN;
       let bestPrev = NaN;
@@ -1951,7 +1968,7 @@
           detail: best.detail,
         });
       }
-      if (!critHits.length) return;
+      if (!critHits.length) return null;
       // Pick primary hit: prefer chart-TF non-mtv hit if available, then lowest barsAgo, then criterion order
       let primary = critHits[0];
       for (let i = 1; i < critHits.length; i++) {
@@ -1966,7 +1983,7 @@
       const detText = critHits.length === 1
         ? primary.detail
         : critHits.map((ch) => (ch.subkind === "mtv" ? ch.detail : `${ch.tf}: ${ch.detail}`)).join(" \u00b7 ");
-      insertMatch({
+      return {
         sym,
         tf: primary.tf,
         chartTf: primary.chartTf,
@@ -1982,7 +1999,12 @@
         chgPct,
         critHits,
         multiTf,
-      });
+      };
+    };
+
+    const buildAndInsertMultiMatch = (sym, matchedIdx, hitsByIdx, metaByIdx) => {
+      const m = buildMultiMatchObj(sym, matchedIdx, hitsByIdx, metaByIdx);
+      if (m) insertMatch(m);
     };
 
     const evalOneCritFromIndRec = (crit, indRec, sym, divInfo) => {
@@ -2304,23 +2326,7 @@
                 clDead = true;
                 break; // short-circuit AND clause immediately!
               }
-              let hits;
-              if (c.type === "macd") {
-                hits = scanEvalMacd(bars, c.macdPair, c.dir, c.barWin);
-              } else if (c.type === "ma") {
-                hits = scanEvalMa(bars, sym, c.tf, c.maPair, c.maFast, c.maSlow, c.dir, c.barWin);
-              } else if (c.type === "ma_dir") {
-                hits = scanEvalMaDir(bars, sym, c.tf, c.maDirLine, c.maDirPeriod, c.maDirSlope, maDirStepsFromWin(c.barWin));
-              } else if (c.type === "macd_val") {
-                hits = scanEvalMacdVal(bars, c.macdValLine, parseOptNum(c.macdValMin), parseOptNum(c.macdValMax));
-              } else if (c.type === "mtv") {
-                const mult = SCAN_MTV_UNITS[c.mtvUnit] || 1e6;
-                const lo = parseOptNum(c.mtvMin);
-                const hi = parseOptNum(c.mtvMax);
-                hits = scanEvalMtv(bars, sym, lo !== null ? lo * mult : null, hi !== null ? hi * mult : null);
-              } else {
-                hits = [];
-              }
+              const hits = evalSingleCritOnOhlc(c, sym, bars);
               hitsByIdx[ci] = hits;
               const lastBar = bars[bars.length - 1];
               const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
@@ -2381,9 +2387,343 @@
     }
 
     if (myGen !== scanGen) return;
+
+    // --- Phase C: Post-Scan Candidate Verification (Live Quotes + Missing Dividends + Hourly Tip) ---
+    // Ensures matched symbols reflect the exact dividend-adjusted & live OHLC values the chart will display
+    // when opened, filtering out stale or unadjusted false positives without slowing down the full-universe scan.
+    let verifyChecked = 0;
+    let verifyDropped = 0;
+    const SCAN_VERIFY_MAX = 250;
+    const SCAN_VERIFY_DAILY_FRESH_MS = 60 * 1000;
+    const SCAN_VERIFY_HOURLY_FRESH_MS = 5 * 60 * 1000;
+    if (scanMatches.length > 0 && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+      const cands = scanMatches.slice(0, SCAN_VERIFY_MAX);
+      const restMatches = scanMatches.slice(SCAN_VERIFY_MAX);
+      const hasAnyIndicatorCrit = crits.some((c) => c.type !== "mtv");
+      const hasAnyDailyCrit = crits.some((c) => !isCritHourly(c));
+      const hasAnyHourlyCrit = crits.some((c) => isCritHourly(c));
+      const candIds = cands.map((m) => m.sym.id);
+      const divCandIds = (adjDiv && hasAnyIndicatorCrit)
+        ? cands.filter((m) => needsDivAdjust(m.sym)).map((m) => m.sym.id)
+        : [];
+      const [dRecMap, hRecMap, divRecMap] = await Promise.all([
+        (hasAnyDailyCrit || divCandIds.length) ? idbGetMany("daily", candIds) : Promise.resolve(new Map()),
+        hasAnyHourlyCrit ? idbGetMany("hourly", candIds) : Promise.resolve(new Map()),
+        divCandIds.length ? idbGetDivMany(divCandIds) : Promise.resolve(new Map()),
+      ]);
+      if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+
+      const vNowMs = Date.now();
+      const vCurHour = nowHourTs();
+      const workItems = [];
+      const cnbcBatchSyms = [];
+      const qqBatchSyms = [];
+      let wantIdxBatch = false;
+
+      for (let i = 0; i < cands.length; i++) {
+        const m = cands[i];
+        const sym = m.sym;
+        const isAct = Boolean(activeSymbol && sym.id === activeSymbol.id);
+        const dRec = dRecMap.get(sym.id) || null;
+        const hRec = hRecMap.get(sym.id) || null;
+        const divRec = divRecMap.get(sym.id) || null;
+
+        let needDiv = false;
+        if (!isAct && adjDiv && hasAnyIndicatorCrit && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+          const cut = dRec && Array.isArray(dRec.rows) && dRec.rows.length ? String(dRec.rows[dRec.rows.length - 1][0] || todayIso) : todayIso;
+          if (!divRec || !Array.isArray(divRec.dividends)) {
+            needDiv = true;
+          } else if (typeof isDivRecordFresh === "function" && !isDivRecordFresh(Number(divRec.savedMs) || 0, String(divRec.savedDate || ""), Number(divRec.v) || 1, divRec.dividends, String(divRec.source || ""), cut)) {
+            needDiv = true;
+          }
+        }
+
+        let needDailyQuote = false;
+        let needDailyFull = false;
+        if (!isAct && hasAnyDailyCrit && sym.provider !== "fng") {
+          if (sym.provider === "index") {
+            if (!sym.benchCol && (!cryptoIdxLastFetchMs || (vNowMs - cryptoIdxLastFetchMs) > SCAN_VERIFY_DAILY_FRESH_MS)) {
+              needDailyQuote = true;
+              wantIdxBatch = true;
+            }
+          } else {
+            const stale = !dRec || !Array.isArray(dRec.rows) || dRec.rows.length < 2 || !dRec.savedMs || (vNowMs - dRec.savedMs) > SCAN_VERIFY_DAILY_FRESH_MS;
+            if (stale) {
+              if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
+                needDailyQuote = true;
+                cnbcBatchSyms.push(sym);
+              } else if (sym.provider === "qq" && sym.qqSym && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
+                needDailyQuote = true;
+                qqBatchSyms.push(sym);
+              } else {
+                needDailyFull = true;
+              }
+            }
+          }
+        }
+
+        let needHourly = false;
+        if (!isAct && hasAnyHourlyCrit && hasHourlyData(sym)) {
+          const hStale = !hRec || !Array.isArray(hRec.rows) || !hRec.rows.length || !hRec.savedMs || (vNowMs - hRec.savedMs) > SCAN_VERIFY_HOURLY_FRESH_MS || (Number.isFinite(hRec.latestTs) && hRec.latestTs < vCurHour);
+          if (hStale) needHourly = true;
+        }
+
+        if (needDiv || needDailyQuote || needDailyFull || needHourly) {
+          workItems.push({
+            candIdx: i,
+            match: m,
+            sym,
+            dRec,
+            hRec,
+            divRec,
+            needDiv,
+            needDailyQuote,
+            needDailyFull,
+            needHourly,
+            dailyDirty: false,
+            divDirty: false,
+            hourlyDirty: false,
+          });
+        }
+      }
+
+      if (workItems.length > 0) {
+        verifyChecked = workItems.length;
+        const vTotal = workItems.length;
+        let vDone = 0;
+        const setVerifyStatus = () => {
+          if (scanStatusTxt) {
+            scanStatusTxt.textContent = isZh()
+              ? `正在校验 ${vDone}/${vTotal} 个匹配标的（实时行情与复权分红）…`
+              : `Verifying ${vDone}/${vTotal} match${vTotal === 1 ? "" : "es"} (live data & dividends)\u2026`;
+          }
+          if (scanProgFill) scanProgFill.style.width = `${Math.min(100, Math.round((vDone / Math.max(1, vTotal)) * 100))}%`;
+        };
+        setVerifyStatus();
+
+        // Stage C1: Fast batch live quotes (CNBC 50/req, Tencent 60/req, TradingView crypto indices)
+        const cnbcQMap = new Map();
+        const qqQMap = new Map();
+        const batchJobs = [];
+        if (wantIdxBatch && typeof fetchCryptoIndexBatch === "function") {
+          batchJobs.push(fetchCryptoIndexBatch(false).catch(() => {}));
+        }
+        if (cnbcBatchSyms.length && typeof fetchCnbcBatchDailyQuotes === "function") {
+          for (let bi = 0; bi < cnbcBatchSyms.length; bi += 50) {
+            const chunk = cnbcBatchSyms.slice(bi, bi + 50);
+            batchJobs.push(
+              fetchCnbcBatchDailyQuotes(chunk, scanAbortCtrl.signal).then((qm) => {
+                for (const [k, v] of qm) cnbcQMap.set(k, v);
+              }).catch(() => {})
+            );
+          }
+        }
+        if (qqBatchSyms.length && typeof fetchQqBatchDailyQuotes === "function") {
+          for (let bi = 0; bi < qqBatchSyms.length; bi += 60) {
+            const chunk = qqBatchSyms.slice(bi, bi + 60);
+            batchJobs.push(
+              fetchQqBatchDailyQuotes(chunk, scanAbortCtrl.signal).then((qm) => {
+                for (const [k, v] of qm) qqQMap.set(k, v);
+              }).catch(() => {})
+            );
+          }
+        }
+        if (batchJobs.length) await Promise.all(batchJobs);
+        if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+
+        // Apply batch daily quotes
+        const dailyIdbWrites = [];
+        const batchNowMs = Date.now();
+        for (let i = 0; i < workItems.length; i++) {
+          const w = workItems[i];
+          if (!w.needDailyQuote) continue;
+          if (w.sym.provider === "index") {
+            w.dailyDirty = true;
+            continue;
+          }
+          const q = w.sym.provider === "cnbc" ? cnbcQMap.get(w.sym.id) : qqQMap.get(w.sym.id);
+          const applied = (q && w.dRec && Array.isArray(w.dRec.rows) && typeof applyBatchQuoteToDailyRows === "function")
+            ? applyBatchQuoteToDailyRows(w.sym, w.dRec.rows, q)
+            : { ok: false };
+          if (applied.ok) {
+            const nextRec = { ...w.dRec, rows: applied.rows, histVer: DAILY_HIST_VERSION, savedMs: batchNowMs };
+            w.dRec = nextRec;
+            dailyIdbWrites.push(nextRec);
+            if (applied.changed) {
+              w.dailyDirty = true;
+              if (serverSyncEnabled) serverPutCandleRecord("daily", nextRec);
+              const ck = `${w.sym.id}|${todayIso}`;
+              if (corrDailyCache.has(ck)) {
+                const afM = Array.isArray(nextRec.altFixes) && nextRec.altFixes.length ? new Map(nextRec.altFixes) : null;
+                corrDailyCache.set(ck, { rows: nextRec.rows, altFixes: afM, fullyLoaded: Boolean(nextRec.fullyLoaded) });
+              }
+            }
+          } else {
+            w.needDailyFull = true;
+          }
+        }
+        if (dailyIdbWrites.length) {
+          await idbPutMany("daily", dailyIdbWrites).catch(() => {});
+        }
+
+        // Stage C2: Concurrent dividend, fallback-daily, hourly-tip & re-evaluation workers
+        const verifiedOut = new Array(cands.length);
+        for (let i = 0; i < cands.length; i++) verifiedOut[i] = cands[i];
+        let wNext = 0;
+        const vWorker = async () => {
+          while (myGen === scanGen) {
+            if (scanAbortCtrl && scanAbortCtrl.signal.aborted) return;
+            const wi = wNext++;
+            if (wi >= workItems.length) return;
+            const w = workItems[wi];
+            const sym = w.sym;
+            try {
+              // 1) Daily full/delta fallback (Coinbase, >4d stale gap, or split/qfq shift)
+              if (w.needDailyFull) {
+                const fetched = await fetchCorrDailyRows(sym, {
+                  maxAgeMs: SCAN_VERIFY_DAILY_FRESH_MS,
+                  saveToIdb: true,
+                  deepHistory: true,
+                  syncDividends: false,
+                  signal: scanAbortCtrl.signal,
+                });
+                if (myGen !== scanGen || scanAbortCtrl.signal.aborted) return;
+                if (fetched && fetched.length) {
+                  w.dRec = await idbGetRecord("daily", sym.id);
+                  w.dailyDirty = true;
+                }
+              }
+
+              // 2) Missing or stale dividends when ADJ is ON
+              let divInfo = null;
+              if (w.divRec && Array.isArray(w.divRec.dividends) && w.divRec.dividends.length) {
+                const normPrev = typeof normalizeDividends === "function" ? normalizeDividends(w.divRec.dividends) : w.divRec.dividends;
+                if (normPrev.length) divInfo = { dividends: normPrev, tz: typeof w.divRec.tz === "string" && w.divRec.tz ? w.divRec.tz : exchangeTzFor(sym) };
+              }
+              if (w.needDiv && typeof ensureDividendRecordCached === "function") {
+                const dRes = await ensureDividendRecordCached(sym, {
+                  dailyRows: w.dRec && Array.isArray(w.dRec.rows) ? w.dRec.rows : [],
+                  signal: scanAbortCtrl.signal,
+                });
+                if (myGen !== scanGen || scanAbortCtrl.signal.aborted) return;
+                if (dRes) {
+                  divInfo = dRes.dividends && dRes.dividends.length ? { dividends: dRes.dividends, tz: dRes.tz } : null;
+                  if (dRes.changed || (dRes.dividends && dRes.dividends.length > 0)) w.divDirty = true;
+                }
+              }
+
+              // 3) Hourly tip refresh when hourly criteria are present
+              let rawHourlyRows = w.hRec && Array.isArray(w.hRec.rows) ? w.hRec.rows : [];
+              if (w.needHourly) {
+                const hFresh = await fetchVolHourlyRows(sym, {
+                  maxAgeMs: SCAN_VERIFY_HOURLY_FRESH_MS,
+                  saveToIdb: true,
+                  deepHistory: true,
+                  signal: scanAbortCtrl.signal,
+                });
+                if (myGen !== scanGen || scanAbortCtrl.signal.aborted) return;
+                if (hFresh && hFresh.length) {
+                  rawHourlyRows = hFresh;
+                  w.hourlyDirty = true;
+                }
+              }
+
+              // 4) Re-evaluate & update cached indicators whenever OHLC or dividends changed
+              if (w.dailyDirty || w.divDirty || w.hourlyDirty) {
+                const rawDailyRows = sym.provider === "index"
+                  ? buildIndexRows(sym.id)
+                  : (w.dRec && Array.isArray(w.dRec.rows) ? w.dRec.rows : []);
+                const afMap = w.dRec && Array.isArray(w.dRec.altFixes) && w.dRec.altFixes.length ? new Map(w.dRec.altFixes) : null;
+                const cleanDailyRows = rawDailyRows.length
+                  ? corrApplyCleanDailyRows(sym, rawDailyRows, afMap, null, divInfo)
+                  : [];
+
+                // Persist refreshed dividend-adjusted & live indicators to IDB/SQLite
+                if (rawDailyRows.length && typeof saveDailyIndicatorsForSymbol === "function") {
+                  await saveDailyIndicatorsForSymbol(sym, rawDailyRows, afMap, divInfo, cleanDailyRows).catch(() => {});
+                }
+                let divTbl = null;
+                if (adjDiv && needsDivAdjust(sym) && divInfo && divInfo.dividends && divInfo.dividends.length && rawDailyRows.length) {
+                  divTbl = computeDivFactorTable(rawDailyRows, sym, divInfo.dividends, divInfo.tz || "");
+                }
+                if (rawHourlyRows.length && (w.hourlyDirty || w.divDirty) && typeof saveHourlyIndicatorsForSymbol === "function") {
+                  await saveHourlyIndicatorsForSymbol(sym, rawHourlyRows, divTbl, divInfo).catch(() => {});
+                }
+
+                // Keep any inactive symbolCache entry in sync with refreshed daily bars
+                const memSt = symbolCache.get(sym.id);
+                if (memSt && (!activeSymbol || activeSymbol.id !== sym.id) && w.dailyDirty && rawDailyRows.length) {
+                  memSt.daily = rawDailyRows;
+                  memSt.dailyIndexDirty = true;
+                  memSt.dailyVer++;
+                  memSt.dailyAnomCache = null;
+                }
+
+                // Re-evaluate all criteria on the verified bars
+                const barsCache = new Map();
+                const getVerifiedBars = (tf) => {
+                  if (barsCache.has(tf)) return barsCache.get(tf);
+                  let b;
+                  if (isHourly(tf)) {
+                    b = rawHourlyRows.length ? resampleHourly(rawHourlyRows, tf, divTbl) : [];
+                  } else {
+                    b = cleanDailyRows.length ? resampleDaily(cleanDailyRows, tf) : [];
+                  }
+                  barsCache.set(tf, b);
+                  return b;
+                };
+                const vHits = new Array(crits.length).fill(null);
+                const vMeta = new Array(crits.length).fill(null);
+                for (let ci = 0; ci < crits.length; ci++) {
+                  const c = crits[ci];
+                  const reqTf = c.type === "mtv" ? "1D" : c.tf;
+                  const bars = getVerifiedBars(reqTf);
+                  const hits = evalSingleCritOnOhlc(c, sym, bars);
+                  vHits[ci] = hits;
+                  if (bars.length) {
+                    const lb = bars[bars.length - 1];
+                    const pb = bars.length >= 2 ? bars[bars.length - 2] : lb;
+                    vMeta[ci] = { price: lb[4], prevClose: pb[4] };
+                  }
+                }
+                const ev = evaluateCriteriaLogic(crits, vHits);
+                if (ev.state === "true") {
+                  const updated = buildMultiMatchObj(sym, ev.matchedIdx, vHits, vMeta);
+                  if (updated) verifiedOut[w.candIdx] = updated;
+                } else {
+                  verifiedOut[w.candIdx] = null;
+                  verifyDropped++;
+                }
+              }
+            } catch (e) {
+              if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+            }
+            vDone++;
+            setVerifyStatus();
+          }
+        };
+
+        const nVWorkers = Math.min(SCAN_NET_CONCURRENCY, workItems.length);
+        await Promise.all(Array.from({ length: nVWorkers }, () => vWorker()));
+        if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+
+        const nextMatches = verifiedOut.filter(Boolean).concat(restMatches);
+        nextMatches.sort((a, b) => {
+          if (a.barsAgo !== b.barsAgo) return a.barsAgo - b.barsAgo;
+          if (a.bull !== b.bull) return a.bull ? -1 : 1;
+          return a.sym.label.localeCompare(b.sym.label);
+        });
+        scanMatches = nextMatches;
+        scanMatchesVer++;
+      }
+    }
+
+    if (myGen !== scanGen) return;
     window.__mtgLastScanStats = {
       indCacheHits,
       ohlcFallbacks,
+      verified: verifyChecked,
+      droppedAfterVerify: verifyDropped,
       total,
       matches: scanMatches.length,
       tf: tfSummary,
@@ -2392,9 +2732,9 @@
     };
     scanRunning = false;
     scanAbortCtrl = null;
-    scanLastSummary = { done, total, tf: tfSummary, skipped, cancelled: false };
+    scanLastSummary = { done, total, tf: tfSummary, skipped, cancelled: false, filtered: verifyDropped };
     syncScanControlsUi();
-    updateScanStatusLine(done, total, tfSummary, skipped, false, startMs);
+    updateScanStatusLine(done, total, tfSummary, skipped, false, startMs, verifyDropped);
     scanRenderedVer = -1;
     renderScanResults();
     refreshSyncCacheStats();
@@ -2447,7 +2787,7 @@
     syncScanActionBtns();
     if (!scanModal.hidden) {
       if (scanLastSummary) {
-        updateScanStatusLine(scanLastSummary.done, scanLastSummary.total, scanLastSummary.tf, scanLastSummary.skipped, scanLastSummary.cancelled);
+        updateScanStatusLine(scanLastSummary.done, scanLastSummary.total, scanLastSummary.tf, scanLastSummary.skipped, scanLastSummary.cancelled, 0, scanLastSummary.filtered || 0);
       }
       renderScanResults();
     }

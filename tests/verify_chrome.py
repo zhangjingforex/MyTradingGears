@@ -2213,6 +2213,169 @@ def run_all(shots_dir=None):
             "cached_24k_scan_sec": cached_scan_sec,
         }
 
+        # 8l-2. Screener vs Chart Consistency: Market Data Sync caches dividends & Screener Phase C verifies
+        # missing dividends + stale cached OHLC so false positives are dropped and opened charts don't jump!
+        div_sync_chk = cdp.eval("""(async () => {
+          const aaplDiv = await new Promise((resolve) => {
+            const req = indexedDB.open('tv_dividends_v1', 1);
+            req.onsuccess = () => {
+              const tx = req.result.transaction('dividends', 'readonly');
+              const g = tx.objectStore('dividends').get('US:AAPL');
+              g.onsuccess = () => resolve(g.result || null);
+              g.onerror = () => resolve(null);
+            };
+            req.onerror = () => resolve(null);
+          });
+          const aaplInd = await window.__mtgGetIndicatorRecord('US:AAPL');
+          return {
+            hasDivRec: Boolean(aaplDiv && Array.isArray(aaplDiv.dividends) && aaplDiv.dividends.length > 5),
+            divCount: aaplDiv && Array.isArray(aaplDiv.dividends) ? aaplDiv.dividends.length : 0,
+            indDivSig: aaplInd && aaplInd.dMeta ? aaplInd.dMeta.div : 'missing',
+            adjMacd1D: aaplInd && aaplInd.tfs && aaplInd.tfs['1D'] ? aaplInd.tfs['1D'].tail.slice(-1)[0][3] : null,
+          };
+        })()""", await_promise=True)
+        assert div_sync_chk["hasDivRec"] and div_sync_chk["indDivSig"] not in ("0", "missing", ""), f"Market Data Sync did not cache dividends/adjusted indicators for US:AAPL: {div_sync_chk}"
+
+        # Simulate stale unadjusted cache for US:AAPL (delete dividend record, backdate daily savedMs, corrupt last close,
+        # save unadjusted indicator record) -> verify Screener Phase C detects & filters the false positive!
+        stale_setup = cdp.eval("""(async () => {
+          const dRec = await new Promise((resolve) => {
+            const req = indexedDB.open('tv_candles_v1');
+            req.onsuccess = () => {
+              const tx = req.result.transaction('daily', 'readonly');
+              const g = tx.objectStore('daily').get('US:AAPL');
+              g.onsuccess = () => resolve(g.result || null);
+              g.onerror = () => resolve(null);
+            };
+            req.onerror = () => resolve(null);
+          });
+          if (!dRec || !Array.isArray(dRec.rows) || dRec.rows.length < 100) return { ok: false };
+          // Create a clearly stale daily snapshot (backdated 4h + last close shifted -8% so unadjusted MACD differs sharply)
+          const staleRows = dRec.rows.map(r => r.slice());
+          const last = staleRows[staleRows.length - 1];
+          last[4] = Number((last[4] * 0.92).toFixed(4));
+          last[3] = Math.min(last[3], last[4]);
+          const staleRec = { ...dRec, rows: staleRows, savedMs: Date.now() - 4 * 3600 * 1000 };
+          await new Promise((resolve) => {
+            const req = indexedDB.open('tv_candles_v1');
+            req.onsuccess = () => {
+              const tx = req.result.transaction('daily', 'readwrite');
+              tx.objectStore('daily').put(staleRec);
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(false);
+            };
+            req.onerror = () => resolve(false);
+          });
+          // Delete US:AAPL from tv_dividends_v1 so Phase C MUST re-fetch dividends too
+          await new Promise((resolve) => {
+            const req = indexedDB.open('tv_dividends_v1', 1);
+            req.onsuccess = () => {
+              const tx = req.result.transaction('dividends', 'readwrite');
+              tx.objectStore('dividends').delete('US:AAPL');
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(false);
+            };
+            req.onerror = () => resolve(false);
+          });
+          // Compute & store unadjusted stale indicator record (dMeta.div = '0')
+          const symAapl = window.__mtgGetMarketUniverse('all_wl').find(s => s.id === 'US:AAPL');
+          const unadjPart = window.__mtgComputeDailyIndicators(symAapl, staleRows, null, null, staleRows);
+          unadjPart.dMeta.div = '0';
+          await new Promise((resolve) => {
+            const req = indexedDB.open('tv_candles_v1');
+            req.onsuccess = () => {
+              const tx = req.result.transaction('indicators', 'readwrite');
+              tx.objectStore('indicators').put(unadjPart);
+              tx.oncomplete = () => resolve(true);
+              tx.onerror = () => resolve(false);
+            };
+            req.onerror = () => resolve(false);
+          });
+          const staleMacd = unadjPart.tfs['1D'].tail.slice(-1)[0][3];
+          return { ok: true, staleMacd };
+        })()""", await_promise=True)
+        assert stale_setup.get("ok") and stale_setup["staleMacd"] is not None, f"Failed to seed stale unadjusted AAPL fixture: {stale_setup}"
+
+        # Run Screener (Cached only!) with a tight MACD Value window around stale unadjusted AAPL MACD:
+        # Phase A hits AAPL from stale unadjusted cache -> Phase C fetches live quote + dividends -> drops false positive!
+        lo_m = round(stale_setup["staleMacd"] - 0.15, 4)
+        hi_m = round(stale_setup["staleMacd"] + 0.15, 4)
+        cdp.eval(f"""(() => {{
+          document.getElementById('scan-btn')?.click();
+          document.querySelector('#scan-type-seg button[data-stype="macd_val"]')?.click();
+          const lineSel = document.getElementById('scan-macdval-line');
+          lineSel.value = 'macd';
+          lineSel.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          const minIn = document.getElementById('scan-macdval-min');
+          minIn.value = {json.dumps(str(lo_m))};
+          minIn.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          const maxIn = document.getElementById('scan-macdval-max');
+          maxIn.value = {json.dumps(str(hi_m))};
+          maxIn.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          document.querySelector('#scan-tf-seg button[data-stf="1D"]')?.click();
+          const sc = document.getElementById('scan-scope-sel');
+          sc.value = 'wl:wl_default';
+          sc.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          const chk = document.getElementById('scan-cache-only');
+          chk.checked = true;
+          chk.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          document.getElementById('scan-run-btn')?.click();
+        }})()""")
+        wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 30, "Phase C verification scan on stale unadjusted AAPL")
+        time.sleep(0.2)
+        phase_c_chk = cdp.eval("""(async () => {
+          const ids = Array.from(document.querySelectorAll('#scan-results .scan-row')).map(r => r.dataset.scanSym);
+          const aaplDiv = await new Promise((resolve) => {
+            const req = indexedDB.open('tv_dividends_v1', 1);
+            req.onsuccess = () => {
+              const tx = req.result.transaction('dividends', 'readonly');
+              const g = tx.objectStore('dividends').get('US:AAPL');
+              g.onsuccess = () => resolve(g.result || null);
+              g.onerror = () => resolve(null);
+            };
+            req.onerror = () => resolve(null);
+          });
+          const aaplInd = await window.__mtgGetIndicatorRecord('US:AAPL');
+          return {
+            ids,
+            stats: window.__mtgLastScanStats || null,
+            statusTxt: document.getElementById('scan-status-txt')?.textContent || '',
+            divRestored: Boolean(aaplDiv && Array.isArray(aaplDiv.dividends) && aaplDiv.dividends.length > 5),
+            indDivSig: aaplInd && aaplInd.dMeta ? aaplInd.dMeta.div : 'missing',
+            verifiedMacd1D: aaplInd && aaplInd.tfs && aaplInd.tfs['1D'] ? aaplInd.tfs['1D'].tail.slice(-1)[0][3] : null,
+          };
+        })()""", await_promise=True)
+        assert "US:AAPL" not in phase_c_chk["ids"], f"Phase C failed to drop stale/unadjusted false positive US:AAPL: {phase_c_chk}"
+        assert phase_c_chk["stats"] and phase_c_chk["stats"]["verified"] >= 1 and phase_c_chk["stats"]["droppedAfterVerify"] >= 1, f"Expected Phase C to verify & drop stale AAPL: {phase_c_chk}"
+        assert phase_c_chk["divRestored"] and phase_c_chk["indDivSig"] not in ("0", "missing", ""), f"Phase C did not restore dividend cache + adjusted indicators for US:AAPL: {phase_c_chk}"
+        cdp.eval("document.getElementById('scan-close')?.click(); localStorage.removeItem('tv.screenerPrefs');")
+
+        # Now open US:AAPL on the bar chart and verify first-frame + settled 1D MACD matches Phase C's verified cached value!
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#US:AAPL"})
+        wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && window.__mtgChartIndicatorTail()?.realN >= 2000", 25, "US:AAPL chart load for dividend-adjusted parity check")
+        time.sleep(1.5)
+        aapl_chart_chk = cdp.eval("""(() => {
+          const ch = window.__mtgChartIndicatorTail();
+          return {
+            symId: ch?.symId,
+            tf: ch?.tf,
+            macdLine: ch?.macd?.line ?? null,
+            adjActive: document.getElementById('adj-btn')?.classList?.contains('active') || false,
+          };
+        })()""")
+        assert aapl_chart_chk["symId"] == "US:AAPL" and aapl_chart_chk["adjActive"] and aapl_chart_chk["macdLine"] is not None, f"US:AAPL chart check failed: {aapl_chart_chk}"
+        aapl_macd_diff = abs(aapl_chart_chk["macdLine"] - phase_c_chk["verifiedMacd1D"])
+        assert aapl_macd_diff < 0.05, f"US:AAPL settled chart MACD diverged from Phase C verified MACD: chart={aapl_chart_chk['macdLine']}, verified={phase_c_chk['verifiedMacd1D']}, diff={aapl_macd_diff}"
+        results["screener_chart_parity_verify"] = {
+            "status": "PASS",
+            "sync_aapl_divs": div_sync_chk["divCount"],
+            "phase_c_verified": phase_c_chk["stats"]["verified"],
+            "phase_c_dropped": phase_c_chk["stats"]["droppedAfterVerify"],
+            "aapl_settled_macd_diff": round(aapl_macd_diff, 6),
+        }
+
         # 8m. Bar-chart right-click menu -> Symbol Info modal (ETF base ticker, stock fundamentals, crypto & Escape)
         cdp.call("Page.navigate", {"url": "about:blank"})
         time.sleep(0.1)

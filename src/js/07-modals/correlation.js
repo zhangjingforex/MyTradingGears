@@ -234,29 +234,42 @@
     const cfg = opts && typeof opts === "object" ? opts : {};
     const cacheOnly = Boolean(cfg.cacheOnly);
     const forceRefresh = Boolean(cfg.forceRefresh);
+    const syncDividends = Boolean(cfg.syncDividends);
     const saveToIdb = cfg.saveToIdb !== false;
     const signal = cfg.signal;
     const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 12 * 3600 * 1000;
 
-    const divInfo = await loadCachedDivInfoForSymbol(sym);
+    let divInfo = await loadCachedDivInfoForSymbol(sym);
 
     if (sym.provider === "index") {
       return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut, divInfo);
     }
     if (!forceRefresh) {
       if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
+        if (syncDividends && !cacheOnly && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+          try {
+            const dRes = await ensureDividendRecordCached(sym, { dailyRows: DAILY, signal });
+            if (dRes) divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+          } catch (e) { if (signal && signal.aborted) throw e; }
+        }
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return corrApplyCleanDailyRows(sym, DAILY, null, cfg.metaOut, divInfo);
       }
       const cachedSt = symbolCache.get(sym.id);
       if (cachedSt && cachedSt.daily.length > 0 && cachedSt.dailyFullyLoaded) {
+        if (syncDividends && !cacheOnly && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+          try {
+            const dRes = await ensureDividendRecordCached(sym, { dailyRows: cachedSt.daily, signal });
+            if (dRes) divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+          } catch (e) { if (signal && signal.aborted) throw e; }
+        }
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return corrApplyCleanDailyRows(sym, cachedSt.daily, cachedSt.dailyAltFixes, cfg.metaOut, divInfo);
       }
     }
     const today = utcTodayIso();
     const cacheKey = `${sym.id}|${today}`;
-    if (!forceRefresh && corrDailyCache.has(cacheKey)) {
+    if (!forceRefresh && !syncDividends && corrDailyCache.has(cacheKey)) {
       const hit = corrDailyCache.get(cacheKey);
       if (!cfg.deepHistory || hit.fullyLoaded) {
         corrDailyCache.delete(cacheKey);
@@ -283,21 +296,33 @@
     const altFixesMap = new Map(
       idbRec && Array.isArray(idbRec.altFixes) && idbRec.altFixes.length ? idbRec.altFixes : []
     );
-    const idbFull = Boolean(idbRec && (idbRec.fullyLoaded || sym.provider === "fng") && idbRows.length > 0);
+    const idbFull = Boolean(idbRec && idbRows.length > 0 && (sym.provider === "fng" || (idbRec.fullyLoaded && idbRec.histVer === DAILY_HIST_VERSION)));
     if (cacheOnly) {
       return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo) : [];
     }
     if (!forceRefresh && idbFull && isDailyCacheRecordFresh(idbRec, maxAgeMs)) {
+      let indNeedsUpdate = false;
+      if (syncDividends && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+        try {
+          const dRes = await ensureDividendRecordCached(sym, { dailyRows: idbRows, signal });
+          if (dRes) {
+            divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+            if (dRes.changed) indNeedsUpdate = true;
+          }
+        } catch (e) { if (signal && signal.aborted) throw e; }
+      }
       if (isCoinbaseSymbol(sym)) {
         const addedAlt = await ensureCoinbaseStaleAltFixes(sym, idbRows, altFixesMap, false, signal);
         if (addedAlt && saveToIdb) {
           const updatedRec = { ...idbRec, altFixes: Array.from(altFixesMap.entries()), savedMs: Date.now() };
           await idbPutRawRecord("daily", updatedRec, false);
           if (serverSyncEnabled) serverPutCandleRecord("daily", updatedRec);
-          if (typeof saveDailyIndicatorsForSymbol === "function") {
-            saveDailyIndicatorsForSymbol(sym, idbRows, altFixesMap, divInfo).catch(() => {});
-          }
+          indNeedsUpdate = true;
         }
+      }
+      const cleanIdbRows = corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo);
+      if (indNeedsUpdate && saveToIdb && typeof saveDailyIndicatorsForSymbol === "function") {
+        await saveDailyIndicatorsForSymbol(sym, idbRows, altFixesMap, divInfo, cleanIdbRows).catch(() => {});
       }
       corrDailyCache.set(cacheKey, { rows: idbRows, altFixes: altFixesMap.size ? altFixesMap : null, fullyLoaded: idbFull });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
@@ -305,7 +330,7 @@
         corrDailyCache.delete(oldest);
       }
       if (cfg.metaOut) cfg.metaOut.fromCache = true;
-      return corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo);
+      return cleanIdbRows;
     }
 
     let rows = [];
@@ -498,6 +523,12 @@
     }
 
     if (rows.length > 0) {
+      if (syncDividends && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+        try {
+          const dRes = await ensureDividendRecordCached(sym, { dailyRows: rows, force: forceRefresh, signal });
+          if (dRes) divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+        } catch (e) { if (signal && signal.aborted) throw e; }
+      }
       const cleanRows = corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut, divInfo);
       if (saveToIdb && isSpotSymbol(sym)) {
         const rec = {

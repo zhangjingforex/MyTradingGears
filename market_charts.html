@@ -44559,7 +44559,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   const DIV_IDB_NAME = "tv_dividends_v1";
   const DIV_CACHE_VERSION = 2;
   const DIV_CACHE_TTL_MS = 24 * 3600 * 1000;
-  const DIV_IDB_MAX_SYMBOLS = 2000;
+  const DIV_IDB_MAX_SYMBOLS = 35000;
   const DIV_BG_CONCURRENCY = 2;
   const DIV_BG_EXTRA_CAP = 40;
   const DIV_BG_POLL_MS = 60 * 60 * 1000;
@@ -45124,7 +45124,28 @@ ZYN|PTL LTD (Class A)|Q</script>
     const st = getOrCreateSymbolState(sym);
     if (st.idbDailyPromise) return st.idbDailyPromise;
     st.idbDailyPromise = (async () => {
-      let rec = await idbGetRecord("daily", symId);
+      const wantPreDiv = Boolean(adjDiv && needsDivAdjust(sym) && st.dividends === null);
+      let [rec, divRec] = await Promise.all([
+        idbGetRecord("daily", symId),
+        wantPreDiv ? idbGetDivRecord(symId) : Promise.resolve(null),
+      ]);
+      if (divRec && Array.isArray(divRec.dividends) && st.dividends === null) {
+        const norm = typeof normalizeDividends === "function" ? normalizeDividends(divRec.dividends) : divRec.dividends;
+        st.dividends = norm;
+        st.divCurrency = typeof divRec.currency === "string" ? divRec.currency : (sym.currency || "");
+        st.divTz = typeof divRec.tz === "string" ? divRec.tz : exchangeTzFor(sym);
+        st.divSavedMs = Number(divRec.savedMs) || 0;
+        st.divSavedDate = typeof divRec.savedDate === "string" ? divRec.savedDate : "";
+        st.divRawSig = typeof divRec.rawSig === "string" ? divRec.rawSig : "";
+        st.divSource = typeof divRec.source === "string" ? divRec.source : "";
+        st.divCacheVer = Number(divRec.v) || 1;
+        st.divVer++;
+        st.divTable = null;
+        const cut = rec && Array.isArray(rec.rows) && rec.rows.length ? rec.rows[rec.rows.length - 1][0] : utcTodayIso();
+        if (typeof isDivRecordFresh === "function" && isDivRecordFresh(st.divSavedMs, st.divSavedDate, st.divCacheVer, st.dividends, st.divSource, cut)) {
+          st.divStatus = "ready";
+        }
+      }
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("daily", symId);
         if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
@@ -45309,28 +45330,35 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   function idbPutDivRecord(rec) {
-    openDivDb().then((db) => {
-      if (!db) return;
-      try {
-        const tx = db.transaction("dividends", "readwrite");
-        tx.objectStore("dividends").put(rec);
-        divIdbWriteCount++;
-        if (divIdbWriteCount % 50 === 0) {
-          const entries = [];
-          const rtx = db.transaction("dividends", "readonly");
-          const cur = rtx.objectStore("dividends").openCursor();
-          cur.onsuccess = () => {
-            const c = cur.result;
-            if (c) { entries.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
-            else if (entries.length > DIV_IDB_MAX_SYMBOLS) {
-              entries.sort((a, b) => a[1] - b[1]);
-              const dtx = db.transaction("dividends", "readwrite");
-              const st = dtx.objectStore("dividends");
-              for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
-            }
-          };
+    return openDivDb().then((db) => {
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction("dividends", "readwrite");
+          tx.objectStore("dividends").put(rec);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+          divIdbWriteCount++;
+          if (divIdbWriteCount % 200 === 0) {
+            const entries = [];
+            const rtx = db.transaction("dividends", "readonly");
+            const cur = rtx.objectStore("dividends").openCursor();
+            cur.onsuccess = () => {
+              const c = cur.result;
+              if (c) { entries.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
+              else if (entries.length > DIV_IDB_MAX_SYMBOLS) {
+                entries.sort((a, b) => a[1] - b[1]);
+                const dtx = db.transaction("dividends", "readwrite");
+                const st = dtx.objectStore("dividends");
+                for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
+              }
+            };
+          }
+        } catch (_) {
+          resolve(false);
         }
-      } catch (_) {}
+      });
     });
   }
 
@@ -47358,7 +47386,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     return null;
   }
 
-  async function fetchEmReport(reportName, columns, filterExpr, sortCol) {
+  async function fetchEmReport(reportName, columns, filterExpr, sortCol, signal = undefined) {
     const all = [];
     for (let page = 1; page <= 5; page++) {
       const params = new URLSearchParams({
@@ -47372,7 +47400,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         source: "SECURITIES",
         client: "PC",
       });
-      const resp = await fetch(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store" });
+      const resp = await fetch(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store", signal });
       if (!resp.ok) throw new Error(`EM HTTP ${resp.status}`);
       const j = await resp.json();
       if (!j || typeof j !== "object") throw new Error("EM bad JSON");
@@ -47441,7 +47469,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     return null;
   }
 
-  async function fetchEastmoneyRawDividends(sym) {
+  async function fetchEastmoneyRawDividends(sym, signal = undefined) {
     const byDate = new Map();
     const add = (dd, amt) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dd) || !Number.isFinite(amt) || amt <= 0) return;
@@ -47454,7 +47482,8 @@ ZYN|PTL LTD (Class A)|Q</script>
         "RPT_USF10_INFO_DIVIDEND",
         "EX_DIVIDEND_DATE,ASSIGN_TYPE,PLAN_EXPLAIN",
         `(SECURITY_CODE="${emCode}")`,
-        "EX_DIVIDEND_DATE"
+        "EX_DIVIDEND_DATE",
+        signal
       );
       for (const r of rows) {
         const dd = String(r && r.EX_DIVIDEND_DATE || "").slice(0, 10);
@@ -47488,17 +47517,17 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
       };
       if (likelyEtf) {
-        const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE");
+        const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE", signal);
         if (fRows.length) await parseHkFundRows(fRows);
         else {
-          const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE");
+          const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE", signal);
           await parseHkStockRows(sRows);
         }
       } else {
-        const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE");
+        const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE", signal);
         if (sRows.length) await parseHkStockRows(sRows);
         else {
-          const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE");
+          const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE", signal);
           await parseHkFundRows(fRows);
         }
       }
@@ -47506,8 +47535,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     return Array.from(byDate.entries()).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   }
 
-  async function fetchDirectDividends(sym, st, force = false) {
-    const rawRows = await fetchEastmoneyRawDividends(sym);
+  async function fetchDirectDividends(sym, st, force = false, signal = undefined) {
+    const rawRows = await fetchEastmoneyRawDividends(sym, signal);
     const rawSig = rawRows.length
       ? `${rawRows.length}|${rawRows.map((r) => `${r[0]}:${r[1].toFixed(6)}`).join(",")}`
       : "0";
@@ -47551,7 +47580,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         const rawStart = addDaysIso(earliestNeeded, -14).replace(/-/g, "") + "000000";
         const startStr = rawStart < CNBC_DAILY_EARLIEST ? CNBC_DAILY_EARLIEST : rawStart;
         const endStr = maxNeededDate.replace(/-/g, "") + "000000";
-        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endStr, "EST5EDT", undefined, "unadjusted");
+        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endStr, "EST5EDT", signal, "unadjusted");
         const rawDates = [];
         const rawCloses = [];
         let lastD = "";
@@ -47726,6 +47755,135 @@ ZYN|PTL LTD (Class A)|Q</script>
     })();
     return st.divPromise;
   }
+
+  // Non-LRU-thrashing dividend fetcher/cache helper for Market Data Sync & Signal Screener.
+  // Returns { dividends, tz, fromCache, changed } (or null if symbol does not use dividend adjustment).
+  const divCachedInFlight = new Map();
+  async function ensureDividendRecordCached(sym, opts = null) {
+    if (!adjDiv || !sym || !needsDivAdjust(sym)) return null;
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const force = Boolean(cfg.force);
+    const cacheOnly = Boolean(cfg.cacheOnly);
+    const signal = cfg.signal;
+    const dailyRows = Array.isArray(cfg.dailyRows) ? cfg.dailyRows : [];
+    const cutoff = dailyRows.length ? dailyRows[dailyRows.length - 1][0] : utcTodayIso();
+
+    // 1. Check in-memory symbolCache without allocating/evicting LRU entries
+    const memSt = (activeSymbol && sym.id === activeSymbol.id) ? activeState : symbolCache.get(sym.id);
+    if (!force && memSt && Array.isArray(memSt.dividends)) {
+      if (cacheOnly || (memSt.divStatus === "ready" && isDivRecordFresh(memSt.divSavedMs, memSt.divSavedDate, memSt.divCacheVer, memSt.dividends, memSt.divSource, cutoff))) {
+        return { dividends: memSt.dividends, tz: memSt.divTz || exchangeTzFor(sym), fromCache: true, changed: false };
+      }
+    }
+
+    // 2. Check persistent tv_dividends_v1 IndexedDB store
+    let prevRec = null;
+    try { prevRec = await idbGetDivRecord(sym.id); } catch (_) {}
+    if (prevRec && Array.isArray(prevRec.dividends)) {
+      const normPrev = normalizeDividends(prevRec.dividends);
+      const prevTz = typeof prevRec.tz === "string" && prevRec.tz ? prevRec.tz : exchangeTzFor(sym);
+      const fresh = isDivRecordFresh(Number(prevRec.savedMs) || 0, String(prevRec.savedDate || ""), Number(prevRec.v) || 1, normPrev, String(prevRec.source || ""), cutoff);
+      if (cacheOnly || (!force && fresh)) {
+        return { dividends: normPrev, tz: prevTz, fromCache: true, changed: false };
+      }
+    }
+    if (cacheOnly || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      return null;
+    }
+
+    // 3. Deduplicate concurrent fetches for the same symbol
+    if (!force && divCachedInFlight.has(sym.id)) {
+      return divCachedInFlight.get(sym.id);
+    }
+
+    const task = (async () => {
+      const prevDivs = prevRec && Array.isArray(prevRec.dividends) ? normalizeDividends(prevRec.dividends) : null;
+      const tempSt = {
+        daily: dailyRows.length ? dailyRows : (memSt && Array.isArray(memSt.daily) ? memSt.daily : []),
+        dividends: prevDivs,
+        divSource: prevRec ? String(prevRec.source || "") : "",
+        divCacheVer: prevRec ? (Number(prevRec.v) || 1) : 0,
+        divRawSig: prevRec ? String(prevRec.rawSig || "") : "",
+      };
+      let res = null;
+      try {
+        res = await fetchDirectDividends(sym, tempSt, force, signal);
+      } catch (emErr) {
+        if (signal && signal.aborted) throw emErr;
+        if (serverSyncEnabled) {
+          const ySym = yahooSymbolFor(sym);
+          if (ySym) {
+            const resp = await fetch(`/api/dividends?symbol=${encodeURIComponent(ySym)}`, { cache: "no-store", signal });
+            if (resp.ok) {
+              const payload = await resp.json();
+              res = {
+                dividends: normalizeDividends(payload && payload.dividends),
+                rawSig: "",
+                source: "yahoo",
+                currency: (payload && typeof payload.currency === "string" && payload.currency) || sym.currency || "",
+                tz: (payload && typeof payload.exchangeTimezoneName === "string" && payload.exchangeTimezoneName) || exchangeTzFor(sym),
+              };
+            }
+          }
+        }
+      }
+      if (!res) {
+        return prevDivs
+          ? { dividends: prevDivs, tz: (prevRec && prevRec.tz) || exchangeTzFor(sym), fromCache: true, changed: false }
+          : null;
+      }
+
+      const norm = res.unchanged ? (prevDivs || []) : normalizeDividends(res.dividends);
+      const cur = res.currency || sym.currency || "";
+      const tz = res.tz || exchangeTzFor(sym);
+      const changed = !prevDivs || (!res.unchanged && !dividendsEqual(prevDivs, norm));
+      const today = utcTodayIso();
+      const nowMs = Date.now();
+      await idbPutDivRecord({
+        id: sym.id,
+        v: DIV_CACHE_VERSION,
+        dividends: norm,
+        currency: cur,
+        tz,
+        rawSig: res.rawSig || "",
+        source: res.source || "eastmoney",
+        savedMs: nowMs,
+        savedDate: today,
+      });
+
+      // Keep existing in-memory state consistent if the symbol is already loaded on chart / cache
+      const liveSt = (activeSymbol && sym.id === activeSymbol.id) ? activeState : symbolCache.get(sym.id);
+      if (liveSt) {
+        const memChanged = !dividendsEqual(liveSt.dividends, norm) || liveSt.divTz !== tz;
+        liveSt.dividends = norm;
+        liveSt.divCurrency = cur;
+        liveSt.divTz = tz;
+        liveSt.divSavedMs = nowMs;
+        liveSt.divSavedDate = today;
+        liveSt.divRawSig = res.rawSig || "";
+        liveSt.divSource = res.source || "eastmoney";
+        liveSt.divCacheVer = DIV_CACHE_VERSION;
+        liveSt.divStatus = "ready";
+        if (memChanged) {
+          liveSt.divVer++;
+          liveSt.divTable = null;
+          if (activeSymbol && activeSymbol.id === sym.id && adjDiv && (DAILY.length || HOURLY.length)) {
+            rebuildTimeframe();
+          }
+        }
+        if (activeSymbol && activeSymbol.id === sym.id) syncAdjBtn();
+      }
+      return { dividends: norm, tz, fromCache: false, changed };
+    })();
+
+    divCachedInFlight.set(sym.id, task);
+    try {
+      return await task;
+    } finally {
+      if (divCachedInFlight.get(sym.id) === task) divCachedInFlight.delete(sym.id);
+    }
+  }
+  window.__mtgEnsureDivCached = ensureDividendRecordCached;
 
   let divBgInFlight = false;
   let divLastSweepDate = "";
@@ -59037,29 +59195,42 @@ ZYN|PTL LTD (Class A)|Q</script>
     const cfg = opts && typeof opts === "object" ? opts : {};
     const cacheOnly = Boolean(cfg.cacheOnly);
     const forceRefresh = Boolean(cfg.forceRefresh);
+    const syncDividends = Boolean(cfg.syncDividends);
     const saveToIdb = cfg.saveToIdb !== false;
     const signal = cfg.signal;
     const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 12 * 3600 * 1000;
 
-    const divInfo = await loadCachedDivInfoForSymbol(sym);
+    let divInfo = await loadCachedDivInfoForSymbol(sym);
 
     if (sym.provider === "index") {
       return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut, divInfo);
     }
     if (!forceRefresh) {
       if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
+        if (syncDividends && !cacheOnly && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+          try {
+            const dRes = await ensureDividendRecordCached(sym, { dailyRows: DAILY, signal });
+            if (dRes) divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+          } catch (e) { if (signal && signal.aborted) throw e; }
+        }
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return corrApplyCleanDailyRows(sym, DAILY, null, cfg.metaOut, divInfo);
       }
       const cachedSt = symbolCache.get(sym.id);
       if (cachedSt && cachedSt.daily.length > 0 && cachedSt.dailyFullyLoaded) {
+        if (syncDividends && !cacheOnly && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+          try {
+            const dRes = await ensureDividendRecordCached(sym, { dailyRows: cachedSt.daily, signal });
+            if (dRes) divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+          } catch (e) { if (signal && signal.aborted) throw e; }
+        }
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return corrApplyCleanDailyRows(sym, cachedSt.daily, cachedSt.dailyAltFixes, cfg.metaOut, divInfo);
       }
     }
     const today = utcTodayIso();
     const cacheKey = `${sym.id}|${today}`;
-    if (!forceRefresh && corrDailyCache.has(cacheKey)) {
+    if (!forceRefresh && !syncDividends && corrDailyCache.has(cacheKey)) {
       const hit = corrDailyCache.get(cacheKey);
       if (!cfg.deepHistory || hit.fullyLoaded) {
         corrDailyCache.delete(cacheKey);
@@ -59086,21 +59257,33 @@ ZYN|PTL LTD (Class A)|Q</script>
     const altFixesMap = new Map(
       idbRec && Array.isArray(idbRec.altFixes) && idbRec.altFixes.length ? idbRec.altFixes : []
     );
-    const idbFull = Boolean(idbRec && (idbRec.fullyLoaded || sym.provider === "fng") && idbRows.length > 0);
+    const idbFull = Boolean(idbRec && idbRows.length > 0 && (sym.provider === "fng" || (idbRec.fullyLoaded && idbRec.histVer === DAILY_HIST_VERSION)));
     if (cacheOnly) {
       return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo) : [];
     }
     if (!forceRefresh && idbFull && isDailyCacheRecordFresh(idbRec, maxAgeMs)) {
+      let indNeedsUpdate = false;
+      if (syncDividends && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+        try {
+          const dRes = await ensureDividendRecordCached(sym, { dailyRows: idbRows, signal });
+          if (dRes) {
+            divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+            if (dRes.changed) indNeedsUpdate = true;
+          }
+        } catch (e) { if (signal && signal.aborted) throw e; }
+      }
       if (isCoinbaseSymbol(sym)) {
         const addedAlt = await ensureCoinbaseStaleAltFixes(sym, idbRows, altFixesMap, false, signal);
         if (addedAlt && saveToIdb) {
           const updatedRec = { ...idbRec, altFixes: Array.from(altFixesMap.entries()), savedMs: Date.now() };
           await idbPutRawRecord("daily", updatedRec, false);
           if (serverSyncEnabled) serverPutCandleRecord("daily", updatedRec);
-          if (typeof saveDailyIndicatorsForSymbol === "function") {
-            saveDailyIndicatorsForSymbol(sym, idbRows, altFixesMap, divInfo).catch(() => {});
-          }
+          indNeedsUpdate = true;
         }
+      }
+      const cleanIdbRows = corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo);
+      if (indNeedsUpdate && saveToIdb && typeof saveDailyIndicatorsForSymbol === "function") {
+        await saveDailyIndicatorsForSymbol(sym, idbRows, altFixesMap, divInfo, cleanIdbRows).catch(() => {});
       }
       corrDailyCache.set(cacheKey, { rows: idbRows, altFixes: altFixesMap.size ? altFixesMap : null, fullyLoaded: idbFull });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
@@ -59108,7 +59291,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         corrDailyCache.delete(oldest);
       }
       if (cfg.metaOut) cfg.metaOut.fromCache = true;
-      return corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo);
+      return cleanIdbRows;
     }
 
     let rows = [];
@@ -59301,6 +59484,12 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     if (rows.length > 0) {
+      if (syncDividends && adjDiv && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+        try {
+          const dRes = await ensureDividendRecordCached(sym, { dailyRows: rows, force: forceRefresh, signal });
+          if (dRes) divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
+        } catch (e) { if (signal && signal.aborted) throw e; }
+      }
       const cleanRows = corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut, divInfo);
       if (saveToIdb && isSpotSymbol(sym)) {
         const rec = {
@@ -62805,6 +62994,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             maxAgeMs: 12 * 3600 * 1000,
             saveToIdb: true,
             deepHistory: true,
+            syncDividends: true,
             signal,
             metaOut: dailyMeta,
           });
@@ -63011,6 +63201,38 @@ ZYN|PTL LTD (Class A)|Q</script>
               return null;
             };
 
+            // For smaller sync scopes (<= 200 symbols, e.g. Watchlists / Curated), backfill missing/stale
+            // dividends in parallel during Phase 1 so indicator caches are immediately dividend-adjusted.
+            if (sliceSyms.length <= 200 && adjDiv && typeof ensureDividendRecordCached === "function") {
+              const missingDivSyms = batch.syms.filter((sym) => {
+                if (!needsDivAdjust(sym)) return false;
+                const rec = recMap.get(sym.id);
+                if (!rec || !Array.isArray(rec.rows) || rec.rows.length < 2) return false;
+                const dr = divMap.get(sym.id);
+                if (!dr || !Array.isArray(dr.dividends)) return true;
+                const cut = String(rec.rows[rec.rows.length - 1][0] || utcTodayIso());
+                return !(typeof isDivRecordFresh === "function" && isDivRecordFresh(Number(dr.savedMs) || 0, String(dr.savedDate || ""), Number(dr.v) || 1, dr.dividends, String(dr.source || ""), cut));
+              });
+              if (missingDivSyms.length > 0) {
+                let dIdx = 0;
+                const dWorker = async () => {
+                  while (dIdx < missingDivSyms.length) {
+                    if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+                    const sym = missingDivSyms[dIdx++];
+                    const rec = recMap.get(sym.id);
+                    try {
+                      const dRes = await ensureDividendRecordCached(sym, { dailyRows: rec ? rec.rows : [], signal: syncAbortCtrl.signal });
+                      if (dRes) divMap.set(sym.id, { dividends: dRes.dividends, tz: dRes.tz, savedMs: Date.now(), savedDate: utcTodayIso(), v: DIV_CACHE_VERSION });
+                    } catch (e) {
+                      if (syncAbortCtrl.signal.aborted) return;
+                    }
+                  }
+                };
+                await Promise.all(Array.from({ length: Math.min(4, missingDivSyms.length) }, () => dWorker()));
+                if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+              }
+            }
+
             const indWrites = [];
             const quoteCandidates = [];
             for (let i = 0; i < batch.syms.length; i++) {
@@ -63093,7 +63315,7 @@ ZYN|PTL LTD (Class A)|Q</script>
                 if (serverSyncEnabled && applied.changed) serverPutCandleRecord("daily", nextRec);
                 // Keep in-memory correlation cache consistent if present
                 const ck = `${sym.id}|${todayKey}`;
-                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: afMap });
+                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: afMap, fullyLoaded: true });
 
                 const curInd = indMap.get(sym.id);
                 const needInd = typeof computeDailyIndicatorPartial === "function" && (
@@ -65248,7 +65470,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     scanRenderedVer = scanMatchesVer;
   }
 
-  function updateScanStatusLine(done, total, tf, skipped, cancelled, startMs = 0) {
+  function updateScanStatusLine(done, total, tf, skipped, cancelled, startMs = 0, filtered = 0) {
     if (!scanStatusTxt) return;
     if (scanRunning) {
       let etaPart = "";
@@ -65264,6 +65486,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     } else {
       const tailParts = [];
       if (skipped > 0) tailParts.push(isZh() ? `跳过 ${skipped}` : `${skipped} skipped`);
+      if (filtered > 0) tailParts.push(isZh() ? `校验过滤 ${filtered}` : `${filtered} filtered`);
       if (cancelled) tailParts.push(isZh() ? "已停止" : "stopped");
       const tail = tailParts.length ? ` (${tailParts.join(", ")})` : "";
       scanStatusTxt.textContent = t(`Scanned ${done}/${total} in ${tf} \u00b7 ${scanMatches.length} match${scanMatches.length === 1 ? "" : "es"}${tail}`);
@@ -65440,8 +65663,24 @@ ZYN|PTL LTD (Class A)|Q</script>
     const todayIso = utcTodayIso();
     const yestIso = addDaysIso(todayIso, -1);
 
-    const buildAndInsertMultiMatch = (sym, matchedIdx, hitsByIdx, metaByIdx) => {
-      if (!matchedIdx || !matchedIdx.length) return;
+    const evalSingleCritOnOhlc = (c, sym, bars) => {
+      const minBars = c.type === "mtv" ? 1 : 4;
+      if (!Array.isArray(bars) || bars.length < minBars) return [];
+      if (c.type === "macd") return scanEvalMacd(bars, c.macdPair, c.dir, c.barWin);
+      if (c.type === "ma") return scanEvalMa(bars, sym, c.tf, c.maPair, c.maFast, c.maSlow, c.dir, c.barWin);
+      if (c.type === "ma_dir") return scanEvalMaDir(bars, sym, c.tf, c.maDirLine, c.maDirPeriod, c.maDirSlope, maDirStepsFromWin(c.barWin));
+      if (c.type === "macd_val") return scanEvalMacdVal(bars, c.macdValLine, parseOptNum(c.macdValMin), parseOptNum(c.macdValMax));
+      if (c.type === "mtv") {
+        const mult = SCAN_MTV_UNITS[c.mtvUnit] || 1e6;
+        const lo = parseOptNum(c.mtvMin);
+        const hi = parseOptNum(c.mtvMax);
+        return scanEvalMtv(bars, sym, lo !== null ? lo * mult : null, hi !== null ? hi * mult : null);
+      }
+      return [];
+    };
+
+    const buildMultiMatchObj = (sym, matchedIdx, hitsByIdx, metaByIdx) => {
+      if (!matchedIdx || !matchedIdx.length) return null;
       const critHits = [];
       let bestPrice = NaN;
       let bestPrev = NaN;
@@ -65470,7 +65709,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           detail: best.detail,
         });
       }
-      if (!critHits.length) return;
+      if (!critHits.length) return null;
       // Pick primary hit: prefer chart-TF non-mtv hit if available, then lowest barsAgo, then criterion order
       let primary = critHits[0];
       for (let i = 1; i < critHits.length; i++) {
@@ -65485,7 +65724,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       const detText = critHits.length === 1
         ? primary.detail
         : critHits.map((ch) => (ch.subkind === "mtv" ? ch.detail : `${ch.tf}: ${ch.detail}`)).join(" \u00b7 ");
-      insertMatch({
+      return {
         sym,
         tf: primary.tf,
         chartTf: primary.chartTf,
@@ -65501,7 +65740,12 @@ ZYN|PTL LTD (Class A)|Q</script>
         chgPct,
         critHits,
         multiTf,
-      });
+      };
+    };
+
+    const buildAndInsertMultiMatch = (sym, matchedIdx, hitsByIdx, metaByIdx) => {
+      const m = buildMultiMatchObj(sym, matchedIdx, hitsByIdx, metaByIdx);
+      if (m) insertMatch(m);
     };
 
     const evalOneCritFromIndRec = (crit, indRec, sym, divInfo) => {
@@ -65823,23 +66067,7 @@ ZYN|PTL LTD (Class A)|Q</script>
                 clDead = true;
                 break; // short-circuit AND clause immediately!
               }
-              let hits;
-              if (c.type === "macd") {
-                hits = scanEvalMacd(bars, c.macdPair, c.dir, c.barWin);
-              } else if (c.type === "ma") {
-                hits = scanEvalMa(bars, sym, c.tf, c.maPair, c.maFast, c.maSlow, c.dir, c.barWin);
-              } else if (c.type === "ma_dir") {
-                hits = scanEvalMaDir(bars, sym, c.tf, c.maDirLine, c.maDirPeriod, c.maDirSlope, maDirStepsFromWin(c.barWin));
-              } else if (c.type === "macd_val") {
-                hits = scanEvalMacdVal(bars, c.macdValLine, parseOptNum(c.macdValMin), parseOptNum(c.macdValMax));
-              } else if (c.type === "mtv") {
-                const mult = SCAN_MTV_UNITS[c.mtvUnit] || 1e6;
-                const lo = parseOptNum(c.mtvMin);
-                const hi = parseOptNum(c.mtvMax);
-                hits = scanEvalMtv(bars, sym, lo !== null ? lo * mult : null, hi !== null ? hi * mult : null);
-              } else {
-                hits = [];
-              }
+              const hits = evalSingleCritOnOhlc(c, sym, bars);
               hitsByIdx[ci] = hits;
               const lastBar = bars[bars.length - 1];
               const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
@@ -65900,9 +66128,343 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     if (myGen !== scanGen) return;
+
+    // --- Phase C: Post-Scan Candidate Verification (Live Quotes + Missing Dividends + Hourly Tip) ---
+    // Ensures matched symbols reflect the exact dividend-adjusted & live OHLC values the chart will display
+    // when opened, filtering out stale or unadjusted false positives without slowing down the full-universe scan.
+    let verifyChecked = 0;
+    let verifyDropped = 0;
+    const SCAN_VERIFY_MAX = 250;
+    const SCAN_VERIFY_DAILY_FRESH_MS = 60 * 1000;
+    const SCAN_VERIFY_HOURLY_FRESH_MS = 5 * 60 * 1000;
+    if (scanMatches.length > 0 && (typeof navigator === "undefined" || navigator.onLine !== false)) {
+      const cands = scanMatches.slice(0, SCAN_VERIFY_MAX);
+      const restMatches = scanMatches.slice(SCAN_VERIFY_MAX);
+      const hasAnyIndicatorCrit = crits.some((c) => c.type !== "mtv");
+      const hasAnyDailyCrit = crits.some((c) => !isCritHourly(c));
+      const hasAnyHourlyCrit = crits.some((c) => isCritHourly(c));
+      const candIds = cands.map((m) => m.sym.id);
+      const divCandIds = (adjDiv && hasAnyIndicatorCrit)
+        ? cands.filter((m) => needsDivAdjust(m.sym)).map((m) => m.sym.id)
+        : [];
+      const [dRecMap, hRecMap, divRecMap] = await Promise.all([
+        (hasAnyDailyCrit || divCandIds.length) ? idbGetMany("daily", candIds) : Promise.resolve(new Map()),
+        hasAnyHourlyCrit ? idbGetMany("hourly", candIds) : Promise.resolve(new Map()),
+        divCandIds.length ? idbGetDivMany(divCandIds) : Promise.resolve(new Map()),
+      ]);
+      if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+
+      const vNowMs = Date.now();
+      const vCurHour = nowHourTs();
+      const workItems = [];
+      const cnbcBatchSyms = [];
+      const qqBatchSyms = [];
+      let wantIdxBatch = false;
+
+      for (let i = 0; i < cands.length; i++) {
+        const m = cands[i];
+        const sym = m.sym;
+        const isAct = Boolean(activeSymbol && sym.id === activeSymbol.id);
+        const dRec = dRecMap.get(sym.id) || null;
+        const hRec = hRecMap.get(sym.id) || null;
+        const divRec = divRecMap.get(sym.id) || null;
+
+        let needDiv = false;
+        if (!isAct && adjDiv && hasAnyIndicatorCrit && needsDivAdjust(sym) && typeof ensureDividendRecordCached === "function") {
+          const cut = dRec && Array.isArray(dRec.rows) && dRec.rows.length ? String(dRec.rows[dRec.rows.length - 1][0] || todayIso) : todayIso;
+          if (!divRec || !Array.isArray(divRec.dividends)) {
+            needDiv = true;
+          } else if (typeof isDivRecordFresh === "function" && !isDivRecordFresh(Number(divRec.savedMs) || 0, String(divRec.savedDate || ""), Number(divRec.v) || 1, divRec.dividends, String(divRec.source || ""), cut)) {
+            needDiv = true;
+          }
+        }
+
+        let needDailyQuote = false;
+        let needDailyFull = false;
+        if (!isAct && hasAnyDailyCrit && sym.provider !== "fng") {
+          if (sym.provider === "index") {
+            if (!sym.benchCol && (!cryptoIdxLastFetchMs || (vNowMs - cryptoIdxLastFetchMs) > SCAN_VERIFY_DAILY_FRESH_MS)) {
+              needDailyQuote = true;
+              wantIdxBatch = true;
+            }
+          } else {
+            const stale = !dRec || !Array.isArray(dRec.rows) || dRec.rows.length < 2 || !dRec.savedMs || (vNowMs - dRec.savedMs) > SCAN_VERIFY_DAILY_FRESH_MS;
+            if (stale) {
+              if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
+                needDailyQuote = true;
+                cnbcBatchSyms.push(sym);
+              } else if (sym.provider === "qq" && sym.qqSym && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
+                needDailyQuote = true;
+                qqBatchSyms.push(sym);
+              } else {
+                needDailyFull = true;
+              }
+            }
+          }
+        }
+
+        let needHourly = false;
+        if (!isAct && hasAnyHourlyCrit && hasHourlyData(sym)) {
+          const hStale = !hRec || !Array.isArray(hRec.rows) || !hRec.rows.length || !hRec.savedMs || (vNowMs - hRec.savedMs) > SCAN_VERIFY_HOURLY_FRESH_MS || (Number.isFinite(hRec.latestTs) && hRec.latestTs < vCurHour);
+          if (hStale) needHourly = true;
+        }
+
+        if (needDiv || needDailyQuote || needDailyFull || needHourly) {
+          workItems.push({
+            candIdx: i,
+            match: m,
+            sym,
+            dRec,
+            hRec,
+            divRec,
+            needDiv,
+            needDailyQuote,
+            needDailyFull,
+            needHourly,
+            dailyDirty: false,
+            divDirty: false,
+            hourlyDirty: false,
+          });
+        }
+      }
+
+      if (workItems.length > 0) {
+        verifyChecked = workItems.length;
+        const vTotal = workItems.length;
+        let vDone = 0;
+        const setVerifyStatus = () => {
+          if (scanStatusTxt) {
+            scanStatusTxt.textContent = isZh()
+              ? `正在校验 ${vDone}/${vTotal} 个匹配标的（实时行情与复权分红）…`
+              : `Verifying ${vDone}/${vTotal} match${vTotal === 1 ? "" : "es"} (live data & dividends)\u2026`;
+          }
+          if (scanProgFill) scanProgFill.style.width = `${Math.min(100, Math.round((vDone / Math.max(1, vTotal)) * 100))}%`;
+        };
+        setVerifyStatus();
+
+        // Stage C1: Fast batch live quotes (CNBC 50/req, Tencent 60/req, TradingView crypto indices)
+        const cnbcQMap = new Map();
+        const qqQMap = new Map();
+        const batchJobs = [];
+        if (wantIdxBatch && typeof fetchCryptoIndexBatch === "function") {
+          batchJobs.push(fetchCryptoIndexBatch(false).catch(() => {}));
+        }
+        if (cnbcBatchSyms.length && typeof fetchCnbcBatchDailyQuotes === "function") {
+          for (let bi = 0; bi < cnbcBatchSyms.length; bi += 50) {
+            const chunk = cnbcBatchSyms.slice(bi, bi + 50);
+            batchJobs.push(
+              fetchCnbcBatchDailyQuotes(chunk, scanAbortCtrl.signal).then((qm) => {
+                for (const [k, v] of qm) cnbcQMap.set(k, v);
+              }).catch(() => {})
+            );
+          }
+        }
+        if (qqBatchSyms.length && typeof fetchQqBatchDailyQuotes === "function") {
+          for (let bi = 0; bi < qqBatchSyms.length; bi += 60) {
+            const chunk = qqBatchSyms.slice(bi, bi + 60);
+            batchJobs.push(
+              fetchQqBatchDailyQuotes(chunk, scanAbortCtrl.signal).then((qm) => {
+                for (const [k, v] of qm) qqQMap.set(k, v);
+              }).catch(() => {})
+            );
+          }
+        }
+        if (batchJobs.length) await Promise.all(batchJobs);
+        if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+
+        // Apply batch daily quotes
+        const dailyIdbWrites = [];
+        const batchNowMs = Date.now();
+        for (let i = 0; i < workItems.length; i++) {
+          const w = workItems[i];
+          if (!w.needDailyQuote) continue;
+          if (w.sym.provider === "index") {
+            w.dailyDirty = true;
+            continue;
+          }
+          const q = w.sym.provider === "cnbc" ? cnbcQMap.get(w.sym.id) : qqQMap.get(w.sym.id);
+          const applied = (q && w.dRec && Array.isArray(w.dRec.rows) && typeof applyBatchQuoteToDailyRows === "function")
+            ? applyBatchQuoteToDailyRows(w.sym, w.dRec.rows, q)
+            : { ok: false };
+          if (applied.ok) {
+            const nextRec = { ...w.dRec, rows: applied.rows, histVer: DAILY_HIST_VERSION, savedMs: batchNowMs };
+            w.dRec = nextRec;
+            dailyIdbWrites.push(nextRec);
+            if (applied.changed) {
+              w.dailyDirty = true;
+              if (serverSyncEnabled) serverPutCandleRecord("daily", nextRec);
+              const ck = `${w.sym.id}|${todayIso}`;
+              if (corrDailyCache.has(ck)) {
+                const afM = Array.isArray(nextRec.altFixes) && nextRec.altFixes.length ? new Map(nextRec.altFixes) : null;
+                corrDailyCache.set(ck, { rows: nextRec.rows, altFixes: afM, fullyLoaded: Boolean(nextRec.fullyLoaded) });
+              }
+            }
+          } else {
+            w.needDailyFull = true;
+          }
+        }
+        if (dailyIdbWrites.length) {
+          await idbPutMany("daily", dailyIdbWrites).catch(() => {});
+        }
+
+        // Stage C2: Concurrent dividend, fallback-daily, hourly-tip & re-evaluation workers
+        const verifiedOut = new Array(cands.length);
+        for (let i = 0; i < cands.length; i++) verifiedOut[i] = cands[i];
+        let wNext = 0;
+        const vWorker = async () => {
+          while (myGen === scanGen) {
+            if (scanAbortCtrl && scanAbortCtrl.signal.aborted) return;
+            const wi = wNext++;
+            if (wi >= workItems.length) return;
+            const w = workItems[wi];
+            const sym = w.sym;
+            try {
+              // 1) Daily full/delta fallback (Coinbase, >4d stale gap, or split/qfq shift)
+              if (w.needDailyFull) {
+                const fetched = await fetchCorrDailyRows(sym, {
+                  maxAgeMs: SCAN_VERIFY_DAILY_FRESH_MS,
+                  saveToIdb: true,
+                  deepHistory: true,
+                  syncDividends: false,
+                  signal: scanAbortCtrl.signal,
+                });
+                if (myGen !== scanGen || scanAbortCtrl.signal.aborted) return;
+                if (fetched && fetched.length) {
+                  w.dRec = await idbGetRecord("daily", sym.id);
+                  w.dailyDirty = true;
+                }
+              }
+
+              // 2) Missing or stale dividends when ADJ is ON
+              let divInfo = null;
+              if (w.divRec && Array.isArray(w.divRec.dividends) && w.divRec.dividends.length) {
+                const normPrev = typeof normalizeDividends === "function" ? normalizeDividends(w.divRec.dividends) : w.divRec.dividends;
+                if (normPrev.length) divInfo = { dividends: normPrev, tz: typeof w.divRec.tz === "string" && w.divRec.tz ? w.divRec.tz : exchangeTzFor(sym) };
+              }
+              if (w.needDiv && typeof ensureDividendRecordCached === "function") {
+                const dRes = await ensureDividendRecordCached(sym, {
+                  dailyRows: w.dRec && Array.isArray(w.dRec.rows) ? w.dRec.rows : [],
+                  signal: scanAbortCtrl.signal,
+                });
+                if (myGen !== scanGen || scanAbortCtrl.signal.aborted) return;
+                if (dRes) {
+                  divInfo = dRes.dividends && dRes.dividends.length ? { dividends: dRes.dividends, tz: dRes.tz } : null;
+                  if (dRes.changed || (dRes.dividends && dRes.dividends.length > 0)) w.divDirty = true;
+                }
+              }
+
+              // 3) Hourly tip refresh when hourly criteria are present
+              let rawHourlyRows = w.hRec && Array.isArray(w.hRec.rows) ? w.hRec.rows : [];
+              if (w.needHourly) {
+                const hFresh = await fetchVolHourlyRows(sym, {
+                  maxAgeMs: SCAN_VERIFY_HOURLY_FRESH_MS,
+                  saveToIdb: true,
+                  deepHistory: true,
+                  signal: scanAbortCtrl.signal,
+                });
+                if (myGen !== scanGen || scanAbortCtrl.signal.aborted) return;
+                if (hFresh && hFresh.length) {
+                  rawHourlyRows = hFresh;
+                  w.hourlyDirty = true;
+                }
+              }
+
+              // 4) Re-evaluate & update cached indicators whenever OHLC or dividends changed
+              if (w.dailyDirty || w.divDirty || w.hourlyDirty) {
+                const rawDailyRows = sym.provider === "index"
+                  ? buildIndexRows(sym.id)
+                  : (w.dRec && Array.isArray(w.dRec.rows) ? w.dRec.rows : []);
+                const afMap = w.dRec && Array.isArray(w.dRec.altFixes) && w.dRec.altFixes.length ? new Map(w.dRec.altFixes) : null;
+                const cleanDailyRows = rawDailyRows.length
+                  ? corrApplyCleanDailyRows(sym, rawDailyRows, afMap, null, divInfo)
+                  : [];
+
+                // Persist refreshed dividend-adjusted & live indicators to IDB/SQLite
+                if (rawDailyRows.length && typeof saveDailyIndicatorsForSymbol === "function") {
+                  await saveDailyIndicatorsForSymbol(sym, rawDailyRows, afMap, divInfo, cleanDailyRows).catch(() => {});
+                }
+                let divTbl = null;
+                if (adjDiv && needsDivAdjust(sym) && divInfo && divInfo.dividends && divInfo.dividends.length && rawDailyRows.length) {
+                  divTbl = computeDivFactorTable(rawDailyRows, sym, divInfo.dividends, divInfo.tz || "");
+                }
+                if (rawHourlyRows.length && (w.hourlyDirty || w.divDirty) && typeof saveHourlyIndicatorsForSymbol === "function") {
+                  await saveHourlyIndicatorsForSymbol(sym, rawHourlyRows, divTbl, divInfo).catch(() => {});
+                }
+
+                // Keep any inactive symbolCache entry in sync with refreshed daily bars
+                const memSt = symbolCache.get(sym.id);
+                if (memSt && (!activeSymbol || activeSymbol.id !== sym.id) && w.dailyDirty && rawDailyRows.length) {
+                  memSt.daily = rawDailyRows;
+                  memSt.dailyIndexDirty = true;
+                  memSt.dailyVer++;
+                  memSt.dailyAnomCache = null;
+                }
+
+                // Re-evaluate all criteria on the verified bars
+                const barsCache = new Map();
+                const getVerifiedBars = (tf) => {
+                  if (barsCache.has(tf)) return barsCache.get(tf);
+                  let b;
+                  if (isHourly(tf)) {
+                    b = rawHourlyRows.length ? resampleHourly(rawHourlyRows, tf, divTbl) : [];
+                  } else {
+                    b = cleanDailyRows.length ? resampleDaily(cleanDailyRows, tf) : [];
+                  }
+                  barsCache.set(tf, b);
+                  return b;
+                };
+                const vHits = new Array(crits.length).fill(null);
+                const vMeta = new Array(crits.length).fill(null);
+                for (let ci = 0; ci < crits.length; ci++) {
+                  const c = crits[ci];
+                  const reqTf = c.type === "mtv" ? "1D" : c.tf;
+                  const bars = getVerifiedBars(reqTf);
+                  const hits = evalSingleCritOnOhlc(c, sym, bars);
+                  vHits[ci] = hits;
+                  if (bars.length) {
+                    const lb = bars[bars.length - 1];
+                    const pb = bars.length >= 2 ? bars[bars.length - 2] : lb;
+                    vMeta[ci] = { price: lb[4], prevClose: pb[4] };
+                  }
+                }
+                const ev = evaluateCriteriaLogic(crits, vHits);
+                if (ev.state === "true") {
+                  const updated = buildMultiMatchObj(sym, ev.matchedIdx, vHits, vMeta);
+                  if (updated) verifiedOut[w.candIdx] = updated;
+                } else {
+                  verifiedOut[w.candIdx] = null;
+                  verifyDropped++;
+                }
+              }
+            } catch (e) {
+              if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+            }
+            vDone++;
+            setVerifyStatus();
+          }
+        };
+
+        const nVWorkers = Math.min(SCAN_NET_CONCURRENCY, workItems.length);
+        await Promise.all(Array.from({ length: nVWorkers }, () => vWorker()));
+        if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+
+        const nextMatches = verifiedOut.filter(Boolean).concat(restMatches);
+        nextMatches.sort((a, b) => {
+          if (a.barsAgo !== b.barsAgo) return a.barsAgo - b.barsAgo;
+          if (a.bull !== b.bull) return a.bull ? -1 : 1;
+          return a.sym.label.localeCompare(b.sym.label);
+        });
+        scanMatches = nextMatches;
+        scanMatchesVer++;
+      }
+    }
+
+    if (myGen !== scanGen) return;
     window.__mtgLastScanStats = {
       indCacheHits,
       ohlcFallbacks,
+      verified: verifyChecked,
+      droppedAfterVerify: verifyDropped,
       total,
       matches: scanMatches.length,
       tf: tfSummary,
@@ -65911,9 +66473,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
     scanRunning = false;
     scanAbortCtrl = null;
-    scanLastSummary = { done, total, tf: tfSummary, skipped, cancelled: false };
+    scanLastSummary = { done, total, tf: tfSummary, skipped, cancelled: false, filtered: verifyDropped };
     syncScanControlsUi();
-    updateScanStatusLine(done, total, tfSummary, skipped, false, startMs);
+    updateScanStatusLine(done, total, tfSummary, skipped, false, startMs, verifyDropped);
     scanRenderedVer = -1;
     renderScanResults();
     refreshSyncCacheStats();
@@ -65966,7 +66528,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     syncScanActionBtns();
     if (!scanModal.hidden) {
       if (scanLastSummary) {
-        updateScanStatusLine(scanLastSummary.done, scanLastSummary.total, scanLastSummary.tf, scanLastSummary.skipped, scanLastSummary.cancelled);
+        updateScanStatusLine(scanLastSummary.done, scanLastSummary.total, scanLastSummary.tf, scanLastSummary.skipped, scanLastSummary.cancelled, 0, scanLastSummary.filtered || 0);
       }
       renderScanResults();
     }

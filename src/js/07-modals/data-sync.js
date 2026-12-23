@@ -699,6 +699,7 @@
             maxAgeMs: 12 * 3600 * 1000,
             saveToIdb: true,
             deepHistory: true,
+            syncDividends: true,
             signal,
             metaOut: dailyMeta,
           });
@@ -905,6 +906,38 @@
               return null;
             };
 
+            // For smaller sync scopes (<= 200 symbols, e.g. Watchlists / Curated), backfill missing/stale
+            // dividends in parallel during Phase 1 so indicator caches are immediately dividend-adjusted.
+            if (sliceSyms.length <= 200 && adjDiv && typeof ensureDividendRecordCached === "function") {
+              const missingDivSyms = batch.syms.filter((sym) => {
+                if (!needsDivAdjust(sym)) return false;
+                const rec = recMap.get(sym.id);
+                if (!rec || !Array.isArray(rec.rows) || rec.rows.length < 2) return false;
+                const dr = divMap.get(sym.id);
+                if (!dr || !Array.isArray(dr.dividends)) return true;
+                const cut = String(rec.rows[rec.rows.length - 1][0] || utcTodayIso());
+                return !(typeof isDivRecordFresh === "function" && isDivRecordFresh(Number(dr.savedMs) || 0, String(dr.savedDate || ""), Number(dr.v) || 1, dr.dividends, String(dr.source || ""), cut));
+              });
+              if (missingDivSyms.length > 0) {
+                let dIdx = 0;
+                const dWorker = async () => {
+                  while (dIdx < missingDivSyms.length) {
+                    if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+                    const sym = missingDivSyms[dIdx++];
+                    const rec = recMap.get(sym.id);
+                    try {
+                      const dRes = await ensureDividendRecordCached(sym, { dailyRows: rec ? rec.rows : [], signal: syncAbortCtrl.signal });
+                      if (dRes) divMap.set(sym.id, { dividends: dRes.dividends, tz: dRes.tz, savedMs: Date.now(), savedDate: utcTodayIso(), v: DIV_CACHE_VERSION });
+                    } catch (e) {
+                      if (syncAbortCtrl.signal.aborted) return;
+                    }
+                  }
+                };
+                await Promise.all(Array.from({ length: Math.min(4, missingDivSyms.length) }, () => dWorker()));
+                if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+              }
+            }
+
             const indWrites = [];
             const quoteCandidates = [];
             for (let i = 0; i < batch.syms.length; i++) {
@@ -987,7 +1020,7 @@
                 if (serverSyncEnabled && applied.changed) serverPutCandleRecord("daily", nextRec);
                 // Keep in-memory correlation cache consistent if present
                 const ck = `${sym.id}|${todayKey}`;
-                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: afMap });
+                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: afMap, fullyLoaded: true });
 
                 const curInd = indMap.get(sym.id);
                 const needInd = typeof computeDailyIndicatorPartial === "function" && (

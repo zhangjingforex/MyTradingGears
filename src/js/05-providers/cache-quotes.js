@@ -113,7 +113,7 @@
   const DIV_IDB_NAME = "tv_dividends_v1";
   const DIV_CACHE_VERSION = 2;
   const DIV_CACHE_TTL_MS = 24 * 3600 * 1000;
-  const DIV_IDB_MAX_SYMBOLS = 2000;
+  const DIV_IDB_MAX_SYMBOLS = 35000;
   const DIV_BG_CONCURRENCY = 2;
   const DIV_BG_EXTRA_CAP = 40;
   const DIV_BG_POLL_MS = 60 * 60 * 1000;
@@ -678,7 +678,28 @@
     const st = getOrCreateSymbolState(sym);
     if (st.idbDailyPromise) return st.idbDailyPromise;
     st.idbDailyPromise = (async () => {
-      let rec = await idbGetRecord("daily", symId);
+      const wantPreDiv = Boolean(adjDiv && needsDivAdjust(sym) && st.dividends === null);
+      let [rec, divRec] = await Promise.all([
+        idbGetRecord("daily", symId),
+        wantPreDiv ? idbGetDivRecord(symId) : Promise.resolve(null),
+      ]);
+      if (divRec && Array.isArray(divRec.dividends) && st.dividends === null) {
+        const norm = typeof normalizeDividends === "function" ? normalizeDividends(divRec.dividends) : divRec.dividends;
+        st.dividends = norm;
+        st.divCurrency = typeof divRec.currency === "string" ? divRec.currency : (sym.currency || "");
+        st.divTz = typeof divRec.tz === "string" ? divRec.tz : exchangeTzFor(sym);
+        st.divSavedMs = Number(divRec.savedMs) || 0;
+        st.divSavedDate = typeof divRec.savedDate === "string" ? divRec.savedDate : "";
+        st.divRawSig = typeof divRec.rawSig === "string" ? divRec.rawSig : "";
+        st.divSource = typeof divRec.source === "string" ? divRec.source : "";
+        st.divCacheVer = Number(divRec.v) || 1;
+        st.divVer++;
+        st.divTable = null;
+        const cut = rec && Array.isArray(rec.rows) && rec.rows.length ? rec.rows[rec.rows.length - 1][0] : utcTodayIso();
+        if (typeof isDivRecordFresh === "function" && isDivRecordFresh(st.divSavedMs, st.divSavedDate, st.divCacheVer, st.dividends, st.divSource, cut)) {
+          st.divStatus = "ready";
+        }
+      }
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("daily", symId);
         if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
@@ -863,28 +884,35 @@
   }
 
   function idbPutDivRecord(rec) {
-    openDivDb().then((db) => {
-      if (!db) return;
-      try {
-        const tx = db.transaction("dividends", "readwrite");
-        tx.objectStore("dividends").put(rec);
-        divIdbWriteCount++;
-        if (divIdbWriteCount % 50 === 0) {
-          const entries = [];
-          const rtx = db.transaction("dividends", "readonly");
-          const cur = rtx.objectStore("dividends").openCursor();
-          cur.onsuccess = () => {
-            const c = cur.result;
-            if (c) { entries.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
-            else if (entries.length > DIV_IDB_MAX_SYMBOLS) {
-              entries.sort((a, b) => a[1] - b[1]);
-              const dtx = db.transaction("dividends", "readwrite");
-              const st = dtx.objectStore("dividends");
-              for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
-            }
-          };
+    return openDivDb().then((db) => {
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction("dividends", "readwrite");
+          tx.objectStore("dividends").put(rec);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+          divIdbWriteCount++;
+          if (divIdbWriteCount % 200 === 0) {
+            const entries = [];
+            const rtx = db.transaction("dividends", "readonly");
+            const cur = rtx.objectStore("dividends").openCursor();
+            cur.onsuccess = () => {
+              const c = cur.result;
+              if (c) { entries.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
+              else if (entries.length > DIV_IDB_MAX_SYMBOLS) {
+                entries.sort((a, b) => a[1] - b[1]);
+                const dtx = db.transaction("dividends", "readwrite");
+                const st = dtx.objectStore("dividends");
+                for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
+              }
+            };
+          }
+        } catch (_) {
+          resolve(false);
         }
-      } catch (_) {}
+      });
     });
   }
 

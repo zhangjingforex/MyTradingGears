@@ -100,7 +100,7 @@
     return null;
   }
 
-  async function fetchEmReport(reportName, columns, filterExpr, sortCol) {
+  async function fetchEmReport(reportName, columns, filterExpr, sortCol, signal = undefined) {
     const all = [];
     for (let page = 1; page <= 5; page++) {
       const params = new URLSearchParams({
@@ -114,7 +114,7 @@
         source: "SECURITIES",
         client: "PC",
       });
-      const resp = await fetch(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store" });
+      const resp = await fetch(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store", signal });
       if (!resp.ok) throw new Error(`EM HTTP ${resp.status}`);
       const j = await resp.json();
       if (!j || typeof j !== "object") throw new Error("EM bad JSON");
@@ -183,7 +183,7 @@
     return null;
   }
 
-  async function fetchEastmoneyRawDividends(sym) {
+  async function fetchEastmoneyRawDividends(sym, signal = undefined) {
     const byDate = new Map();
     const add = (dd, amt) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dd) || !Number.isFinite(amt) || amt <= 0) return;
@@ -196,7 +196,8 @@
         "RPT_USF10_INFO_DIVIDEND",
         "EX_DIVIDEND_DATE,ASSIGN_TYPE,PLAN_EXPLAIN",
         `(SECURITY_CODE="${emCode}")`,
-        "EX_DIVIDEND_DATE"
+        "EX_DIVIDEND_DATE",
+        signal
       );
       for (const r of rows) {
         const dd = String(r && r.EX_DIVIDEND_DATE || "").slice(0, 10);
@@ -230,17 +231,17 @@
         }
       };
       if (likelyEtf) {
-        const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE");
+        const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE", signal);
         if (fRows.length) await parseHkFundRows(fRows);
         else {
-          const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE");
+          const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE", signal);
           await parseHkStockRows(sRows);
         }
       } else {
-        const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE");
+        const sRows = await fetchEmReport("RPT_HKF10_INFO_DIVIDEND", "EX_DIVIDEND_DATE,PLAN_EXPLAIN,ASSIGN_PROGRESS,IS_DIVIDEND", `(SECURITY_CODE="${code5}")`, "EX_DIVIDEND_DATE", signal);
         if (sRows.length) await parseHkStockRows(sRows);
         else {
-          const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE");
+          const fRows = await fetchEmReport("RPT_HKF10_FUND_DIVIDEND", "EXCHANGE_EXDIVIDEND_DATE,DIVIDEND,CURRENCY", `(SECURITY_CODE="${code5}")`, "EXCHANGE_EXDIVIDEND_DATE", signal);
           await parseHkFundRows(fRows);
         }
       }
@@ -248,8 +249,8 @@
     return Array.from(byDate.entries()).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   }
 
-  async function fetchDirectDividends(sym, st, force = false) {
-    const rawRows = await fetchEastmoneyRawDividends(sym);
+  async function fetchDirectDividends(sym, st, force = false, signal = undefined) {
+    const rawRows = await fetchEastmoneyRawDividends(sym, signal);
     const rawSig = rawRows.length
       ? `${rawRows.length}|${rawRows.map((r) => `${r[0]}:${r[1].toFixed(6)}`).join(",")}`
       : "0";
@@ -293,7 +294,7 @@
         const rawStart = addDaysIso(earliestNeeded, -14).replace(/-/g, "") + "000000";
         const startStr = rawStart < CNBC_DAILY_EARLIEST ? CNBC_DAILY_EARLIEST : rawStart;
         const endStr = maxNeededDate.replace(/-/g, "") + "000000";
-        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endStr, "EST5EDT", undefined, "unadjusted");
+        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endStr, "EST5EDT", signal, "unadjusted");
         const rawDates = [];
         const rawCloses = [];
         let lastD = "";
@@ -468,6 +469,135 @@
     })();
     return st.divPromise;
   }
+
+  // Non-LRU-thrashing dividend fetcher/cache helper for Market Data Sync & Signal Screener.
+  // Returns { dividends, tz, fromCache, changed } (or null if symbol does not use dividend adjustment).
+  const divCachedInFlight = new Map();
+  async function ensureDividendRecordCached(sym, opts = null) {
+    if (!adjDiv || !sym || !needsDivAdjust(sym)) return null;
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const force = Boolean(cfg.force);
+    const cacheOnly = Boolean(cfg.cacheOnly);
+    const signal = cfg.signal;
+    const dailyRows = Array.isArray(cfg.dailyRows) ? cfg.dailyRows : [];
+    const cutoff = dailyRows.length ? dailyRows[dailyRows.length - 1][0] : utcTodayIso();
+
+    // 1. Check in-memory symbolCache without allocating/evicting LRU entries
+    const memSt = (activeSymbol && sym.id === activeSymbol.id) ? activeState : symbolCache.get(sym.id);
+    if (!force && memSt && Array.isArray(memSt.dividends)) {
+      if (cacheOnly || (memSt.divStatus === "ready" && isDivRecordFresh(memSt.divSavedMs, memSt.divSavedDate, memSt.divCacheVer, memSt.dividends, memSt.divSource, cutoff))) {
+        return { dividends: memSt.dividends, tz: memSt.divTz || exchangeTzFor(sym), fromCache: true, changed: false };
+      }
+    }
+
+    // 2. Check persistent tv_dividends_v1 IndexedDB store
+    let prevRec = null;
+    try { prevRec = await idbGetDivRecord(sym.id); } catch (_) {}
+    if (prevRec && Array.isArray(prevRec.dividends)) {
+      const normPrev = normalizeDividends(prevRec.dividends);
+      const prevTz = typeof prevRec.tz === "string" && prevRec.tz ? prevRec.tz : exchangeTzFor(sym);
+      const fresh = isDivRecordFresh(Number(prevRec.savedMs) || 0, String(prevRec.savedDate || ""), Number(prevRec.v) || 1, normPrev, String(prevRec.source || ""), cutoff);
+      if (cacheOnly || (!force && fresh)) {
+        return { dividends: normPrev, tz: prevTz, fromCache: true, changed: false };
+      }
+    }
+    if (cacheOnly || (typeof navigator !== "undefined" && navigator.onLine === false)) {
+      return null;
+    }
+
+    // 3. Deduplicate concurrent fetches for the same symbol
+    if (!force && divCachedInFlight.has(sym.id)) {
+      return divCachedInFlight.get(sym.id);
+    }
+
+    const task = (async () => {
+      const prevDivs = prevRec && Array.isArray(prevRec.dividends) ? normalizeDividends(prevRec.dividends) : null;
+      const tempSt = {
+        daily: dailyRows.length ? dailyRows : (memSt && Array.isArray(memSt.daily) ? memSt.daily : []),
+        dividends: prevDivs,
+        divSource: prevRec ? String(prevRec.source || "") : "",
+        divCacheVer: prevRec ? (Number(prevRec.v) || 1) : 0,
+        divRawSig: prevRec ? String(prevRec.rawSig || "") : "",
+      };
+      let res = null;
+      try {
+        res = await fetchDirectDividends(sym, tempSt, force, signal);
+      } catch (emErr) {
+        if (signal && signal.aborted) throw emErr;
+        if (serverSyncEnabled) {
+          const ySym = yahooSymbolFor(sym);
+          if (ySym) {
+            const resp = await fetch(`/api/dividends?symbol=${encodeURIComponent(ySym)}`, { cache: "no-store", signal });
+            if (resp.ok) {
+              const payload = await resp.json();
+              res = {
+                dividends: normalizeDividends(payload && payload.dividends),
+                rawSig: "",
+                source: "yahoo",
+                currency: (payload && typeof payload.currency === "string" && payload.currency) || sym.currency || "",
+                tz: (payload && typeof payload.exchangeTimezoneName === "string" && payload.exchangeTimezoneName) || exchangeTzFor(sym),
+              };
+            }
+          }
+        }
+      }
+      if (!res) {
+        return prevDivs
+          ? { dividends: prevDivs, tz: (prevRec && prevRec.tz) || exchangeTzFor(sym), fromCache: true, changed: false }
+          : null;
+      }
+
+      const norm = res.unchanged ? (prevDivs || []) : normalizeDividends(res.dividends);
+      const cur = res.currency || sym.currency || "";
+      const tz = res.tz || exchangeTzFor(sym);
+      const changed = !prevDivs || (!res.unchanged && !dividendsEqual(prevDivs, norm));
+      const today = utcTodayIso();
+      const nowMs = Date.now();
+      await idbPutDivRecord({
+        id: sym.id,
+        v: DIV_CACHE_VERSION,
+        dividends: norm,
+        currency: cur,
+        tz,
+        rawSig: res.rawSig || "",
+        source: res.source || "eastmoney",
+        savedMs: nowMs,
+        savedDate: today,
+      });
+
+      // Keep existing in-memory state consistent if the symbol is already loaded on chart / cache
+      const liveSt = (activeSymbol && sym.id === activeSymbol.id) ? activeState : symbolCache.get(sym.id);
+      if (liveSt) {
+        const memChanged = !dividendsEqual(liveSt.dividends, norm) || liveSt.divTz !== tz;
+        liveSt.dividends = norm;
+        liveSt.divCurrency = cur;
+        liveSt.divTz = tz;
+        liveSt.divSavedMs = nowMs;
+        liveSt.divSavedDate = today;
+        liveSt.divRawSig = res.rawSig || "";
+        liveSt.divSource = res.source || "eastmoney";
+        liveSt.divCacheVer = DIV_CACHE_VERSION;
+        liveSt.divStatus = "ready";
+        if (memChanged) {
+          liveSt.divVer++;
+          liveSt.divTable = null;
+          if (activeSymbol && activeSymbol.id === sym.id && adjDiv && (DAILY.length || HOURLY.length)) {
+            rebuildTimeframe();
+          }
+        }
+        if (activeSymbol && activeSymbol.id === sym.id) syncAdjBtn();
+      }
+      return { dividends: norm, tz, fromCache: false, changed };
+    })();
+
+    divCachedInFlight.set(sym.id, task);
+    try {
+      return await task;
+    } finally {
+      if (divCachedInFlight.get(sym.id) === task) divCachedInFlight.delete(sym.id);
+    }
+  }
+  window.__mtgEnsureDivCached = ensureDividendRecordCached;
 
   let divBgInFlight = false;
   let divLastSweepDate = "";
