@@ -12,6 +12,7 @@
   const syncConcSel = document.getElementById("sync-conc-sel");
   const syncDailyStatEl = document.getElementById("sync-stat-daily");
   const syncHourlyStatEl = document.getElementById("sync-stat-hourly");
+  const syncIndStatEl = document.getElementById("sync-stat-ind");
   const syncStorageStatEl = document.getElementById("sync-stat-storage");
   const syncProgTrack = document.getElementById("sync-prog-track");
   const syncProgFill = document.getElementById("sync-prog-fill");
@@ -40,10 +41,13 @@
   let cachedStoreStats = {
     dailyCount: 0,
     hourlyCount: 0,
+    indicatorCount: 0,
     idbDailyCount: 0,
     idbHourlyCount: 0,
+    idbIndicatorCount: 0,
     dailyKeys: new Set(),
     hourlyKeys: new Set(),
+    indicatorKeys: new Set(),
     storageUsageBytes: null,
     storageQuotaBytes: null,
     serverStats: null,
@@ -289,6 +293,12 @@
         ? `${cachedStoreStats.hourlyCount.toLocaleString()} 个标的`
         : `${cachedStoreStats.hourlyCount.toLocaleString()} symbols`;
     }
+    if (syncIndStatEl) {
+      const indCnt = Number(cachedStoreStats.indicatorCount) || 0;
+      syncIndStatEl.textContent = isZh()
+        ? `${indCnt.toLocaleString()} 个标的`
+        : `${indCnt.toLocaleString()} symbols`;
+    }
     if (syncStorageStatEl) {
       const parts = [];
       if (cachedStoreStats.storageUsageBytes !== null) {
@@ -300,9 +310,10 @@
       syncStorageStatEl.textContent = parts.length ? parts.join(" \u00b7 ") : "\u2014";
     }
     if (stateSyncMetaEl) {
+      const indCnt = Number(cachedStoreStats.indicatorCount) || 0;
       stateSyncMetaEl.textContent = isZh()
-        ? `日线 ${cachedStoreStats.dailyCount.toLocaleString()} · 小时线 ${cachedStoreStats.hourlyCount.toLocaleString()}`
-        : `${cachedStoreStats.dailyCount.toLocaleString()} daily \u00b7 ${cachedStoreStats.hourlyCount.toLocaleString()} hourly cached`;
+        ? `日线 ${cachedStoreStats.dailyCount.toLocaleString()} · 小时线 ${cachedStoreStats.hourlyCount.toLocaleString()} · 指标 ${indCnt.toLocaleString()}`
+        : `${cachedStoreStats.dailyCount.toLocaleString()} daily \u00b7 ${cachedStoreStats.hourlyCount.toLocaleString()} hourly \u00b7 ${indCnt.toLocaleString()} ind cached`;
     }
     if (typeof syncScreenerCacheCounts === "function") syncScreenerCacheCounts();
     return cachedStoreStats;
@@ -673,10 +684,14 @@
 
     if (wantDaily) {
       if (sym.provider === "index") {
-        const rows = corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, dailyMeta);
+        const rawIdx = buildIndexRows(sym.id);
+        const rows = corrApplyCleanDailyRows(sym, rawIdx, null, dailyMeta);
         dBars = rows.length;
         dailyMeta.fromCache = true;
         dOk = dBars > 0;
+        if (dOk && typeof saveDailyIndicatorsForSymbol === "function") {
+          await saveDailyIndicatorsForSymbol(sym, rawIdx, null, null, rows).catch(() => {});
+        }
       } else {
         try {
           const rows = await fetchCorrDailyRows(sym, {
@@ -689,6 +704,20 @@
           });
           dBars = rows ? rows.length : 0;
           dOk = dBars > 0;
+          // Ensure already-fresh cached symbols also have up-to-date precomputed indicators
+          if (dOk && dailyMeta.fromCache && typeof isCachedIndicatorTfFresh === "function" && typeof saveDailyIndicatorsForSymbol === "function") {
+            const [indRec, divInfo] = await Promise.all([
+              idbGetRecord("indicators", sym.id),
+              loadCachedDivInfoForSymbol(sym),
+            ]);
+            if (!isCachedIndicatorTfFresh(indRec, sym, "1D", divInfo)) {
+              const dRec = await idbGetRecord("daily", sym.id);
+              if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
+                const afMap = Array.isArray(dRec.altFixes) && dRec.altFixes.length ? new Map(dRec.altFixes) : null;
+                await saveDailyIndicatorsForSymbol(sym, dRec.rows, afMap, divInfo, rows).catch(() => {});
+              }
+            }
+          }
         } catch (e) {
           if (signal && signal.aborted) throw e;
           errMsg = String(e && e.message || "daily failed");
@@ -703,11 +732,21 @@
           forceRefresh,
           maxAgeMs: 60 * 60 * 1000,
           saveToIdb: true,
+          deepHistory: true,
           signal,
           metaOut: hourlyMeta,
         });
         hBars = rows ? rows.length : 0;
         hOk = hBars > 0;
+        if (hOk && hourlyMeta.fromCache && typeof isCachedIndicatorTfFresh === "function" && typeof saveHourlyIndicatorsForSymbol === "function") {
+          const [indRec, divInfo] = await Promise.all([
+            idbGetRecord("indicators", sym.id),
+            loadCachedDivInfoForSymbol(sym),
+          ]);
+          if (!isCachedIndicatorTfFresh(indRec, sym, "1H", divInfo)) {
+            await saveHourlyIndicatorsForSymbol(sym, rows, undefined, divInfo).catch(() => {});
+          }
+        }
       } catch (e) {
         if (signal && signal.aborted) throw e;
         if (!errMsg) errMsg = String(e && e.message || "hourly failed");
@@ -848,9 +887,25 @@
             if (bi >= batches.length) return;
             const batch = batches[bi];
             const idList = batch.syms.map((s) => s.id);
-            const recMap = await idbGetMany("daily", idList);
+            const divIds = adjDiv ? batch.syms.filter((s) => needsDivAdjust(s)).map((s) => s.id) : [];
+            const [recMap, indMap, divMap] = await Promise.all([
+              idbGetMany("daily", idList),
+              idbGetMany("indicators", idList),
+              divIds.length ? idbGetDivMany(divIds) : Promise.resolve(new Map()),
+            ]);
             if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
 
+            const getDivInfo = (sym) => {
+              if (!adjDiv || !needsDivAdjust(sym)) return null;
+              const dr = divMap.get(sym.id);
+              if (dr && Array.isArray(dr.dividends) && dr.dividends.length) {
+                const norm = typeof normalizeDividends === "function" ? normalizeDividends(dr.dividends) : dr.dividends;
+                if (norm.length) return { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
+              }
+              return null;
+            };
+
+            const indWrites = [];
             const quoteCandidates = [];
             for (let i = 0; i < batch.syms.length; i++) {
               const sym = batch.syms[i];
@@ -860,12 +915,27 @@
                 workQueue.push({ sym, tfMode });
                 continue;
               }
+              const divInfo = getDivInfo(sym);
+              const afMap = Array.isArray(rec.altFixes) && rec.altFixes.length ? new Map(rec.altFixes) : null;
               if (isDailyCacheRecordFresh(rec, SYNC_DAILY_TTL_MS)) {
+                const curInd = indMap.get(sym.id);
+                const needInd = typeof computeDailyIndicatorPartial === "function" && (
+                  !isCachedIndicatorTfFresh(curInd, sym, "1D", divInfo) ||
+                  curInd.dailySig !== indDailyDataSig(rows, afMap)
+                );
                 if (wantHourly && hasHourlyData(sym)) {
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, rows, afMap, divInfo);
+                    if (part) indWrites.push(part);
+                  }
                   workQueue.push({ sym, tfMode: "hourly", dailyPreUpdated: rows.length, dailyBatch: false, dailyChanged: false });
                 } else {
                   const meta = { anomEvents: 0 };
-                  corrApplyCleanDailyRows(sym, rows, rec.altFixes || null, meta);
+                  const cleanRows = corrApplyCleanDailyRows(sym, rows, afMap, meta, divInfo);
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, rows, afMap, divInfo, cleanRows);
+                    if (part) indWrites.push(part);
+                  }
                   const an = anomalyFixEnabled ? (meta.anomEvents || 0) : 0;
                   if (an > 0) syncProgressState.anomalies += an;
                   syncProgressState.fresh++;
@@ -879,7 +949,7 @@
               }
               const lastDate = String(rows[rows.length - 1][0] || "");
               if (lastDate >= cutoffIso) {
-                quoteCandidates.push({ sym, rec });
+                quoteCandidates.push({ sym, rec, divInfo, afMap });
               } else {
                 workQueue.push({ sym, tfMode });
               }
@@ -900,7 +970,7 @@
               const nowMs = Date.now();
               const todayKey = utcTodayIso();
               for (let i = 0; i < quoteCandidates.length; i++) {
-                const { sym, rec } = quoteCandidates[i];
+                const { sym, rec, divInfo, afMap } = quoteCandidates[i];
                 const q = qMap.get(sym.id);
                 const applied = q ? applyBatchQuoteToDailyRows(sym, rec.rows, q) : { ok: false };
                 if (!applied.ok) {
@@ -917,14 +987,29 @@
                 if (serverSyncEnabled && applied.changed) serverPutCandleRecord("daily", nextRec);
                 // Keep in-memory correlation cache consistent if present
                 const ck = `${sym.id}|${todayKey}`;
-                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: rec.altFixes || null });
+                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: afMap });
+
+                const curInd = indMap.get(sym.id);
+                const needInd = typeof computeDailyIndicatorPartial === "function" && (
+                  applied.changed ||
+                  !isCachedIndicatorTfFresh(curInd, sym, "1D", divInfo) ||
+                  curInd.dailySig !== indDailyDataSig(applied.rows, afMap)
+                );
 
                 if (wantHourly && hasHourlyData(sym)) {
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, applied.rows, afMap, divInfo);
+                    if (part) indWrites.push(part);
+                  }
                   // Daily already updated via fast batch quote — only hourly remains!
                   workQueue.push({ sym, tfMode: "hourly", dailyPreUpdated: applied.rows.length, dailyBatch: true, dailyChanged: applied.changed });
                 } else {
                   const meta = { anomEvents: 0 };
-                  corrApplyCleanDailyRows(sym, applied.rows, rec.altFixes || null, meta);
+                  const cleanRows = corrApplyCleanDailyRows(sym, applied.rows, afMap, meta, divInfo);
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, applied.rows, afMap, divInfo, cleanRows);
+                    if (part) indWrites.push(part);
+                  }
                   const an = anomalyFixEnabled ? (meta.anomEvents || 0) : 0;
                   if (an > 0) syncProgressState.anomalies += an;
                   if (applied.changed) syncProgressState.synced++;
@@ -940,6 +1025,10 @@
               if (toWrite.length > 0) {
                 await idbPutMany("daily", toWrite);
               }
+            }
+            if (indWrites.length > 0) {
+              await idbMergeIndicatorRecords(indWrites);
+              if (serverSyncEnabled) serverPutIndicatorsBatch(indWrites);
             }
 
             const now = Date.now();
@@ -1100,17 +1189,18 @@
         cur.onerror = () => resolve(out);
       } catch (_) { resolve(out); }
     });
-    const [daily, hourly] = await Promise.all([dumpStore("daily"), dumpStore("hourly")]);
+    const [daily, hourly, indicators] = await Promise.all([dumpStore("daily"), dumpStore("hourly"), dumpStore("indicators")]);
     if (!daily.length && !hourly.length) {
       showToast("No cached market data to export yet");
       return;
     }
     const payload = JSON.stringify({
-      version: 1,
+      version: 2,
       kind: "mtg_market_candles",
       exportedMs: Date.now(),
       daily,
       hourly,
+      indicators,
     });
     const fname = `market_data_cache_${utcTodayIso()}.json`;
     if (typeof androidSaveTextFile === "function" && androidSaveTextFile(fname, "application/json", payload)) {
@@ -1156,6 +1246,12 @@
             }
           }
         }
+        if (Array.isArray(data.indicators) && data.indicators.length) {
+          await idbMergeIndicatorRecords(data.indicators);
+        }
+        if (typeof backfillCachedIndicators === "function") {
+          await backfillCachedIndicators().catch(() => {});
+        }
         await refreshSyncCacheStats();
         showToast(`Imported ${dCnt} daily & ${hCnt} hourly series`);
       } catch (_) {
@@ -1180,7 +1276,16 @@
     updateSyncStatusText();
     renderSyncLog();
     syncModal.hidden = false;
-    refreshSyncCacheStats();
+    refreshSyncCacheStats().then((st) => {
+      if (st && typeof backfillCachedIndicators === "function") {
+        const missingInd = (st.idbDailyCount > 0 || st.idbHourlyCount > 0) && st.idbIndicatorCount < Math.max(st.idbDailyCount, st.idbHourlyCount);
+        if (missingInd) {
+          backfillCachedIndicators().then((res) => {
+            if (res && res.updated > 0) refreshSyncCacheStats();
+          }).catch(() => {});
+        }
+      }
+    });
   }
 
   function closeSyncModal() {

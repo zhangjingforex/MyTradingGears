@@ -746,11 +746,35 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.OK, rec)
       return
 
+    if path == "/api/indicators":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      ids_raw = (qs.get("ids", [""])[0] or "").strip()
+      if ids_raw:
+        id_list = [s.strip() for s in ids_raw.split(",") if s.strip()][:100]
+        if not id_list or not all(CANDLE_ID_RE.match(s) for s in id_list):
+          self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid ids"})
+          return
+        self._send_json(HTTPStatus.OK, {"items": self.server.candles.get_indicators_many(id_list)})
+        return
+      sym_id = (qs.get("id", [""])[0] or "").strip()
+      if not CANDLE_ID_RE.match(sym_id):
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid id"})
+        return
+      rec = self.server.candles.get_indicator(sym_id)
+      if rec is None:
+        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not cached"})
+        return
+      self._send_json(HTTPStatus.OK, rec)
+      return
+
     self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not found")
 
   def do_POST(self) -> None:
     parsed = urlparse(self.path)
-    if parsed.path not in ("/api/state", "/api/candles"):
+    if parsed.path not in ("/api/state", "/api/candles", "/api/indicators"):
       self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
       return
     if not self._check_same_origin(require_origin=True):
@@ -798,6 +822,31 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
         return
       self._send_json(HTTPStatus.OK, {"ok": True, "count": cnt})
+      return
+    if parsed.path == "/api/indicators":
+      items = body.get("items")
+      if isinstance(items, list):
+        if not items or len(items) > 200:
+          self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid indicator batch"})
+          return
+        try:
+          wrote = self.server.candles.put_indicators_many(items)
+        except Exception as exc:
+          self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+          return
+        self._send_json(HTTPStatus.OK, {"ok": True, "count": wrote})
+        return
+      sym_id = str(body.get("id") or "").strip()
+      tfs = body.get("tfs")
+      if not CANDLE_ID_RE.match(sym_id) or not isinstance(tfs, dict) or not tfs:
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid indicator payload"})
+        return
+      try:
+        ok = self.server.candles.put_indicator(body)
+      except Exception as exc:
+        self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+        return
+      self._send_json(HTTPStatus.OK, {"ok": bool(ok), "count": 1 if ok else 0})
       return
     try:
       rev, changed = self.server.store.apply(body)

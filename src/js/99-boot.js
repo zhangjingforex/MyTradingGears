@@ -15,6 +15,13 @@
   if (!IS_EMBED) {
     setTimeout(triggerDailyDividendRefresh, 2500);
     divBgTimer = setInterval(triggerDailyDividendRefresh, DIV_BG_POLL_MS);
+    setTimeout(() => {
+      if (typeof backfillCachedIndicators === "function") {
+        backfillCachedIndicators().then((res) => {
+          if (res && res.updated > 0 && typeof refreshSyncCacheStats === "function") refreshSyncCacheStats();
+        }).catch(() => {});
+      }
+    }, 6000);
   }
   if (!IS_EMBED && sidePanel) {
     if (typeof initAndroidAppUi === "function" && typeof isAndroidApp === "function" && isAndroidApp()) {

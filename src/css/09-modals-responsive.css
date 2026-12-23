@@ -536,10 +536,15 @@
   .sync-card { width: min(880px, calc(100vw - 24px)); height: min(680px, calc(100vh - 28px)); }
   .sync-stats-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     border-bottom: 1px solid var(--border);
     background: var(--surface);
     flex-shrink: 0;
+  }
+  @media (max-width: 720px) {
+    .sync-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sync-stats-grid .corr-stat:nth-child(2n) { border-right: 0; }
+    .sync-stats-grid .corr-stat:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
   }
   .sync-stats-grid .corr-stat { border-right: 1px solid var(--border); }
   .sync-stats-grid .corr-stat:last-child { border-right: 0; }

@@ -55,7 +55,7 @@
     return runs;
   }
 
-  function detectBaseAnomalies(rows, sym, isHr, altFixes = null) {
+  function detectBaseAnomalies(rows, sym, isHr, altFixes = null, allowBgRepair = true) {
     const byIdx = new Map();
     const n = rows ? rows.length : 0;
     const tailMeta = { medVol: 0, prevVol: 0, prevClose: 0, tailMedClose: 0, hasVol: false, hadTailAnom: false };
@@ -164,7 +164,7 @@
           });
         }
       }
-      if (missingRuns.length && sym && isCoinbaseSymbol(sym) && typeof scheduleStaleRunAltRepair === "function") {
+      if (allowBgRepair && missingRuns.length && sym && isCoinbaseSymbol(sym) && typeof scheduleStaleRunAltRepair === "function") {
         scheduleStaleRunAltRepair(sym.id, isHr, missingRuns);
       }
     }

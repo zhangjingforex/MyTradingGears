@@ -3540,10 +3540,15 @@
   .sync-card { width: min(880px, calc(100vw - 24px)); height: min(680px, calc(100vh - 28px)); }
   .sync-stats-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     border-bottom: 1px solid var(--border);
     background: var(--surface);
     flex-shrink: 0;
+  }
+  @media (max-width: 720px) {
+    .sync-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .sync-stats-grid .corr-stat:nth-child(2n) { border-right: 0; }
+    .sync-stats-grid .corr-stat:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
   }
   .sync-stats-grid .corr-stat { border-right: 1px solid var(--border); }
   .sync-stats-grid .corr-stat:last-child { border-right: 0; }
@@ -5861,6 +5866,11 @@
           <span class="corr-stat-k">Hourly Cache (1H&ndash;12H)</span>
           <span class="corr-stat-v sync-stat-v" id="sync-stat-hourly">&mdash;</span>
           <span class="corr-stat-sub">Derives 7 intraday timeframes</span>
+        </div>
+        <div class="corr-stat">
+          <span class="corr-stat-k">Indicators Cache (MA/MACD)</span>
+          <span class="corr-stat-v sync-stat-v" id="sync-stat-ind">&mdash;</span>
+          <span class="corr-stat-sub">Full-history MA &amp; MACD (all 20 TFs)</span>
         </div>
         <div class="corr-stat">
           <span class="corr-stat-k">Local Storage</span>
@@ -31695,6 +31705,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     "+ Watchlist\u2026": "+ 添加到自选…",
     "New watchlist name": "新自选列表名称",
     "Matched Symbols": "已匹配标的",
+    "Indicators Cache (MA/MACD)": "指标缓存 (MA/MACD)",
+    "Full-history MA & MACD (all 20 TFs)": "全历史 MA 与 MACD（全 20 个周期）",
     "Use matching symbols as the input universe for a new criteria scan": "以当前匹配标的作为范围，使用新条件继续筛选",
     "Add all matching symbols to an existing or new watchlist": "将全部匹配标的添加到现有或新建自选列表",
     "Base / Underlying Ticker": "基础 / 标的资产代码",
@@ -34134,29 +34146,16 @@ ZYN|PTL LTD (Class A)|Q</script>
     return Boolean(adjDiv && needsDivAdjust(sym) && st && Array.isArray(st.dividends) && st.dividends.length > 0 && st.daily.length > 0);
   }
 
-  function getDivFactorTable(st = activeState, sym = activeSymbol) {
-    if (!st || !needsDivAdjust(sym) || !Array.isArray(st.dividends) || !st.dividends.length || !st.daily.length) return null;
-    const rows = st.daily;
+  function computeDivFactorTable(rows, sym, dividends, divTz = "") {
+    if (!sym || !needsDivAdjust(sym) || !Array.isArray(dividends) || !dividends.length || !Array.isArray(rows) || !rows.length) return null;
     const n = rows.length;
     const lastDate = rows[n - 1][0];
-    const prevRef = n > 1 ? rows[n - 2][4] : 0;
-    const key = `${st.divVer}|${n}|${rows[0][0]}|${lastDate}|${prevRef}`;
-    if (st.divTable && st.divTableKey === key) return st.divTable;
-
-    // Standard CRSP/Yahoo backward multiplicative dividend adjustment:
-    // for each ex-dividend date dd <= lastDate, scale the last trading bar strictly
-    // before dd (and all earlier bars) by (C_prev - sum(D)) / C_prev.
-    // Entries with a precomputed split-invariant stepFactor (from CNBC unadjusted
-    // closes) apply that factor directly; entries without one (pending ex-div or
-    // Yahoo fallback) divide by rows[idx][4]. Future ex-dates (> lastDate) are
-    // ignored so the current bar always has factor 1.
     const facByIdx = new Map();
     const sumAmtByIdx = new Map();
-    const divs = st.dividends;
-    for (let k = 0; k < divs.length; k++) {
-      const dd = divs[k][0];
-      const amt = divs[k][1];
-      const sf = divs[k].length >= 3 ? Number(divs[k][2]) : 0;
+    for (let k = 0; k < dividends.length; k++) {
+      const dd = dividends[k][0];
+      const amt = dividends[k][1];
+      const sf = dividends[k].length >= 3 ? Number(dividends[k][2]) : 0;
       if (!dd || dd > lastDate) continue;
       if (!(sf > 0 && sf < 1) && !(amt > 0)) continue;
       let lo = 0, hi = n;
@@ -34196,14 +34195,30 @@ ZYN|PTL LTD (Class A)|Q</script>
       factors[i] = f;
     }
     steps.reverse();
-    const tz = st.divTz || exchangeTzFor(sym);
+    const tz = divTz || exchangeTzFor(sym);
     const stepTs = new Float64Array(steps.length);
     const stepFac = new Float64Array(steps.length);
     for (let j = 0; j < steps.length; j++) {
       stepTs[j] = exchMidnightTs(steps[j][0], tz);
       stepFac[j] = steps[j][1];
     }
-    const tbl = { ver: ++_divTableSeq, factors, stepTs, stepFac, appliedCount: steps.length };
+    return { ver: ++_divTableSeq, factors, stepTs, stepFac, appliedCount: steps.length };
+  }
+
+  function getDivFactorTable(st = activeState, sym = activeSymbol) {
+    if (!st || !needsDivAdjust(sym) || !Array.isArray(st.dividends) || !st.dividends.length || !st.daily.length) return null;
+    const rows = st.daily;
+    const n = rows.length;
+    const lastDate = rows[n - 1][0];
+    const prevRef = n > 1 ? rows[n - 2][4] : 0;
+    const key = `${st.divVer}|${n}|${rows[0][0]}|${lastDate}|${prevRef}`;
+    if (st.divTable && st.divTableKey === key) return st.divTable;
+
+    // Standard CRSP/Yahoo backward multiplicative dividend adjustment:
+    // for each ex-dividend date dd <= lastDate, scale the last trading bar strictly
+    // before dd (and all earlier bars) by (C_prev - sum(D)) / C_prev.
+    const tbl = computeDivFactorTable(rows, sym, st.dividends, st.divTz || "");
+    if (!tbl) return null;
     st.divTable = tbl;
     st.divTableKey = key;
     return tbl;
@@ -34267,7 +34282,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     return runs;
   }
 
-  function detectBaseAnomalies(rows, sym, isHr, altFixes = null) {
+  function detectBaseAnomalies(rows, sym, isHr, altFixes = null, allowBgRepair = true) {
     const byIdx = new Map();
     const n = rows ? rows.length : 0;
     const tailMeta = { medVol: 0, prevVol: 0, prevClose: 0, tailMedClose: 0, hasVol: false, hadTailAnom: false };
@@ -34376,7 +34391,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           });
         }
       }
-      if (missingRuns.length && sym && isCoinbaseSymbol(sym) && typeof scheduleStaleRunAltRepair === "function") {
+      if (allowBgRepair && missingRuns.length && sym && isCoinbaseSymbol(sym) && typeof scheduleStaleRunAltRepair === "function") {
         scheduleStaleRunAltRepair(sym.id, isHr, missingRuns);
       }
     }
@@ -35827,6 +35842,759 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     return { line, sig };
   }
+
+// === 02-engine/indicator-cache.js ===
+  // --- Persistent Full-History MA & MACD Indicator Cache (All 20 Timeframes: 1H–1Y) ---
+  // Precomputes exact SMA (MA1..MA5) and SMA-seeded EMA MACD(12, 26, 9) over 100% of each
+  // symbol's full historical OHLC series across all 13 daily+ timeframes and 7 hourly timeframes,
+  // saving compact exact snapshots to IndexedDB ("indicators" store) & optional local SQLite.
+  const IND_TAIL_LEN = 10;
+  const DAILY_PLUS_TFS = ALL_TFS.filter((tf) => !isHourly(tf));
+  const HOURLY_TFS = ALL_TFS.filter((tf) => isHourly(tf));
+  const IND_MA_PAIR_INDEX = (() => {
+    const map = {};
+    let idx = 0;
+    for (let a = 0; a < 5; a++) {
+      for (let b = a + 1; b < 5; b++) map[`${a}_${b}`] = idx++;
+    }
+    return map;
+  })();
+
+  function indMaSigForGran(sym, isHr) {
+    const tfs = isHr ? HOURLY_TFS : DAILY_PLUS_TFS;
+    let hasCustom = false;
+    for (let i = 0; i < tfs.length; i++) {
+      if (Object.prototype.hasOwnProperty.call(MA_PERIOD_OVERRIDES, maStoreKey(tfs[i], sym))) {
+        hasCustom = true;
+        break;
+      }
+    }
+    if (!hasCustom) {
+      if (isHr) return "hr";
+      return isFiveDaySymbol(sym) ? "5d" : "7d";
+    }
+    return tfs.map((tf) => (getMaPeriods(tf, sym) || []).join(",")).join(";");
+  }
+
+  function indDivSig(sym, divInfo) {
+    if (!adjDiv || !sym || !needsDivAdjust(sym)) return "0";
+    const divs = divInfo && Array.isArray(divInfo.dividends) ? divInfo.dividends : null;
+    if (!divs || !divs.length) return "0";
+    const last = divs[divs.length - 1];
+    return `${divs.length}:${last[0]}:${Number(last[1] || 0).toFixed(6)}`;
+  }
+
+  function indAnomOverrideSig(symId) {
+    if (!symId || !anomalyBarOverrides || anomalyBarOverrides.size === 0) return "";
+    const pref = `${symId}|D|`;
+    const parts = [];
+    for (const [k, v] of anomalyBarOverrides) {
+      if (k.startsWith(pref)) parts.push(`${k.slice(pref.length)}:${v ? 1 : 0}`);
+    }
+    if (!parts.length) return "";
+    parts.sort();
+    return parts.join(",");
+  }
+
+  function indDailyDataSig(rawRows, altFixesMap) {
+    if (!Array.isArray(rawRows) || !rawRows.length) return "";
+    const last = rawRows[rawRows.length - 1];
+    const afSz = altFixesMap ? (altFixesMap instanceof Map ? altFixesMap.size : (Array.isArray(altFixesMap) ? altFixesMap.length : 0)) : 0;
+    return `${rawRows.length}|${rawRows[0][0]}|${last[0]}|${last[4]}|${afSz}`;
+  }
+
+  function indHourlyDataSig(rawRows) {
+    if (!Array.isArray(rawRows) || !rawRows.length) return "";
+    const last = rawRows[rawRows.length - 1];
+    return `${rawRows.length}|${rawRows[0][0]}|${last[0]}|${last[4]}`;
+  }
+
+  function resampleDailyCloses(cleanDailyRows, tf) {
+    const len = cleanDailyRows ? cleanDailyRows.length : 0;
+    const keys = [];
+    const closes = [];
+    if (!len) return { keys, closes, lastDay: "" };
+    for (let i = 0; i < len; i++) {
+      const r = cleanDailyRows[i];
+      const d = r[0];
+      const c = r[4];
+      const key = tf === "1D" ? d : bucketKey(d, tf);
+      const lastIdx = keys.length - 1;
+      if (lastIdx >= 0 && keys[lastIdx] === key) {
+        closes[lastIdx] = c;
+      } else {
+        keys.push(key);
+        closes.push(c);
+      }
+    }
+    return { keys, closes, lastDay: cleanDailyRows[len - 1][0] };
+  }
+
+  function resampleHourlyCloses(hourlyRows, tf, divTbl = null) {
+    const len = hourlyRows ? hourlyRows.length : 0;
+    const keys = [];
+    const closes = [];
+    if (!len) return { keys, closes };
+    const tfSec = TF_META[tf].hours * HOUR_SEC;
+    const stepTs = divTbl ? divTbl.stepTs : null;
+    const stepFac = divTbl ? divTbl.stepFac : null;
+    const stepLen = stepTs ? stepTs.length : 0;
+    let si = 0;
+    for (let i = 0; i < len; i++) {
+      const r = hourlyRows[i];
+      const ts = r[0];
+      while (si < stepLen && ts >= stepTs[si]) si++;
+      const f = si < stepLen ? stepFac[si] : 1;
+      const c = r[4] * f;
+      const bTs = ts - (ts % tfSec);
+      const lastIdx = keys.length - 1;
+      if (lastIdx >= 0 && keys[lastIdx] === bTs) {
+        closes[lastIdx] = c;
+      } else {
+        keys.push(bTs);
+        closes.push(c);
+      }
+    }
+    return { keys, closes };
+  }
+
+  // Exact full-history MA(1..5) + MACD(12,26,9) snapshot for one resampled timeframe series.
+  // Formulas match recomputeMas() / recomputeMacd() / recomputeMaCrosses() / recomputeMacdCrosses() bit-for-bit.
+  function computeTfIndicatorSnapshot(keys, closes, maPeriods, lastDay = "") {
+    const n = closes ? closes.length : 0;
+    if (!n) return null;
+    const periods = Array.isArray(maPeriods) && maPeriods.length === 5 ? maPeriods.slice() : [7, 30, 91, 182, 365];
+
+    // 1. Prefix-sum SMA for all 5 chart MA periods (exact match to recomputeMas)
+    const prefix = new Float64Array(n + 1);
+    for (let i = 0; i < n; i++) prefix[i + 1] = prefix[i] + closes[i];
+    const maArrays = new Array(5);
+    const maTailSums = new Array(5);
+    for (let k = 0; k < 5; k++) {
+      const p = periods[k];
+      const arr = new Array(n).fill(null);
+      if (p > 0 && n >= p) {
+        for (let i = p - 1; i < n; i++) arr[i] = (prefix[i + 1] - prefix[i + 1 - p]) / p;
+        maTailSums[k] = prefix[n - 1] - prefix[n - p];
+      } else {
+        maTailSums[k] = null;
+      }
+      maArrays[k] = arr;
+    }
+
+    // 2. SMA-seeded EMA MACD(12, 26, 9) (exact match to recomputeMacd)
+    const ef = new Array(n).fill(null);
+    const es = new Array(n).fill(null);
+    const line = new Array(n).fill(null);
+    const sig = new Array(n).fill(null);
+    const hist = new Array(n).fill(null);
+    if (n >= MACD_FAST) {
+      let s = 0;
+      for (let i = 0; i < MACD_FAST; i++) s += closes[i];
+      ef[MACD_FAST - 1] = s / MACD_FAST;
+      for (let i = MACD_FAST; i < n; i++) ef[i] = closes[i] * MACD_K_FAST + ef[i - 1] * (1 - MACD_K_FAST);
+    }
+    if (n >= MACD_SLOW) {
+      let s = 0;
+      for (let i = 0; i < MACD_SLOW; i++) s += closes[i];
+      es[MACD_SLOW - 1] = s / MACD_SLOW;
+      line[MACD_SLOW - 1] = ef[MACD_SLOW - 1] - es[MACD_SLOW - 1];
+      for (let i = MACD_SLOW; i < n; i++) {
+        es[i] = closes[i] * MACD_K_SLOW + es[i - 1] * (1 - MACD_K_SLOW);
+        line[i] = ef[i] - es[i];
+      }
+    }
+    const sigStart = MACD_SLOW + MACD_SIGNAL - 2;
+    if (n > sigStart) {
+      let s = 0;
+      for (let i = MACD_SLOW - 1; i <= sigStart; i++) s += line[i];
+      sig[sigStart] = s / MACD_SIGNAL;
+      hist[sigStart] = line[sigStart] - sig[sigStart];
+      for (let i = sigStart + 1; i < n; i++) {
+        sig[i] = line[i] * MACD_K_SIG + sig[i - 1] * (1 - MACD_K_SIG);
+        hist[i] = line[i] - sig[i];
+      }
+    }
+
+    const tailStart = Math.max(0, n - IND_TAIL_LEN);
+
+    // 3. Exact pre-tail cross signs & diffs so tail scanning is 100% bit-exact even across diff === 0 bars
+    const macdStarts = [sigStart, MACD_SLOW - 1, sigStart];
+    const macdPre = [0, 0, 0, null, null, null];
+    for (let pair = 0; pair < 3; pair++) {
+      let prevSign = 0;
+      let prevDiff = null;
+      const va = pair === 2 ? sig : line;
+      const vb = pair === 0 ? sig : null;
+      for (let i = macdStarts[pair]; i < tailStart; i++) {
+        const fa = va[i];
+        const fb = vb ? vb[i] : 0;
+        if (fa === null || fb === null) continue;
+        const d = fa - fb;
+        const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
+        if (sign !== 0) {
+          prevSign = sign;
+          prevDiff = d;
+        }
+      }
+      macdPre[pair] = prevSign;
+      macdPre[3 + pair] = prevDiff;
+    }
+
+    const maPre = new Array(10).fill(0);
+    let pIdx = 0;
+    for (let a = 0; a < 5; a++) {
+      for (let b = a + 1; b < 5; b++) {
+        if (periods[a] !== periods[b]) {
+          const fast = periods[a] < periods[b] ? a : b;
+          const slow = fast === a ? b : a;
+          const vf = maArrays[fast];
+          const vs = maArrays[slow];
+          let prevSign = 0;
+          const start = periods[slow] - 1;
+          for (let i = start; i < tailStart; i++) {
+            const fa = vf[i], fb = vs[i];
+            if (fa === null || fb === null) continue;
+            const d = fa - fb;
+            const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
+            if (sign !== 0) prevSign = sign;
+          }
+          maPre[pIdx] = prevSign;
+        }
+        pIdx++;
+      }
+    }
+
+    // 4. Tail rows: [barKey, close, [ma1..ma5], macdLine, macdSig, macdHist]
+    const tail = new Array(n - tailStart);
+    for (let i = tailStart; i < n; i++) {
+      tail[i - tailStart] = [
+        keys[i],
+        closes[i],
+        [maArrays[0][i], maArrays[1][i], maArrays[2][i], maArrays[3][i], maArrays[4][i]],
+        line[i],
+        sig[i],
+        hist[i],
+      ];
+    }
+
+    // 5. O(1) forming-bar EMA state at index n - 2 (when strictly past signal seed bar)
+    const emaPrev = (n > MACD_SLOW + MACD_SIGNAL - 1 && ef[n - 2] !== null && es[n - 2] !== null && sig[n - 2] !== null)
+      ? [ef[n - 2], es[n - 2], sig[n - 2]]
+      : null;
+
+    const snap = {
+      n,
+      lastKey: keys[n - 1],
+      lastClose: closes[n - 1],
+      prevClose: n >= 2 ? closes[n - 2] : closes[n - 1],
+      maP: periods,
+      tail,
+      macdPre,
+      maPre,
+      emaPrev,
+      maTailSums,
+    };
+    if (lastDay) snap.lastDay = lastDay;
+    return snap;
+  }
+
+  function computeDailyIndicatorPartial(sym, rawDailyRows, altFixesMap = null, divInfo = null, preCleanedRows = null) {
+    if (!sym || !Array.isArray(rawDailyRows) || !rawDailyRows.length) return null;
+    const cleanRows = preCleanedRows && preCleanedRows.length === rawDailyRows.length
+      ? preCleanedRows
+      : corrApplyCleanDailyRows(sym, rawDailyRows, altFixesMap, null, divInfo);
+    if (!cleanRows || !cleanRows.length) return null;
+    const tfs = {};
+    for (let i = 0; i < DAILY_PLUS_TFS.length; i++) {
+      const tf = DAILY_PLUS_TFS[i];
+      const { keys, closes, lastDay } = resampleDailyCloses(cleanRows, tf);
+      const snap = computeTfIndicatorSnapshot(keys, closes, getMaPeriods(tf, sym), lastDay);
+      if (snap) tfs[tf] = snap;
+    }
+    const maSig = indMaSigForGran(sym, false);
+    const divSig = indDivSig(sym, divInfo);
+    const ovSig = indAnomOverrideSig(sym.id);
+    const savedMs = Date.now();
+    return {
+      id: sym.id,
+      v: IND_CACHE_VERSION,
+      savedMs,
+      dailySig: indDailyDataSig(rawDailyRows, altFixesMap),
+      dMeta: { anom: Boolean(anomalyFixEnabled), ov: ovSig, div: divSig, ma: maSig, savedMs },
+      tfs,
+    };
+  }
+
+  function computeHourlyIndicatorPartial(sym, rawHourlyRows, divTbl = null, divInfo = null) {
+    if (!sym || !Array.isArray(rawHourlyRows) || !rawHourlyRows.length) return null;
+    const tfs = {};
+    for (let i = 0; i < HOURLY_TFS.length; i++) {
+      const tf = HOURLY_TFS[i];
+      const { keys, closes } = resampleHourlyCloses(rawHourlyRows, tf, divTbl);
+      const snap = computeTfIndicatorSnapshot(keys, closes, getMaPeriods(tf, sym), "");
+      if (snap) tfs[tf] = snap;
+    }
+    const maSig = indMaSigForGran(sym, true);
+    const divSig = divTbl ? indDivSig(sym, divInfo) : "0";
+    const savedMs = Date.now();
+    return {
+      id: sym.id,
+      v: IND_CACHE_VERSION,
+      savedMs,
+      hourlySig: indHourlyDataSig(rawHourlyRows),
+      hMeta: { div: divSig, ma: maSig, savedMs },
+      tfs,
+    };
+  }
+
+  function isCachedIndicatorTfFresh(indRec, sym, tf, divInfo = null) {
+    if (!indRec || indRec.v !== IND_CACHE_VERSION || !indRec.tfs || !indRec.tfs[tf]) return false;
+    const hr = isHourly(tf);
+    const tfObj = indRec.tfs[tf];
+    if (!tfObj || !Array.isArray(tfObj.tail) || !tfObj.tail.length) return false;
+    const wantPeriods = getMaPeriods(tf, sym);
+    if (wantPeriods && Array.isArray(tfObj.maP)) {
+      if (tfObj.maP.length !== wantPeriods.length) return false;
+      for (let k = 0; k < wantPeriods.length; k++) {
+        if (tfObj.maP[k] !== wantPeriods[k]) return false;
+      }
+    }
+    if (hr) {
+      const hm = indRec.hMeta;
+      if (!hm || hm.ma !== indMaSigForGran(sym, true)) return false;
+      if (adjDiv && needsDivAdjust(sym)) {
+        const wantDiv = indDivSig(sym, divInfo);
+        if ((hm.div || "0") !== wantDiv) return false;
+      } else if (hm.div && hm.div !== "0") {
+        return false;
+      }
+      return true;
+    }
+    const dm = indRec.dMeta;
+    if (!dm) return false;
+    if (Boolean(dm.anom) !== Boolean(anomalyFixEnabled)) return false;
+    if ((dm.ov || "") !== indAnomOverrideSig(sym.id)) return false;
+    if (dm.ma !== indMaSigForGran(sym, false)) return false;
+    if (adjDiv && needsDivAdjust(sym)) {
+      const wantDiv = indDivSig(sym, divInfo);
+      if ((dm.div || "0") !== wantDiv) return false;
+    } else if (dm.div && dm.div !== "0") {
+      return false;
+    }
+    return true;
+  }
+
+  // O(1) bit-exact forming-bar live-price patch on a cached TF snapshot (no OHLC reload needed).
+  function patchCachedTfWithLivePx(tfObj, livePx) {
+    if (!tfObj || !Array.isArray(tfObj.tail) || !tfObj.tail.length) return tfObj;
+    if (!Number.isFinite(livePx) || livePx <= 0) return tfObj;
+    if (Math.abs(livePx - tfObj.lastClose) <= 1e-12 * Math.max(1, tfObj.lastClose)) return tfObj;
+    const nextTail = tfObj.tail.slice();
+    const lastIdx = nextTail.length - 1;
+    const prevLast = nextTail[lastIdx];
+    const nextMas = Array.isArray(prevLast[2]) ? prevLast[2].slice() : [null, null, null, null, null];
+    if (Array.isArray(tfObj.maTailSums) && Array.isArray(tfObj.maP)) {
+      for (let k = 0; k < nextMas.length; k++) {
+        const tsSum = tfObj.maTailSums[k];
+        const p = tfObj.maP[k];
+        if (tsSum !== null && tsSum !== undefined && p > 0) {
+          nextMas[k] = (tsSum + livePx) / p;
+        }
+      }
+    }
+    let mLine = prevLast[3], mSig = prevLast[4], mHist = prevLast[5];
+    if (Array.isArray(tfObj.emaPrev) && tfObj.emaPrev.length === 3 && tfObj.emaPrev[0] !== null && tfObj.emaPrev[1] !== null && tfObj.emaPrev[2] !== null) {
+      const ef = livePx * MACD_K_FAST + tfObj.emaPrev[0] * (1 - MACD_K_FAST);
+      const es = livePx * MACD_K_SLOW + tfObj.emaPrev[1] * (1 - MACD_K_SLOW);
+      mLine = ef - es;
+      mSig = mLine * MACD_K_SIG + tfObj.emaPrev[2] * (1 - MACD_K_SIG);
+      mHist = mLine - mSig;
+    }
+    nextTail[lastIdx] = [prevLast[0], livePx, nextMas, mLine, mSig, mHist];
+    return { ...tfObj, lastClose: livePx, tail: nextTail };
+  }
+
+  function formatCachedBarLabel(barKey) {
+    if (typeof barKey === "number" && Number.isFinite(barKey)) {
+      return typeof formatLocalDateTime === "function" ? formatLocalDateTime(barKey) : String(barKey);
+    }
+    return String(barKey || "");
+  }
+
+  // Exact Screener MACD evaluation directly from cached full-history TF snapshot.
+  function evalMacdFromCachedTf(tfObj, pairMode, dirMode, maxBarsAgo) {
+    if (!tfObj || !Array.isArray(tfObj.tail) || !tfObj.tail.length || tfObj.n < MACD_SLOW + 2) return [];
+    const tail = tfObj.tail;
+    const tLen = tail.length;
+    const pre = Array.isArray(tfObj.macdPre) ? tfObj.macdPre : [0, 0, 0, null, null, null];
+    const pairLabels = ["MACD \u00d7 Signal", "MACD \u00d7 0", "Signal \u00d7 0"];
+    const pairs = pairMode === "macd_zero"
+      ? [1]
+      : pairMode === "macd_sig"
+        ? [0]
+        : pairMode === "sig_zero"
+          ? [2]
+          : [1, 0, 2];
+    const hits = [];
+    for (const pair of pairs) {
+      let prevSign = Number(pre[pair]) || 0;
+      let prevDiff = pre[3 + pair] !== undefined ? pre[3 + pair] : null;
+      let bestHit = null;
+      for (let i = 0; i < tLen; i++) {
+        const row = tail[i];
+        const fa = pair === 2 ? row[4] : row[3];
+        const fb = pair === 0 ? row[4] : 0;
+        if (fa === null || fa === undefined || fb === null || fb === undefined) continue;
+        const d = fa - fb;
+        const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
+        if (sign !== 0 && prevSign !== 0 && sign !== prevSign) {
+          const barsAgo = (tLen - 1) - i;
+          if (barsAgo <= maxBarsAgo) {
+            const bull = sign > 0;
+            if (dirMode === "both" || (dirMode === "bull" && bull) || (dirMode === "bear" && !bull)) {
+              const spanRef = Math.max(Math.abs(fa), Math.abs(fb), Math.abs(prevDiff || 0), 1e-6);
+              const detail = pair === 0
+                ? `MACD ${fmtMacd(fa, spanRef)} / Sig ${fmtMacd(fb, spanRef)}`
+                : `${pair === 2 ? "Sig" : "MACD"} ${fmtMacd(fa, spanRef)} (prev ${fmtMacd(prevDiff !== null ? prevDiff : 0, spanRef)})`;
+              bestHit = {
+                kind: "macd",
+                pair,
+                pairLabel: pairLabels[pair],
+                bull,
+                barsAgo,
+                barIdx: (tfObj.n - tLen) + i,
+                barLabel: formatCachedBarLabel(row[0]),
+                detail,
+              };
+            }
+          }
+        }
+        if (sign !== 0) {
+          prevSign = sign;
+          prevDiff = d;
+        }
+      }
+      if (bestHit) hits.push(bestHit);
+    }
+    hits.sort((a, b) => a.barsAgo - b.barsAgo);
+    return hits;
+  }
+
+  // Exact Screener Chart-MA evaluation directly from cached full-history TF snapshot.
+  function evalMaFromCachedTf(tfObj, sym, maPairMode, dirMode, maxBarsAgo) {
+    if (!tfObj || !Array.isArray(tfObj.tail) || !tfObj.tail.length || tfObj.n < 4) return [];
+    const periods = tfObj.maP;
+    if (!Array.isArray(periods) || periods.length !== 5) return [];
+    const tail = tfObj.tail;
+    const tLen = tail.length;
+    const maPre = Array.isArray(tfObj.maPre) ? tfObj.maPre : new Array(10).fill(0);
+
+    const pairs = [];
+    if (maPairMode === "any") {
+      const enabledIdxs = [];
+      for (let k = 0; k < periods.length; k++) {
+        if (MAS[k] && MAS[k].enabled) enabledIdxs.push(k);
+      }
+      const useIdxs = enabledIdxs.length >= 2 ? enabledIdxs : [0, 1, 2, 3, 4];
+      for (let i = 0; i < useIdxs.length; i++) {
+        for (let j = i + 1; j < useIdxs.length; j++) {
+          const a = useIdxs[i], b = useIdxs[j];
+          if (periods[a] && periods[b] && periods[a] !== periods[b]) pairs.push([a, b]);
+        }
+      }
+    } else if (/^\d_\d$/.test(maPairMode)) {
+      const [a, b] = maPairMode.split("_").map(Number);
+      if (a >= 0 && b > a && b < 5 && periods[a] && periods[b] && periods[a] !== periods[b]) {
+        pairs.push([a, b]);
+      }
+    }
+    if (!pairs.length) return [];
+
+    const hits = [];
+    for (let pi = 0; pi < pairs.length; pi++) {
+      const [a, b] = pairs[pi];
+      const fast = periods[a] < periods[b] ? a : b;
+      const slow = fast === a ? b : a;
+      const fastP = periods[fast], slowP = periods[slow];
+      if (tfObj.n <= slowP) continue;
+      let prevSign = Number(maPre[IND_MA_PAIR_INDEX[`${a}_${b}`]]) || 0;
+      let bestHit = null;
+      for (let i = 0; i < tLen; i++) {
+        const row = tail[i];
+        const mas = row[2];
+        const fa = mas ? mas[fast] : null;
+        const fb = mas ? mas[slow] : null;
+        if (fa === null || fa === undefined || fb === null || fb === undefined) continue;
+        const d = fa - fb;
+        const sign = d > 0 ? 1 : d < 0 ? -1 : 0;
+        if (sign !== 0 && prevSign !== 0 && sign !== prevSign) {
+          const barsAgo = (tLen - 1) - i;
+          if (barsAgo <= maxBarsAgo) {
+            const bull = sign > 0;
+            if (dirMode === "both" || (dirMode === "bull" && bull) || (dirMode === "bear" && !bull)) {
+              const detail = `MA${fastP} ${fmtSymFull(sym, fa)} / MA${slowP} ${fmtSymFull(sym, fb)}`;
+              bestHit = {
+                kind: "ma",
+                fastP,
+                slowP,
+                pairLabel: `MA(${fastP}) \u00d7 MA(${slowP})`,
+                bull,
+                barsAgo,
+                barIdx: (tfObj.n - tLen) + i,
+                barLabel: formatCachedBarLabel(row[0]),
+                detail,
+              };
+            }
+          }
+        }
+        if (sign !== 0) prevSign = sign;
+      }
+      if (bestHit) hits.push(bestHit);
+    }
+    hits.sort((a, b) => a.barsAgo - b.barsAgo);
+    return hits;
+  }
+
+  async function saveDailyIndicatorsForSymbol(sym, rawDailyRows, altFixesMap = null, divInfo = undefined, preCleanedRows = null) {
+    if (!sym || !Array.isArray(rawDailyRows) || !rawDailyRows.length) return null;
+    const resolvedDiv = divInfo !== undefined ? divInfo : (typeof loadCachedDivInfoForSymbol === "function" ? await loadCachedDivInfoForSymbol(sym) : null);
+    const partial = computeDailyIndicatorPartial(sym, rawDailyRows, altFixesMap, resolvedDiv, preCleanedRows);
+    if (!partial) return null;
+    await idbMergeIndicatorRecords([partial]);
+    if (serverSyncEnabled) serverPutIndicatorRecord(partial);
+    return partial;
+  }
+
+  async function saveHourlyIndicatorsForSymbol(sym, rawHourlyRows, divTbl = undefined, divInfo = undefined) {
+    if (!sym || !Array.isArray(rawHourlyRows) || !rawHourlyRows.length) return null;
+    let resolvedDivInfo = divInfo;
+    let resolvedDivTbl = divTbl;
+    if (resolvedDivTbl === undefined && adjDiv && needsDivAdjust(sym)) {
+      const st = (activeSymbol && sym.id === activeSymbol.id) ? activeState : symbolCache.get(sym.id);
+      if (st && st.daily && st.daily.length && Array.isArray(st.dividends) && st.dividends.length) {
+        resolvedDivTbl = getDivFactorTable(st, sym);
+        resolvedDivInfo = { dividends: st.dividends, tz: st.divTz || exchangeTzFor(sym) };
+      } else if (typeof loadCachedDivInfoForSymbol === "function") {
+        resolvedDivInfo = resolvedDivInfo !== undefined ? resolvedDivInfo : await loadCachedDivInfoForSymbol(sym);
+        if (resolvedDivInfo && resolvedDivInfo.dividends && resolvedDivInfo.dividends.length) {
+          const dRec = await idbGetRecord("daily", sym.id);
+          if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
+            resolvedDivTbl = computeDivFactorTable(dRec.rows, sym, resolvedDivInfo.dividends, resolvedDivInfo.tz || "");
+          }
+        }
+      }
+    }
+    const partial = computeHourlyIndicatorPartial(sym, rawHourlyRows, resolvedDivTbl || null, resolvedDivInfo || null);
+    if (!partial) return null;
+    await idbMergeIndicatorRecords([partial]);
+    if (serverSyncEnabled) serverPutIndicatorRecord(partial);
+    return partial;
+  }
+
+  // Debounced indicator persistence hook called whenever flushIdbSave persists daily/hourly OHLC.
+  const _indSaveTimers = new Map();
+  function scheduleSymbolIndicatorSave(symId, storeName, savedRec) {
+    if (!symId || !savedRec || !Array.isArray(savedRec.rows) || !savedRec.rows.length) return;
+    const key = `${storeName}:${symId}`;
+    const prev = _indSaveTimers.get(key);
+    if (prev) clearTimeout(prev);
+    _indSaveTimers.set(key, setTimeout(() => {
+      _indSaveTimers.delete(key);
+      const sym = (activeSymbol && activeSymbol.id === symId) ? activeSymbol : SYMBOL_BY_ID.get(symId);
+      if (!sym) return;
+      if (storeName === "daily") {
+        const afMap = Array.isArray(savedRec.altFixes) && savedRec.altFixes.length ? new Map(savedRec.altFixes) : null;
+        saveDailyIndicatorsForSymbol(sym, savedRec.rows, afMap).catch(() => {});
+      } else if (storeName === "hourly") {
+        saveHourlyIndicatorsForSymbol(sym, savedRec.rows).catch(() => {});
+      }
+    }, 350));
+  }
+
+  // Automatic non-blocking backfill: computes & caches full-history MA & MACD across all timeframes
+  // for any downloaded/cached OHLC symbols that don't yet have a fresh indicator record.
+  let _indBackfillRunning = false;
+  async function backfillCachedIndicators(opts = null) {
+    if (_indBackfillRunning) return { updated: 0, total: 0 };
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const force = Boolean(cfg.force);
+    const onProgress = typeof cfg.onProgress === "function" ? cfg.onProgress : null;
+    const signal = cfg.signal;
+    _indBackfillRunning = true;
+    let updated = 0;
+    try {
+      ensureStocksParsed();
+      const [dailyKeys, hourlyKeys, indKeys] = await Promise.all([
+        idbGetAllKeys("daily"),
+        idbGetAllKeys("hourly"),
+        idbGetAllKeys("indicators"),
+      ]);
+      const dailySet = new Set(dailyKeys);
+      const hourlySet = new Set(hourlyKeys);
+      const allIdSet = new Set([...dailyKeys, ...hourlyKeys]);
+      const indSet = new Set(indKeys);
+      const allIds = Array.from(allIdSet);
+      if (!allIds.length) return { updated: 0, total: 0 };
+
+      // Identify symbols missing an indicator record or stale against current settings/OHLC
+      const toCompute = [];
+      if (force) {
+        for (const id of allIds) toCompute.push(id);
+      } else {
+        for (let i = 0; i < allIds.length; i += 80) {
+          if (signal && signal.aborted) break;
+          const chunk = allIds.slice(i, i + 80);
+          const missing = [];
+          const present = [];
+          for (const id of chunk) {
+            if (!indSet.has(id)) missing.push(id);
+            else present.push(id);
+          }
+          for (const id of missing) toCompute.push(id);
+          if (present.length) {
+            const presentDivIds = adjDiv
+              ? present.filter((id) => {
+                  const sym = SYMBOL_BY_ID.get(id) || resolveInitialSymbol(id);
+                  return sym && needsDivAdjust(sym);
+                })
+              : [];
+            const [indMap, pDivMap] = await Promise.all([
+              idbGetMany("indicators", present),
+              presentDivIds.length ? idbGetDivMany(presentDivIds) : Promise.resolve(new Map()),
+            ]);
+            for (const id of present) {
+              const sym = SYMBOL_BY_ID.get(id) || resolveInitialSymbol(id);
+              const rec = indMap.get(id);
+              if (!sym || !rec) { toCompute.push(id); continue; }
+              let divInfo = null;
+              if (adjDiv && needsDivAdjust(sym)) {
+                const dr = pDivMap.get(id);
+                if (dr && Array.isArray(dr.dividends) && dr.dividends.length) {
+                  const norm = typeof normalizeDividends === "function" ? normalizeDividends(dr.dividends) : dr.dividends;
+                  if (norm.length) divInfo = { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
+                }
+              }
+              const needD = dailySet.has(id) && !isCachedIndicatorTfFresh(rec, sym, "1D", divInfo);
+              const needH = hourlySet.has(id) && !isCachedIndicatorTfFresh(rec, sym, "1H", divInfo);
+              if (needD || needH) toCompute.push(id);
+            }
+          }
+        }
+      }
+
+      const total = toCompute.length;
+      if (!total) return { updated: 0, total: 0 };
+
+      const BATCH = 20;
+      for (let i = 0; i < total; i += BATCH) {
+        if (signal && signal.aborted) break;
+        const batchIds = toCompute.slice(i, i + BATCH);
+        const wantD = batchIds.filter((id) => dailySet.has(id));
+        const wantH = batchIds.filter((id) => hourlySet.has(id));
+        const wantDiv = adjDiv
+          ? batchIds.filter((id) => {
+              const sym = SYMBOL_BY_ID.get(id) || resolveInitialSymbol(id);
+              return sym && needsDivAdjust(sym);
+            })
+          : [];
+        const [dMap, hMap, divMap] = await Promise.all([
+          wantD.length ? idbGetMany("daily", wantD) : Promise.resolve(new Map()),
+          wantH.length ? idbGetMany("hourly", wantH) : Promise.resolve(new Map()),
+          wantDiv.length ? idbGetDivMany(wantDiv) : Promise.resolve(new Map()),
+        ]);
+        const partials = [];
+        for (let j = 0; j < batchIds.length; j++) {
+          const id = batchIds[j];
+          const sym = SYMBOL_BY_ID.get(id) || resolveInitialSymbol(id);
+          if (!sym) continue;
+          const dRec = dMap.get(id);
+          const hRec = hMap.get(id);
+          let divInfo = null;
+          if (adjDiv && needsDivAdjust(sym)) {
+            const dr = divMap.get(id);
+            if (dr && Array.isArray(dr.dividends) && dr.dividends.length) {
+              const norm = typeof normalizeDividends === "function" ? normalizeDividends(dr.dividends) : dr.dividends;
+              if (norm.length) divInfo = { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
+            }
+          }
+          const combinedTfs = {};
+          let dailySig = undefined, dMeta = undefined;
+          let hourlySig = undefined, hMeta = undefined;
+          let divTbl = null;
+          if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
+            const afMap = Array.isArray(dRec.altFixes) && dRec.altFixes.length ? new Map(dRec.altFixes) : null;
+            if (divInfo) divTbl = computeDivFactorTable(dRec.rows, sym, divInfo.dividends, divInfo.tz || "");
+            const dp = computeDailyIndicatorPartial(sym, dRec.rows, afMap, divInfo);
+            if (dp) {
+              Object.assign(combinedTfs, dp.tfs);
+              dailySig = dp.dailySig;
+              dMeta = dp.dMeta;
+            }
+          }
+          if (hRec && Array.isArray(hRec.rows) && hRec.rows.length) {
+            const hp = computeHourlyIndicatorPartial(sym, hRec.rows, divTbl, divInfo);
+            if (hp) {
+              Object.assign(combinedTfs, hp.tfs);
+              hourlySig = hp.hourlySig;
+              hMeta = hp.hMeta;
+            }
+          }
+          if (Object.keys(combinedTfs).length > 0) {
+            partials.push({
+              id: sym.id,
+              v: IND_CACHE_VERSION,
+              savedMs: Date.now(),
+              dailySig,
+              hourlySig,
+              dMeta,
+              hMeta,
+              tfs: combinedTfs,
+            });
+          }
+        }
+        if (partials.length) {
+          await idbMergeIndicatorRecords(partials);
+          if (serverSyncEnabled) serverPutIndicatorsBatch(partials);
+          updated += partials.length;
+        }
+        if (onProgress) onProgress(Math.min(total, i + batchIds.length), total, updated);
+        // Yield to UI event loop so charts stay buttery smooth during large backfills
+        await sleep(0);
+      }
+      return { updated, total };
+    } finally {
+      _indBackfillRunning = false;
+    }
+  }
+
+  // Expose indicator cache helpers for automated testing & verification
+  window.__mtgComputeDailyIndicators = computeDailyIndicatorPartial;
+  window.__mtgComputeHourlyIndicators = computeHourlyIndicatorPartial;
+  window.__mtgEvalMacdCached = evalMacdFromCachedTf;
+  window.__mtgEvalMaCached = evalMaFromCachedTf;
+  window.__mtgPatchCachedTf = patchCachedTfWithLivePx;
+  window.__mtgBackfillIndicators = backfillCachedIndicators;
+  window.__mtgGetIndicatorRecord = (id) => idbGetRecord("indicators", id);
+  window.__mtgChartIndicatorTail = () => {
+    if (!REAL_N || !DATA.length) return null;
+    const idx = REAL_N - 1;
+    const hr = isHourly(timeframe);
+    return {
+      symId: activeSymbol ? activeSymbol.id : "",
+      tf: timeframe,
+      realN: REAL_N,
+      lastKey: hr ? DATA[idx][8] : DATA[idx][0],
+      lastClose: DATA[idx][4],
+      maP: MAS.map((m) => m.period),
+      mas: MAS.map((m) => (m.values && m.values.length > idx ? m.values[idx] : null)),
+      macd: {
+        line: macd && macd.line && macd.line.length > idx ? macd.line[idx] : null,
+        sig: macd && macd.signal && macd.signal.length > idx ? macd.signal[idx] : null,
+        hist: macd && macd.hist && macd.hist.length > idx ? macd.hist[idx] : null,
+      },
+    };
+  };
 
 // === 02-engine/signals.js ===
 
@@ -43323,10 +44091,12 @@ ZYN|PTL LTD (Class A)|Q</script>
   let idlePrefetchTimer = null;
   let batchRebuildTimer = null;
 
-  // --- Persistent IndexedDB candle cache (shared across tabs & reloads; safe no-op if unavailable) ---
+  // --- Persistent IndexedDB candle & indicator cache (shared across tabs & reloads; safe no-op if unavailable) ---
   const IDB_NAME = "tv_candles_v1";
+  const IDB_VERSION = 2;
   const DAILY_HIST_VERSION = 2;
   const HOURLY_HIST_VERSION = 2;
+  const IND_CACHE_VERSION = 1;
   const IDB_MAX_HOURLY_ROWS = 60000;
   const IDB_MAX_SYMBOLS = 35000;
   const DIV_IDB_NAME = "tv_dividends_v1";
@@ -43366,11 +44136,12 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     idbPromise = new Promise((resolve) => {
       try {
-        const req = indexedDB.open(IDB_NAME, 1);
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains("daily")) db.createObjectStore("daily", { keyPath: "id" });
           if (!db.objectStoreNames.contains("hourly")) db.createObjectStore("hourly", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("indicators")) db.createObjectStore("indicators", { keyPath: "id" });
         };
         req.onsuccess = () => {
           const db = req.result;
@@ -43559,11 +44330,72 @@ ZYN|PTL LTD (Class A)|Q</script>
     });
   }
 
+  async function idbMergeIndicatorRecords(partials) {
+    if (!Array.isArray(partials) || !partials.length) return 0;
+    const db = await openCandleDb();
+    if (!db || !db.objectStoreNames.contains("indicators")) return 0;
+    return new Promise((resolve) => {
+      let wrote = 0;
+      try {
+        const tx = db.transaction("indicators", "readwrite");
+        const store = tx.objectStore("indicators");
+        for (let i = 0; i < partials.length; i++) {
+          const p = partials[i];
+          if (!p || !p.id || !p.tfs || typeof p.tfs !== "object") continue;
+          const getReq = store.get(p.id);
+          getReq.onsuccess = () => {
+            const existing = getReq.result;
+            const mergedTfs = existing && existing.tfs && typeof existing.tfs === "object"
+              ? { ...existing.tfs, ...p.tfs }
+              : { ...p.tfs };
+            const finalRec = {
+              id: p.id,
+              v: IND_CACHE_VERSION,
+              savedMs: p.savedMs || Date.now(),
+              dailySig: p.dailySig !== undefined ? p.dailySig : (existing ? existing.dailySig : ""),
+              hourlySig: p.hourlySig !== undefined ? p.hourlySig : (existing ? existing.hourlySig : ""),
+              dMeta: p.dMeta !== undefined ? p.dMeta : (existing ? existing.dMeta : null),
+              hMeta: p.hMeta !== undefined ? p.hMeta : (existing ? existing.hMeta : null),
+              tfs: mergedTfs,
+            };
+            try { store.put(finalRec); wrote++; } catch (_) {}
+          };
+          getReq.onerror = () => {
+            try {
+              store.put({
+                id: p.id,
+                v: IND_CACHE_VERSION,
+                savedMs: p.savedMs || Date.now(),
+                dailySig: p.dailySig || "",
+                hourlySig: p.hourlySig || "",
+                dMeta: p.dMeta || null,
+                hMeta: p.hMeta || null,
+                tfs: { ...p.tfs },
+              });
+              wrote++;
+            } catch (_) {}
+          };
+        }
+        tx.oncomplete = () => resolve(wrote);
+        tx.onerror = () => resolve(0);
+        tx.onabort = () => resolve(0);
+      } catch (_) {
+        resolve(0);
+      }
+    });
+  }
+
   async function idbClearCandleStore(which = "both") {
     const db = await openCandleDb();
-    const targets = which === "daily" ? ["daily"] : which === "hourly" ? ["hourly"] : ["daily", "hourly"];
+    const targets = which === "daily"
+      ? ["daily"]
+      : which === "hourly"
+        ? ["hourly"]
+        : which === "indicators"
+          ? ["indicators"]
+          : ["daily", "hourly", "indicators"];
     if (db) {
-      await Promise.all(targets.map((name) => new Promise((resolve) => {
+      await Promise.all(targets.filter((name) => db.objectStoreNames.contains(name)).map((name) => new Promise((resolve) => {
         try {
           const tx = db.transaction(name, "readwrite");
           tx.objectStore(name).clear();
@@ -43576,6 +44408,67 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (targets.includes("daily")) st.idbDailyPromise = null;
       if (targets.includes("hourly")) st.idbHourlyPromise = null;
     }
+  }
+
+  async function serverGetIndicatorRecord(id, signal = undefined) {
+    if (!serverSyncEnabled || !id) return null;
+    try {
+      const resp = await fetch(`/api/indicators?id=${encodeURIComponent(id)}`, { cache: "no-store", signal });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (!data || !data.id || !data.tfs || typeof data.tfs !== "object") return null;
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function serverGetIndicatorsBatch(ids, signal = undefined) {
+    const out = new Map();
+    if (!serverSyncEnabled || !Array.isArray(ids) || !ids.length) return out;
+    try {
+      for (let i = 0; i < ids.length; i += 80) {
+        const chunk = ids.slice(i, i + 80);
+        const resp = await fetch(`/api/indicators?ids=${encodeURIComponent(chunk.join(","))}`, { cache: "no-store", signal });
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        const items = data && data.items && typeof data.items === "object" ? data.items : null;
+        if (items) {
+          for (const [k, v] of Object.entries(items)) {
+            if (v && v.id && v.tfs) out.set(k, v);
+          }
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  function serverPutIndicatorRecord(rec) {
+    if (!serverSyncEnabled || !rec || !rec.id || !rec.tfs || typeof rec.tfs !== "object") return;
+    try {
+      const body = JSON.stringify(rec);
+      if (body.length > 4 * 1024 * 1024) return;
+      fetch("/api/indicators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        cache: "no-store",
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function serverPutIndicatorsBatch(recs) {
+    if (!serverSyncEnabled || !Array.isArray(recs) || !recs.length) return;
+    try {
+      const body = JSON.stringify({ items: recs });
+      if (body.length > 8 * 1024 * 1024) return;
+      fetch("/api/indicators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        cache: "no-store",
+      }).catch(() => {});
+    } catch (_) {}
   }
 
   async function serverGetCandleRecord(storeName, id, signal = undefined) {
@@ -43628,18 +44521,23 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   async function idbGetStoreStats() {
-    const [dailyArr, hourlyArr, srvStats] = await Promise.all([
+    const [dailyArr, hourlyArr, indArr, srvStats] = await Promise.all([
       idbGetAllKeys("daily"),
       idbGetAllKeys("hourly"),
+      idbGetAllKeys("indicators"),
       serverGetCandleStats(),
     ]);
     const dailyKeys = new Set(dailyArr);
     const hourlyKeys = new Set(hourlyArr);
+    const indicatorKeys = new Set(indArr);
     if (srvStats && Array.isArray(srvStats.dailyIds)) {
       for (const k of srvStats.dailyIds) dailyKeys.add(String(k));
     }
     if (srvStats && Array.isArray(srvStats.hourlyIds)) {
       for (const k of srvStats.hourlyIds) hourlyKeys.add(String(k));
+    }
+    if (srvStats && Array.isArray(srvStats.indicatorIds)) {
+      for (const k of srvStats.indicatorIds) indicatorKeys.add(String(k));
     }
     let storageUsageBytes = null;
     let storageQuotaBytes = null;
@@ -43653,10 +44551,13 @@ ZYN|PTL LTD (Class A)|Q</script>
     return {
       dailyCount: dailyKeys.size,
       hourlyCount: hourlyKeys.size,
+      indicatorCount: indicatorKeys.size,
       idbDailyCount: dailyArr.length,
       idbHourlyCount: hourlyArr.length,
+      idbIndicatorCount: indArr.length,
       dailyKeys,
       hourlyKeys,
+      indicatorKeys,
       storageUsageBytes,
       storageQuotaBytes,
       serverStats: srvStats,
@@ -43729,8 +44630,16 @@ ZYN|PTL LTD (Class A)|Q</script>
             }
           }
           try { store.put(finalRec); } catch (_) {}
+          if (typeof scheduleSymbolIndicatorSave === "function") {
+            scheduleSymbolIndicatorSave(symId, storeName, finalRec);
+          }
         };
-        getReq.onerror = () => { try { store.put(rec); } catch (_) {} };
+        getReq.onerror = () => {
+          try { store.put(rec); } catch (_) {}
+          if (typeof scheduleSymbolIndicatorSave === "function") {
+            scheduleSymbolIndicatorSave(symId, storeName, rec);
+          }
+        };
         if (storeName === "daily") {
           idbDailyWriteCount++;
           if (idbDailyWriteCount % 250 === 0) idbPruneStore(db, storeName);
@@ -43890,6 +44799,29 @@ ZYN|PTL LTD (Class A)|Q</script>
         req.onerror = () => resolve(null);
       } catch (_) {
         resolve(null);
+      }
+    });
+  }
+
+  async function idbGetDivMany(ids) {
+    const out = new Map();
+    if (!Array.isArray(ids) || !ids.length) return out;
+    const db = await openDivDb();
+    if (!db) return out;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("dividends", "readonly");
+        const store = tx.objectStore("dividends");
+        for (let i = 0; i < ids.length; i++) {
+          const id = ids[i];
+          const req = store.get(id);
+          req.onsuccess = () => { if (req.result) out.set(id, req.result); };
+        }
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => resolve(out);
+        tx.onabort = () => resolve(out);
+      } catch (_) {
+        resolve(out);
       }
     });
   }
@@ -46309,6 +47241,18 @@ ZYN|PTL LTD (Class A)|Q</script>
           st.divTable = null;
           if (activeSymbol && activeSymbol.id === symId && adjDiv && (DAILY.length || HOURLY.length)) {
             rebuildTimeframe();
+          }
+          if (adjDiv && typeof scheduleSymbolIndicatorSave === "function") {
+            if (st.daily && st.daily.length) {
+              scheduleSymbolIndicatorSave(symId, "daily", {
+                id: symId,
+                rows: st.daily,
+                altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
+              });
+            }
+            if (st.hourly && st.hourly.length) {
+              scheduleSymbolIndicatorSave(symId, "hourly", { id: symId, rows: st.hourly });
+            }
           }
         }
         if (activeSymbol && activeSymbol.id === symId) syncAdjBtn();
@@ -57374,7 +58318,23 @@ ZYN|PTL LTD (Class A)|Q</script>
     return { n, r, r2, beta, alpha };
   }
 
-  function corrApplyCleanDailyRows(sym, rawRows, extraAltFixes = null, metaOut = null) {
+  async function loadCachedDivInfoForSymbol(sym) {
+    if (!adjDiv || !sym || !needsDivAdjust(sym)) return null;
+    const st = (activeSymbol && sym.id === activeSymbol.id) ? activeState : symbolCache.get(sym.id);
+    if (st && Array.isArray(st.dividends)) {
+      return st.dividends.length ? { dividends: st.dividends, tz: st.divTz || exchangeTzFor(sym) } : null;
+    }
+    try {
+      const rec = await idbGetDivRecord(sym.id);
+      if (rec && Array.isArray(rec.dividends) && rec.dividends.length) {
+        const norm = typeof normalizeDividends === "function" ? normalizeDividends(rec.dividends) : rec.dividends;
+        if (norm.length) return { dividends: norm, tz: typeof rec.tz === "string" && rec.tz ? rec.tz : exchangeTzFor(sym) };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function corrApplyCleanDailyRows(sym, rawRows, extraAltFixes = null, metaOut = null, preloadedDivInfo = null) {
     if (!sym || !Array.isArray(rawRows) || !rawRows.length) return [];
     const wantAnom = Boolean(anomalyFixEnabled);
     const cachedSt = symbolCache.get(sym.id);
@@ -57390,7 +58350,8 @@ ZYN|PTL LTD (Class A)|Q</script>
         altFixes = merged;
       }
     }
-    const anomInfo = (wantAnom || metaOut) ? detectBaseAnomalies(rawRows, sym, false, altFixes) : null;
+    const allowBg = Boolean(activeSymbol && sym.id === activeSymbol.id);
+    const anomInfo = (wantAnom || metaOut) ? detectBaseAnomalies(rawRows, sym, false, altFixes, allowBg) : null;
     const anomByIdx = anomInfo && anomInfo.byIdx && anomInfo.byIdx.size > 0 ? anomInfo.byIdx : null;
     if (metaOut && anomByIdx) {
       const staleRuns = new Set();
@@ -57406,8 +58367,11 @@ ZYN|PTL LTD (Class A)|Q</script>
     let facs = null;
     if (adjDiv && needsDivAdjust(sym)) {
       const targetSt = (activeSymbol && sym.id === activeSymbol.id) ? activeState : cachedSt;
-      if (targetSt && targetSt.daily && targetSt.daily.length === rawRows.length) {
+      if (targetSt && targetSt.daily && targetSt.daily.length === rawRows.length && Array.isArray(targetSt.dividends) && targetSt.dividends.length) {
         const dt = getDivFactorTable(targetSt, sym);
+        if (dt && dt.factors && dt.factors.length === rawRows.length) facs = dt.factors;
+      } else if (preloadedDivInfo && Array.isArray(preloadedDivInfo.dividends) && preloadedDivInfo.dividends.length) {
+        const dt = computeDivFactorTable(rawRows, sym, preloadedDivInfo.dividends, preloadedDivInfo.tz || "");
         if (dt && dt.factors && dt.factors.length === rawRows.length) facs = dt.factors;
       }
     }
@@ -57474,28 +58438,32 @@ ZYN|PTL LTD (Class A)|Q</script>
     const signal = cfg.signal;
     const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 12 * 3600 * 1000;
 
+    const divInfo = await loadCachedDivInfoForSymbol(sym);
+
     if (sym.provider === "index") {
-      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut);
+      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut, divInfo);
     }
     if (!forceRefresh) {
       if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
-        return corrApplyCleanDailyRows(sym, DAILY, null, cfg.metaOut);
+        return corrApplyCleanDailyRows(sym, DAILY, null, cfg.metaOut, divInfo);
       }
       const cachedSt = symbolCache.get(sym.id);
       if (cachedSt && cachedSt.daily.length > 0 && cachedSt.dailyFullyLoaded) {
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
-        return corrApplyCleanDailyRows(sym, cachedSt.daily, cachedSt.dailyAltFixes, cfg.metaOut);
+        return corrApplyCleanDailyRows(sym, cachedSt.daily, cachedSt.dailyAltFixes, cfg.metaOut, divInfo);
       }
     }
     const today = utcTodayIso();
     const cacheKey = `${sym.id}|${today}`;
     if (!forceRefresh && corrDailyCache.has(cacheKey)) {
       const hit = corrDailyCache.get(cacheKey);
-      corrDailyCache.delete(cacheKey);
-      corrDailyCache.set(cacheKey, hit);
-      if (cfg.metaOut) cfg.metaOut.fromCache = true;
-      return corrApplyCleanDailyRows(sym, hit.rows || hit, hit.altFixes || null, cfg.metaOut);
+      if (!cfg.deepHistory || hit.fullyLoaded) {
+        corrDailyCache.delete(cacheKey);
+        corrDailyCache.set(cacheKey, hit);
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
+        return corrApplyCleanDailyRows(sym, hit.rows || hit, hit.altFixes || null, cfg.metaOut, divInfo);
+      }
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL providers
@@ -57517,7 +58485,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     );
     const idbFull = Boolean(idbRec && (idbRec.fullyLoaded || sym.provider === "fng") && idbRows.length > 0);
     if (cacheOnly) {
-      return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut) : [];
+      return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo) : [];
     }
     if (!forceRefresh && idbFull && isDailyCacheRecordFresh(idbRec, maxAgeMs)) {
       if (isCoinbaseSymbol(sym)) {
@@ -57526,15 +58494,18 @@ ZYN|PTL LTD (Class A)|Q</script>
           const updatedRec = { ...idbRec, altFixes: Array.from(altFixesMap.entries()), savedMs: Date.now() };
           await idbPutRawRecord("daily", updatedRec, false);
           if (serverSyncEnabled) serverPutCandleRecord("daily", updatedRec);
+          if (typeof saveDailyIndicatorsForSymbol === "function") {
+            saveDailyIndicatorsForSymbol(sym, idbRows, altFixesMap, divInfo).catch(() => {});
+          }
         }
       }
-      corrDailyCache.set(cacheKey, { rows: idbRows, altFixes: altFixesMap.size ? altFixesMap : null });
+      corrDailyCache.set(cacheKey, { rows: idbRows, altFixes: altFixesMap.size ? altFixesMap : null, fullyLoaded: idbFull });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;
         corrDailyCache.delete(oldest);
       }
       if (cfg.metaOut) cfg.metaOut.fromCache = true;
-      return corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut);
+      return corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo);
     }
 
     let rows = [];
@@ -57727,6 +58698,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     if (rows.length > 0) {
+      const cleanRows = corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut, divInfo);
       if (saveToIdb && isSpotSymbol(sym)) {
         const rec = {
           id: sym.id,
@@ -57738,14 +58710,18 @@ ZYN|PTL LTD (Class A)|Q</script>
         };
         await idbPutRawRecord("daily", rec, forceRefresh);
         if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
+        if (typeof saveDailyIndicatorsForSymbol === "function") {
+          await saveDailyIndicatorsForSymbol(sym, rows, altFixesMap, divInfo, cleanRows).catch(() => {});
+        }
       }
-      corrDailyCache.set(cacheKey, { rows, altFixes: altFixesMap.size ? altFixesMap : null });
+      corrDailyCache.set(cacheKey, { rows, altFixes: altFixesMap.size ? altFixesMap : null, fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)) });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;
         corrDailyCache.delete(oldest);
       }
+      return cleanRows;
     }
-    return corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut);
+    return [];
   }
 
   function corrCollapseToTf(rows, tf) {
@@ -58906,25 +59882,35 @@ ZYN|PTL LTD (Class A)|Q</script>
     const cfg = opts && typeof opts === "object" ? opts : {};
     const cacheOnly = Boolean(cfg.cacheOnly);
     const forceRefresh = Boolean(cfg.forceRefresh);
+    const deepHistory = Boolean(cfg.deepHistory);
     const saveToIdb = cfg.saveToIdb !== false;
     const signal = cfg.signal;
     const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 60 * 60 * 1000;
+    const deepMinBars = sym.provider === "qq" ? 120 : 2100;
+    const deepTargetBars = sym.provider === "qq" ? 600 : 2400;
 
     if (!forceRefresh) {
-      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length >= 200) {
+      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length >= (deepHistory ? (hourlyExhausted ? 1 : deepMinBars) : 200)) {
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return volApplyCleanHourlyRows(sym, HOURLY);
       }
       const cachedSt = symbolCache.get(sym.id);
-      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length >= 200) {
+      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length >= (deepHistory ? (cachedSt.hourlyExhausted ? 1 : deepMinBars) : 200)) {
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return volApplyCleanHourlyRows(sym, cachedSt.hourly);
       }
     }
     const cacheKey = `${sym.id}|${utcTodayIso()}`;
     if (!forceRefresh && volHourlyCache.has(cacheKey)) {
       const hit = volHourlyCache.get(cacheKey);
-      volHourlyCache.delete(cacheKey);
-      volHourlyCache.set(cacheKey, hit);
-      return volApplyCleanHourlyRows(sym, hit);
+      const hitRows = Array.isArray(hit) ? hit : (hit && Array.isArray(hit.rows) ? hit.rows : []);
+      const hitExh = Boolean(hit && hit.exhausted);
+      if (hitRows.length >= (deepHistory ? (hitExh ? 1 : deepMinBars) : 120)) {
+        volHourlyCache.delete(cacheKey);
+        volHourlyCache.set(cacheKey, hit);
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
+        return volApplyCleanHourlyRows(sym, hitRows);
+      }
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL hourly-capable providers
@@ -58941,11 +59927,19 @@ ZYN|PTL LTD (Class A)|Q</script>
     } catch (_) {}
 
     const idbRows = (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) ? idbRec.rows : [];
+    // Deep hourly history target (~2600 1H bars) guarantees MA5(2048) on 1H and ~220+ bars on 12H for converged MACD
+    const minCachedBars = deepHistory
+      ? (Boolean(idbRec && idbRec.exhausted) ? 1 : deepMinBars)
+      : 120;
     if (cacheOnly) {
-      return idbRows.length > 0 ? volApplyCleanHourlyRows(sym, idbRows) : [];
+      if (idbRows.length > 0) return volApplyCleanHourlyRows(sym, idbRows);
+      const cachedSt = symbolCache.get(sym.id);
+      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length) return volApplyCleanHourlyRows(sym, cachedSt.hourly);
+      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length) return volApplyCleanHourlyRows(sym, HOURLY);
+      return [];
     }
-    if (!forceRefresh && idbRows.length >= 120 && isHourlyCacheRecordFresh(idbRec, maxAgeMs)) {
-      volHourlyCache.set(cacheKey, idbRows);
+    if (!forceRefresh && idbRows.length >= minCachedBars && isHourlyCacheRecordFresh(idbRec, maxAgeMs)) {
+      volHourlyCache.set(cacheKey, { rows: idbRows, exhausted: Boolean(idbRec && idbRec.exhausted) });
       if (volHourlyCache.size > VOL_CACHE_MAX) {
         const oldest = volHourlyCache.keys().next().value;
         volHourlyCache.delete(oldest);
@@ -58955,31 +59949,75 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     let rows = [];
+    let reachedExhausted = Boolean(!forceRefresh && idbRec && idbRec.exhausted);
     const cur = nowHourTs();
     const byTs = new Map();
     if (!forceRefresh) {
-      for (const r of idbRows) {
-        if (r && Number.isFinite(r[0]) && Number.isFinite(r[4]) && r[4] > 0) byTs.set(r[0], r);
-      }
+      const seedFrom = (arr) => {
+        if (!Array.isArray(arr)) return;
+        for (const r of arr) {
+          if (r && Number.isFinite(r[0]) && Number.isFinite(r[4]) && r[4] > 0) byTs.set(r[0], r);
+        }
+      };
+      seedFrom(idbRows);
+      const cachedSt = symbolCache.get(sym.id);
+      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length) seedFrom(cachedSt.hourly);
+      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length) seedFrom(HOURLY);
     }
-    const existingLatest = byTs.size > 0 ? idbRows[idbRows.length - 1][0] : null;
+    let existingEarliest = null;
+    let existingLatest = null;
+    for (const ts of byTs.keys()) {
+      if (existingEarliest === null || ts < existingEarliest) existingEarliest = ts;
+      if (existingLatest === null || ts > existingLatest) existingLatest = ts;
+    }
 
     if (sym.provider === "cnbc") {
-      const isDelta = !forceRefresh && byTs.size >= 150 && existingLatest !== null;
       const chunkSec = cnbcHourlyChunkSec(sym);
-      const ranges = isDelta
-        ? [[Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), cur + HOUR_SEC]]
-        : [
-            [cur - 2 * chunkSec, cur - chunkSec],
-            [cur - chunkSec, cur + HOUR_SEC],
-          ];
-      for (const [sTs, eTs] of ranges) {
+      const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2100 : 150) || reachedExhausted);
+      if (isDeltaOnly) {
+        const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
         try {
-          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(eTs, true), "UTC", signal);
+          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
           const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
           for (const r of parsed) byTs.set(r[0], r);
         } catch (e) {
           if (signal && signal.aborted) throw e;
+        }
+      } else {
+        // First refresh tip if we already have older rows, then walk backward until deepTargetBars or exhaustion
+        if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
+          try {
+            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
+            const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+            for (const r of parsed) byTs.set(r[0], r);
+          } catch (e) {
+            if (signal && signal.aborted) throw e;
+          }
+        }
+        const maxChunks = deepHistory ? 10 : 2;
+        const targetBars = deepHistory ? deepTargetBars : 900;
+        let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : (cur + HOUR_SEC);
+        let emptyStreak = 0;
+        for (let ci = 0; ci < maxChunks && cEnd >= STOCK_HOURLY_EARLIEST_TS; ci++) {
+          if (byTs.size >= targetBars) break;
+          const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
+          try {
+            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
+            const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+            for (const r of parsed) byTs.set(r[0], r);
+            if (!parsed.length) {
+              emptyStreak++;
+              if (emptyStreak >= 2) { reachedExhausted = true; break; }
+            } else {
+              emptyStreak = 0;
+            }
+            const nextFloor = parsed.length >= 1000 && minTs > cStart ? minTs : cStart;
+            if (nextFloor >= cEnd) break;
+            cEnd = nextFloor - HOUR_SEC;
+          } catch (e) {
+            if (signal && signal.aborted) throw e;
+            break;
+          }
         }
       }
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
@@ -59004,23 +60042,50 @@ ZYN|PTL LTD (Class A)|Q</script>
           byTs.set(ts, [ts, op, hi, lo, c, Number.isFinite(v) && v >= 0 ? v * vm : 0]);
         }
         rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        reachedExhausted = true;
       } else {
         rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
       }
     } else {
-      const needMore = forceRefresh || byTs.size < 450 || (existingLatest !== null && existingLatest < cur - 2 * HOUR_SEC);
-      if (needMore) {
-        let cEnd = cur;
-        const maxChunks = (!forceRefresh && byTs.size >= 450) ? 1 : 3; // ~900 1H bars (~37d, ~225 4H bars)
-        for (let i = 0; i < maxChunks; i++) {
-          const cStart = cEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC;
+      const targetBars = deepHistory ? 2600 : 850;
+      const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2400 : 450) || reachedExhausted);
+      // 1) Fetch recent delta tip if we already have cached history
+      if (existingLatest !== null && existingLatest < cur - HOUR_SEC) {
+        let tipEnd = cur;
+        const tipChunks = isDeltaOnly ? 3 : 2;
+        for (let i = 0; i < tipChunks && tipEnd > existingLatest; i++) {
+          const tipStart = Math.max(existingLatest - HOUR_SEC, tipEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC);
+          try {
+            const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, tipStart, tipEnd, signal || null, { healStale: true });
+            const parsed = parseHourlyPayload(payload, cur);
+            for (const r of parsed) byTs.set(r[0], r);
+            tipEnd = tipStart - HOUR_SEC;
+            if (tipEnd > existingLatest && i < tipChunks - 1) await sleep(50);
+          } catch (e) {
+            if (signal && signal.aborted) throw e;
+            break;
+          }
+        }
+      }
+      // 2) Walk backwards to collect full deep hourly history (up to 10 chunks = ~3000 1H bars)
+      if (!isDeltaOnly && byTs.size < targetBars) {
+        let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : cur;
+        const maxChunks = deepHistory ? 10 : 3;
+        let emptyStreak = 0;
+        for (let i = 0; i < maxChunks && byTs.size < targetBars && cEnd >= EARLIEST_TS; i++) {
+          const cStart = Math.max(EARLIEST_TS, cEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC);
           try {
             const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, cStart, cEnd, signal || null, { healStale: true });
             const parsed = parseHourlyPayload(payload, cur);
-            if (!parsed.length) break;
-            for (const r of parsed) byTs.set(r[0], r);
+            if (!parsed.length) {
+              emptyStreak++;
+              if (emptyStreak >= 2) { reachedExhausted = true; break; }
+            } else {
+              emptyStreak = 0;
+              for (const r of parsed) byTs.set(r[0], r);
+            }
             cEnd = cStart - HOUR_SEC;
-            if (i < maxChunks - 1) await sleep(60);
+            if (i < maxChunks - 1 && byTs.size < targetBars) await sleep(50);
           } catch (e) {
             if (signal && signal.aborted) throw e;
             break;
@@ -59039,14 +60104,17 @@ ZYN|PTL LTD (Class A)|Q</script>
           altFixes: idbRec && Array.isArray(idbRec.altFixes) ? idbRec.altFixes : undefined,
           earliestTs: rows[0][0],
           latestTs: rows[rows.length - 1][0],
-          exhausted: Boolean(sym.provider === "qq" || (idbRec && idbRec.exhausted)),
+          exhausted: Boolean(reachedExhausted || sym.provider === "qq"),
           histVer: HOURLY_HIST_VERSION,
           savedMs: Date.now(),
         };
         await idbPutRawRecord("hourly", rec, forceRefresh);
         if (serverSyncEnabled) serverPutCandleRecord("hourly", rec);
+        if (typeof saveHourlyIndicatorsForSymbol === "function") {
+          await saveHourlyIndicatorsForSymbol(sym, rows).catch(() => {});
+        }
       }
-      volHourlyCache.set(cacheKey, rows);
+      volHourlyCache.set(cacheKey, { rows, exhausted: Boolean(reachedExhausted || sym.provider === "qq") });
       if (volHourlyCache.size > VOL_CACHE_MAX) {
         const oldest = volHourlyCache.keys().next().value;
         volHourlyCache.delete(oldest);
@@ -60447,6 +61515,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   const syncConcSel = document.getElementById("sync-conc-sel");
   const syncDailyStatEl = document.getElementById("sync-stat-daily");
   const syncHourlyStatEl = document.getElementById("sync-stat-hourly");
+  const syncIndStatEl = document.getElementById("sync-stat-ind");
   const syncStorageStatEl = document.getElementById("sync-stat-storage");
   const syncProgTrack = document.getElementById("sync-prog-track");
   const syncProgFill = document.getElementById("sync-prog-fill");
@@ -60475,10 +61544,13 @@ ZYN|PTL LTD (Class A)|Q</script>
   let cachedStoreStats = {
     dailyCount: 0,
     hourlyCount: 0,
+    indicatorCount: 0,
     idbDailyCount: 0,
     idbHourlyCount: 0,
+    idbIndicatorCount: 0,
     dailyKeys: new Set(),
     hourlyKeys: new Set(),
+    indicatorKeys: new Set(),
     storageUsageBytes: null,
     storageQuotaBytes: null,
     serverStats: null,
@@ -60724,6 +61796,12 @@ ZYN|PTL LTD (Class A)|Q</script>
         ? `${cachedStoreStats.hourlyCount.toLocaleString()} 个标的`
         : `${cachedStoreStats.hourlyCount.toLocaleString()} symbols`;
     }
+    if (syncIndStatEl) {
+      const indCnt = Number(cachedStoreStats.indicatorCount) || 0;
+      syncIndStatEl.textContent = isZh()
+        ? `${indCnt.toLocaleString()} 个标的`
+        : `${indCnt.toLocaleString()} symbols`;
+    }
     if (syncStorageStatEl) {
       const parts = [];
       if (cachedStoreStats.storageUsageBytes !== null) {
@@ -60735,9 +61813,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       syncStorageStatEl.textContent = parts.length ? parts.join(" \u00b7 ") : "\u2014";
     }
     if (stateSyncMetaEl) {
+      const indCnt = Number(cachedStoreStats.indicatorCount) || 0;
       stateSyncMetaEl.textContent = isZh()
-        ? `日线 ${cachedStoreStats.dailyCount.toLocaleString()} · 小时线 ${cachedStoreStats.hourlyCount.toLocaleString()}`
-        : `${cachedStoreStats.dailyCount.toLocaleString()} daily \u00b7 ${cachedStoreStats.hourlyCount.toLocaleString()} hourly cached`;
+        ? `日线 ${cachedStoreStats.dailyCount.toLocaleString()} · 小时线 ${cachedStoreStats.hourlyCount.toLocaleString()} · 指标 ${indCnt.toLocaleString()}`
+        : `${cachedStoreStats.dailyCount.toLocaleString()} daily \u00b7 ${cachedStoreStats.hourlyCount.toLocaleString()} hourly \u00b7 ${indCnt.toLocaleString()} ind cached`;
     }
     if (typeof syncScreenerCacheCounts === "function") syncScreenerCacheCounts();
     return cachedStoreStats;
@@ -61108,10 +62187,14 @@ ZYN|PTL LTD (Class A)|Q</script>
 
     if (wantDaily) {
       if (sym.provider === "index") {
-        const rows = corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, dailyMeta);
+        const rawIdx = buildIndexRows(sym.id);
+        const rows = corrApplyCleanDailyRows(sym, rawIdx, null, dailyMeta);
         dBars = rows.length;
         dailyMeta.fromCache = true;
         dOk = dBars > 0;
+        if (dOk && typeof saveDailyIndicatorsForSymbol === "function") {
+          await saveDailyIndicatorsForSymbol(sym, rawIdx, null, null, rows).catch(() => {});
+        }
       } else {
         try {
           const rows = await fetchCorrDailyRows(sym, {
@@ -61124,6 +62207,20 @@ ZYN|PTL LTD (Class A)|Q</script>
           });
           dBars = rows ? rows.length : 0;
           dOk = dBars > 0;
+          // Ensure already-fresh cached symbols also have up-to-date precomputed indicators
+          if (dOk && dailyMeta.fromCache && typeof isCachedIndicatorTfFresh === "function" && typeof saveDailyIndicatorsForSymbol === "function") {
+            const [indRec, divInfo] = await Promise.all([
+              idbGetRecord("indicators", sym.id),
+              loadCachedDivInfoForSymbol(sym),
+            ]);
+            if (!isCachedIndicatorTfFresh(indRec, sym, "1D", divInfo)) {
+              const dRec = await idbGetRecord("daily", sym.id);
+              if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
+                const afMap = Array.isArray(dRec.altFixes) && dRec.altFixes.length ? new Map(dRec.altFixes) : null;
+                await saveDailyIndicatorsForSymbol(sym, dRec.rows, afMap, divInfo, rows).catch(() => {});
+              }
+            }
+          }
         } catch (e) {
           if (signal && signal.aborted) throw e;
           errMsg = String(e && e.message || "daily failed");
@@ -61138,11 +62235,21 @@ ZYN|PTL LTD (Class A)|Q</script>
           forceRefresh,
           maxAgeMs: 60 * 60 * 1000,
           saveToIdb: true,
+          deepHistory: true,
           signal,
           metaOut: hourlyMeta,
         });
         hBars = rows ? rows.length : 0;
         hOk = hBars > 0;
+        if (hOk && hourlyMeta.fromCache && typeof isCachedIndicatorTfFresh === "function" && typeof saveHourlyIndicatorsForSymbol === "function") {
+          const [indRec, divInfo] = await Promise.all([
+            idbGetRecord("indicators", sym.id),
+            loadCachedDivInfoForSymbol(sym),
+          ]);
+          if (!isCachedIndicatorTfFresh(indRec, sym, "1H", divInfo)) {
+            await saveHourlyIndicatorsForSymbol(sym, rows, undefined, divInfo).catch(() => {});
+          }
+        }
       } catch (e) {
         if (signal && signal.aborted) throw e;
         if (!errMsg) errMsg = String(e && e.message || "hourly failed");
@@ -61283,9 +62390,25 @@ ZYN|PTL LTD (Class A)|Q</script>
             if (bi >= batches.length) return;
             const batch = batches[bi];
             const idList = batch.syms.map((s) => s.id);
-            const recMap = await idbGetMany("daily", idList);
+            const divIds = adjDiv ? batch.syms.filter((s) => needsDivAdjust(s)).map((s) => s.id) : [];
+            const [recMap, indMap, divMap] = await Promise.all([
+              idbGetMany("daily", idList),
+              idbGetMany("indicators", idList),
+              divIds.length ? idbGetDivMany(divIds) : Promise.resolve(new Map()),
+            ]);
             if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
 
+            const getDivInfo = (sym) => {
+              if (!adjDiv || !needsDivAdjust(sym)) return null;
+              const dr = divMap.get(sym.id);
+              if (dr && Array.isArray(dr.dividends) && dr.dividends.length) {
+                const norm = typeof normalizeDividends === "function" ? normalizeDividends(dr.dividends) : dr.dividends;
+                if (norm.length) return { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
+              }
+              return null;
+            };
+
+            const indWrites = [];
             const quoteCandidates = [];
             for (let i = 0; i < batch.syms.length; i++) {
               const sym = batch.syms[i];
@@ -61295,12 +62418,27 @@ ZYN|PTL LTD (Class A)|Q</script>
                 workQueue.push({ sym, tfMode });
                 continue;
               }
+              const divInfo = getDivInfo(sym);
+              const afMap = Array.isArray(rec.altFixes) && rec.altFixes.length ? new Map(rec.altFixes) : null;
               if (isDailyCacheRecordFresh(rec, SYNC_DAILY_TTL_MS)) {
+                const curInd = indMap.get(sym.id);
+                const needInd = typeof computeDailyIndicatorPartial === "function" && (
+                  !isCachedIndicatorTfFresh(curInd, sym, "1D", divInfo) ||
+                  curInd.dailySig !== indDailyDataSig(rows, afMap)
+                );
                 if (wantHourly && hasHourlyData(sym)) {
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, rows, afMap, divInfo);
+                    if (part) indWrites.push(part);
+                  }
                   workQueue.push({ sym, tfMode: "hourly", dailyPreUpdated: rows.length, dailyBatch: false, dailyChanged: false });
                 } else {
                   const meta = { anomEvents: 0 };
-                  corrApplyCleanDailyRows(sym, rows, rec.altFixes || null, meta);
+                  const cleanRows = corrApplyCleanDailyRows(sym, rows, afMap, meta, divInfo);
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, rows, afMap, divInfo, cleanRows);
+                    if (part) indWrites.push(part);
+                  }
                   const an = anomalyFixEnabled ? (meta.anomEvents || 0) : 0;
                   if (an > 0) syncProgressState.anomalies += an;
                   syncProgressState.fresh++;
@@ -61314,7 +62452,7 @@ ZYN|PTL LTD (Class A)|Q</script>
               }
               const lastDate = String(rows[rows.length - 1][0] || "");
               if (lastDate >= cutoffIso) {
-                quoteCandidates.push({ sym, rec });
+                quoteCandidates.push({ sym, rec, divInfo, afMap });
               } else {
                 workQueue.push({ sym, tfMode });
               }
@@ -61335,7 +62473,7 @@ ZYN|PTL LTD (Class A)|Q</script>
               const nowMs = Date.now();
               const todayKey = utcTodayIso();
               for (let i = 0; i < quoteCandidates.length; i++) {
-                const { sym, rec } = quoteCandidates[i];
+                const { sym, rec, divInfo, afMap } = quoteCandidates[i];
                 const q = qMap.get(sym.id);
                 const applied = q ? applyBatchQuoteToDailyRows(sym, rec.rows, q) : { ok: false };
                 if (!applied.ok) {
@@ -61352,14 +62490,29 @@ ZYN|PTL LTD (Class A)|Q</script>
                 if (serverSyncEnabled && applied.changed) serverPutCandleRecord("daily", nextRec);
                 // Keep in-memory correlation cache consistent if present
                 const ck = `${sym.id}|${todayKey}`;
-                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: rec.altFixes || null });
+                if (corrDailyCache.has(ck)) corrDailyCache.set(ck, { rows: applied.rows, altFixes: afMap });
+
+                const curInd = indMap.get(sym.id);
+                const needInd = typeof computeDailyIndicatorPartial === "function" && (
+                  applied.changed ||
+                  !isCachedIndicatorTfFresh(curInd, sym, "1D", divInfo) ||
+                  curInd.dailySig !== indDailyDataSig(applied.rows, afMap)
+                );
 
                 if (wantHourly && hasHourlyData(sym)) {
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, applied.rows, afMap, divInfo);
+                    if (part) indWrites.push(part);
+                  }
                   // Daily already updated via fast batch quote — only hourly remains!
                   workQueue.push({ sym, tfMode: "hourly", dailyPreUpdated: applied.rows.length, dailyBatch: true, dailyChanged: applied.changed });
                 } else {
                   const meta = { anomEvents: 0 };
-                  corrApplyCleanDailyRows(sym, applied.rows, rec.altFixes || null, meta);
+                  const cleanRows = corrApplyCleanDailyRows(sym, applied.rows, afMap, meta, divInfo);
+                  if (needInd) {
+                    const part = computeDailyIndicatorPartial(sym, applied.rows, afMap, divInfo, cleanRows);
+                    if (part) indWrites.push(part);
+                  }
                   const an = anomalyFixEnabled ? (meta.anomEvents || 0) : 0;
                   if (an > 0) syncProgressState.anomalies += an;
                   if (applied.changed) syncProgressState.synced++;
@@ -61375,6 +62528,10 @@ ZYN|PTL LTD (Class A)|Q</script>
               if (toWrite.length > 0) {
                 await idbPutMany("daily", toWrite);
               }
+            }
+            if (indWrites.length > 0) {
+              await idbMergeIndicatorRecords(indWrites);
+              if (serverSyncEnabled) serverPutIndicatorsBatch(indWrites);
             }
 
             const now = Date.now();
@@ -61535,17 +62692,18 @@ ZYN|PTL LTD (Class A)|Q</script>
         cur.onerror = () => resolve(out);
       } catch (_) { resolve(out); }
     });
-    const [daily, hourly] = await Promise.all([dumpStore("daily"), dumpStore("hourly")]);
+    const [daily, hourly, indicators] = await Promise.all([dumpStore("daily"), dumpStore("hourly"), dumpStore("indicators")]);
     if (!daily.length && !hourly.length) {
       showToast("No cached market data to export yet");
       return;
     }
     const payload = JSON.stringify({
-      version: 1,
+      version: 2,
       kind: "mtg_market_candles",
       exportedMs: Date.now(),
       daily,
       hourly,
+      indicators,
     });
     const fname = `market_data_cache_${utcTodayIso()}.json`;
     if (typeof androidSaveTextFile === "function" && androidSaveTextFile(fname, "application/json", payload)) {
@@ -61591,6 +62749,12 @@ ZYN|PTL LTD (Class A)|Q</script>
             }
           }
         }
+        if (Array.isArray(data.indicators) && data.indicators.length) {
+          await idbMergeIndicatorRecords(data.indicators);
+        }
+        if (typeof backfillCachedIndicators === "function") {
+          await backfillCachedIndicators().catch(() => {});
+        }
         await refreshSyncCacheStats();
         showToast(`Imported ${dCnt} daily & ${hCnt} hourly series`);
       } catch (_) {
@@ -61615,7 +62779,16 @@ ZYN|PTL LTD (Class A)|Q</script>
     updateSyncStatusText();
     renderSyncLog();
     syncModal.hidden = false;
-    refreshSyncCacheStats();
+    refreshSyncCacheStats().then((st) => {
+      if (st && typeof backfillCachedIndicators === "function") {
+        const missingInd = (st.idbDailyCount > 0 || st.idbHourlyCount > 0) && st.idbIndicatorCount < Math.max(st.idbDailyCount, st.idbHourlyCount);
+        if (missingInd) {
+          backfillCachedIndicators().then((res) => {
+            if (res && res.updated > 0) refreshSyncCacheStats();
+          }).catch(() => {});
+        }
+      }
+    });
   }
 
   function closeSyncModal() {
@@ -62242,7 +63415,7 @@ ZYN|PTL LTD (Class A)|Q</script>
                 bull,
                 barsAgo,
                 barIdx: i,
-                barLabel: bars[i][0],
+                barLabel: bars[i][0] || (Number.isFinite(bars[i][8]) ? formatLocalDateTime(bars[i][8]) : ""),
                 detail,
               };
             }
@@ -62336,7 +63509,7 @@ ZYN|PTL LTD (Class A)|Q</script>
                 bull,
                 barsAgo,
                 barIdx: i,
-                barLabel: bars[i][0],
+                barLabel: bars[i][0] || (Number.isFinite(bars[i][8]) ? formatLocalDateTime(bars[i][8]) : ""),
                 detail,
               };
             }
@@ -62353,25 +63526,49 @@ ZYN|PTL LTD (Class A)|Q</script>
   async function fetchScanBarsForSymbol(sym, tf, opts = null) {
     if (!sym) return [];
     const hr = isHourly(tf);
+    const deepOpts = opts && typeof opts === "object" ? { ...opts, deepHistory: true } : { deepHistory: true };
+    // Use exact active chart series when scanning the currently displayed symbol so values match 100%
+    if (activeSymbol && sym.id === activeSymbol.id) {
+      if (hr && HOURLY.length >= 200) return resampleActive(tf);
+      if (!hr && DAILY.length > 0 && dailyFullyLoaded) return resampleActive(tf);
+    }
     if (hr) {
       if (!hasHourlyData(sym)) return [];
-      const raw = await fetchVolHourlyRows(sym, opts);
+      const raw = await fetchVolHourlyRows(sym, deepOpts);
       if (!raw || !raw.length) return [];
-      return resampleHourly(raw, tf);
+      let divTbl = null;
+      if (adjDiv && needsDivAdjust(sym)) {
+        const cachedSt = symbolCache.get(sym.id);
+        if (cachedSt && cachedSt.daily && cachedSt.daily.length && Array.isArray(cachedSt.dividends) && cachedSt.dividends.length) {
+          divTbl = getDivFactorTable(cachedSt, sym);
+        } else if (typeof loadCachedDivInfoForSymbol === "function") {
+          const divInfo = await loadCachedDivInfoForSymbol(sym);
+          if (divInfo && divInfo.dividends && divInfo.dividends.length) {
+            const dRec = await idbGetRecord("daily", sym.id);
+            if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
+              divTbl = computeDivFactorTable(dRec.rows, sym, divInfo.dividends, divInfo.tz || "");
+            }
+          }
+        }
+      }
+      return resampleHourly(raw, tf, divTbl);
     }
-    const raw = await fetchCorrDailyRows(sym, opts);
+    const raw = await fetchCorrDailyRows(sym, deepOpts);
     if (!raw || !raw.length) return [];
-    // Patch today's close with live watchlist/active quote if fresher so current bar matches live price
+    // Patch today's close with live watchlist quote if fresher so current bar matches live price
     let src = raw;
-    const liveQ = (activeSymbol && sym.id === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === sym.id)
-      ? { px: displayedActiveQuote.price }
-      : wlQuotes.get(sym.id);
+    const liveQ = wlQuotes.get(sym.id);
     if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0 && src.length > 0) {
       const last = src[src.length - 1];
       const todayIso = utcTodayIso();
-      if (last[0] >= addDaysIso(todayIso, -1) && Math.abs(last[4] - liveQ.px) / Math.max(1e-9, last[4]) < 0.35) {
-        src = src.slice();
-        src[src.length - 1] = [last[0], last[1], Math.max(last[2], liveQ.px), Math.min(last[3], liveQ.px), liveQ.px, last[5]];
+      const liveDate = typeof liveQ.regDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(liveQ.regDate) ? liveQ.regDate : "";
+      if (Math.abs(last[4] - liveQ.px) / Math.max(1e-9, last[4]) < 0.35) {
+        if (liveDate && liveDate > last[0] && liveDate <= addDaysIso(last[0], 4)) {
+          src = src.concat([[liveDate, last[4], Math.max(last[4], liveQ.px), Math.min(last[4], liveQ.px), liveQ.px, 0]]);
+        } else if ((!liveDate || liveDate === last[0]) && last[0] >= addDaysIso(todayIso, -1)) {
+          src = src.slice();
+          src[src.length - 1] = [last[0], last[1], Math.max(last[2], liveQ.px), Math.min(last[3], liveQ.px), liveQ.px, last[5]];
+        }
       }
     }
     return resampleDaily(src, tf);
@@ -62636,18 +63833,169 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
 
     const effectiveCacheOnly = Boolean(cfg.cacheOnly || cfg.scope === "synced_cache");
+    const maxAgeMs = hrTf ? 60 * 60 * 1000 : 12 * 3600 * 1000;
     const fetchOpts = {
       cacheOnly: effectiveCacheOnly,
       saveToIdb: true,
-      maxAgeMs: hrTf ? 60 * 60 * 1000 : 12 * 3600 * 1000,
+      deepHistory: true,
+      maxAgeMs,
       signal: scanAbortCtrl.signal,
     };
 
+    const canUseIndCache = (cfg.type === "macd" || cfg.maPair !== "custom") && typeof evalMacdFromCachedTf === "function";
+    const indKeySet = storeStats.indicatorKeys || new Set();
+    let indCacheHits = 0;
+    let ohlcFallbacks = 0;
+    const fallbackSyms = [];
+    const nowMs = Date.now();
+    const todayIso = utcTodayIso();
+    const yestIso = addDaysIso(todayIso, -1);
+
+    const pushScanHits = (sym, hits, price, prevClose) => {
+      if (!hits || !hits.length) return;
+      const chgPct = prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : NaN;
+      const best = hits[0];
+      insertMatch({
+        sym,
+        tf: cfg.tf,
+        kind: best.kind,
+        pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
+        bull: best.bull,
+        barsAgo: best.barsAgo,
+        barLabel: best.barLabel,
+        detail: best.detail,
+        price,
+        chgPct,
+      });
+    };
+
+    // --- Phase A: Fast Batched Precomputed Indicator Cache Scan (zero OHLC reads, 100% full-history exact) ---
+    if (canUseIndCache && indKeySet.size > 0) {
+      const BATCH = 64;
+      for (let bi = 0; bi < total; bi += BATCH) {
+        if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+        const slice = syms.slice(bi, bi + BATCH);
+        const candIds = [];
+        const candDivIds = [];
+        for (let i = 0; i < slice.length; i++) {
+          const sym = slice[i];
+          if (hrTf && !hasHourlyData(sym)) continue;
+          if (activeSymbol && sym.id === activeSymbol.id) continue;
+          if (symbolCache.has(sym.id)) continue;
+          if (indKeySet.has(sym.id)) {
+            candIds.push(sym.id);
+            if (adjDiv && needsDivAdjust(sym)) candDivIds.push(sym.id);
+          }
+        }
+        let indMap = new Map();
+        let divMap = new Map();
+        if (candIds.length > 0) {
+          const [idbInd, idbDiv] = await Promise.all([
+            idbGetMany("indicators", candIds),
+            candDivIds.length ? idbGetDivMany(candDivIds) : Promise.resolve(new Map()),
+          ]);
+          indMap = idbInd;
+          divMap = idbDiv;
+          if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+          if (serverSyncEnabled) {
+            const missingIds = candIds.filter((id) => !indMap.has(id));
+            if (missingIds.length > 0) {
+              const srvInd = await serverGetIndicatorsBatch(missingIds, scanAbortCtrl.signal);
+              if (myGen !== scanGen || (scanAbortCtrl && scanAbortCtrl.signal.aborted)) return;
+              if (srvInd.size > 0) {
+                const toCache = [];
+                for (const [k, v] of srvInd) {
+                  indMap.set(k, v);
+                  toCache.push(v);
+                }
+                idbMergeIndicatorRecords(toCache).catch(() => {});
+              }
+            }
+          }
+        }
+
+        for (let i = 0; i < slice.length; i++) {
+          const sym = slice[i];
+          if (hrTf && !hasHourlyData(sym)) {
+            skipped++;
+            done++;
+            continue;
+          }
+          const isAct = Boolean(activeSymbol && sym.id === activeSymbol.id);
+          const indRec = (!isAct && !symbolCache.has(sym.id)) ? indMap.get(sym.id) : null;
+          let usedCache = false;
+          if (indRec) {
+            let divInfo = null;
+            if (adjDiv && needsDivAdjust(sym)) {
+              const dr = divMap.get(sym.id);
+              if (dr && Array.isArray(dr.dividends) && dr.dividends.length) {
+                const norm = typeof normalizeDividends === "function" ? normalizeDividends(dr.dividends) : dr.dividends;
+                if (norm.length) divInfo = { dividends: norm, tz: typeof dr.tz === "string" && dr.tz ? dr.tz : exchangeTzFor(sym) };
+              }
+            }
+            if (isCachedIndicatorTfFresh(indRec, sym, cfg.tf, divInfo)) {
+              const metaSavedMs = hrTf
+                ? Number((indRec.hMeta && indRec.hMeta.savedMs) || indRec.savedMs || 0)
+                : Number((indRec.dMeta && indRec.dMeta.savedMs) || indRec.savedMs || 0);
+              const ageOk = effectiveCacheOnly || (metaSavedMs > 0 && (nowMs - metaSavedMs) <= maxAgeMs);
+              if (ageOk) {
+                let tfObj = indRec.tfs[cfg.tf];
+                let canEval = Boolean(tfObj && tfObj.n >= 4);
+                // Exact O(1) live-quote forming-bar patch on daily+ TFs without touching OHLC
+                if (canEval && !hrTf) {
+                  const liveQ = wlQuotes.get(sym.id);
+                  if (liveQ && Number.isFinite(liveQ.px) && liveQ.px > 0 && tfObj.lastDay) {
+                    const liveDate = typeof liveQ.regDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(liveQ.regDate) ? liveQ.regDate : "";
+                    if (Math.abs(tfObj.lastClose - liveQ.px) / Math.max(1e-9, tfObj.lastClose) < 0.35) {
+                      if (liveDate && liveDate > tfObj.lastDay && bucketKey(liveDate, cfg.tf) > tfObj.lastKey) {
+                        canEval = false;
+                      } else if ((!liveDate || liveDate === tfObj.lastDay) && tfObj.lastDay >= yestIso) {
+                        if (cfg.type === "macd" && !tfObj.emaPrev) canEval = false;
+                        else tfObj = patchCachedTfWithLivePx(tfObj, liveQ.px);
+                      }
+                    }
+                  }
+                }
+                if (canEval) {
+                  const hits = cfg.type === "macd"
+                    ? evalMacdFromCachedTf(tfObj, cfg.macdPair, cfg.dir, cfg.barWin)
+                    : evalMaFromCachedTf(tfObj, sym, cfg.maPair, cfg.dir, cfg.barWin);
+                  pushScanHits(sym, hits, tfObj.lastClose, tfObj.prevClose);
+                  usedCache = true;
+                  indCacheHits++;
+                  done++;
+                }
+              }
+            }
+          }
+          if (!usedCache) {
+            if (effectiveCacheOnly && !isLocallyCachedSym(sym)) {
+              skipped++;
+              done++;
+            } else {
+              fallbackSyms.push(sym);
+            }
+          }
+        }
+        const now = performance.now();
+        if (done === total || now - lastRenderMs > 150) {
+          lastRenderMs = now;
+          updateScanStatusLine(done, total, cfg.tf, skipped, false, startMs);
+          if (scanRenderedVer !== scanMatchesVer) renderScanResults();
+        }
+        if (bi + BATCH < total) await sleep(0);
+      }
+    } else {
+      for (let i = 0; i < total; i++) fallbackSyms.push(syms[i]);
+    }
+
+    // --- Phase B: Per-Symbol Full-History OHLC Workers (active chart, cache misses, stale symbols, custom MA) ---
+    const fbTotal = fallbackSyms.length;
     const worker = async () => {
       while (myGen === scanGen) {
         const idx = nextIdx++;
-        if (idx >= total) return;
-        const sym = syms[idx];
+        if (idx >= fbTotal) return;
+        const sym = fallbackSyms[idx];
         const hasLocal = isLocallyCachedSym(sym);
         if (effectiveCacheOnly && !hasLocal) {
           skipped++;
@@ -62666,6 +64014,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             const bars = await fetchScanBarsForSymbol(sym, cfg.tf, fetchOpts);
             if (heldNet) { releaseNet(); heldNet = false; }
             if (myGen !== scanGen) return;
+            ohlcFallbacks++;
             if (!bars || bars.length < 4) {
               skipped++;
             } else {
@@ -62675,20 +64024,18 @@ ZYN|PTL LTD (Class A)|Q</script>
               if (hits.length) {
                 const lastBar = bars[bars.length - 1];
                 const prevBar = bars.length >= 2 ? bars[bars.length - 2] : lastBar;
-                const chgPct = prevBar[4] > 0 ? ((lastBar[4] - prevBar[4]) / prevBar[4]) * 100 : NaN;
-                const best = hits[0];
-                insertMatch({
-                  sym,
-                  tf: cfg.tf,
-                  kind: best.kind,
-                  pairLabel: hits.length > 1 ? `${best.pairLabel} (+${hits.length - 1})` : best.pairLabel,
-                  bull: best.bull,
-                  barsAgo: best.barsAgo,
-                  barLabel: best.barLabel,
-                  detail: best.detail,
-                  price: lastBar[4],
-                  chgPct,
-                });
+                pushScanHits(sym, hits, lastBar[4], prevBar[4]);
+              }
+              if (canUseIndCache && hasLocal && isSpotSymbol(sym) && !(activeSymbol && sym.id === activeSymbol.id)) {
+                const storeNm = hrTf ? "hourly" : "daily";
+                idbGetRecord(storeNm, sym.id).then((rawRec) => {
+                  if (!rawRec || !Array.isArray(rawRec.rows) || !rawRec.rows.length) return;
+                  if (hrTf) saveHourlyIndicatorsForSymbol(sym, rawRec.rows).catch(() => {});
+                  else {
+                    const afMap = Array.isArray(rawRec.altFixes) && rawRec.altFixes.length ? new Map(rawRec.altFixes) : null;
+                    saveDailyIndicatorsForSymbol(sym, rawRec.rows, afMap).catch(() => {});
+                  }
+                }).catch(() => {});
               }
             }
           } catch (_) {
@@ -62707,12 +64054,15 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     };
 
-    const workers = [];
-    const nWorkers = Math.min(SCAN_WORKER_COUNT, total);
-    for (let w = 0; w < nWorkers; w++) workers.push(worker());
-    await Promise.all(workers);
+    if (fbTotal > 0) {
+      const workers = [];
+      const nWorkers = Math.min(SCAN_WORKER_COUNT, fbTotal);
+      for (let w = 0; w < nWorkers; w++) workers.push(worker());
+      await Promise.all(workers);
+    }
 
     if (myGen !== scanGen) return;
+    window.__mtgLastScanStats = { indCacheHits, ohlcFallbacks, total, matches: scanMatches.length, tf: cfg.tf };
     scanRunning = false;
     scanAbortCtrl = null;
     scanLastSummary = { done, total, tf: cfg.tf, skipped, cancelled: false };
@@ -66766,6 +68116,13 @@ ZYN|PTL LTD (Class A)|Q</script>
   if (!IS_EMBED) {
     setTimeout(triggerDailyDividendRefresh, 2500);
     divBgTimer = setInterval(triggerDailyDividendRefresh, DIV_BG_POLL_MS);
+    setTimeout(() => {
+      if (typeof backfillCachedIndicators === "function") {
+        backfillCachedIndicators().then((res) => {
+          if (res && res.updated > 0 && typeof refreshSyncCacheStats === "function") refreshSyncCacheStats();
+        }).catch(() => {});
+      }
+    }, 6000);
   }
   if (!IS_EMBED && sidePanel) {
     if (typeof initAndroidAppUi === "function" && typeof isAndroidApp === "function" && isAndroidApp()) {

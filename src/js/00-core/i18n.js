@@ -528,6 +528,8 @@
     "+ Watchlist\u2026": "+ 添加到自选…",
     "New watchlist name": "新自选列表名称",
     "Matched Symbols": "已匹配标的",
+    "Indicators Cache (MA/MACD)": "指标缓存 (MA/MACD)",
+    "Full-history MA & MACD (all 20 TFs)": "全历史 MA 与 MACD（全 20 个周期）",
     "Use matching symbols as the input universe for a new criteria scan": "以当前匹配标的作为范围，使用新条件继续筛选",
     "Add all matching symbols to an existing or new watchlist": "将全部匹配标的添加到现有或新建自选列表",
     "Base / Underlying Ticker": "基础 / 标的资产代码",

@@ -454,29 +454,16 @@
     return Boolean(adjDiv && needsDivAdjust(sym) && st && Array.isArray(st.dividends) && st.dividends.length > 0 && st.daily.length > 0);
   }
 
-  function getDivFactorTable(st = activeState, sym = activeSymbol) {
-    if (!st || !needsDivAdjust(sym) || !Array.isArray(st.dividends) || !st.dividends.length || !st.daily.length) return null;
-    const rows = st.daily;
+  function computeDivFactorTable(rows, sym, dividends, divTz = "") {
+    if (!sym || !needsDivAdjust(sym) || !Array.isArray(dividends) || !dividends.length || !Array.isArray(rows) || !rows.length) return null;
     const n = rows.length;
     const lastDate = rows[n - 1][0];
-    const prevRef = n > 1 ? rows[n - 2][4] : 0;
-    const key = `${st.divVer}|${n}|${rows[0][0]}|${lastDate}|${prevRef}`;
-    if (st.divTable && st.divTableKey === key) return st.divTable;
-
-    // Standard CRSP/Yahoo backward multiplicative dividend adjustment:
-    // for each ex-dividend date dd <= lastDate, scale the last trading bar strictly
-    // before dd (and all earlier bars) by (C_prev - sum(D)) / C_prev.
-    // Entries with a precomputed split-invariant stepFactor (from CNBC unadjusted
-    // closes) apply that factor directly; entries without one (pending ex-div or
-    // Yahoo fallback) divide by rows[idx][4]. Future ex-dates (> lastDate) are
-    // ignored so the current bar always has factor 1.
     const facByIdx = new Map();
     const sumAmtByIdx = new Map();
-    const divs = st.dividends;
-    for (let k = 0; k < divs.length; k++) {
-      const dd = divs[k][0];
-      const amt = divs[k][1];
-      const sf = divs[k].length >= 3 ? Number(divs[k][2]) : 0;
+    for (let k = 0; k < dividends.length; k++) {
+      const dd = dividends[k][0];
+      const amt = dividends[k][1];
+      const sf = dividends[k].length >= 3 ? Number(dividends[k][2]) : 0;
       if (!dd || dd > lastDate) continue;
       if (!(sf > 0 && sf < 1) && !(amt > 0)) continue;
       let lo = 0, hi = n;
@@ -516,14 +503,30 @@
       factors[i] = f;
     }
     steps.reverse();
-    const tz = st.divTz || exchangeTzFor(sym);
+    const tz = divTz || exchangeTzFor(sym);
     const stepTs = new Float64Array(steps.length);
     const stepFac = new Float64Array(steps.length);
     for (let j = 0; j < steps.length; j++) {
       stepTs[j] = exchMidnightTs(steps[j][0], tz);
       stepFac[j] = steps[j][1];
     }
-    const tbl = { ver: ++_divTableSeq, factors, stepTs, stepFac, appliedCount: steps.length };
+    return { ver: ++_divTableSeq, factors, stepTs, stepFac, appliedCount: steps.length };
+  }
+
+  function getDivFactorTable(st = activeState, sym = activeSymbol) {
+    if (!st || !needsDivAdjust(sym) || !Array.isArray(st.dividends) || !st.dividends.length || !st.daily.length) return null;
+    const rows = st.daily;
+    const n = rows.length;
+    const lastDate = rows[n - 1][0];
+    const prevRef = n > 1 ? rows[n - 2][4] : 0;
+    const key = `${st.divVer}|${n}|${rows[0][0]}|${lastDate}|${prevRef}`;
+    if (st.divTable && st.divTableKey === key) return st.divTable;
+
+    // Standard CRSP/Yahoo backward multiplicative dividend adjustment:
+    // for each ex-dividend date dd <= lastDate, scale the last trading bar strictly
+    // before dd (and all earlier bars) by (C_prev - sum(D)) / C_prev.
+    const tbl = computeDivFactorTable(rows, sym, st.dividends, st.divTz || "");
+    if (!tbl) return null;
     st.divTable = tbl;
     st.divTableKey = key;
     return tbl;

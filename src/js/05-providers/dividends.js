@@ -443,6 +443,18 @@
           if (activeSymbol && activeSymbol.id === symId && adjDiv && (DAILY.length || HOURLY.length)) {
             rebuildTimeframe();
           }
+          if (adjDiv && typeof scheduleSymbolIndicatorSave === "function") {
+            if (st.daily && st.daily.length) {
+              scheduleSymbolIndicatorSave(symId, "daily", {
+                id: symId,
+                rows: st.daily,
+                altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
+              });
+            }
+            if (st.hourly && st.hourly.length) {
+              scheduleSymbolIndicatorSave(symId, "hourly", { id: symId, rows: st.hourly });
+            }
+          }
         }
         if (activeSymbol && activeSymbol.id === symId) syncAdjBtn();
         return true;

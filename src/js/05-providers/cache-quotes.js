@@ -102,10 +102,12 @@
   let idlePrefetchTimer = null;
   let batchRebuildTimer = null;
 
-  // --- Persistent IndexedDB candle cache (shared across tabs & reloads; safe no-op if unavailable) ---
+  // --- Persistent IndexedDB candle & indicator cache (shared across tabs & reloads; safe no-op if unavailable) ---
   const IDB_NAME = "tv_candles_v1";
+  const IDB_VERSION = 2;
   const DAILY_HIST_VERSION = 2;
   const HOURLY_HIST_VERSION = 2;
+  const IND_CACHE_VERSION = 1;
   const IDB_MAX_HOURLY_ROWS = 60000;
   const IDB_MAX_SYMBOLS = 35000;
   const DIV_IDB_NAME = "tv_dividends_v1";
@@ -145,11 +147,12 @@
     }
     idbPromise = new Promise((resolve) => {
       try {
-        const req = indexedDB.open(IDB_NAME, 1);
+        const req = indexedDB.open(IDB_NAME, IDB_VERSION);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains("daily")) db.createObjectStore("daily", { keyPath: "id" });
           if (!db.objectStoreNames.contains("hourly")) db.createObjectStore("hourly", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("indicators")) db.createObjectStore("indicators", { keyPath: "id" });
         };
         req.onsuccess = () => {
           const db = req.result;
@@ -338,11 +341,72 @@
     });
   }
 
+  async function idbMergeIndicatorRecords(partials) {
+    if (!Array.isArray(partials) || !partials.length) return 0;
+    const db = await openCandleDb();
+    if (!db || !db.objectStoreNames.contains("indicators")) return 0;
+    return new Promise((resolve) => {
+      let wrote = 0;
+      try {
+        const tx = db.transaction("indicators", "readwrite");
+        const store = tx.objectStore("indicators");
+        for (let i = 0; i < partials.length; i++) {
+          const p = partials[i];
+          if (!p || !p.id || !p.tfs || typeof p.tfs !== "object") continue;
+          const getReq = store.get(p.id);
+          getReq.onsuccess = () => {
+            const existing = getReq.result;
+            const mergedTfs = existing && existing.tfs && typeof existing.tfs === "object"
+              ? { ...existing.tfs, ...p.tfs }
+              : { ...p.tfs };
+            const finalRec = {
+              id: p.id,
+              v: IND_CACHE_VERSION,
+              savedMs: p.savedMs || Date.now(),
+              dailySig: p.dailySig !== undefined ? p.dailySig : (existing ? existing.dailySig : ""),
+              hourlySig: p.hourlySig !== undefined ? p.hourlySig : (existing ? existing.hourlySig : ""),
+              dMeta: p.dMeta !== undefined ? p.dMeta : (existing ? existing.dMeta : null),
+              hMeta: p.hMeta !== undefined ? p.hMeta : (existing ? existing.hMeta : null),
+              tfs: mergedTfs,
+            };
+            try { store.put(finalRec); wrote++; } catch (_) {}
+          };
+          getReq.onerror = () => {
+            try {
+              store.put({
+                id: p.id,
+                v: IND_CACHE_VERSION,
+                savedMs: p.savedMs || Date.now(),
+                dailySig: p.dailySig || "",
+                hourlySig: p.hourlySig || "",
+                dMeta: p.dMeta || null,
+                hMeta: p.hMeta || null,
+                tfs: { ...p.tfs },
+              });
+              wrote++;
+            } catch (_) {}
+          };
+        }
+        tx.oncomplete = () => resolve(wrote);
+        tx.onerror = () => resolve(0);
+        tx.onabort = () => resolve(0);
+      } catch (_) {
+        resolve(0);
+      }
+    });
+  }
+
   async function idbClearCandleStore(which = "both") {
     const db = await openCandleDb();
-    const targets = which === "daily" ? ["daily"] : which === "hourly" ? ["hourly"] : ["daily", "hourly"];
+    const targets = which === "daily"
+      ? ["daily"]
+      : which === "hourly"
+        ? ["hourly"]
+        : which === "indicators"
+          ? ["indicators"]
+          : ["daily", "hourly", "indicators"];
     if (db) {
-      await Promise.all(targets.map((name) => new Promise((resolve) => {
+      await Promise.all(targets.filter((name) => db.objectStoreNames.contains(name)).map((name) => new Promise((resolve) => {
         try {
           const tx = db.transaction(name, "readwrite");
           tx.objectStore(name).clear();
@@ -355,6 +419,67 @@
       if (targets.includes("daily")) st.idbDailyPromise = null;
       if (targets.includes("hourly")) st.idbHourlyPromise = null;
     }
+  }
+
+  async function serverGetIndicatorRecord(id, signal = undefined) {
+    if (!serverSyncEnabled || !id) return null;
+    try {
+      const resp = await fetch(`/api/indicators?id=${encodeURIComponent(id)}`, { cache: "no-store", signal });
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (!data || !data.id || !data.tfs || typeof data.tfs !== "object") return null;
+      return data;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function serverGetIndicatorsBatch(ids, signal = undefined) {
+    const out = new Map();
+    if (!serverSyncEnabled || !Array.isArray(ids) || !ids.length) return out;
+    try {
+      for (let i = 0; i < ids.length; i += 80) {
+        const chunk = ids.slice(i, i + 80);
+        const resp = await fetch(`/api/indicators?ids=${encodeURIComponent(chunk.join(","))}`, { cache: "no-store", signal });
+        if (!resp.ok) continue;
+        const data = await resp.json();
+        const items = data && data.items && typeof data.items === "object" ? data.items : null;
+        if (items) {
+          for (const [k, v] of Object.entries(items)) {
+            if (v && v.id && v.tfs) out.set(k, v);
+          }
+        }
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  function serverPutIndicatorRecord(rec) {
+    if (!serverSyncEnabled || !rec || !rec.id || !rec.tfs || typeof rec.tfs !== "object") return;
+    try {
+      const body = JSON.stringify(rec);
+      if (body.length > 4 * 1024 * 1024) return;
+      fetch("/api/indicators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        cache: "no-store",
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  function serverPutIndicatorsBatch(recs) {
+    if (!serverSyncEnabled || !Array.isArray(recs) || !recs.length) return;
+    try {
+      const body = JSON.stringify({ items: recs });
+      if (body.length > 8 * 1024 * 1024) return;
+      fetch("/api/indicators", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body,
+        cache: "no-store",
+      }).catch(() => {});
+    } catch (_) {}
   }
 
   async function serverGetCandleRecord(storeName, id, signal = undefined) {
@@ -407,18 +532,23 @@
   }
 
   async function idbGetStoreStats() {
-    const [dailyArr, hourlyArr, srvStats] = await Promise.all([
+    const [dailyArr, hourlyArr, indArr, srvStats] = await Promise.all([
       idbGetAllKeys("daily"),
       idbGetAllKeys("hourly"),
+      idbGetAllKeys("indicators"),
       serverGetCandleStats(),
     ]);
     const dailyKeys = new Set(dailyArr);
     const hourlyKeys = new Set(hourlyArr);
+    const indicatorKeys = new Set(indArr);
     if (srvStats && Array.isArray(srvStats.dailyIds)) {
       for (const k of srvStats.dailyIds) dailyKeys.add(String(k));
     }
     if (srvStats && Array.isArray(srvStats.hourlyIds)) {
       for (const k of srvStats.hourlyIds) hourlyKeys.add(String(k));
+    }
+    if (srvStats && Array.isArray(srvStats.indicatorIds)) {
+      for (const k of srvStats.indicatorIds) indicatorKeys.add(String(k));
     }
     let storageUsageBytes = null;
     let storageQuotaBytes = null;
@@ -432,10 +562,13 @@
     return {
       dailyCount: dailyKeys.size,
       hourlyCount: hourlyKeys.size,
+      indicatorCount: indicatorKeys.size,
       idbDailyCount: dailyArr.length,
       idbHourlyCount: hourlyArr.length,
+      idbIndicatorCount: indArr.length,
       dailyKeys,
       hourlyKeys,
+      indicatorKeys,
       storageUsageBytes,
       storageQuotaBytes,
       serverStats: srvStats,
@@ -508,8 +641,16 @@
             }
           }
           try { store.put(finalRec); } catch (_) {}
+          if (typeof scheduleSymbolIndicatorSave === "function") {
+            scheduleSymbolIndicatorSave(symId, storeName, finalRec);
+          }
         };
-        getReq.onerror = () => { try { store.put(rec); } catch (_) {} };
+        getReq.onerror = () => {
+          try { store.put(rec); } catch (_) {}
+          if (typeof scheduleSymbolIndicatorSave === "function") {
+            scheduleSymbolIndicatorSave(symId, storeName, rec);
+          }
+        };
         if (storeName === "daily") {
           idbDailyWriteCount++;
           if (idbDailyWriteCount % 250 === 0) idbPruneStore(db, storeName);
@@ -669,6 +810,29 @@
         req.onerror = () => resolve(null);
       } catch (_) {
         resolve(null);
+      }
+    });
+  }
+
+  async function idbGetDivMany(ids) {
+    const out = new Map();
+    if (!Array.isArray(ids) || !ids.length) return out;
+    const db = await openDivDb();
+    if (!db) return out;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction("dividends", "readonly");
+        const store = tx.objectStore("dividends");
+        for (let i = 0; i < ids.length; i++) {
+          const id = ids[i];
+          const req = store.get(id);
+          req.onsuccess = () => { if (req.result) out.set(id, req.result); };
+        }
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => resolve(out);
+        tx.onabort = () => resolve(out);
+      } catch (_) {
+        resolve(out);
       }
     });
   }

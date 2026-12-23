@@ -11,6 +11,7 @@
   "02-engine/anomalies.js",
   "02-engine/resample.js",
   "02-engine/indicators.js",
+  "02-engine/indicator-cache.js",
   "02-engine/signals.js",
   "03-chart/view-layout.js",
   "03-chart/renderer.js",

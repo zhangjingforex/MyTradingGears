@@ -469,7 +469,7 @@ def run_all(shots_dir=None):
         wait_for(cdp, "document.querySelector('[data-tf=\"1H\"]').classList.contains('active') && !document.getElementById('stage-overlay').classList.contains('visible')", 20, "BTC-USD 1H load")
         time.sleep(1.5)
         injected = cdp.eval("""(async () => {
-          const db = await new Promise((res, rej) => { const r = indexedDB.open('tv_candles_v1', 1); r.onsuccess = () => res(r.result); r.onerror = rej; });
+          const db = await new Promise((res, rej) => { const r = indexedDB.open('tv_candles_v1'); r.onsuccess = () => res(r.result); r.onerror = rej; });
           const tx = db.transaction('hourly', 'readwrite');
           const st = tx.objectStore('hourly');
           const rec = await new Promise((res, rej) => { const r = st.get('BTC-USD'); r.onsuccess = () => res(r.result); r.onerror = rej; });
@@ -965,7 +965,7 @@ def run_all(shots_dir=None):
         wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).filter(r => ['NVDA','ETH/USD','BTC.D'].includes(r.querySelector('.wl-sym')?.textContent?.trim()) && !r.querySelector('.wl-chg span')?.textContent?.includes('\u2014')).length === 3", 20, "NVDA/ETH/BTC.D watchlist quotes loaded")
         cdp.eval("""(async () => {
           await new Promise((resolve) => {
-            const req = indexedDB.open('tv_candles_v1', 1);
+            const req = indexedDB.open('tv_candles_v1');
             req.onsuccess = () => {
               const tx = req.result.transaction('daily', 'readwrite');
               const st = tx.objectStore('daily');
@@ -1011,7 +1011,7 @@ def run_all(shots_dir=None):
         cdp.eval("""(async () => {
           window.__WL_OBS?.disconnect();
           await new Promise((resolve) => {
-            const req = indexedDB.open('tv_candles_v1', 1);
+            const req = indexedDB.open('tv_candles_v1');
             req.onsuccess = () => {
               const tx = req.result.transaction('daily', 'readwrite');
               tx.objectStore('daily').delete('US:NVDA');
@@ -1745,7 +1745,7 @@ def run_all(shots_dir=None):
         sync_done = cdp.eval("""(async () => {
           const st = await window.__mtgSyncCacheStats();
           const xrpRec = await new Promise((resolve) => {
-            const req = indexedDB.open('tv_candles_v1', 1);
+            const req = indexedDB.open('tv_candles_v1');
             req.onsuccess = () => {
               const tx = req.result.transaction('daily', 'readonly');
               const g = tx.objectStore('daily').get('XRP-USD');
@@ -1758,15 +1758,68 @@ def run_all(shots_dir=None):
             status: document.getElementById('sync-status-txt')?.textContent,
             dailyCount: st.dailyCount,
             hourlyCount: st.hourlyCount,
+            indicatorCount: st.indicatorCount,
+            indStatTxt: document.getElementById('sync-stat-ind')?.textContent || '',
             logRows: document.querySelectorAll('#sync-log .sync-log-row').length,
             xrpRows: xrpRec?.rows?.length || 0,
             xrpEarliest: xrpRec?.rows?.[0]?.[0] || '',
             xrpAltFixes: xrpRec?.altFixes?.length || 0,
           };
         })()""", await_promise=True)
-        assert sync_done["dailyCount"] >= 3 and sync_done["hourlyCount"] >= 3 and sync_done["logRows"] >= 3, f"Market Data Sync did not cache daily+hourly series: {sync_done}"
+        assert sync_done["dailyCount"] >= 3 and sync_done["hourlyCount"] >= 3 and sync_done["indicatorCount"] >= 3 and sync_done["logRows"] >= 3, f"Market Data Sync did not cache daily+hourly+indicators series: {sync_done}"
         assert sync_done["xrpRows"] >= 3000 and sync_done["xrpEarliest"] <= "2018-06-01", f"XRP-USD sync should include full pre-2021 history + healed suspension gap: {sync_done}"
         assert "anom fixed" in (sync_done["status"] or ""), f"Expected anomaly-fix summary in sync status: {sync_done}"
+
+        # Verify precomputed indicators cover all 20 timeframes (1H..1Y) and match main chart MAS/MACD bit-for-bit
+        ind_parity = cdp.eval("""(async () => {
+          const btcInd = await window.__mtgGetIndicatorRecord('BTC-USD');
+          const aaplInd = await window.__mtgGetIndicatorRecord('US:AAPL');
+          const tfKeys = btcInd && btcInd.tfs ? Object.keys(btcInd.tfs) : [];
+          // Deterministic parity check: cached TF evaluator + O(1) live-price patch vs full-series scanEvalMacd/scanEvalMa
+          const synthRows = [];
+          const t0 = Date.UTC(2022, 0, 1);
+          for (let i = 0; i < 420; i++) {
+            const d = new Date(t0 + i * 86400000).toISOString().slice(0, 10);
+            const c = 100 + Math.sin(i / 14) * 18 + (i > 380 ? (i - 380) * 1.4 : 0);
+            synthRows.push([d, c, c * 1.01, c * 0.99, c, 1000]);
+          }
+          const synthSym = { id: 'TEST-USD', label: 'TEST/USD', provider: 'coinbase', kind: 'spot', dec: 2 };
+          const part = window.__mtgComputeDailyIndicators(synthSym, synthRows, null, null, synthRows);
+          const tf1d = part.tfs['1D'];
+          const fullMacdHits = window.__mtgScanEvalMacd(synthRows, 'any', 'both', 4);
+          const cachedMacdHits = window.__mtgEvalMacdCached(tf1d, 'any', 'both', 4);
+          const fullMaHits = window.__mtgScanEvalMa(synthRows, synthSym, '1D', 'any', 20, 50, 'both', 4);
+          const cachedMaHits = window.__mtgEvalMaCached(tf1d, synthSym, 'any', 'both', 4);
+          // O(1) live-price patch parity against mutating final bar and recomputing full series
+          const livePx = synthRows[synthRows.length - 1][4] * 1.09;
+          const patchedTf = window.__mtgPatchCachedTf(tf1d, livePx);
+          const mutRows = synthRows.slice();
+          mutRows[mutRows.length - 1] = [mutRows[mutRows.length - 1][0], mutRows[mutRows.length - 1][1], livePx, mutRows[mutRows.length - 1][3], livePx, 1000];
+          const mutPart = window.__mtgComputeDailyIndicators(synthSym, mutRows, null, null, mutRows);
+          const pLast = patchedTf.tail[patchedTf.tail.length - 1];
+          const mLast = mutPart.tfs['1D'].tail[mutPart.tfs['1D'].tail.length - 1];
+          const patchMacdDiff = Math.max(Math.abs(pLast[3] - mLast[3]), Math.abs(pLast[4] - mLast[4]), Math.abs(pLast[5] - mLast[5]));
+          let patchMaDiff = 0;
+          for (let k = 0; k < 5; k++) {
+            if (pLast[2][k] !== null && mLast[2][k] !== null) patchMaDiff = Math.max(patchMaDiff, Math.abs(pLast[2][k] - mLast[2][k]));
+          }
+          return {
+            btcTfCount: tfKeys.length,
+            btc1DBars: btcInd?.tfs?.['1D']?.n || 0,
+            btc1HBars: btcInd?.tfs?.['1H']?.n || 0,
+            btc1HMa5: btcInd?.tfs?.['1H']?.tail?.slice(-1)?.[0]?.[2]?.[4] ?? null,
+            btc12HMacdSig: btcInd?.tfs?.['12H']?.tail?.slice(-1)?.[0]?.[4] ?? null,
+            aaplTfCount: aaplInd && aaplInd.tfs ? Object.keys(aaplInd.tfs).length : 0,
+            macdHitsMatch: JSON.stringify(fullMacdHits) === JSON.stringify(cachedMacdHits),
+            maHitsMatch: JSON.stringify(fullMaHits) === JSON.stringify(cachedMaHits),
+            patchMacdDiff,
+            patchMaDiff,
+          };
+        })()""", await_promise=True)
+        assert ind_parity["btcTfCount"] == 20 and ind_parity["btc1DBars"] >= 4100 and ind_parity["btc1HBars"] >= 2100, f"BTC-USD cached indicators incomplete: {ind_parity}"
+        assert ind_parity["btc1HMa5"] is not None and ind_parity["btc12HMacdSig"] is not None, f"Deep hourly history should populate 1H MA5(2048) and 12H MACD signal: {ind_parity}"
+        assert ind_parity["macdHitsMatch"] and ind_parity["maHitsMatch"], f"Cached evaluator mismatch vs full-series scanEval: {ind_parity}"
+        assert ind_parity["patchMacdDiff"] < 1e-9 and ind_parity["patchMaDiff"] < 1e-9, f"O(1) live-price patch diverged from full recompute: {ind_parity}"
 
         # Deterministic batch-quote daily delta applicator checks (lossless safety guards)
         batch_math = cdp.eval("""(() => {
@@ -1799,7 +1852,7 @@ def run_all(shots_dir=None):
         # Live browser batch-quote fast-delta sync check: backdate daily savedMs by 24h, run Daily+ incremental sync, verify (batch) fast path
         cdp.eval("""(async () => {
           await new Promise((resolve) => {
-            const req = indexedDB.open('tv_candles_v1', 1);
+            const req = indexedDB.open('tv_candles_v1');
             req.onsuccess = () => {
               const tx = req.result.transaction('daily', 'readwrite');
               const st = tx.objectStore('daily');
@@ -1850,14 +1903,76 @@ def run_all(shots_dir=None):
         t_scan0 = time.time()
         wait_for(cdp, "document.getElementById('scan-stop-btn')?.hidden === true && (document.getElementById('scan-status-txt')?.textContent || '').startsWith('Scanned ')", 10, "Cached-only All-Available scan")
         cached_scan_sec = round(time.time() - t_scan0, 2)
-        cached_scan_txt = cdp.eval("document.getElementById('scan-status-txt')?.textContent")
+        cached_scan_info = cdp.eval("({ txt: document.getElementById('scan-status-txt')?.textContent, stats: window.__mtgLastScanStats || null })")
+        cached_scan_txt = cached_scan_info["txt"]
         assert f"/{avail_chk['allCount']} " in (cached_scan_txt or "") or "Scanned " in (cached_scan_txt or ""), f"Unexpected cached-only All-Available scan status: {cached_scan_txt}"
+        assert cached_scan_info["stats"] and cached_scan_info["stats"]["indCacheHits"] >= 3, f"Expected cached-only Screener to read directly from precomputed indicators store: {cached_scan_info}"
         cdp.eval("document.getElementById('scan-close')?.click(); localStorage.removeItem('tv.screenerPrefs'); localStorage.removeItem('tv.dataSyncPrefs'); localStorage.removeItem('tv.dataSyncCheckpoint');")
+
+        # Live chart-vs-cache bit-parity check: compare rendered chart MAS/MACD on BTC-USD (1D & 1W) against cached indicators store
+        cdp.eval("window.__mtgSetChartForParity = null;")
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BTC/USD' && window.__mtgChartIndicatorTail()?.realN >= 4100", 25, "BTC-USD full history on chart for parity check")
+        time.sleep(0.8)
+        live_parity_1d = cdp.eval("""(async () => {
+          const chart = window.__mtgChartIndicatorTail();
+          const ind = await window.__mtgGetIndicatorRecord('BTC-USD');
+          const snap = ind && ind.tfs ? ind.tfs['1D'] : null;
+          if (!chart || !snap) return { ok: false, chart, hasSnap: Boolean(snap) };
+          const patched = window.__mtgPatchCachedTf(snap, chart.lastClose);
+          const tLast = patched.tail[patched.tail.length - 1];
+          const maxMaDiff = Math.max(...chart.mas.map((v, k) => (v !== null && tLast[2][k] !== null) ? Math.abs(v - tLast[2][k]) : 0));
+          const maxMacdDiff = Math.max(Math.abs(chart.macd.line - tLast[3]), Math.abs(chart.macd.sig - tLast[4]), Math.abs(chart.macd.hist - tLast[5]));
+          return { ok: true, chartN: chart.realN, snapN: snap.n, maxMaDiff, maxMacdDiff };
+        })()""", await_promise=True)
+        assert live_parity_1d.get("ok") and live_parity_1d["chartN"] == live_parity_1d["snapN"] and live_parity_1d["maxMaDiff"] < 1e-4 and live_parity_1d["maxMacdDiff"] < 1e-4, f"Live 1D chart vs indicator cache parity failed: {live_parity_1d}"
+
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"1W\"]')?.click()")
+        wait_for(cdp, "window.__mtgChartIndicatorTail()?.tf === '1W' && window.__mtgChartIndicatorTail()?.realN >= 590", 15, "BTC-USD 1W for parity check")
+        live_parity_1w = cdp.eval("""(async () => {
+          const chart = window.__mtgChartIndicatorTail();
+          const ind = await window.__mtgGetIndicatorRecord('BTC-USD');
+          const snap = ind && ind.tfs ? ind.tfs['1W'] : null;
+          if (!chart || !snap) return { ok: false, chart, hasSnap: Boolean(snap) };
+          const patched = window.__mtgPatchCachedTf(snap, chart.lastClose);
+          const tLast = patched.tail[patched.tail.length - 1];
+          const maxMaDiff = Math.max(...chart.mas.map((v, k) => (v !== null && tLast[2][k] !== null) ? Math.abs(v - tLast[2][k]) : 0));
+          const maxMacdDiff = Math.max(Math.abs(chart.macd.line - tLast[3]), Math.abs(chart.macd.sig - tLast[4]), Math.abs(chart.macd.hist - tLast[5]));
+          return { ok: true, chartN: chart.realN, snapN: snap.n, maxMaDiff, maxMacdDiff };
+        })()""", await_promise=True)
+        assert live_parity_1w.get("ok") and live_parity_1w["chartN"] == live_parity_1w["snapN"] and live_parity_1w["maxMaDiff"] < 1e-4 and live_parity_1w["maxMacdDiff"] < 1e-4, f"Live 1W chart vs indicator cache parity failed: {live_parity_1w}"
+
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"1H\"]')?.click()")
+        wait_for(cdp, "window.__mtgChartIndicatorTail()?.tf === '1H' && window.__mtgChartIndicatorTail()?.realN >= 2100", 15, "BTC-USD 1H for parity check")
+        time.sleep(0.5)
+        live_parity_1h = cdp.eval("""(async () => {
+          const chart = window.__mtgChartIndicatorTail();
+          const ind = await window.__mtgGetIndicatorRecord('BTC-USD');
+          const snap = ind && ind.tfs ? ind.tfs['1H'] : null;
+          if (!chart || !snap) return { ok: false, chart, hasSnap: Boolean(snap) };
+          const patched = window.__mtgPatchCachedTf(snap, chart.lastClose);
+          const tLast = patched.tail[patched.tail.length - 1];
+          const maxMaDiff = Math.max(...chart.mas.map((v, k) => (v !== null && tLast[2][k] !== null) ? Math.abs(v - tLast[2][k]) : 0));
+          const maxMacdDiff = Math.max(Math.abs(chart.macd.line - tLast[3]), Math.abs(chart.macd.sig - tLast[4]), Math.abs(chart.macd.hist - tLast[5]));
+          return { ok: true, chartN: chart.realN, snapN: snap.n, maxMaDiff, maxMacdDiff };
+        })()""", await_promise=True)
+        assert live_parity_1h.get("ok") and live_parity_1h["chartN"] == live_parity_1h["snapN"] and live_parity_1h["maxMaDiff"] < 1e-4 and live_parity_1h["maxMacdDiff"] < 1e-4, f"Live 1H chart vs indicator cache parity failed: {live_parity_1h}"
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"1D\"]')?.click()")
+
         results["data_sync_and_all_avail_screener"] = {
             "status": "PASS",
             "all_available_count": avail_chk["allCount"],
             "synced_daily": sync_done["dailyCount"],
             "synced_hourly": sync_done["hourlyCount"],
+            "synced_indicators": sync_done["indicatorCount"],
+            "btc_cached_tfs": ind_parity["btcTfCount"],
+            "btc_1h_bars": ind_parity["btc1HBars"],
+            "ind_cache_hits": cached_scan_info["stats"]["indCacheHits"],
+            "live_1d_parity_diff": round(max(live_parity_1d["maxMaDiff"], live_parity_1d["maxMacdDiff"]), 8),
+            "live_1w_parity_diff": round(max(live_parity_1w["maxMaDiff"], live_parity_1w["maxMacdDiff"]), 8),
+            "live_1h_parity_diff": round(max(live_parity_1h["maxMaDiff"], live_parity_1h["maxMacdDiff"]), 8),
             "batch_daily_rows": batch_chk["batchRows"],
             "batch_sync_sec": batch_sync_sec,
             "cached_24k_scan_sec": cached_scan_sec,

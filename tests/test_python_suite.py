@@ -530,6 +530,136 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
             finally:
                 cs.close()
 
+    def test_full_history_indicator_cache_and_api(self):
+        # Generate 600 days of daily data (with a close spike anomaly) + 2,500 hours of hourly data
+        start_d = dt.date(2024, 1, 1)
+        daily_rows = []
+        px = 100.0
+        for i in range(600):
+            d_iso = (start_d + dt.timedelta(days=i)).isoformat()
+            px = 100.0 + 25.0 * (0.5 + 0.5 * ((i % 90) / 90.0)) + i * 0.08
+            c = px * 10.0 if i == 250 else px  # 10x single-day close spike anomaly
+            daily_rows.append([d_iso, px * 0.99, max(px, c) * 1.01, min(px, c) * 0.98, c, 10000.0])
+
+        t0 = int(dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc).timestamp())
+        hourly_rows = []
+        for i in range(2500):
+            ts = t0 + i * 3600
+            c = 200.0 + 15.0 * ((i % 120) / 120.0) + i * 0.01
+            hourly_rows.append([ts, c * 0.995, c * 1.005, c * 0.99, c, 500.0])
+
+        sym_us = {"id": "US:AAPL", "provider": "cnbc", "kind": "stock", "group": "us"}
+        sym_btc = {"id": "BTC-USD", "provider": "coinbase", "group": "crypto"}
+        sym_cd20 = {"id": ".CD20", "provider": "cnbc", "kind": "stock_idx", "crypto7d": True, "group": "crypto"}
+
+        self.assertTrue(indicators.is_five_day_symbol(sym_us))
+        self.assertFalse(indicators.is_five_day_symbol(sym_btc))
+        self.assertFalse(indicators.is_five_day_symbol(sym_cd20))
+
+        d_part = indicators.compute_daily_indicator_partial(sym_us, daily_rows, saved_ms=1111)
+        h_part = indicators.compute_hourly_indicator_partial(sym_us, hourly_rows, saved_ms=2222)
+        self.assertIsNotNone(d_part)
+        self.assertIsNotNone(h_part)
+        self.assertEqual(set(d_part["tfs"].keys()), set(indicators.DAILY_PLUS_TFS))
+        self.assertEqual(set(h_part["tfs"].keys()), set(indicators.HOURLY_TFS))
+        self.assertEqual(d_part["tfs"]["1D"]["maP"], [5, 21, 63, 126, 252])
+        self.assertEqual(h_part["tfs"]["1H"]["maP"], [8, 32, 128, 512, 2048])
+
+        d_btc = indicators.compute_daily_indicator_partial(sym_btc, daily_rows, saved_ms=1111)
+        self.assertEqual(d_btc["tfs"]["1D"]["maP"], [7, 30, 91, 182, 365])
+
+        # Verify 1D & 1W full-history parity against independent sma() + compute_macd() (with anomaly repaired)
+        cleaned = indicators.clean_daily_closes_for_indicators(daily_rows, sym_us)
+        self.assertLess(cleaned[250][1], daily_rows[250][4] * 0.2, "10x close spike should be repaired")
+        d_closes = [c for _, c in cleaned]
+        snap_1d = d_part["tfs"]["1D"]
+        last_tail = snap_1d["tail"][-1]
+        for k, p in enumerate([5, 21, 63, 126, 252]):
+            ref_ma = indicators.sma(d_closes, p)[-1]
+            self.assertAlmostEqual(last_tail[2][k], ref_ma, places=10)
+        ref_l, ref_s, ref_h = indicators.compute_macd(d_closes, 12, 26, 9)
+        self.assertAlmostEqual(last_tail[3], ref_l[-1], places=10)
+        self.assertAlmostEqual(last_tail[4], ref_s[-1], places=10)
+        self.assertAlmostEqual(last_tail[5], ref_h[-1], places=10)
+
+        # Verify O(1) forming-bar live-price update using emaPrev & maTailSums matches full recomputation bit-for-bit
+        live_px = d_closes[-1] * 1.07
+        mut_closes = d_closes[:-1] + [live_px]
+        mut_l, mut_s, mut_h = indicators.compute_macd(mut_closes, 12, 26, 9)
+        ef_prev, es_prev, sig_prev = snap_1d["emaPrev"]
+        ef_new = live_px * indicators.MACD_K_FAST + ef_prev * (1.0 - indicators.MACD_K_FAST)
+        es_new = live_px * indicators.MACD_K_SLOW + es_prev * (1.0 - indicators.MACD_K_SLOW)
+        l_new = ef_new - es_new
+        s_new = l_new * indicators.MACD_K_SIG + sig_prev * (1.0 - indicators.MACD_K_SIG)
+        self.assertAlmostEqual(l_new, mut_l[-1], places=10)
+        self.assertAlmostEqual(s_new, mut_s[-1], places=10)
+        self.assertAlmostEqual(l_new - s_new, mut_h[-1], places=10)
+        for k, p in enumerate([5, 21, 63, 126, 252]):
+            ma_o1 = (snap_1d["maTailSums"][k] + live_px) / p
+            self.assertAlmostEqual(ma_o1, indicators.sma(mut_closes, p)[-1], places=10)
+
+        # Verify 1H MA5(2048) & 12H MACD are non-null with 2,500 hourly bars
+        snap_1h = h_part["tfs"]["1H"]
+        self.assertIsNotNone(snap_1h["tail"][-1][2][4], "1H MA5(2048) should be populated with 2500 hourly bars")
+        snap_12h = h_part["tfs"]["12H"]
+        self.assertIsNotNone(snap_12h["tail"][-1][4], "12H MACD signal should be populated with 2500 hourly bars")
+
+        # Verify SQLite merge (daily + hourly -> all 20 TFs) + HTTP /api/indicators single & batch endpoints
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "user_state.json"
+            html_file = Path(tmp) / "market_charts.html"
+            html_file.write_text("<!doctype html><html><body>ok</body></html>", encoding="utf-8")
+            store = server.StateStore(state_file)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_file, store, verbose=False)
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                base = f"http://127.0.0.1:{port}"
+                # POST daily partial, then POST hourly partial -> server merges both to 20 TFs
+                for payload in (d_part, h_part):
+                    req = urllib.request.Request(
+                        f"{base}/api/indicators",
+                        data=json.dumps(payload).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "Origin": base},
+                        method="POST",
+                    )
+                    with opener.open(req, timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertTrue(json.loads(resp.read().decode("utf-8")).get("ok"))
+
+                # Batch POST for BTC-USD
+                req_b = urllib.request.Request(
+                    f"{base}/api/indicators",
+                    data=json.dumps({"items": [d_btc]}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with opener.open(req_b, timeout=5) as resp:
+                    self.assertEqual(json.loads(resp.read().decode("utf-8")).get("count"), 1)
+
+                # Single GET
+                with opener.open(f"{base}/api/indicators?id=US%3AAAPL", timeout=5) as resp:
+                    got_aapl = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(len(got_aapl["tfs"]), 20)
+                self.assertIn("1W", got_aapl["tfs"])
+                self.assertIn("4H", got_aapl["tfs"])
+
+                # Batch GET
+                with opener.open(f"{base}/api/indicators?ids=US%3AAAPL,BTC-USD", timeout=5) as resp:
+                    got_many = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(set(got_many["items"].keys()), {"US:AAPL", "BTC-USD"})
+
+                # Stats include countIndicators & indicatorIds
+                with opener.open(f"{base}/api/candles/stats", timeout=5) as resp:
+                    st_api = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(st_api["countIndicators"], 2)
+                self.assertEqual(set(st_api["indicatorIds"]), {"US:AAPL", "BTC-USD"})
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -118,7 +118,23 @@
     return { n, r, r2, beta, alpha };
   }
 
-  function corrApplyCleanDailyRows(sym, rawRows, extraAltFixes = null, metaOut = null) {
+  async function loadCachedDivInfoForSymbol(sym) {
+    if (!adjDiv || !sym || !needsDivAdjust(sym)) return null;
+    const st = (activeSymbol && sym.id === activeSymbol.id) ? activeState : symbolCache.get(sym.id);
+    if (st && Array.isArray(st.dividends)) {
+      return st.dividends.length ? { dividends: st.dividends, tz: st.divTz || exchangeTzFor(sym) } : null;
+    }
+    try {
+      const rec = await idbGetDivRecord(sym.id);
+      if (rec && Array.isArray(rec.dividends) && rec.dividends.length) {
+        const norm = typeof normalizeDividends === "function" ? normalizeDividends(rec.dividends) : rec.dividends;
+        if (norm.length) return { dividends: norm, tz: typeof rec.tz === "string" && rec.tz ? rec.tz : exchangeTzFor(sym) };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function corrApplyCleanDailyRows(sym, rawRows, extraAltFixes = null, metaOut = null, preloadedDivInfo = null) {
     if (!sym || !Array.isArray(rawRows) || !rawRows.length) return [];
     const wantAnom = Boolean(anomalyFixEnabled);
     const cachedSt = symbolCache.get(sym.id);
@@ -134,7 +150,8 @@
         altFixes = merged;
       }
     }
-    const anomInfo = (wantAnom || metaOut) ? detectBaseAnomalies(rawRows, sym, false, altFixes) : null;
+    const allowBg = Boolean(activeSymbol && sym.id === activeSymbol.id);
+    const anomInfo = (wantAnom || metaOut) ? detectBaseAnomalies(rawRows, sym, false, altFixes, allowBg) : null;
     const anomByIdx = anomInfo && anomInfo.byIdx && anomInfo.byIdx.size > 0 ? anomInfo.byIdx : null;
     if (metaOut && anomByIdx) {
       const staleRuns = new Set();
@@ -150,8 +167,11 @@
     let facs = null;
     if (adjDiv && needsDivAdjust(sym)) {
       const targetSt = (activeSymbol && sym.id === activeSymbol.id) ? activeState : cachedSt;
-      if (targetSt && targetSt.daily && targetSt.daily.length === rawRows.length) {
+      if (targetSt && targetSt.daily && targetSt.daily.length === rawRows.length && Array.isArray(targetSt.dividends) && targetSt.dividends.length) {
         const dt = getDivFactorTable(targetSt, sym);
+        if (dt && dt.factors && dt.factors.length === rawRows.length) facs = dt.factors;
+      } else if (preloadedDivInfo && Array.isArray(preloadedDivInfo.dividends) && preloadedDivInfo.dividends.length) {
+        const dt = computeDivFactorTable(rawRows, sym, preloadedDivInfo.dividends, preloadedDivInfo.tz || "");
         if (dt && dt.factors && dt.factors.length === rawRows.length) facs = dt.factors;
       }
     }
@@ -218,28 +238,32 @@
     const signal = cfg.signal;
     const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 12 * 3600 * 1000;
 
+    const divInfo = await loadCachedDivInfoForSymbol(sym);
+
     if (sym.provider === "index") {
-      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut);
+      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut, divInfo);
     }
     if (!forceRefresh) {
       if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
-        return corrApplyCleanDailyRows(sym, DAILY, null, cfg.metaOut);
+        return corrApplyCleanDailyRows(sym, DAILY, null, cfg.metaOut, divInfo);
       }
       const cachedSt = symbolCache.get(sym.id);
       if (cachedSt && cachedSt.daily.length > 0 && cachedSt.dailyFullyLoaded) {
         if (cfg.metaOut) cfg.metaOut.fromCache = true;
-        return corrApplyCleanDailyRows(sym, cachedSt.daily, cachedSt.dailyAltFixes, cfg.metaOut);
+        return corrApplyCleanDailyRows(sym, cachedSt.daily, cachedSt.dailyAltFixes, cfg.metaOut, divInfo);
       }
     }
     const today = utcTodayIso();
     const cacheKey = `${sym.id}|${today}`;
     if (!forceRefresh && corrDailyCache.has(cacheKey)) {
       const hit = corrDailyCache.get(cacheKey);
-      corrDailyCache.delete(cacheKey);
-      corrDailyCache.set(cacheKey, hit);
-      if (cfg.metaOut) cfg.metaOut.fromCache = true;
-      return corrApplyCleanDailyRows(sym, hit.rows || hit, hit.altFixes || null, cfg.metaOut);
+      if (!cfg.deepHistory || hit.fullyLoaded) {
+        corrDailyCache.delete(cacheKey);
+        corrDailyCache.set(cacheKey, hit);
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
+        return corrApplyCleanDailyRows(sym, hit.rows || hit, hit.altFixes || null, cfg.metaOut, divInfo);
+      }
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL providers
@@ -261,7 +285,7 @@
     );
     const idbFull = Boolean(idbRec && (idbRec.fullyLoaded || sym.provider === "fng") && idbRows.length > 0);
     if (cacheOnly) {
-      return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut) : [];
+      return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo) : [];
     }
     if (!forceRefresh && idbFull && isDailyCacheRecordFresh(idbRec, maxAgeMs)) {
       if (isCoinbaseSymbol(sym)) {
@@ -270,15 +294,18 @@
           const updatedRec = { ...idbRec, altFixes: Array.from(altFixesMap.entries()), savedMs: Date.now() };
           await idbPutRawRecord("daily", updatedRec, false);
           if (serverSyncEnabled) serverPutCandleRecord("daily", updatedRec);
+          if (typeof saveDailyIndicatorsForSymbol === "function") {
+            saveDailyIndicatorsForSymbol(sym, idbRows, altFixesMap, divInfo).catch(() => {});
+          }
         }
       }
-      corrDailyCache.set(cacheKey, { rows: idbRows, altFixes: altFixesMap.size ? altFixesMap : null });
+      corrDailyCache.set(cacheKey, { rows: idbRows, altFixes: altFixesMap.size ? altFixesMap : null, fullyLoaded: idbFull });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;
         corrDailyCache.delete(oldest);
       }
       if (cfg.metaOut) cfg.metaOut.fromCache = true;
-      return corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut);
+      return corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo);
     }
 
     let rows = [];
@@ -471,6 +498,7 @@
     }
 
     if (rows.length > 0) {
+      const cleanRows = corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut, divInfo);
       if (saveToIdb && isSpotSymbol(sym)) {
         const rec = {
           id: sym.id,
@@ -482,14 +510,18 @@
         };
         await idbPutRawRecord("daily", rec, forceRefresh);
         if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
+        if (typeof saveDailyIndicatorsForSymbol === "function") {
+          await saveDailyIndicatorsForSymbol(sym, rows, altFixesMap, divInfo, cleanRows).catch(() => {});
+        }
       }
-      corrDailyCache.set(cacheKey, { rows, altFixes: altFixesMap.size ? altFixesMap : null });
+      corrDailyCache.set(cacheKey, { rows, altFixes: altFixesMap.size ? altFixesMap : null, fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)) });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;
         corrDailyCache.delete(oldest);
       }
+      return cleanRows;
     }
-    return corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut);
+    return [];
   }
 
   function corrCollapseToTf(rows, tf) {

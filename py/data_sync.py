@@ -23,6 +23,7 @@ import time
 from urllib.parse import quote
 
 from py import crypto_feeds
+from py import indicators as ind_calc
 from py.http_utils import fetch_json, fetch_text
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -127,6 +128,18 @@ class CandleCacheStore:
     cols = {r[1] for r in self._conn.execute("PRAGMA table_info(candles)")}
     if "alt_fixes_json" not in cols:
       self._conn.execute("ALTER TABLE candles ADD COLUMN alt_fixes_json TEXT NOT NULL DEFAULT ''")
+    self._conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS indicators (
+          sym_id TEXT PRIMARY KEY,
+          payload_json TEXT NOT NULL,
+          daily_sig TEXT NOT NULL DEFAULT '',
+          hourly_sig TEXT NOT NULL DEFAULT '',
+          tf_count INTEGER NOT NULL DEFAULT 0,
+          saved_ms INTEGER NOT NULL DEFAULT 0
+        )
+        """
+    )
     self._conn.commit()
 
   def close(self) -> None:
@@ -386,10 +399,131 @@ class CandleCacheStore:
       self._conn.commit()
     return len(final_rows)
 
+  def get_indicator(self, sym_id: str) -> dict[str, object] | None:
+    if not CANDLE_ID_RE.match(sym_id):
+      return None
+    with self._lock:
+      row = self._conn.execute(
+          "SELECT payload_json FROM indicators WHERE sym_id=?",
+          (sym_id,),
+      ).fetchone()
+    if not row:
+      return None
+    try:
+      rec = json.loads(row[0])
+      return rec if isinstance(rec, dict) and isinstance(rec.get("tfs"), dict) else None
+    except Exception:
+      return None
+
+  def get_indicators_many(self, sym_ids: list[str]) -> dict[str, dict[str, object]]:
+    if not sym_ids:
+      return {}
+    clean_ids = [sid for sid in sym_ids if CANDLE_ID_RE.match(sid)]
+    if not clean_ids:
+      return {}
+    out: dict[str, dict[str, object]] = {}
+    with self._lock:
+      for i in range(0, len(clean_ids), 400):
+        chunk = clean_ids[i : i + 400]
+        placeholders = ",".join("?" for _ in chunk)
+        cur = self._conn.execute(
+            f"SELECT sym_id, payload_json FROM indicators WHERE sym_id IN ({placeholders})",
+            chunk,
+        )
+        for sid, raw in cur.fetchall():
+          try:
+            rec = json.loads(raw)
+            if isinstance(rec, dict) and isinstance(rec.get("tfs"), dict):
+              out[str(sid)] = rec
+          except Exception:
+            continue
+    return out
+
+  def get_all_indicator_sigs(self) -> dict[str, tuple[str, str, int]]:
+    out: dict[str, tuple[str, str, int]] = {}
+    with self._lock:
+      for sid, d_sig, h_sig, saved_ms in self._conn.execute(
+          "SELECT sym_id, daily_sig, hourly_sig, saved_ms FROM indicators"
+      ).fetchall():
+        out[str(sid)] = (str(d_sig or ""), str(h_sig or ""), int(saved_ms or 0))
+    return out
+
+  def _merge_indicator_unlocked(self, partial: dict[str, object]) -> bool:
+    sid = str(partial.get("id") or "").strip()
+    tfs = partial.get("tfs")
+    if not sid or not CANDLE_ID_RE.match(sid) or not isinstance(tfs, dict) or not tfs:
+      return False
+    row = self._conn.execute(
+        "SELECT payload_json FROM indicators WHERE sym_id=?",
+        (sid,),
+    ).fetchone()
+    existing: dict[str, object] = {}
+    if row:
+      try:
+        parsed = json.loads(row[0])
+        if isinstance(parsed, dict):
+          existing = parsed
+      except Exception:
+        existing = {}
+    merged_tfs: dict[str, object] = {}
+    if isinstance(existing.get("tfs"), dict):
+      merged_tfs.update(existing["tfs"])
+    merged_tfs.update(tfs)
+    saved_ms = int(partial.get("savedMs") or int(time.time() * 1000))
+    daily_sig = str(partial["dailySig"]) if partial.get("dailySig") is not None else str(existing.get("dailySig") or "")
+    hourly_sig = str(partial["hourlySig"]) if partial.get("hourlySig") is not None else str(existing.get("hourlySig") or "")
+    d_meta = partial["dMeta"] if partial.get("dMeta") is not None else existing.get("dMeta")
+    h_meta = partial["hMeta"] if partial.get("hMeta") is not None else existing.get("hMeta")
+    final_rec: dict[str, object] = {
+        "id": sid,
+        "v": int(partial.get("v") or ind_calc.IND_CACHE_VERSION),
+        "savedMs": saved_ms,
+        "dailySig": daily_sig,
+        "hourlySig": hourly_sig,
+        "dMeta": d_meta,
+        "hMeta": h_meta,
+        "tfs": merged_tfs,
+    }
+    encoded = json.dumps(final_rec, separators=(",", ":"))
+    self._conn.execute(
+        """
+        INSERT INTO indicators (sym_id, payload_json, daily_sig, hourly_sig, tf_count, saved_ms)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(sym_id) DO UPDATE SET
+          payload_json=excluded.payload_json,
+          daily_sig=excluded.daily_sig,
+          hourly_sig=excluded.hourly_sig,
+          tf_count=excluded.tf_count,
+          saved_ms=excluded.saved_ms
+        """,
+        (sid, encoded, daily_sig, hourly_sig, len(merged_tfs), saved_ms),
+    )
+    return True
+
+  def put_indicator(self, partial: dict[str, object]) -> bool:
+    with self._lock:
+      ok = self._merge_indicator_unlocked(partial)
+      if ok:
+        self._conn.commit()
+    return ok
+
+  def put_indicators_many(self, partials: list[dict[str, object]]) -> int:
+    if not partials:
+      return 0
+    wrote = 0
+    with self._lock:
+      for p in partials:
+        if isinstance(p, dict) and self._merge_indicator_unlocked(p):
+          wrote += 1
+      if wrote:
+        self._conn.commit()
+    return wrote
+
   def stats(self, include_ids: bool = True) -> dict[str, object]:
     with self._lock:
       daily_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='daily'")]
       hourly_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='hourly'")]
+      ind_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM indicators")]
       row = self._conn.execute("SELECT MAX(saved_ms) FROM candles").fetchone()
     db_size = 0
     for suffix in ("", "-wal", "-shm"):
@@ -399,20 +533,25 @@ class CandleCacheStore:
     out: dict[str, object] = {
         "countDaily": len(daily_ids),
         "countHourly": len(hourly_ids),
+        "countIndicators": len(ind_ids),
         "dbSizeBytes": db_size,
         "updatedMs": int(row[0] or 0) if row else 0,
     }
     if include_ids:
       out["dailyIds"] = daily_ids
       out["hourlyIds"] = hourly_ids
+      out["indicatorIds"] = ind_ids
     return out
 
   def clear(self, gran: str | None = None) -> None:
     with self._lock:
       if gran in ("daily", "hourly"):
         self._conn.execute("DELETE FROM candles WHERE gran=?", (gran,))
+      elif gran == "indicators":
+        self._conn.execute("DELETE FROM indicators")
       else:
         self._conn.execute("DELETE FROM candles")
+        self._conn.execute("DELETE FROM indicators")
       self._conn.commit()
       try:
         self._conn.execute("VACUUM")
@@ -472,6 +611,7 @@ def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[st
     no_hr = bool(re.search(r"\bnoHourly:\s*true\b", block))
     close_only = bool(re.search(r"\bcloseOnly:\s*true\b", block))
     cnbc_daily_only = bool(re.search(r"\bcnbcDailyOnly:\s*true\b", block))
+    crypto_7d = bool(re.search(r"\bcrypto7d:\s*true\b", block))
     tag = tag_m.group(1) if tag_m else ""
     grp = "indices"
     if tag == "CMDTY IDX":
@@ -490,6 +630,7 @@ def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[st
         "no_hourly": no_hr or prov == "fng",
         "close_only": close_only,
         "cnbc_daily_only": cnbc_daily_only,
+        "crypto7d": crypto_7d,
         "vol_mult": 100,
         "group": grp,
         "curated": True,
@@ -636,26 +777,20 @@ def _fetch_cnbc_daily(sym: dict[str, object], existing_rows: list[list], force: 
   return parsed
 
 
-def _fetch_cnbc_hourly(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+def _fetch_cnbc_hourly(sym: dict[str, object], existing_rows: list[list], force: bool, exhausted: bool = False) -> tuple[list[list], bool]:
   now_hr = (int(time.time()) // HOUR_SEC) * HOUR_SEC
+  earliest_lim = 1262304000  # 2010-01-01T00:00:00Z
   by_ts: dict[int, list] = {} if force else {int(r[0]): r for r in existing_rows if isinstance(r, list) and len(r) >= 5}
-  is_delta = (not force) and len(by_ts) >= 150
+  reached_exh = (not force) and exhausted
+  is_delta_only = (not force) and (len(by_ts) >= 2100 or reached_exh) and bool(by_ts)
   cnbc_sym = quote(str(sym.get("cnbc_sym") or sym["id"]), safe="")
-  if is_delta:
-    latest = max(by_ts.keys())
-    ranges = [(max(latest - 2 * HOUR_SEC, now_hr - CNBC_HOURLY_CHUNK_SEC), now_hr + HOUR_SEC)]
-  else:
-    ranges = [
-        (now_hr - 2 * CNBC_HOURLY_CHUNK_SEC, now_hr - CNBC_HOURLY_CHUNK_SEC),
-        (now_hr - CNBC_HOURLY_CHUNK_SEC, now_hr + HOUR_SEC),
-    ]
-  for s_ts, e_ts in ranges:
+
+  def _pull_chunk(s_ts: int, e_ts: int) -> tuple[int, int]:
     url = f"{CNBC_BARS_API}/{cnbc_sym}/1H/{_fmt_cnbc_ts(s_ts)}/{_fmt_cnbc_ts(e_ts)}/adjusted/UTC.json"
-    try:
-      payload = fetch_json(url, timeout=15, retries=3, user_agent=BROWSER_UA)
-    except Exception:
-      continue
+    payload = fetch_json(url, timeout=15, retries=3, user_agent=BROWSER_UA)
     bars = ((payload or {}).get("barData") or {}).get("priceBars") or []
+    cnt = 0
+    min_ts = e_ts
     for b in bars:
       if not isinstance(b, dict):
         continue
@@ -683,7 +818,47 @@ def _fetch_cnbc_hourly(sym: dict[str, object], existing_rows: list[list], force:
         prev[5] += v
       else:
         by_ts[ts] = [ts, o, hi, lw, c, v]
-  return [by_ts[k] for k in sorted(by_ts.keys())]
+      cnt += 1
+      if ts < min_ts:
+        min_ts = ts
+    return cnt, min_ts
+
+  if is_delta_only:
+    latest = max(by_ts.keys())
+    try:
+      _pull_chunk(max(earliest_lim, latest - 2 * HOUR_SEC), now_hr + HOUR_SEC)
+    except Exception:
+      pass
+  else:
+    if by_ts:
+      latest = max(by_ts.keys())
+      if now_hr - latest >= HOUR_SEC:
+        try:
+          _pull_chunk(max(earliest_lim, latest - 2 * HOUR_SEC), now_hr + HOUR_SEC)
+        except Exception:
+          pass
+    c_end = (min(by_ts.keys()) - HOUR_SEC) if by_ts else (now_hr + HOUR_SEC)
+    empty_streak = 0
+    for _ in range(10):
+      if len(by_ts) >= 2400 or c_end < earliest_lim:
+        break
+      c_start = max(earliest_lim, c_end - CNBC_HOURLY_CHUNK_SEC)
+      try:
+        cnt, min_ts = _pull_chunk(c_start, c_end)
+      except Exception:
+        break
+      if cnt == 0:
+        empty_streak += 1
+        if empty_streak >= 2:
+          reached_exh = True
+          break
+      else:
+        empty_streak = 0
+      next_floor = min_ts if (cnt >= 1000 and min_ts > c_start) else c_start
+      if next_floor >= c_end:
+        break
+      c_end = next_floor - HOUR_SEC
+  return [by_ts[k] for k in sorted(by_ts.keys())], reached_exh
 
 
 def _fetch_qq_daily_chunk(qq_sym: str, end_date: str, vol_mult: int) -> list[list]:
@@ -729,7 +904,7 @@ def _fetch_qq_daily(sym: dict[str, object], existing_rows: list[list], force: bo
     by_d[r[0]] = r
   if not use_delta and len(first) >= 600:
     end_date = _add_days_iso(str(first[0][0]), -1)
-    for _ in range(8):
+    for _ in range(15):
       chunk = _fetch_qq_daily_chunk(qq_sym, end_date, vm)
       if not chunk:
         break
@@ -917,22 +1092,21 @@ def _fetch_coinbase_daily(
   return rows, alt_fixes, stale_runs
 
 
-def _fetch_coinbase_hourly(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+def _fetch_coinbase_hourly(sym: dict[str, object], existing_rows: list[list], force: bool, exhausted: bool = False) -> tuple[list[list], bool]:
   now_hr = (int(time.time()) // HOUR_SEC) * HOUR_SEC
+  earliest_lim = 1437350400  # 2015-07-20T00:00:00Z
   by_ts: dict[int, list] = {} if force else {int(r[0]): r for r in existing_rows if isinstance(r, list) and len(r) >= 5}
-  max_chunks = 1 if ((not force) and len(by_ts) >= 450) else 3
-  c_end = now_hr
-  for i in range(max_chunks):
-    c_start = c_end - 299 * HOUR_SEC
-    s_iso = datetime.datetime.fromtimestamp(c_start, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    e_iso = datetime.datetime.fromtimestamp(c_end, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+  reached_exh = (not force) and exhausted
+  is_delta_only = (not force) and (len(by_ts) >= 2400 or reached_exh) and bool(by_ts)
+
+  def _pull_cb(s_ts: int, e_ts: int) -> int:
+    s_iso = datetime.datetime.fromtimestamp(s_ts, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    e_iso = datetime.datetime.fromtimestamp(e_ts, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     url = f"{CB_API}/products/{quote(str(sym['id']), safe='')}/candles?granularity=3600&start={s_iso}&end={e_iso}"
-    try:
-      arr = fetch_json(url, timeout=15)
-    except Exception:
-      break
+    arr = fetch_json(url, timeout=15)
     if not isinstance(arr, list) or not arr:
-      break
+      return 0
+    cnt = 0
     for item in arr:
       if not isinstance(item, list) or len(item) < 6:
         continue
@@ -940,10 +1114,47 @@ def _fetch_coinbase_hourly(sym: dict[str, object], existing_rows: list[list], fo
       lo, hi, op, cl, vol = float(item[1]), float(item[2]), float(item[3]), float(item[4]), float(item[5])
       if cl > 0:
         by_ts[ts] = [ts, op, hi, lo, cl, max(0.0, vol)]
-    c_end = c_start - HOUR_SEC
-    if i < max_chunks - 1:
-      time.sleep(0.08)
-  return [by_ts[k] for k in sorted(by_ts.keys())]
+        cnt += 1
+    return cnt
+
+  if by_ts:
+    latest = max(by_ts.keys())
+    if latest < now_hr - HOUR_SEC:
+      tip_end = now_hr
+      for i in range(3 if is_delta_only else 2):
+        if tip_end <= latest:
+          break
+        tip_start = max(latest - HOUR_SEC, tip_end - 299 * HOUR_SEC)
+        try:
+          _pull_cb(tip_start, tip_end)
+        except Exception:
+          break
+        tip_end = tip_start - HOUR_SEC
+        if tip_end > latest:
+          time.sleep(0.06)
+
+  if (not is_delta_only) and len(by_ts) < 2600:
+    c_end = (min(by_ts.keys()) - HOUR_SEC) if by_ts else now_hr
+    empty_streak = 0
+    for i in range(10):
+      if len(by_ts) >= 2600 or c_end < earliest_lim:
+        break
+      c_start = max(earliest_lim, c_end - 299 * HOUR_SEC)
+      try:
+        cnt = _pull_cb(c_start, c_end)
+      except Exception:
+        break
+      if cnt == 0:
+        empty_streak += 1
+        if empty_streak >= 2:
+          reached_exh = True
+          break
+      else:
+        empty_streak = 0
+      c_end = c_start - HOUR_SEC
+      if i < 9 and len(by_ts) < 2600:
+        time.sleep(0.06)
+  return [by_ts[k] for k in sorted(by_ts.keys())], reached_exh
 
 
 def _fetch_fng_daily(sym: dict[str, object]) -> list[list]:
@@ -1013,14 +1224,22 @@ def sync_symbol_to_store(
     if (not force) and meta and meta["fullyLoaded"] and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
       d_fresh = True
       d_cnt = int(meta["barCount"])
+      rec = store.get(sid, "daily") or {}
+      existing_rows = rec.get("rows") or []
+      existing_af = rec.get("altFixes") or []
       if prov == "coinbase":
-        rec = store.get(sid, "daily") or {}
-        existing_rows = rec.get("rows") or []
-        existing_af = rec.get("altFixes") or []
         new_af, stale_runs = collect_coinbase_stale_alt_fixes(sid, existing_rows, existing_af, force=False)
         if len(new_af) > len(existing_af):
           store.put(sid, "daily", existing_rows, alt_fixes=new_af, fully_loaded=True, overwrite=False)
+          existing_af = new_af
           d_fresh = False
+      if existing_rows:
+        ind_cur = store.get_indicator(sid)
+        want_sig = f"{len(existing_rows)}|{existing_rows[0][0]}|{existing_rows[-1][0]}|{existing_rows[-1][4]}|{len(existing_af)}"
+        if not ind_cur or ind_cur.get("dailySig") != want_sig:
+          part = ind_calc.compute_daily_indicator_partial(sym, existing_rows, existing_af, saved_ms=int(meta["savedMs"]))
+          if part:
+            store.put_indicator(part)
     else:
       rec = store.get(sid, "daily") or {}
       existing = rec.get("rows") or []
@@ -1039,27 +1258,58 @@ def sync_symbol_to_store(
           rows = []
         if rows:
           d_cnt = store.put(sid, "daily", rows, alt_fixes=alt_fixes, fully_loaded=True, overwrite=force)
+          saved_rec = store.get(sid, "daily") or {}
+          part = ind_calc.compute_daily_indicator_partial(
+              sym,
+              saved_rec.get("rows") or rows,
+              saved_rec.get("altFixes") or alt_fixes,
+              saved_ms=int(saved_rec.get("savedMs") or now_ms),
+          )
+          if part:
+            store.put_indicator(part)
       except Exception as exc:
         err = str(exc)
 
   if want_hourly:
     meta = store.get_meta(sid, "hourly")
-    if (not force) and meta and int(meta["barCount"]) >= 120 and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
+    min_hr_bars = 1 if (meta and meta.get("exhausted")) else (120 if prov == "qq" else 2100)
+    if (not force) and meta and int(meta["barCount"]) >= min_hr_bars and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
       h_fresh = True
       h_cnt = int(meta["barCount"])
+      h_rec = store.get(sid, "hourly") or {}
+      h_rows = h_rec.get("rows") or []
+      if h_rows:
+        ind_cur = store.get_indicator(sid)
+        want_hsig = f"{len(h_rows)}|{h_rows[0][0]}|{h_rows[-1][0]}|{h_rows[-1][4]}"
+        if not ind_cur or ind_cur.get("hourlySig") != want_hsig:
+          part = ind_calc.compute_hourly_indicator_partial(sym, h_rows, saved_ms=int(meta["savedMs"]))
+          if part:
+            store.put_indicator(part)
     else:
-      existing = (store.get(sid, "hourly") or {}).get("rows") or []
+      h_rec = store.get(sid, "hourly") or {}
+      existing = h_rec.get("rows") or []
+      was_exh = bool(h_rec.get("exhausted"))
+      is_exh = prov == "qq"
       try:
         if prov == "cnbc":
-          rows = _fetch_cnbc_hourly(sym, existing, force)
+          rows, is_exh = _fetch_cnbc_hourly(sym, existing, force, exhausted=was_exh)
         elif prov == "qq":
           rows = _fetch_qq_hourly(sym, existing, force)
+          is_exh = True
         elif prov == "coinbase":
-          rows = _fetch_coinbase_hourly(sym, existing, force)
+          rows, is_exh = _fetch_coinbase_hourly(sym, existing, force, exhausted=was_exh)
         else:
           rows = []
         if rows:
-          h_cnt = store.put(sid, "hourly", rows, fully_loaded=True, exhausted=(prov == "qq"), overwrite=force)
+          h_cnt = store.put(sid, "hourly", rows, fully_loaded=True, exhausted=is_exh, overwrite=force)
+          saved_rec = store.get(sid, "hourly") or {}
+          part = ind_calc.compute_hourly_indicator_partial(
+              sym,
+              saved_rec.get("rows") or rows,
+              saved_ms=int(saved_rec.get("savedMs") or now_ms),
+          )
+          if part:
+            store.put_indicator(part)
       except Exception as exc:
         if not err:
           err = str(exc)
@@ -1287,6 +1537,7 @@ def main(argv: list[str] | None = None) -> int:
   ap.add_argument("--limit", type=int, default=0, help="Optional max symbols to process (0 = unlimited)")
   ap.add_argument("--symbols", default="", help="Optional comma-separated explicit symbol IDs (e.g. BTC-USD,US:AAPL,.SPX)")
   ap.add_argument("--db", type=Path, default=DEFAULT_DB_PATH, help=f"SQLite cache path (default: {DEFAULT_DB_PATH})")
+  ap.add_argument("--recompute-indicators", action="store_true", help="Recompute & cache MA/MACD across all 20 timeframes for all cached symbols and exit")
   ap.add_argument("--stats", action="store_true", help="Show cache stats and exit")
   args = ap.parse_args(argv)
 
@@ -1294,9 +1545,48 @@ def main(argv: list[str] | None = None) -> int:
   if args.stats:
     st = store.stats(include_ids=False)
     print(f"Cache: {store.path}")
-    print(f"  Daily (1D-1Y):   {st['countDaily']:,} symbols")
-    print(f"  Hourly (1H-12H): {st['countHourly']:,} symbols")
-    print(f"  Disk size:       {st['dbSizeBytes'] / (1024 * 1024):.2f} MB")
+    print(f"  Daily (1D-1Y):       {st['countDaily']:,} symbols")
+    print(f"  Hourly (1H-12H):     {st['countHourly']:,} symbols")
+    print(f"  Indicators (20 TFs): {st['countIndicators']:,} symbols")
+    print(f"  Disk size:           {st['dbSizeBytes'] / (1024 * 1024):.2f} MB")
+    store.close()
+    return 0
+
+  if args.recompute_indicators:
+    all_syms = {str(s["id"]): s for s in load_all_symbols(BASE_DIR, scope="all", include_live_coinbase=False)}
+    st = store.stats(include_ids=True)
+    all_ids = sorted(set(st["dailyIds"]) | set(st["hourlyIds"]))
+    t_ind0 = time.monotonic()
+    rebuilt = 0
+    for i in range(0, len(all_ids), 100):
+      chunk = all_ids[i : i + 100]
+      d_map = store.get_many(chunk, "daily")
+      h_map = store.get_many(chunk, "hourly")
+      partials: list[dict[str, object]] = []
+      for sid in chunk:
+        sym = all_syms.get(sid) or {"id": sid, "provider": "coinbase" if sid.endswith("-USD") else "cnbc"}
+        if sid in d_map:
+          p = ind_calc.compute_daily_indicator_partial(
+              sym,
+              d_map[sid]["rows"],
+              d_map[sid].get("altFixes"),
+              saved_ms=int(d_map[sid].get("savedMs") or 0),
+          )
+          if p:
+            partials.append(p)
+        if sid in h_map:
+          p = ind_calc.compute_hourly_indicator_partial(
+              sym,
+              h_map[sid]["rows"],
+              saved_ms=int(h_map[sid].get("savedMs") or 0),
+          )
+          if p:
+            partials.append(p)
+      if partials:
+        store.put_indicators_many(partials)
+        rebuilt += len(chunk)
+    st2 = store.stats(include_ids=False)
+    print(f"Recomputed full-history indicators for {rebuilt:,} symbol(s) in {time.monotonic() - t_ind0:.1f}s -> {st2['countIndicators']:,} cached ({st2['dbSizeBytes'] / (1024 * 1024):.2f} MB)")
     store.close()
     return 0
 
@@ -1334,6 +1624,7 @@ def main(argv: list[str] | None = None) -> int:
 
   if (not args.force) and want_daily and total >= 2:
     all_meta = store.get_all_meta("daily")
+    all_ind_sigs = store.get_all_indicator_sigs()
     now_ms = int(time.time() * 1000)
     cutoff_iso = _add_days_iso(_utc_today_iso(), -5)
     cnbc_cands: list[dict[str, object]] = []
@@ -1346,7 +1637,10 @@ def main(argv: list[str] | None = None) -> int:
       meta = all_meta.get(sid)
       if meta and meta["fullyLoaded"] and int(meta["barCount"]) >= 2:
         if (now_ms - int(meta["savedMs"])) <= daily_ttl_ms:
-          if has_hr:
+          has_daily_ind = bool(all_ind_sigs.get(sid, ("", "", 0))[0])
+          if not has_daily_ind:
+            work_queue.append((sym, args.tf_mode, None))
+          elif has_hr:
             work_queue.append((sym, "hourly", (int(meta["barCount"]), False, False)))
           elif prov == "coinbase":
             work_queue.append((sym, args.tf_mode, None))
@@ -1382,6 +1676,7 @@ def main(argv: list[str] | None = None) -> int:
         q_map = _fetch_cnbc_batch_quotes(b_syms) if kind == "cnbc" else _fetch_qq_batch_quotes(b_syms)
         rec_map = store.get_many([str(s["id"]) for s in b_syms], "daily")
         writes: list[tuple[str, list[list] | None, int]] = []
+        ind_writes: list[dict[str, object]] = []
         applied_ok: list[tuple[dict[str, object], bool, int]] = []
         fallbacks: list[dict[str, object]] = []
         ts_now_ms = int(time.time() * 1000)
@@ -1397,9 +1692,14 @@ def main(argv: list[str] | None = None) -> int:
             fallbacks.append(s)
             continue
           writes.append((sid, next_rows if changed else None, ts_now_ms))
+          part = ind_calc.compute_daily_indicator_partial(s, next_rows, rec.get("altFixes"), saved_ms=ts_now_ms)
+          if part:
+            ind_writes.append(part)
           applied_ok.append((s, changed, len(next_rows)))
         if writes:
           store.put_many_daily(writes)
+        if ind_writes:
+          store.put_indicators_many(ind_writes)
         return writes, applied_ok, fallbacks
 
       with ThreadPoolExecutor(max_workers=min(workers_n, len(batches))) as pool:
@@ -1470,6 +1770,6 @@ def main(argv: list[str] | None = None) -> int:
 
   st = store.stats(include_ids=False)
   batch_note = f", batch_daily={batch_ok}" if batch_ok else ""
-  print(f"Done in {time.monotonic() - t0:.1f}s: synced={synced}, fresh={fresh}, failed={failed}{batch_note} | Cache: {st['countDaily']:,} daily, {st['countHourly']:,} hourly ({st['dbSizeBytes']/(1024*1024):.2f} MB)")
+  print(f"Done in {time.monotonic() - t0:.1f}s: synced={synced}, fresh={fresh}, failed={failed}{batch_note} | Cache: {st['countDaily']:,} daily, {st['countHourly']:,} hourly, {st['countIndicators']:,} ind ({st['dbSizeBytes']/(1024*1024):.2f} MB)")
   store.close()
   return 0

@@ -139,25 +139,35 @@
     const cfg = opts && typeof opts === "object" ? opts : {};
     const cacheOnly = Boolean(cfg.cacheOnly);
     const forceRefresh = Boolean(cfg.forceRefresh);
+    const deepHistory = Boolean(cfg.deepHistory);
     const saveToIdb = cfg.saveToIdb !== false;
     const signal = cfg.signal;
     const maxAgeMs = Number.isFinite(cfg.maxAgeMs) ? cfg.maxAgeMs : 60 * 60 * 1000;
+    const deepMinBars = sym.provider === "qq" ? 120 : 2100;
+    const deepTargetBars = sym.provider === "qq" ? 600 : 2400;
 
     if (!forceRefresh) {
-      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length >= 200) {
+      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length >= (deepHistory ? (hourlyExhausted ? 1 : deepMinBars) : 200)) {
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return volApplyCleanHourlyRows(sym, HOURLY);
       }
       const cachedSt = symbolCache.get(sym.id);
-      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length >= 200) {
+      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length >= (deepHistory ? (cachedSt.hourlyExhausted ? 1 : deepMinBars) : 200)) {
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
         return volApplyCleanHourlyRows(sym, cachedSt.hourly);
       }
     }
     const cacheKey = `${sym.id}|${utcTodayIso()}`;
     if (!forceRefresh && volHourlyCache.has(cacheKey)) {
       const hit = volHourlyCache.get(cacheKey);
-      volHourlyCache.delete(cacheKey);
-      volHourlyCache.set(cacheKey, hit);
-      return volApplyCleanHourlyRows(sym, hit);
+      const hitRows = Array.isArray(hit) ? hit : (hit && Array.isArray(hit.rows) ? hit.rows : []);
+      const hitExh = Boolean(hit && hit.exhausted);
+      if (hitRows.length >= (deepHistory ? (hitExh ? 1 : deepMinBars) : 120)) {
+        volHourlyCache.delete(cacheKey);
+        volHourlyCache.set(cacheKey, hit);
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
+        return volApplyCleanHourlyRows(sym, hitRows);
+      }
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL hourly-capable providers
@@ -174,11 +184,19 @@
     } catch (_) {}
 
     const idbRows = (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) ? idbRec.rows : [];
+    // Deep hourly history target (~2600 1H bars) guarantees MA5(2048) on 1H and ~220+ bars on 12H for converged MACD
+    const minCachedBars = deepHistory
+      ? (Boolean(idbRec && idbRec.exhausted) ? 1 : deepMinBars)
+      : 120;
     if (cacheOnly) {
-      return idbRows.length > 0 ? volApplyCleanHourlyRows(sym, idbRows) : [];
+      if (idbRows.length > 0) return volApplyCleanHourlyRows(sym, idbRows);
+      const cachedSt = symbolCache.get(sym.id);
+      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length) return volApplyCleanHourlyRows(sym, cachedSt.hourly);
+      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length) return volApplyCleanHourlyRows(sym, HOURLY);
+      return [];
     }
-    if (!forceRefresh && idbRows.length >= 120 && isHourlyCacheRecordFresh(idbRec, maxAgeMs)) {
-      volHourlyCache.set(cacheKey, idbRows);
+    if (!forceRefresh && idbRows.length >= minCachedBars && isHourlyCacheRecordFresh(idbRec, maxAgeMs)) {
+      volHourlyCache.set(cacheKey, { rows: idbRows, exhausted: Boolean(idbRec && idbRec.exhausted) });
       if (volHourlyCache.size > VOL_CACHE_MAX) {
         const oldest = volHourlyCache.keys().next().value;
         volHourlyCache.delete(oldest);
@@ -188,31 +206,75 @@
     }
 
     let rows = [];
+    let reachedExhausted = Boolean(!forceRefresh && idbRec && idbRec.exhausted);
     const cur = nowHourTs();
     const byTs = new Map();
     if (!forceRefresh) {
-      for (const r of idbRows) {
-        if (r && Number.isFinite(r[0]) && Number.isFinite(r[4]) && r[4] > 0) byTs.set(r[0], r);
-      }
+      const seedFrom = (arr) => {
+        if (!Array.isArray(arr)) return;
+        for (const r of arr) {
+          if (r && Number.isFinite(r[0]) && Number.isFinite(r[4]) && r[4] > 0) byTs.set(r[0], r);
+        }
+      };
+      seedFrom(idbRows);
+      const cachedSt = symbolCache.get(sym.id);
+      if (cachedSt && cachedSt.hourly && cachedSt.hourly.length) seedFrom(cachedSt.hourly);
+      if (activeSymbol && sym.id === activeSymbol.id && HOURLY.length) seedFrom(HOURLY);
     }
-    const existingLatest = byTs.size > 0 ? idbRows[idbRows.length - 1][0] : null;
+    let existingEarliest = null;
+    let existingLatest = null;
+    for (const ts of byTs.keys()) {
+      if (existingEarliest === null || ts < existingEarliest) existingEarliest = ts;
+      if (existingLatest === null || ts > existingLatest) existingLatest = ts;
+    }
 
     if (sym.provider === "cnbc") {
-      const isDelta = !forceRefresh && byTs.size >= 150 && existingLatest !== null;
       const chunkSec = cnbcHourlyChunkSec(sym);
-      const ranges = isDelta
-        ? [[Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), cur + HOUR_SEC]]
-        : [
-            [cur - 2 * chunkSec, cur - chunkSec],
-            [cur - chunkSec, cur + HOUR_SEC],
-          ];
-      for (const [sTs, eTs] of ranges) {
+      const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2100 : 150) || reachedExhausted);
+      if (isDeltaOnly) {
+        const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
         try {
-          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(eTs, true), "UTC", signal);
+          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
           const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
           for (const r of parsed) byTs.set(r[0], r);
         } catch (e) {
           if (signal && signal.aborted) throw e;
+        }
+      } else {
+        // First refresh tip if we already have older rows, then walk backward until deepTargetBars or exhaustion
+        if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
+          try {
+            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
+            const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+            for (const r of parsed) byTs.set(r[0], r);
+          } catch (e) {
+            if (signal && signal.aborted) throw e;
+          }
+        }
+        const maxChunks = deepHistory ? 10 : 2;
+        const targetBars = deepHistory ? deepTargetBars : 900;
+        let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : (cur + HOUR_SEC);
+        let emptyStreak = 0;
+        for (let ci = 0; ci < maxChunks && cEnd >= STOCK_HOURLY_EARLIEST_TS; ci++) {
+          if (byTs.size >= targetBars) break;
+          const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
+          try {
+            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
+            const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+            for (const r of parsed) byTs.set(r[0], r);
+            if (!parsed.length) {
+              emptyStreak++;
+              if (emptyStreak >= 2) { reachedExhausted = true; break; }
+            } else {
+              emptyStreak = 0;
+            }
+            const nextFloor = parsed.length >= 1000 && minTs > cStart ? minTs : cStart;
+            if (nextFloor >= cEnd) break;
+            cEnd = nextFloor - HOUR_SEC;
+          } catch (e) {
+            if (signal && signal.aborted) throw e;
+            break;
+          }
         }
       }
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
@@ -237,23 +299,50 @@
           byTs.set(ts, [ts, op, hi, lo, c, Number.isFinite(v) && v >= 0 ? v * vm : 0]);
         }
         rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        reachedExhausted = true;
       } else {
         rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
       }
     } else {
-      const needMore = forceRefresh || byTs.size < 450 || (existingLatest !== null && existingLatest < cur - 2 * HOUR_SEC);
-      if (needMore) {
-        let cEnd = cur;
-        const maxChunks = (!forceRefresh && byTs.size >= 450) ? 1 : 3; // ~900 1H bars (~37d, ~225 4H bars)
-        for (let i = 0; i < maxChunks; i++) {
-          const cStart = cEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC;
+      const targetBars = deepHistory ? 2600 : 850;
+      const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2400 : 450) || reachedExhausted);
+      // 1) Fetch recent delta tip if we already have cached history
+      if (existingLatest !== null && existingLatest < cur - HOUR_SEC) {
+        let tipEnd = cur;
+        const tipChunks = isDeltaOnly ? 3 : 2;
+        for (let i = 0; i < tipChunks && tipEnd > existingLatest; i++) {
+          const tipStart = Math.max(existingLatest - HOUR_SEC, tipEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC);
+          try {
+            const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, tipStart, tipEnd, signal || null, { healStale: true });
+            const parsed = parseHourlyPayload(payload, cur);
+            for (const r of parsed) byTs.set(r[0], r);
+            tipEnd = tipStart - HOUR_SEC;
+            if (tipEnd > existingLatest && i < tipChunks - 1) await sleep(50);
+          } catch (e) {
+            if (signal && signal.aborted) throw e;
+            break;
+          }
+        }
+      }
+      // 2) Walk backwards to collect full deep hourly history (up to 10 chunks = ~3000 1H bars)
+      if (!isDeltaOnly && byTs.size < targetBars) {
+        let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : cur;
+        const maxChunks = deepHistory ? 10 : 3;
+        let emptyStreak = 0;
+        for (let i = 0; i < maxChunks && byTs.size < targetBars && cEnd >= EARLIEST_TS; i++) {
+          const cStart = Math.max(EARLIEST_TS, cEnd - (MAX_CANDLES_PER_REQ - 1) * HOUR_SEC);
           try {
             const payload = await fetchCoinbaseCandles(sym.id, HOUR_SEC, cStart, cEnd, signal || null, { healStale: true });
             const parsed = parseHourlyPayload(payload, cur);
-            if (!parsed.length) break;
-            for (const r of parsed) byTs.set(r[0], r);
+            if (!parsed.length) {
+              emptyStreak++;
+              if (emptyStreak >= 2) { reachedExhausted = true; break; }
+            } else {
+              emptyStreak = 0;
+              for (const r of parsed) byTs.set(r[0], r);
+            }
             cEnd = cStart - HOUR_SEC;
-            if (i < maxChunks - 1) await sleep(60);
+            if (i < maxChunks - 1 && byTs.size < targetBars) await sleep(50);
           } catch (e) {
             if (signal && signal.aborted) throw e;
             break;
@@ -272,14 +361,17 @@
           altFixes: idbRec && Array.isArray(idbRec.altFixes) ? idbRec.altFixes : undefined,
           earliestTs: rows[0][0],
           latestTs: rows[rows.length - 1][0],
-          exhausted: Boolean(sym.provider === "qq" || (idbRec && idbRec.exhausted)),
+          exhausted: Boolean(reachedExhausted || sym.provider === "qq"),
           histVer: HOURLY_HIST_VERSION,
           savedMs: Date.now(),
         };
         await idbPutRawRecord("hourly", rec, forceRefresh);
         if (serverSyncEnabled) serverPutCandleRecord("hourly", rec);
+        if (typeof saveHourlyIndicatorsForSymbol === "function") {
+          await saveHourlyIndicatorsForSymbol(sym, rows).catch(() => {});
+        }
       }
-      volHourlyCache.set(cacheKey, rows);
+      volHourlyCache.set(cacheKey, { rows, exhausted: Boolean(reachedExhausted || sym.provider === "qq") });
       if (volHourlyCache.size > VOL_CACHE_MAX) {
         const oldest = volHourlyCache.keys().next().value;
         volHourlyCache.delete(oldest);
