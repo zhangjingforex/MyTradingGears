@@ -1863,6 +1863,72 @@ def run_all(shots_dir=None):
             "cached_24k_scan_sec": cached_scan_sec,
         }
 
+        # 8m. Bar-chart right-click menu -> Symbol Info modal (ETF base ticker, stock fundamentals, crypto & Escape)
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BITU"})
+        wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BITU' && document.getElementById('readout')?.innerText.includes('Vol')", 25, "BITU load for Symbol Info")
+        time.sleep(0.4)
+        rect_si = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return {l: r.left, t: r.top, w: r.width, h: r.height}; })()")
+        cdp.eval(f"document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{ bubbles: true, cancelable: true, clientX: {rect_si['l'] + rect_si['w'] * 0.45}, clientY: {rect_si['t'] + rect_si['h'] * 0.35} }}))")
+        time.sleep(0.2)
+        si_ctx = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert any("Symbol Info (BITU)" in x for x in si_ctx), f"Missing 'Symbol Info (BITU)' in chart right-click menu: {si_ctx}"
+        cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).find(el => el.textContent.includes('Symbol Info (BITU)'))?.click()")
+        wait_for(cdp, "!document.getElementById('syminfo-modal')?.hidden && !(document.getElementById('syminfo-body')?.textContent || '').includes('Fetching live details')", 12, "BITU Symbol Info loaded")
+        time.sleep(0.2)
+        bitu_info = cdp.eval("""(() => ({
+          ticker: document.getElementById('syminfo-ticker')?.textContent?.trim(),
+          badges: Array.from(document.querySelectorAll('#syminfo-badges .corr-badge')).map(b => b.textContent.trim()),
+          baseSym: document.querySelector('.syminfo-base-sym')?.textContent?.trim() || '',
+          hasLevNote: Boolean(document.querySelector('.syminfo-lev-note')),
+          openBaseTxt: document.getElementById('syminfo-open-base-btn')?.textContent?.trim() || '',
+          desc: document.getElementById('syminfo-desc-text')?.textContent?.trim() || '',
+        }))()""")
+        assert bitu_info["ticker"] == "BITU" and bitu_info["baseSym"] == "BTC/USD" and bitu_info["hasLevNote"] and "BTC/USD" in bitu_info["openBaseTxt"] and len(bitu_info["desc"]) > 30, (
+            f"BITU Symbol Info mismatch: {bitu_info}"
+        )
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "25_symbol_info_etf.png")
+
+        # Click "Open BTC/USD Chart ->" inside Symbol Info modal -> jumps to BTC/USD & closes modal
+        cdp.eval("document.getElementById('syminfo-open-base-btn')?.click()")
+        wait_for(cdp, "document.getElementById('syminfo-modal')?.hidden === true && document.getElementById('sym-label')?.textContent === 'BTC/USD'", 15, "Jump from BITU Symbol Info to BTC/USD")
+
+        # Open Symbol Info on SPY (1x index ETF -> SPX) & AAPL (stock -> Market Cap + Wikipedia summary)
+        cdp.eval("window.__mtgOpenSymbolInfo('US:SPY')")
+        wait_for(cdp, "!document.getElementById('syminfo-modal')?.hidden && !(document.getElementById('syminfo-body')?.textContent || '').includes('Fetching live details')", 12, "SPY Symbol Info loaded")
+        spy_info = cdp.eval("""(() => ({
+          ticker: document.getElementById('syminfo-ticker')?.textContent?.trim(),
+          baseSym: document.querySelector('.syminfo-base-sym')?.textContent?.trim() || '',
+          bodyTxt: document.getElementById('syminfo-body')?.textContent || '',
+        }))()""")
+        assert spy_info["ticker"] == "SPY" and spy_info["baseSym"] == "SPX" and ("S&P 500" in spy_info["bodyTxt"]), f"SPY Symbol Info mismatch: {spy_info}"
+
+        cdp.eval("window.__mtgOpenSymbolInfo('US:AAPL')")
+        wait_for(cdp, "!document.getElementById('syminfo-modal')?.hidden && !(document.getElementById('syminfo-body')?.textContent || '').includes('Fetching live details')", 12, "AAPL Symbol Info loaded")
+        time.sleep(0.15)
+        aapl_info = cdp.eval("""(() => ({
+          ticker: document.getElementById('syminfo-ticker')?.textContent?.trim(),
+          name: document.querySelector('.syminfo-name')?.textContent?.trim() || '',
+          desc: document.getElementById('syminfo-desc-text')?.textContent?.trim() || '',
+          bodyTxt: document.getElementById('syminfo-body')?.textContent || '',
+        }))()""")
+        assert aapl_info["ticker"] == "AAPL" and "Apple" in aapl_info["name"] and "Market Cap" in aapl_info["bodyTxt"] and len(aapl_info["desc"]) > 50, (
+            f"AAPL Symbol Info mismatch: {aapl_info}"
+        )
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "26_symbol_info_stock.png")
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('syminfo-modal')?.hidden === true"), "Escape did not close Symbol Info modal"
+        results["symbol_info_modal"] = {
+            "status": "PASS",
+            "bitu_base": bitu_info["baseSym"],
+            "spy_base": spy_info["baseSym"],
+            "aapl_name": aapl_info["name"],
+        }
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

@@ -449,6 +449,20 @@
       <div class="scan-results" id="sync-log"></div>
     </div>
   </div>
+  <div class="corr-backdrop" id="syminfo-modal" hidden>
+    <div class="corr-card syminfo-card" role="dialog" aria-modal="true" aria-label="Symbol Info">
+      <div class="corr-hdr">
+        <div class="corr-hdr-left">
+          <span class="corr-title syminfo-ticker" id="syminfo-ticker">&mdash;</span>
+          <span class="syminfo-badges" id="syminfo-badges"></span>
+        </div>
+        <div class="corr-hdr-acts">
+          <button type="button" class="corr-close" id="syminfo-close" title="Close (Esc)" aria-label="Close">&times;</button>
+        </div>
+      </div>
+      <div class="syminfo-body" id="syminfo-body"></div>
+    </div>
+  </div>
   <div class="wl-hover-pop" id="wl-hover-pop" role="tooltip" hidden></div>
   <div class="nl-hover-pop" id="nl-hover-pop" role="tooltip" hidden></div>
   <div class="nl-confirm-backdrop" id="nl-confirm-modal" hidden>

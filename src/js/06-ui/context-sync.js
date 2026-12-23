@@ -143,6 +143,9 @@
       if (replayBlind) {
         addItem("Reveal hidden symbol", () => revealBlindReplay());
       } else {
+        addItem(`Symbol Info (${activeSymbol.label})\u2026`, () => {
+          if (typeof openSymbolInfoModal === "function") openSymbolInfoModal(activeSymbol);
+        }, { hint: "Alt+I" });
         const inWl = watchlist.some((x) => wlItemMatches(x, activeSymbol.id));
         const wlTarget = watchlists.length > 1 ? `"${activeWatchlist().name}"` : "watchlist";
         addItem(inWl ? `Remove ${activeSymbol.label} from ${wlTarget}` : `Add ${activeSymbol.label} to ${wlTarget}`, () => {

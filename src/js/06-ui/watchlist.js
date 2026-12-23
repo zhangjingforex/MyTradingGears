@@ -1463,6 +1463,9 @@
     if (!replayBlind && typeof openVolModal === "function") {
       addItem(`Volatility chart (${it.sym.label})`, () => openVolModal(it.sym));
     }
+    if (!replayBlind && typeof openSymbolInfoModal === "function") {
+      addItem(`Symbol Info (${it.sym.label})\u2026`, () => openSymbolInfoModal(it.sym));
+    }
     const wlName = activeWatchlist().name;
     addItem(`Remove ${it.sym.label} from "${wlName}"`, () => {
       removeSymbolFromWatchlistConfirmed(it.sym.id, null);

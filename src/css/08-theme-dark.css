@@ -173,5 +173,8 @@
     .sync-resume-bar { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
     .sync-mini-pill { background: rgba(56, 189, 248, 0.18) !important; border-color: rgba(56, 189, 248, 0.5) !important; color: #7dd3fc !important; }
     .sync-mini-pill.paused { background: rgba(245, 158, 11, 0.2) !important; border-color: rgba(245, 158, 11, 0.5) !important; color: #fbbf24 !important; }
+    .syminfo-base-card { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.42); }
+    .syminfo-base-k { color: #7dd3fc; }
+    .syminfo-lev-note { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.42); color: #fcd34d; }
     .vol-side-tabs { background: rgba(255, 255, 255, 0.92); }
   }

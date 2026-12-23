@@ -574,8 +574,179 @@
     border-color: #fcd34d !important;
     color: #b45309 !important;
   }
+
+  /* Symbol Info / Detailed Description Modal */
+  .syminfo-card {
+    width: min(760px, calc(100vw - 24px));
+    height: auto;
+    max-height: min(760px, calc(100vh - 28px));
+  }
+  .syminfo-ticker {
+    font-family: var(--mono);
+    font-size: 15px !important;
+    margin-right: 2px;
+  }
+  .syminfo-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .syminfo-badges .corr-badge { margin-left: 0; height: 22px; font-size: 10.5px; }
+  .syminfo-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    background: var(--bg);
+  }
+  .syminfo-hero {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .syminfo-hero-left { min-width: 0; }
+  .syminfo-name {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.25;
+  }
+  .syminfo-sub {
+    margin-top: 3px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .syminfo-hero-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    flex-shrink: 0;
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .syminfo-px { font-size: 17px; font-weight: 700; color: var(--text); }
+  .syminfo-chg { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .syminfo-chg.up { color: var(--up); }
+  .syminfo-chg.down { color: var(--down); }
+  .syminfo-base-card {
+    background: #f0f9ff;
+    border: 1px solid #7dd3fc;
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .syminfo-base-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .syminfo-base-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .syminfo-base-k {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #0369a1;
+  }
+  .syminfo-base-valrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .syminfo-base-sym {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .syminfo-base-desc {
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .syminfo-base-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .syminfo-lev-note {
+    font-size: 11px;
+    line-height: 1.4;
+    color: #92400e;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    border-radius: 5px;
+    padding: 5px 8px;
+  }
+  .syminfo-sec {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .syminfo-sec-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+  .syminfo-sec-meta {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .syminfo-desc-p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--text);
+  }
+  .syminfo-desc-sub {
+    margin: 2px 0 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--muted);
+  }
+  .syminfo-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .syminfo-stat-v { font-size: 12.5px !important; }
+  .syminfo-meta-row {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--muted);
+    padding-top: 6px;
+    border-top: 1px solid var(--grid);
+    word-break: break-word;
+  }
   @media (max-width: 720px) {
     .scan-card { width: calc(100vw - 10px); height: calc(100vh - 14px); }
+    .syminfo-card { width: calc(100vw - 12px); max-height: calc(100vh - 16px); }
+    .syminfo-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .scan-row { padding: 10px 10px; gap: 8px; }
     .scan-filter-in { width: 118px; }
     .scan-wl-name-in { width: 145px; }

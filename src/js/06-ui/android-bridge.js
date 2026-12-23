@@ -786,6 +786,7 @@
     if (volModal && !volModal.hidden) return false;
     if (scanModal && !scanModal.hidden) return false;
     if (syncModal && !syncModal.hidden) return false;
+    if (symInfoModal && !symInfoModal.hidden) return false;
     if (symPop && !symPop.hidden) return false;
     if (ctxMenu && !ctxMenu.hidden) return false;
     return true;
@@ -903,6 +904,10 @@
       }
       if (syncModal && !syncModal.hidden && typeof closeSyncModal === "function") {
         closeSyncModal();
+        return true;
+      }
+      if (symInfoModal && !symInfoModal.hidden && typeof closeSymbolInfoModal === "function") {
+        closeSymbolInfoModal();
         return true;
       }
       if (symPop && !symPop.hidden && typeof closeSymbolPicker === "function") {
