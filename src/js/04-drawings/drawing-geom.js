@@ -945,7 +945,7 @@
             ctx.lineTo(bx + 10, ty);
             ctx.stroke();
             if (d.extend && g.targetEx > bx + 10) {
-              applyDash(d.style || "solid", lw);
+              applyDash("dotted", lw);
               ctx.beginPath();
               ctx.moveTo(Math.max(-20, bx + 10), ty);
               ctx.lineTo(g.targetEx, ty);

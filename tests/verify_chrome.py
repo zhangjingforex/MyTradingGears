@@ -901,19 +901,26 @@ def run_all(shots_dir=None):
           }};
           const ty = {pt_before['targetY']};
           const testXs = [Math.round(r.width * 0.56), Math.round(r.width * 0.68), Math.round(r.width * 0.80)];
-          const hasExtLine = testXs.every(x => [-1, 0, 1].some(dy => isRed(x, ty + dy)));
+          const hasExtDotted = testXs.every(cx => {{
+            let hits = 0, gaps = 0;
+            for (let dx = -8; dx <= 8; dx++) {{
+              if ([-1, 0, 1].some(dy => isRed(cx + dx, ty + dy))) hits++;
+              else gaps++;
+            }}
+            return hits >= 3 && gaps >= 3;
+          }});
           // Right price axis pill at target level (rightmost ~40px of chart canvas)
           const hasAxisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
           const stored = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD'] || []).find(d => d.type === 'ptarget');
           return {{
             extActive: Boolean(document.getElementById('db-ext')?.classList.contains('active')),
             storedExtend: Boolean(stored && stored.extend),
-            hasExtLine,
+            hasExtDotted,
             hasAxisPill,
           }};
         }})()""")
-        assert pt_after["extActive"] and pt_after["storedExtend"] and pt_after["hasExtLine"] and pt_after["hasAxisPill"], (
-            f"Price Target extended target-level check failed: {pt_after}"
+        assert pt_after["extActive"] and pt_after["storedExtend"] and pt_after["hasExtDotted"] and pt_after["hasAxisPill"], (
+            f"Price Target extended dotted target-level check failed: {pt_after}"
         )
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "13b_ptarget_extended.png")
