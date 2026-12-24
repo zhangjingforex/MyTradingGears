@@ -422,8 +422,9 @@
       }
     }
 
-    // Only patch the current UTC hour's 1H bar (append a new bar on hour rollover instead of mutating previous closed hour)
-    if (isHourly(timeframe) && HOURLY.length > 0 && status === "REG_MKT") {
+    // Only patch the current UTC hour's 1H bar during live regular trading hours
+    const effStatus = effectiveUsMktStatus(activeSymbol, { status, regDate: parsed.regDate, ext: parsed.ext });
+    if (isHourly(timeframe) && HOURLY.length > 0 && effStatus === "REG_MKT") {
       const lh = HOURLY[HOURLY.length - 1];
       const curH = nowHourTs();
       if (curH === lh[0] && last !== lh[4]) {
@@ -457,17 +458,17 @@
     publishActiveQuote(last, prevClose, { pctOverride: chgPct, ext: resolvedExt, status, regDate: parsed.regDate, src: "api", force: true });
     if (_checkAlerts) _checkAlerts(symId, last);
     const when = fq.last_timedate || lastSyncTime;
-    const pollSec = status === "REG_MKT" ? CNBC_POLL_REG_MS / 1000 : CNBC_POLL_IDLE_MS / 1000;
-    if (status === "REG_MKT") {
+    const pollSec = effStatus === "REG_MKT" ? CNBC_POLL_REG_MS / 1000 : CNBC_POLL_IDLE_MS / 1000;
+    if (effStatus === "REG_MKT") {
       setLiveStatus("live", "Live", `CNBC quote (${when}) \u00b7 polls every ${pollSec}s \u00b7 Click to pause`);
-    } else if (status === "PRE_MKT") {
+    } else if (effStatus === "PRE_MKT") {
       setLiveStatus("syncing", "Pre-Mkt", `Pre-market \u00b7 Last ${when} \u00b7 CNBC quote \u00b7 Click to pause`);
-    } else if (status === "POST_MKT") {
+    } else if (effStatus === "POST_MKT") {
       setLiveStatus("snapshot", "After-Hrs", `After-hours \u00b7 Last ${when} \u00b7 CNBC quote \u00b7 Click to pause`);
     } else {
       setLiveStatus("paused", "Closed", `Market closed \u00b7 Last ${when} \u00b7 CNBC quote \u00b7 Click to pause`);
     }
-    scheduleCnbcPoll(status === "REG_MKT" ? CNBC_POLL_REG_MS : CNBC_POLL_IDLE_MS);
+    scheduleCnbcPoll(effStatus === "REG_MKT" ? CNBC_POLL_REG_MS : CNBC_POLL_IDLE_MS);
     return true;
   }
 

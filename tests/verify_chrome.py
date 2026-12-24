@@ -1132,11 +1132,54 @@ def run_all(shots_dir=None):
             ExtendedMktQuote: { type: 'PRE_MKT_PREV', last: '140.10', change: '+0.10', change_pct: '+0.07%', last_time: '2026-12-24T08:14:50.000-0500', last_timedate: '8:14 AM EST' },
           });
           const visPreMkt = window.__mtgVisibleWlExt(sym, { status: 'PRE_MKT', regDate: '2026-12-23', ext: prePrev.ext }, tPreMkt);
+
+          // Regression for CNBC per-ticker stale curmktstatus='REG_MKT' on early-close half-days (e.g. ETHD/NVDD/YANG/MCHI)
+          const ethdEarly = window.__mtgParseCnbcQuote({
+            code: '0', last: '48.89', previous_day_closing: '49.10', change_pct: '-0.43%',
+            curmktstatus: 'REG_MKT', last_time: '2026-12-24T13:10:00.001-0500',
+            ExtendedMktQuote: { type: 'POST_MKT', last: '49.52', change: '+0.63', change_pct: '+1.29%', last_time: '2026-12-24T13:17:13.650-0500', last_timedate: '1:17 PM EST' },
+          });
+          const ethdSym = { id: 'US:ETHD', market: 'us', kind: 'stock' };
+          const visEthdEarly = window.__mtgVisibleWlExt(ethdSym, { status: 'REG_MKT', regDate: '2026-12-24', ext: ethdEarly.ext }, tEarlyPost);
+          const effEthdEarly = window.__mtgEffectiveUsMktStatus(ethdSym, { status: 'REG_MKT', regDate: '2026-12-24', ext: ethdEarly.ext }, tEarlyPost);
+          // Even on an unscheduled non-holiday day (e.g. 2026-12-22 13:30 ET), live POST_MKT ext overrides stale REG_MKT!
+          const tNormalAfternoon = Date.parse('2026-12-22T13:30:00-05:00');
+          const unschedEarly = window.__mtgParseCnbcQuote({
+            code: '0', last: '48.89', previous_day_closing: '49.10', change_pct: '-0.43%',
+            curmktstatus: 'REG_MKT', last_time: '2026-12-22T13:10:00.001-0500',
+            ExtendedMktQuote: { type: 'POST_MKT', last: '49.52', change: '+0.63', change_pct: '+1.29%', last_time: '2026-12-22T13:17:13.650-0500', last_timedate: '1:17 PM EST' },
+          });
+          const visUnschedEarly = window.__mtgVisibleWlExt(ethdSym, { status: 'REG_MKT', regDate: '2026-12-22', ext: unschedEarly.ext }, tNormalAfternoon);
+          // YANG/MCHI on Dec 24 13:30 ET with stale REG_MKT + morning PRE_MKT (no AH trade yet) -> still visible because Dec 24 closes at 13:00 ET
+          const yangEarly = window.__mtgParseCnbcQuote({
+            code: '0', last: '36.66', previous_day_closing: '37.53', change_pct: '-2.32%',
+            curmktstatus: 'REG_MKT', last_time: '2026-12-24T13:10:00.002-0500',
+            ExtendedMktQuote: { type: 'PRE_MKT', last: '37.10', change: '-0.43', change_pct: '-1.15%', last_time: '2026-12-24T07:00:01.540-0500', last_timedate: '7:00 AM EST' },
+          });
+          const visYangEarly = window.__mtgVisibleWlExt({ id: 'US:YANG', market: 'us', kind: 'stock' }, { status: 'REG_MKT', regDate: '2026-12-24', ext: yangEarly.ext }, tEarlyPost);
+          // NYSE holiday & early-close calendar spot checks
+          const calOk = (
+            window.__mtgUsNyseRegCloseMins('2026-12-24') === 780 &&
+            window.__mtgUsNyseRegCloseMins('2026-12-25') === 0 &&
+            window.__mtgUsNyseRegCloseMins('2026-11-27') === 780 &&
+            window.__mtgUsNyseRegCloseMins('2026-11-26') === 0 &&
+            window.__mtgUsNyseRegCloseMins('2026-07-03') === 0 &&
+            window.__mtgUsNyseRegCloseMins('2025-07-03') === 780 &&
+            window.__mtgUsNyseRegCloseMins('2026-04-03') === 0 &&
+            window.__mtgUsNyseRegCloseMins('2026-12-23') === 960
+          );
+          const effPost8pm = window.__mtgEffectiveUsMktStatus(ethdSym, { status: 'REG_MKT', regDate: '2026-12-23', ext: res1 }, tPost8pm);
           return {
             parsedAh: Boolean(post8pm && post8pm.ext && post8pm.ext.tag === 'AH' && post8pm.ext.px === 139.55),
             parsedPmPrev: Boolean(prePrev && prePrev.ext && prePrev.ext.tag === 'PM' && prePrev.ext.px === 140.10),
             hiddenDuringOpen: visDuringOpen === null && visOpenCacheOnly === null,
             visEarlyPost: Boolean(visEarlyPost && visEarlyPost.tag === 'AH' && visEarlyPost.px === 142.90),
+            visEthdEarly: Boolean(visEthdEarly && visEthdEarly.tag === 'AH' && visEthdEarly.px === 49.52),
+            effEthdEarly: effEthdEarly === 'POST_MKT',
+            visUnschedEarly: Boolean(visUnschedEarly && visUnschedEarly.tag === 'AH' && visUnschedEarly.px === 49.52),
+            visYangEarly: Boolean(visYangEarly && visYangEarly.tag === 'PM' && visYangEarly.px === 37.10),
+            calOk,
+            effPost8pmClosed: effPost8pm === 'CLOSED',
             visPost8pm: Boolean(visPost8pm && visPost8pm.tag === 'AH' && visPost8pm.px === 139.55),
             visPreMkt: Boolean(visPreMkt && visPreMkt.tag === 'PM' && visPreMkt.px === 140.10),
             visHoliday: Boolean(visHoliday && visHoliday.tag === 'AH' && visHoliday.px === 139.55),

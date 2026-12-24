@@ -75,19 +75,79 @@
     } catch (_) {}
   }
   let usMarketSeenTodayIso = "";
+  let usMarketPostSeenTodayIso = "";
   let lastUsQuoteMeta = null;
+
+  function easterSundayMonthDay(y) {
+    const a = y % 19;
+    const b = Math.floor(y / 100);
+    const c = y % 100;
+    const d = Math.floor(b / 4);
+    const e = b % 4;
+    const f = Math.floor((b + 8) / 25);
+    const g = Math.floor((b - f + 1) / 3);
+    const h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4);
+    const k = c % 4;
+    const l = (32 + 2 * e + 2 * i - h - k) % 7;
+    const m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31);
+    const day = ((h + l - 7 * m + 114) % 31) + 1;
+    return [month, day];
+  }
+
+  // Official NYSE/NASDAQ regular-session close in minutes after midnight ET:
+  // 0 = closed (weekend/full holiday), 780 = 1:00 PM ET early-close half-day, 960 = 4:00 PM ET regular close
+  function usNyseRegCloseMins(dateIso) {
+    if (!dateIso || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) return 16 * 60;
+    const y = Number(dateIso.slice(0, 4));
+    const m = Number(dateIso.slice(5, 7));
+    const d = Number(dateIso.slice(8, 10));
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0=Sun..6=Sat
+    if (wd === 0 || wd === 6) return 0;
+    if (m === 1 && (d === 1 || (d === 2 && wd === 1))) return 0; // New Year's Day
+    if (m === 1 && wd === 1 && d >= 15 && d <= 21) return 0; // MLK Jr. Day
+    if (m === 2 && wd === 1 && d >= 15 && d <= 21) return 0; // Washington's Birthday
+    if (m === 3 || m === 4) {
+      const [eM, eD] = easterSundayMonthDay(y);
+      const gf = new Date(Date.UTC(y, eM - 1, eD - 2));
+      if (gf.getUTCMonth() + 1 === m && gf.getUTCDate() === d) return 0; // Good Friday
+    }
+    if (m === 5 && wd === 1 && d >= 25) return 0; // Memorial Day
+    if (y >= 2022 && m === 6 && (d === 19 || (d === 18 && wd === 5) || (d === 20 && wd === 1))) return 0; // Juneteenth
+    if (m === 7 && (d === 4 || (d === 3 && wd === 5) || (d === 5 && wd === 1))) return 0; // Independence Day
+    if (m === 9 && wd === 1 && d <= 7) return 0; // Labor Day
+    if (m === 11 && wd === 4 && d >= 22 && d <= 28) return 0; // Thanksgiving
+    if (m === 12 && (d === 25 || (d === 24 && wd === 5) || (d === 26 && wd === 1))) return 0; // Christmas Day
+    // 1:00 PM ET early-close half-days
+    if (m === 7 && d === 3 && wd >= 1 && wd <= 4) return 13 * 60; // Day before Independence Day
+    if (m === 11 && wd === 5 && d >= 23 && d <= 29) return 13 * 60; // Day after Thanksgiving
+    if (m === 12 && d === 24 && wd >= 1 && wd <= 4) return 13 * 60; // Christmas Eve
+    return 16 * 60;
+  }
 
   function isUsRegularMarketOpen(q, nowMs = Date.now(), ext = null) {
     const st = String((q && q.status) || "").toUpperCase();
-    // Explicit non-regular status (PRE_MKT, POST_MKT including early-close half-days, CLOSED)
+    // 1. Explicit non-regular status from CNBC (PRE_MKT, POST_MKT, CLOSED)
     if (st && !isRegularMktStatus(st)) return false;
     const et = getUsEtClock(nowMs);
     if (!et) return isRegularMktStatus(st);
-    if (!et.isWeekday || et.mins < 9 * 60 + 30 || et.mins >= 16 * 60) return false;
-    // Weekday 09:30–16:00 ET: detect full US market holiday when live CNBC quote date is strictly prior to today
+    // 2. US Eastern Time clock + NYSE/NASDAQ full holidays & 1:00 PM ET early-close half-days
+    const closeMins = usNyseRegCloseMins(et.dateIso);
+    if (!et.isWeekday || closeMins <= 0 || et.mins < 9 * 60 + 30 || et.mins >= closeMins) return false;
+    // 3. Live per-symbol or market-wide POST_MKT proof (fixes CNBC per-ticker stale REG_MKT bugs like ETHD/NVDD/YANG/MCHI)
+    const liveExt = (q && q.ext) || null;
+    if (liveExt) {
+      const liveExtType = String(liveExt.type || "").toUpperCase();
+      if (liveExt.dateIso === et.dateIso && (liveExtType.includes("POST") || liveExtType.includes("AFTER"))) {
+        return false;
+      }
+    }
+    if (usMarketPostSeenTodayIso === et.dateIso && et.mins >= 12 * 60 + 55) return false;
+    // 4. Fallback detection for unscheduled/special US market closures
     const regDate = (q && q.regDate) || "";
     if (usMarketSeenTodayIso !== et.dateIso && regDate && regDate < et.dateIso) {
-      const e = ext || (q && q.ext) || null;
+      const e = ext || liveExt || null;
       const extType = String((e && e.type) || "").toUpperCase();
       const extFromToday = Boolean(e && e.dateIso && e.dateIso >= et.dateIso);
       if (!extFromToday && (extType.includes("POST") || extType.includes("PREV") || et.mins >= 9 * 60 + 45)) {
@@ -95,6 +155,25 @@
       }
     }
     return true;
+  }
+
+  function effectiveUsMktStatus(sym, q, nowMs = Date.now()) {
+    const raw = String((q && q.status) || "").toUpperCase();
+    if (!sym || sym.market !== "us" || sym.kind !== "stock") return raw;
+    if (isUsRegularMarketOpen(q, nowMs)) return "REG_MKT";
+    if (raw === "PRE_MKT" || raw === "POST_MKT") return raw;
+    const et = getUsEtClock(nowMs);
+    const liveExt = (q && q.ext) || null;
+    const liveExtType = String((liveExt && liveExt.type) || "").toUpperCase();
+    if (et && liveExt && liveExtType && !liveExtType.includes("PREV")) {
+      if ((liveExtType.includes("POST") || liveExtType.includes("AFTER")) && liveExt.dateIso === et.dateIso && et.mins < 20 * 60) {
+        return "POST_MKT";
+      }
+      if ((liveExtType.includes("PRE_MKT") || liveExtType.includes("PREMKT")) && (et.mins < 9 * 60 + 30 || et.mins >= 20 * 60)) {
+        return "PRE_MKT";
+      }
+    }
+    return "CLOSED";
   }
 
   function saveWlExtCacheEntry(symId, ext) {
@@ -116,13 +195,21 @@
   }
   function resolveWlExt(symId, parsed, prevQ = null) {
     if (symId && symId.startsWith("US:") && symId !== "US:TESTEXT" && parsed) {
-      lastUsQuoteMeta = { status: parsed.status, regDate: parsed.regDate, ext: parsed.ext };
-      if (isRegularMktStatus(parsed.status) && parsed.regDate) {
-        const etNow = getUsEtClock();
-        if (etNow && etNow.isWeekday && etNow.mins >= 9 * 60 + 30 && etNow.mins < 16 * 60 && parsed.regDate === etNow.dateIso) {
+      const etNow = getUsEtClock();
+      const stUp = String(parsed.status || "").toUpperCase();
+      const pExtType = String((parsed.ext && parsed.ext.type) || "").toUpperCase();
+      const isPostNow = stUp.includes("POST") || stUp === "CLOSED" ||
+        Boolean(parsed.ext && etNow && parsed.ext.dateIso === etNow.dateIso && (pExtType.includes("POST") || pExtType.includes("AFTER")));
+      if (etNow && etNow.isWeekday) {
+        if (isPostNow && etNow.mins >= 12 * 60 + 55) {
+          usMarketPostSeenTodayIso = etNow.dateIso;
+        }
+        const closeMins = usNyseRegCloseMins(etNow.dateIso);
+        if (!isPostNow && isRegularMktStatus(stUp) && parsed.regDate === etNow.dateIso && etNow.mins >= 9 * 60 + 30 && etNow.mins < closeMins) {
           usMarketSeenTodayIso = parsed.regDate;
         }
       }
+      lastUsQuoteMeta = { status: parsed.status, regDate: parsed.regDate, ext: parsed.ext };
     }
     const getCached = () => {
       const cand = (prevQ && prevQ.ext) || (symId ? wlExtCache[symId] : null);
@@ -205,4 +292,6 @@
   window.__mtgResolveWlExt = resolveWlExt;
   window.__mtgVisibleWlExt = visibleWlExt;
   window.__mtgIsUsRegularMarketOpen = isUsRegularMarketOpen;
+  window.__mtgUsNyseRegCloseMins = usNyseRegCloseMins;
+  window.__mtgEffectiveUsMktStatus = effectiveUsMktStatus;
   window.__mtgIsUsMarketOpenLive = () => isUsRegularMarketOpen(lastUsQuoteMeta);

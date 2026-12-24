@@ -559,9 +559,10 @@
         stTxt = t("24/7 Live");
         stCls = "live";
       } else if (liveQ && liveQ.status) {
-        if (liveQ.status === "REG_MKT") { stTxt = t("Market Open"); stCls = "live"; }
-        else if (liveQ.status === "PRE_MKT") { stTxt = t("Pre-Mkt"); stCls = "ext"; }
-        else if (liveQ.status === "POST_MKT") { stTxt = t("After-Hrs"); stCls = "ext"; }
+        const effSt = typeof effectiveUsMktStatus === "function" ? effectiveUsMktStatus(sym, liveQ) : liveQ.status;
+        if (effSt === "REG_MKT") { stTxt = t("Market Open"); stCls = "live"; }
+        else if (effSt === "PRE_MKT") { stTxt = t("Pre-Mkt"); stCls = "ext"; }
+        else if (effSt === "POST_MKT") { stTxt = t("After-Hrs"); stCls = "ext"; }
         else { stTxt = t("Market Closed"); stCls = ""; }
       }
       tvOvStatusEl.hidden = !stTxt;

@@ -2082,6 +2082,7 @@
         }
         if (gen !== wlRefreshGen || reqId !== wlCnbcReqId) return;
         wlCnbcBackoff = 0;
+        const prevPostSeen = typeof usMarketPostSeenTodayIso === "string" ? usMarketPostSeenTodayIso : "";
         const nowMs = Date.now();
         for (const arr of results) {
           for (const fq of arr) {
@@ -2102,6 +2103,12 @@
             wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: resolvedExt, status: parsed.status, regDate: parsed.regDate, src: "api", ts: nowMs });
             anyUpdated = true;
             if (!fullRender) scheduleWlPatch(sym.id);
+          }
+        }
+        // If any US ticker just revealed an early close (POST_MKT), immediately sync sibling US rows (e.g. ETHD/YANG)
+        if (!fullRender && typeof usMarketPostSeenTodayIso === "string" && usMarketPostSeenTodayIso && usMarketPostSeenTodayIso !== prevPostSeen) {
+          for (const s of quoteList) {
+            if (s.market === "us") scheduleWlPatch(s.id);
           }
         }
       }
