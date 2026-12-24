@@ -823,6 +823,122 @@ def run_all(shots_dir=None):
         time.sleep(0.15)
         results["drawing_layer_front_behind"] = "PASS"
 
+        # 8e2. Price Target extension: enabling Ext extends both the neckline AND the target level line (+ right-axis price pill & hit-test)
+        cdp.eval("document.querySelector('[data-tool=\"ptarget\"]')?.click()")
+        time.sleep(0.15)
+        pt_coords = cdp.eval("""(() => {
+          const r = document.getElementById('chart').getBoundingClientRect();
+          const pts = [
+            { x: Math.round(r.left + r.width * 0.25), y: Math.round(r.top + r.height * 0.14) }, // top
+            { x: Math.round(r.left + r.width * 0.19), y: Math.round(r.top + r.height * 0.24) }, // left
+            { x: Math.round(r.left + r.width * 0.31), y: Math.round(r.top + r.height * 0.24) }, // right
+            { x: Math.round(r.left + r.width * 0.36), y: Math.round(r.top + r.height * 0.24) }, // break -> target at ~0.34h
+          ];
+          return { pts, r: { left: r.left, top: r.top, width: r.width, height: r.height } };
+        })()""")
+        for p in pt_coords["pts"]:
+            cdp.eval(f"""(() => {{
+              const c = document.getElementById('chart');
+              c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: {p['x']}, clientY: {p['y']} }}));
+              c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {p['x']}, clientY: {p['y']} }}));
+            }})()""")
+            time.sleep(0.08)
+        time.sleep(0.25)
+        # Switch swatch to distinctive red (#d92d20) and solid 2px so target level pixels are unmistakable
+        cdp.eval("""(() => {
+          document.querySelector('#draw-bar .swatch-btn[data-dcol="#d92d20"]')?.click();
+          document.querySelector('#draw-bar [data-dw="2"]')?.click();
+        })()""")
+        time.sleep(0.2)
+        pt_before = cdp.eval("""(() => {
+          const c = document.getElementById('chart');
+          const r = c.getBoundingClientRect();
+          const ctx = c.getContext('2d');
+          const dpr = c.width / r.width;
+          const isRed = (x, y) => {
+            const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+            return p[0] > 180 && p[1] < 85 && p[2] < 75;
+          };
+          const bx = Math.round(r.width * 0.36);
+          const yLo = Math.round(r.height * 0.27);
+          const yHi = Math.round(r.height * 0.44);
+          let targetY = null;
+          for (let y = yLo; y <= yHi; y++) {
+            if (isRed(bx - 6, y) && isRed(bx + 6, y) && !isRed(bx - 6, y - 3) && !isRed(bx + 6, y - 3)) {
+              targetY = y;
+              break;
+            }
+          }
+          const testXs = [Math.round(r.width * 0.56), Math.round(r.width * 0.68), Math.round(r.width * 0.80)];
+          const hasExtLine = targetY !== null && testXs.every(x => [-1, 0, 1].some(dy => isRed(x, targetY + dy)));
+          const extBtn = document.getElementById('db-ext');
+          return {
+            barVisible: !document.getElementById('draw-bar')?.hidden,
+            extVisible: Boolean(extBtn && !extBtn.hidden),
+            extActive: Boolean(extBtn && extBtn.classList.contains('active')),
+            targetY,
+            hasExtLine,
+            testClientX: Math.round(r.left + r.width * 0.68),
+            testClientY: targetY !== null ? Math.round(r.top + targetY) : null,
+            emptyClientX: Math.round(r.left + r.width * 0.08),
+            emptyClientY: Math.round(r.top + r.height * 0.08),
+          };
+        })()""")
+        assert pt_before["barVisible"] and pt_before["extVisible"] and not pt_before["extActive"] and pt_before["targetY"] is not None and not pt_before["hasExtLine"], (
+            f"Price Target pre-extend check failed: {pt_before}"
+        )
+        # Enable Ext on the Price Target drawing
+        cdp.eval("document.getElementById('db-ext')?.click()")
+        time.sleep(0.25)
+        pt_after = cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          const r = c.getBoundingClientRect();
+          const ctx = c.getContext('2d');
+          const dpr = c.width / r.width;
+          const isRed = (x, y) => {{
+            const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+            return p[0] > 180 && p[1] < 85 && p[2] < 75;
+          }};
+          const ty = {pt_before['targetY']};
+          const testXs = [Math.round(r.width * 0.56), Math.round(r.width * 0.68), Math.round(r.width * 0.80)];
+          const hasExtLine = testXs.every(x => [-1, 0, 1].some(dy => isRed(x, ty + dy)));
+          // Right price axis pill at target level (rightmost ~40px of chart canvas)
+          const hasAxisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
+          const stored = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD'] || []).find(d => d.type === 'ptarget');
+          return {{
+            extActive: Boolean(document.getElementById('db-ext')?.classList.contains('active')),
+            storedExtend: Boolean(stored && stored.extend),
+            hasExtLine,
+            hasAxisPill,
+          }};
+        }})()""")
+        assert pt_after["extActive"] and pt_after["storedExtend"] and pt_after["hasExtLine"] and pt_after["hasAxisPill"], (
+            f"Price Target extended target-level check failed: {pt_after}"
+        )
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13b_ptarget_extended.png")
+        # Deselect by clicking empty space, then click on the extended target level line to confirm hit-testing works
+        cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['emptyClientX']}, clientY: {pt_before['emptyClientY']} }}));
+          c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['emptyClientX']}, clientY: {pt_before['emptyClientY']} }}));
+        }})()""")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('draw-bar')?.hidden === true"), "Expected draw-bar hidden after clicking empty chart space"
+        cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['testClientX']}, clientY: {pt_before['testClientY']} }}));
+          c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['testClientX']}, clientY: {pt_before['testClientY']} }}));
+        }})()""")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('draw-bar')?.hidden === false"), "Clicking extended Price Target level line did not select the drawing"
+        # Clean up Price Target drawing & restore default color/width
+        cdp.eval("document.querySelector('#draw-bar .swatch-btn[data-dcol=\"#0284c7\"]')?.click(); document.querySelector('#draw-bar [data-dw=\"1.5\"]')?.click(); document.getElementById('db-del')?.click();")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.15)
+        results["ptarget_extend_target_level"] = "PASS"
+
         # 8f. User Guide icon, right-click menu item, and docs/user_guide.html verification
         guide_ui = cdp.eval("""(() => {
           const btn = document.getElementById('guide-btn');

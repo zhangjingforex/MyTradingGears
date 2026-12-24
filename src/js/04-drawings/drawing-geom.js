@@ -257,6 +257,7 @@
     if (canExt) {
       dbExtBtn.classList.toggle("active", d.type === "ray" || Boolean(d.extend));
       dbExtBtn.disabled = locked;
+      dbExtBtn.title = t(d.type === "ptarget" ? "Extend neck & target level right" : "Extend line right");
     }
     if (dbExtLBtn && dbExtRBtn) {
       dbExtLBtn.hidden = !isChan;
@@ -459,10 +460,12 @@
     if (typeof yToPrice === "function" && Number.isFinite(yTarget)) {
       targetPrice = yToPrice(yTarget);
     }
+    const targetSx = xB - 10;
+    const targetEx = d.extend && plotW > 0 ? Math.max(xB + 10, plotW + 20) : xB + 10;
     return {
       step, pT, pL, pR, pB, breakPrice,
       xT, yT, xL, yL, xR, yR, xB, yB,
-      ex, ey, yNeckT, hY, yTarget,
+      ex, ey, yNeckT, hY, yTarget, targetSx, targetEx,
       guideX, guideY, breakGuideX, breakGuideY, targetPrice,
     };
   }
@@ -680,7 +683,7 @@
         (g.guideX !== null && distToSeg(mx, my, g.guideX, g.guideY, g.xT, g.yNeckT) <= tol) ||
         (g.step >= 2 && distToSeg(mx, my, g.xT, g.yT, g.xT, g.yNeckT) <= tol) ||
         (g.step >= 3 && distToSeg(mx, my, g.xB, g.yB, g.xB, g.yTarget) <= tol) ||
-        (g.step >= 3 && distToSeg(mx, my, g.xB - 10, g.yTarget, g.xB + 10, g.yTarget) <= tol)
+        (g.step >= 3 && distToSeg(mx, my, g.targetSx, g.yTarget, g.targetEx, g.yTarget) <= tol)
       ) return { kind: "body" };
       if (g.step >= 3) {
         const box = priceTargetLabelBox(g, L);
@@ -777,6 +780,7 @@
     const py = (p) => priceToY(p);
     const col = d.color || "#0284c7";
     const lw = d.width || 1.5;
+    let ptGeom = null;
 
     ctx.save();
     ctx.strokeStyle = col;
@@ -859,6 +863,7 @@
         }
       } else if (d.type === "ptarget") {
         const g = priceTargetGeom(d, priceToY, idxToX, lastDrawCtx && lastDrawCtx.yToPrice, L.plotW);
+        ptGeom = g;
         if (g) {
           if (g.step === 1) {
             ctx.save();
@@ -939,6 +944,14 @@
             ctx.moveTo(bx - 10, ty);
             ctx.lineTo(bx + 10, ty);
             ctx.stroke();
+            if (d.extend && g.targetEx > bx + 10) {
+              applyDash(d.style || "solid", lw);
+              ctx.beginPath();
+              ctx.moveTo(Math.max(-20, bx + 10), ty);
+              ctx.lineTo(g.targetEx, ty);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
             ctx.fillStyle = col;
             ctx.beginPath();
             ctx.arc(g.xB, g.yB, 2.5, 0, Math.PI * 2);
@@ -987,12 +1000,20 @@
       }
       ctx.restore();
 
-      // Right-axis price tag for hline / hray
+      // Right-axis price tag for hline / hray / extended ptarget
       if (d.type === "hline" || d.type === "hray") {
         const y = py(d.p1.price);
         if ((d.type === "hline" || tx(d.p1.ts) <= L.plotW) && y >= L.priceTop && y <= L.priceBottom) {
           ctx.font = `10.5px ${COLORS.mono}`; ctx.textAlign = "center";
           drawPill(L.axisX + 2, y - 8, RIGHT_AXIS_W - 4, 16, fmtPriceFull(d.p1.price), col, "#ffffff");
+        }
+      } else if (d.type === "ptarget" && d.extend && ptGeom && ptGeom.step >= 3) {
+        if (ptGeom.xB <= L.plotW && Number.isFinite(ptGeom.yTarget) && ptGeom.yTarget >= L.priceTop && ptGeom.yTarget <= L.priceBottom && Number.isFinite(ptGeom.targetPrice)) {
+          const tpStr = ptGeom.targetPrice < 0 ? `-${fmtPriceFull(-ptGeom.targetPrice)}` : fmtPriceFull(ptGeom.targetPrice);
+          ctx.save();
+          ctx.font = `10.5px ${COLORS.mono}`; ctx.textAlign = "center";
+          drawPill(L.axisX + 2, ptGeom.yTarget - 8, RIGHT_AXIS_W - 4, 16, tpStr, col, "#ffffff");
+          ctx.restore();
         }
       }
     }

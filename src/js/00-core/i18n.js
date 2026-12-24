@@ -684,6 +684,8 @@
     "Percent change from left edge": "以左边缘为基准的百分比坐标",
     "Auto-fit price axis (double-click price axis)": "自动适配价格轴（双击价格轴也可重置）",
     "Clone drawing": "复制画线",
+    "Extend line right": "向右延伸线条",
+    "Extend neck & target level right": "向右延伸颈线与目标位",
     "Delete (Del)": "删除 (Del)",
     "Drawing is locked \u2014 unlock to delete": "画线已锁定 — 请先解锁后再删除",
     "Note is locked \u2014 unlock to edit": "笔记已锁定 — 请先解锁后再编辑",

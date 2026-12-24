@@ -32690,6 +32690,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Percent change from left edge": "以左边缘为基准的百分比坐标",
     "Auto-fit price axis (double-click price axis)": "自动适配价格轴（双击价格轴也可重置）",
     "Clone drawing": "复制画线",
+    "Extend line right": "向右延伸线条",
+    "Extend neck & target level right": "向右延伸颈线与目标位",
     "Delete (Del)": "删除 (Del)",
     "Drawing is locked \u2014 unlock to delete": "画线已锁定 — 请先解锁后再删除",
     "Note is locked \u2014 unlock to edit": "笔记已锁定 — 请先解锁后再编辑",
@@ -41417,6 +41419,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (canExt) {
       dbExtBtn.classList.toggle("active", d.type === "ray" || Boolean(d.extend));
       dbExtBtn.disabled = locked;
+      dbExtBtn.title = t(d.type === "ptarget" ? "Extend neck & target level right" : "Extend line right");
     }
     if (dbExtLBtn && dbExtRBtn) {
       dbExtLBtn.hidden = !isChan;
@@ -41619,10 +41622,12 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (typeof yToPrice === "function" && Number.isFinite(yTarget)) {
       targetPrice = yToPrice(yTarget);
     }
+    const targetSx = xB - 10;
+    const targetEx = d.extend && plotW > 0 ? Math.max(xB + 10, plotW + 20) : xB + 10;
     return {
       step, pT, pL, pR, pB, breakPrice,
       xT, yT, xL, yL, xR, yR, xB, yB,
-      ex, ey, yNeckT, hY, yTarget,
+      ex, ey, yNeckT, hY, yTarget, targetSx, targetEx,
       guideX, guideY, breakGuideX, breakGuideY, targetPrice,
     };
   }
@@ -41840,7 +41845,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         (g.guideX !== null && distToSeg(mx, my, g.guideX, g.guideY, g.xT, g.yNeckT) <= tol) ||
         (g.step >= 2 && distToSeg(mx, my, g.xT, g.yT, g.xT, g.yNeckT) <= tol) ||
         (g.step >= 3 && distToSeg(mx, my, g.xB, g.yB, g.xB, g.yTarget) <= tol) ||
-        (g.step >= 3 && distToSeg(mx, my, g.xB - 10, g.yTarget, g.xB + 10, g.yTarget) <= tol)
+        (g.step >= 3 && distToSeg(mx, my, g.targetSx, g.yTarget, g.targetEx, g.yTarget) <= tol)
       ) return { kind: "body" };
       if (g.step >= 3) {
         const box = priceTargetLabelBox(g, L);
@@ -41937,6 +41942,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const py = (p) => priceToY(p);
     const col = d.color || "#0284c7";
     const lw = d.width || 1.5;
+    let ptGeom = null;
 
     ctx.save();
     ctx.strokeStyle = col;
@@ -42019,6 +42025,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
       } else if (d.type === "ptarget") {
         const g = priceTargetGeom(d, priceToY, idxToX, lastDrawCtx && lastDrawCtx.yToPrice, L.plotW);
+        ptGeom = g;
         if (g) {
           if (g.step === 1) {
             ctx.save();
@@ -42099,6 +42106,14 @@ ZYN|PTL LTD (Class A)|Q</script>
             ctx.moveTo(bx - 10, ty);
             ctx.lineTo(bx + 10, ty);
             ctx.stroke();
+            if (d.extend && g.targetEx > bx + 10) {
+              applyDash(d.style || "solid", lw);
+              ctx.beginPath();
+              ctx.moveTo(Math.max(-20, bx + 10), ty);
+              ctx.lineTo(g.targetEx, ty);
+              ctx.stroke();
+              ctx.setLineDash([]);
+            }
             ctx.fillStyle = col;
             ctx.beginPath();
             ctx.arc(g.xB, g.yB, 2.5, 0, Math.PI * 2);
@@ -42147,12 +42162,20 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       ctx.restore();
 
-      // Right-axis price tag for hline / hray
+      // Right-axis price tag for hline / hray / extended ptarget
       if (d.type === "hline" || d.type === "hray") {
         const y = py(d.p1.price);
         if ((d.type === "hline" || tx(d.p1.ts) <= L.plotW) && y >= L.priceTop && y <= L.priceBottom) {
           ctx.font = `10.5px ${COLORS.mono}`; ctx.textAlign = "center";
           drawPill(L.axisX + 2, y - 8, RIGHT_AXIS_W - 4, 16, fmtPriceFull(d.p1.price), col, "#ffffff");
+        }
+      } else if (d.type === "ptarget" && d.extend && ptGeom && ptGeom.step >= 3) {
+        if (ptGeom.xB <= L.plotW && Number.isFinite(ptGeom.yTarget) && ptGeom.yTarget >= L.priceTop && ptGeom.yTarget <= L.priceBottom && Number.isFinite(ptGeom.targetPrice)) {
+          const tpStr = ptGeom.targetPrice < 0 ? `-${fmtPriceFull(-ptGeom.targetPrice)}` : fmtPriceFull(ptGeom.targetPrice);
+          ctx.save();
+          ctx.font = `10.5px ${COLORS.mono}`; ctx.textAlign = "center";
+          drawPill(L.axisX + 2, ptGeom.yTarget - 8, RIGHT_AXIS_W - 4, 16, tpStr, col, "#ffffff");
+          ctx.restore();
         }
       }
     }
