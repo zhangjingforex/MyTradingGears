@@ -573,6 +573,7 @@
           chgPct: displayedActiveQuote.pct,
           ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
           status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (storedQ ? storedQ.status : ""),
+          regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (storedQ ? storedQ.regDate : ""),
         }
       : storedQ;
     if (!q) return false;
@@ -647,6 +648,7 @@
     if (q.src === "daily" && isFreshLiveWlQuote(prevQ)) return;
     const ext = q.ext !== undefined ? q.ext : (prevQ ? prevQ.ext : null);
     const status = q.status !== undefined ? q.status : (prevQ ? prevQ.status : "");
+    const regDate = q.regDate !== undefined ? q.regDate : (prevQ ? prevQ.regDate : "");
     const isCbAct = Boolean(activeSymbol && activeSymbol.id === q.symId && isCoinbaseSymbol(activeSymbol));
     const prevCloseSrc = isCbAct && Number.isFinite(q.prevClose) && q.prevClose > 0
       ? (q.src === "api" && cbPrevCloseFailed.has(q.symId) ? "24h" : "utc")
@@ -659,6 +661,7 @@
       chgPct: q.pct,
       ext: ext || null,
       status: status || "",
+      regDate: regDate || "",
       src: q.src || "api",
       ts: q.ts || Date.now(),
     });
@@ -734,6 +737,7 @@
             ? {
                 ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
                 status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (storedQ ? storedQ.status : ""),
+                regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (storedQ ? storedQ.regDate : ""),
               }
             : storedQ;
           if (Boolean(visibleWlExt(ref.sym, curQ)) !== ref.hasExt) {
@@ -1633,6 +1637,7 @@
           chgPct: displayedActiveQuote.pct,
           ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
           status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (storedQ ? storedQ.status : ""),
+          regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (storedQ ? storedQ.regDate : ""),
         }
       : storedQ;
   }
@@ -1761,6 +1766,7 @@
         chgPct: displayedActiveQuote.pct,
         ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (prevQ ? prevQ.ext : null),
         status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (prevQ ? prevQ.status : ""),
+        regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (prevQ ? prevQ.regDate : ""),
         src: displayedActiveQuote.src || "api",
         ts: displayedActiveQuote.ts || Date.now(),
       });
@@ -2093,7 +2099,7 @@
             }
             const prevQ = wlQuotes.get(sym.id);
             const resolvedExt = resolveWlExt(sym.id, parsed, prevQ);
-            wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: resolvedExt, status: parsed.status, src: "api", ts: nowMs });
+            wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: resolvedExt, status: parsed.status, regDate: parsed.regDate, src: "api", ts: nowMs });
             anyUpdated = true;
             if (!fullRender) scheduleWlPatch(sym.id);
           }

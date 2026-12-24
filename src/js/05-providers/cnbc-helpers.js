@@ -74,10 +74,34 @@
       lsSet(WL_EXT_CACHE_KEY, wlExtCache, { skipServer: true });
     } catch (_) {}
   }
+  let usMarketSeenTodayIso = "";
+  let lastUsQuoteMeta = null;
+
+  function isUsRegularMarketOpen(q, nowMs = Date.now(), ext = null) {
+    const st = String((q && q.status) || "").toUpperCase();
+    // Explicit non-regular status (PRE_MKT, POST_MKT including early-close half-days, CLOSED)
+    if (st && !isRegularMktStatus(st)) return false;
+    const et = getUsEtClock(nowMs);
+    if (!et) return isRegularMktStatus(st);
+    if (!et.isWeekday || et.mins < 9 * 60 + 30 || et.mins >= 16 * 60) return false;
+    // Weekday 09:30–16:00 ET: detect full US market holiday when live CNBC quote date is strictly prior to today
+    const regDate = (q && q.regDate) || "";
+    if (usMarketSeenTodayIso !== et.dateIso && regDate && regDate < et.dateIso) {
+      const e = ext || (q && q.ext) || null;
+      const extType = String((e && e.type) || "").toUpperCase();
+      const extFromToday = Boolean(e && e.dateIso && e.dateIso >= et.dateIso);
+      if (!extFromToday && (extType.includes("POST") || extType.includes("PREV") || et.mins >= 9 * 60 + 45)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function saveWlExtCacheEntry(symId, ext) {
     if (!symId || !ext || !Number.isFinite(ext.px) || ext.px <= 0) return;
     wlExtCache[symId] = {
       tag: ext.tag,
+      type: ext.type || "",
       px: ext.px,
       chgPct: ext.chgPct,
       chg: ext.chg || "",
@@ -91,6 +115,15 @@
     if (!wlExtSaveTimer) wlExtSaveTimer = setTimeout(flushWlExtCache, 400);
   }
   function resolveWlExt(symId, parsed, prevQ = null) {
+    if (symId && symId.startsWith("US:") && symId !== "US:TESTEXT" && parsed) {
+      lastUsQuoteMeta = { status: parsed.status, regDate: parsed.regDate, ext: parsed.ext };
+      if (isRegularMktStatus(parsed.status) && parsed.regDate) {
+        const etNow = getUsEtClock();
+        if (etNow && etNow.isWeekday && etNow.mins >= 9 * 60 + 30 && etNow.mins < 16 * 60 && parsed.regDate === etNow.dateIso) {
+          usMarketSeenTodayIso = parsed.regDate;
+        }
+      }
+    }
     const getCached = () => {
       const cand = (prevQ && prevQ.ext) || (symId ? wlExtCache[symId] : null);
       if (!cand || !Number.isFinite(cand.px) || cand.px <= 0) return null;
@@ -113,9 +146,10 @@
     return getCached();
   }
 
-  function visibleWlExt(sym, q) {
+  function visibleWlExt(sym, q, nowMs = Date.now()) {
     const ext = (q && q.ext) || (sym && sym.id ? wlExtCache[sym.id] : null);
     if (!ext || !Number.isFinite(ext.px) || ext.px <= 0) return null;
+    if ((!sym || sym.market === "us") && isUsRegularMarketOpen(q, nowMs, ext)) return null;
     return ext;
   }
 
@@ -153,6 +187,7 @@
         const rawChg = String(eq.change || "");
         ext = {
           tag,
+          type: eType,
           px: ePx,
           chgPct: ePct,
           chg: rawChg.toUpperCase() === "UNCH" ? "0.00" : rawChg,
@@ -169,3 +204,5 @@
   window.__mtgParseCnbcQuote = parseCnbcQuote;
   window.__mtgResolveWlExt = resolveWlExt;
   window.__mtgVisibleWlExt = visibleWlExt;
+  window.__mtgIsUsRegularMarketOpen = isUsRegularMarketOpen;
+  window.__mtgIsUsMarketOpenLive = () => isUsRegularMarketOpen(lastUsQuoteMeta);

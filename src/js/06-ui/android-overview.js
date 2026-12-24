@@ -142,6 +142,7 @@
         chgPct: displayedActiveQuote.pct,
         ext: displayedActiveQuote.ext || null,
         status: displayedActiveQuote.status || "",
+        regDate: displayedActiveQuote.regDate || "",
       };
     }
     const wq = typeof wlQuotes !== "undefined" ? wlQuotes.get(sym.id) : null;
@@ -152,6 +153,7 @@
         chgPct: Number.isFinite(wq.chgPct) ? wq.chgPct : NaN,
         ext: wq.ext || null,
         status: wq.status || "",
+        regDate: wq.regDate || "",
       };
     }
     return null;

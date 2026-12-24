@@ -1591,6 +1591,7 @@
       pct,
       ext: opts.ext,
       status: opts.status,
+      regDate: opts.regDate,
       src: opts.src || "api",
       ts: opts.ts || Date.now(),
     };
@@ -1644,6 +1645,9 @@
     }
     if (q.status === undefined && pendingActiveQuote && pendingActiveQuote.symId === q.symId && pendingActiveQuote.status !== undefined) {
       q.status = pendingActiveQuote.status;
+    }
+    if (q.regDate === undefined && pendingActiveQuote && pendingActiveQuote.symId === q.symId && pendingActiveQuote.regDate !== undefined) {
+      q.regDate = pendingActiveQuote.regDate;
     }
     const now = Date.now();
     const wait = TITLE_UPDATE_MS - (now - lastQuoteFlushMs);

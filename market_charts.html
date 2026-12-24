@@ -46667,6 +46667,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       pct,
       ext: opts.ext,
       status: opts.status,
+      regDate: opts.regDate,
       src: opts.src || "api",
       ts: opts.ts || Date.now(),
     };
@@ -46720,6 +46721,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     if (q.status === undefined && pendingActiveQuote && pendingActiveQuote.symId === q.symId && pendingActiveQuote.status !== undefined) {
       q.status = pendingActiveQuote.status;
+    }
+    if (q.regDate === undefined && pendingActiveQuote && pendingActiveQuote.symId === q.symId && pendingActiveQuote.regDate !== undefined) {
+      q.regDate = pendingActiveQuote.regDate;
     }
     const now = Date.now();
     const wait = TITLE_UPDATE_MS - (now - lastQuoteFlushMs);
@@ -47806,10 +47810,34 @@ ZYN|PTL LTD (Class A)|Q</script>
       lsSet(WL_EXT_CACHE_KEY, wlExtCache, { skipServer: true });
     } catch (_) {}
   }
+  let usMarketSeenTodayIso = "";
+  let lastUsQuoteMeta = null;
+
+  function isUsRegularMarketOpen(q, nowMs = Date.now(), ext = null) {
+    const st = String((q && q.status) || "").toUpperCase();
+    // Explicit non-regular status (PRE_MKT, POST_MKT including early-close half-days, CLOSED)
+    if (st && !isRegularMktStatus(st)) return false;
+    const et = getUsEtClock(nowMs);
+    if (!et) return isRegularMktStatus(st);
+    if (!et.isWeekday || et.mins < 9 * 60 + 30 || et.mins >= 16 * 60) return false;
+    // Weekday 09:30–16:00 ET: detect full US market holiday when live CNBC quote date is strictly prior to today
+    const regDate = (q && q.regDate) || "";
+    if (usMarketSeenTodayIso !== et.dateIso && regDate && regDate < et.dateIso) {
+      const e = ext || (q && q.ext) || null;
+      const extType = String((e && e.type) || "").toUpperCase();
+      const extFromToday = Boolean(e && e.dateIso && e.dateIso >= et.dateIso);
+      if (!extFromToday && (extType.includes("POST") || extType.includes("PREV") || et.mins >= 9 * 60 + 45)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function saveWlExtCacheEntry(symId, ext) {
     if (!symId || !ext || !Number.isFinite(ext.px) || ext.px <= 0) return;
     wlExtCache[symId] = {
       tag: ext.tag,
+      type: ext.type || "",
       px: ext.px,
       chgPct: ext.chgPct,
       chg: ext.chg || "",
@@ -47823,6 +47851,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (!wlExtSaveTimer) wlExtSaveTimer = setTimeout(flushWlExtCache, 400);
   }
   function resolveWlExt(symId, parsed, prevQ = null) {
+    if (symId && symId.startsWith("US:") && symId !== "US:TESTEXT" && parsed) {
+      lastUsQuoteMeta = { status: parsed.status, regDate: parsed.regDate, ext: parsed.ext };
+      if (isRegularMktStatus(parsed.status) && parsed.regDate) {
+        const etNow = getUsEtClock();
+        if (etNow && etNow.isWeekday && etNow.mins >= 9 * 60 + 30 && etNow.mins < 16 * 60 && parsed.regDate === etNow.dateIso) {
+          usMarketSeenTodayIso = parsed.regDate;
+        }
+      }
+    }
     const getCached = () => {
       const cand = (prevQ && prevQ.ext) || (symId ? wlExtCache[symId] : null);
       if (!cand || !Number.isFinite(cand.px) || cand.px <= 0) return null;
@@ -47845,9 +47882,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     return getCached();
   }
 
-  function visibleWlExt(sym, q) {
+  function visibleWlExt(sym, q, nowMs = Date.now()) {
     const ext = (q && q.ext) || (sym && sym.id ? wlExtCache[sym.id] : null);
     if (!ext || !Number.isFinite(ext.px) || ext.px <= 0) return null;
+    if ((!sym || sym.market === "us") && isUsRegularMarketOpen(q, nowMs, ext)) return null;
     return ext;
   }
 
@@ -47885,6 +47923,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         const rawChg = String(eq.change || "");
         ext = {
           tag,
+          type: eType,
           px: ePx,
           chgPct: ePct,
           chg: rawChg.toUpperCase() === "UNCH" ? "0.00" : rawChg,
@@ -47901,6 +47940,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   window.__mtgParseCnbcQuote = parseCnbcQuote;
   window.__mtgResolveWlExt = resolveWlExt;
   window.__mtgVisibleWlExt = visibleWlExt;
+  window.__mtgIsUsRegularMarketOpen = isUsRegularMarketOpen;
+  window.__mtgIsUsMarketOpenLive = () => isUsRegularMarketOpen(lastUsQuoteMeta);
 
 // === 05-providers/dividends.js ===
   function normalizeDividends(raw) {
@@ -49027,7 +49068,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     lastSyncTime = formatLocalClock(new Date());
     const prevClose = Number.isFinite(pc) && pc > 0 ? pc : getActiveDailyPrevClose();
     const resolvedExt = resolveWlExt(symId, parsed, displayedActiveQuote && displayedActiveQuote.symId === symId ? displayedActiveQuote : null);
-    publishActiveQuote(last, prevClose, { pctOverride: chgPct, ext: resolvedExt, status, src: "api", force: true });
+    publishActiveQuote(last, prevClose, { pctOverride: chgPct, ext: resolvedExt, status, regDate: parsed.regDate, src: "api", force: true });
     if (_checkAlerts) _checkAlerts(symId, last);
     const when = fq.last_timedate || lastSyncTime;
     const pollSec = status === "REG_MKT" ? CNBC_POLL_REG_MS / 1000 : CNBC_POLL_IDLE_MS / 1000;
@@ -55072,6 +55113,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           chgPct: displayedActiveQuote.pct,
           ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
           status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (storedQ ? storedQ.status : ""),
+          regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (storedQ ? storedQ.regDate : ""),
         }
       : storedQ;
     if (!q) return false;
@@ -55146,6 +55188,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (q.src === "daily" && isFreshLiveWlQuote(prevQ)) return;
     const ext = q.ext !== undefined ? q.ext : (prevQ ? prevQ.ext : null);
     const status = q.status !== undefined ? q.status : (prevQ ? prevQ.status : "");
+    const regDate = q.regDate !== undefined ? q.regDate : (prevQ ? prevQ.regDate : "");
     const isCbAct = Boolean(activeSymbol && activeSymbol.id === q.symId && isCoinbaseSymbol(activeSymbol));
     const prevCloseSrc = isCbAct && Number.isFinite(q.prevClose) && q.prevClose > 0
       ? (q.src === "api" && cbPrevCloseFailed.has(q.symId) ? "24h" : "utc")
@@ -55158,6 +55201,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       chgPct: q.pct,
       ext: ext || null,
       status: status || "",
+      regDate: regDate || "",
       src: q.src || "api",
       ts: q.ts || Date.now(),
     });
@@ -55233,6 +55277,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             ? {
                 ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
                 status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (storedQ ? storedQ.status : ""),
+                regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (storedQ ? storedQ.regDate : ""),
               }
             : storedQ;
           if (Boolean(visibleWlExt(ref.sym, curQ)) !== ref.hasExt) {
@@ -56132,6 +56177,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           chgPct: displayedActiveQuote.pct,
           ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
           status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (storedQ ? storedQ.status : ""),
+          regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (storedQ ? storedQ.regDate : ""),
         }
       : storedQ;
   }
@@ -56260,6 +56306,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         chgPct: displayedActiveQuote.pct,
         ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (prevQ ? prevQ.ext : null),
         status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (prevQ ? prevQ.status : ""),
+        regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (prevQ ? prevQ.regDate : ""),
         src: displayedActiveQuote.src || "api",
         ts: displayedActiveQuote.ts || Date.now(),
       });
@@ -56592,7 +56639,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             }
             const prevQ = wlQuotes.get(sym.id);
             const resolvedExt = resolveWlExt(sym.id, parsed, prevQ);
-            wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: resolvedExt, status: parsed.status, src: "api", ts: nowMs });
+            wlQuotes.set(sym.id, { px: parsed.px, prevClose: parsed.pc, chgPct: parsed.chgPct, ext: resolvedExt, status: parsed.status, regDate: parsed.regDate, src: "api", ts: nowMs });
             anyUpdated = true;
             if (!fullRender) scheduleWlPatch(sym.id);
           }
@@ -71400,6 +71447,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         chgPct: displayedActiveQuote.pct,
         ext: displayedActiveQuote.ext || null,
         status: displayedActiveQuote.status || "",
+        regDate: displayedActiveQuote.regDate || "",
       };
     }
     const wq = typeof wlQuotes !== "undefined" ? wlQuotes.get(sym.id) : null;
@@ -71410,6 +71458,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         chgPct: Number.isFinite(wq.chgPct) ? wq.chgPct : NaN,
         ext: wq.ext || null,
         status: wq.status || "",
+        regDate: wq.regDate || "",
       };
     }
     return null;

@@ -1076,44 +1076,89 @@ def run_all(shots_dir=None):
             })),
           };
         })()""")
-        # Deterministic unit verification for always-visible AH/PM quotes (after AH closes with REG_MKT + POST_MKT_PREV,
-        # during regular hours, and when CNBC omits ExtendedMktQuote -> falls back to latest cached quote)
+        # Deterministic unit verification for extended-hours visibility across ALL market sessions:
+        # - US regular market OPEN (weekday 09:30-16:00 ET, REG_MKT) -> HIDDEN (null)
+        # - Early-close half-day POST_MKT (e.g. 13:30 ET) -> VISIBLE (AH)
+        # - After-hours closed post-8PM (REG_MKT + POST_MKT_PREV) -> VISIBLE (AH)
+        # - Pre-market / overnight (PRE_MKT_PREV) -> VISIBLE (PM)
+        # - Weekend & US market holiday -> VISIBLE (AH)
+        # - No ExtendedMktQuote outside regular hours -> falls back to cached latest quote
         ext_unit = cdp.eval("""(() => {
           const sym = { id: 'US:TESTEXT', market: 'us' };
+          const tOpen = Date.parse('2026-12-24T10:30:00-05:00');
+          const tEarlyPost = Date.parse('2026-12-24T13:30:00-05:00');
+          const tPost8pm = Date.parse('2026-12-23T20:30:00-05:00');
+          const tPreMkt = Date.parse('2026-12-24T08:15:00-05:00');
+          const tHoliday = Date.parse('2026-12-25T11:00:00-05:00');
+          const tWeekend = Date.parse('2026-12-26T11:00:00-05:00');
+          const tNextPost8pm = Date.parse('2026-12-24T20:30:00-05:00');
+
           const post8pm = window.__mtgParseCnbcQuote({
             code: '0', last: '140.81', previous_day_closing: '140.00', change_pct: '+0.58%',
             curmktstatus: 'REG_MKT', last_time: '2026-12-23',
             ExtendedMktQuote: { type: 'POST_MKT_PREV', last: '139.55', change: '-1.26', change_pct: '-0.90%', last_time: '2026-12-23T19:59:58.000-0500', last_timedate: '7:59 PM EST' },
           });
           const res1 = window.__mtgResolveWlExt(sym.id, post8pm, null);
-          const vis1 = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', ext: res1 });
+          const visPost8pm = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', regDate: '2026-12-23', ext: res1 }, tPost8pm);
+          const visHoliday = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', regDate: '2026-12-24', ext: res1 }, tHoliday);
+          const visWeekend = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', regDate: '2026-12-24', ext: res1 }, tWeekend);
+
+          const openQuote = window.__mtgParseCnbcQuote({
+            code: '0', last: '142.50', previous_day_closing: '140.81', change_pct: '+1.20%',
+            curmktstatus: 'REG_MKT', last_time: '2026-12-24T10:30:00.000-0500',
+            ExtendedMktQuote: { type: 'PRE_MKT', last: '141.10', change: '+0.29', change_pct: '+0.21%', last_time: '2026-12-24T09:30:00.000-0500', last_timedate: '9:30 AM EST' },
+          });
+          const visDuringOpen = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', regDate: '2026-12-24', ext: openQuote.ext }, tOpen);
+          const visOpenCacheOnly = window.__mtgVisibleWlExt(sym, null, tOpen);
+
+          const earlyPost = window.__mtgParseCnbcQuote({
+            code: '0', last: '142.50', previous_day_closing: '140.81', change_pct: '+1.20%',
+            curmktstatus: 'POST_MKT', last_time: '2026-12-24T13:00:00.000-0500',
+            ExtendedMktQuote: { type: 'POST_MKT', last: '142.90', change: '+0.40', change_pct: '+0.28%', last_time: '2026-12-24T13:29:00.000-0500', last_timedate: '1:29 PM EST' },
+          });
+          const visEarlyPost = window.__mtgVisibleWlExt(sym, { status: 'POST_MKT', regDate: '2026-12-24', ext: earlyPost.ext }, tEarlyPost);
+
           const noExtNextDay = window.__mtgParseCnbcQuote({
             code: '0', last: '141.50', previous_day_closing: '140.81', change_pct: '+0.49%',
             curmktstatus: 'REG_MKT', last_time: '2026-12-24',
           });
           const res2 = window.__mtgResolveWlExt(sym.id, noExtNextDay, null);
-          const vis2 = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', ext: res2 });
-          const visCacheOnly = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', ext: null });
+          const visCachedFallback = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', regDate: '2026-12-24', ext: res2 }, tNextPost8pm);
+          const visCacheOnlyClosed = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', regDate: '2026-12-24', ext: null }, tNextPost8pm);
+
           const prePrev = window.__mtgParseCnbcQuote({
             code: '0', last: '140.81', previous_day_closing: '140.00', change_pct: '+0.58%',
-            curmktstatus: 'REG_MKT', last_time: '2026-12-23',
-            ExtendedMktQuote: { type: 'PRE_MKT_PREV', last: '140.10', change: '+0.10', change_pct: '+0.07%', last_time: '2026-12-23T09:29:50.000-0500', last_timedate: '9:29 AM EST' },
+            curmktstatus: 'PRE_MKT', last_time: '2026-12-23',
+            ExtendedMktQuote: { type: 'PRE_MKT_PREV', last: '140.10', change: '+0.10', change_pct: '+0.07%', last_time: '2026-12-24T08:14:50.000-0500', last_timedate: '8:14 AM EST' },
           });
+          const visPreMkt = window.__mtgVisibleWlExt(sym, { status: 'PRE_MKT', regDate: '2026-12-23', ext: prePrev.ext }, tPreMkt);
           return {
             parsedAh: Boolean(post8pm && post8pm.ext && post8pm.ext.tag === 'AH' && post8pm.ext.px === 139.55),
             parsedPmPrev: Boolean(prePrev && prePrev.ext && prePrev.ext.tag === 'PM' && prePrev.ext.px === 140.10),
-            visPost8pm: Boolean(vis1 && vis1.tag === 'AH' && vis1.px === 139.55),
-            visCachedFallback: Boolean(vis2 && vis2.tag === 'AH' && vis2.px === 139.55),
-            visCacheOnly: Boolean(visCacheOnly && visCacheOnly.tag === 'AH' && visCacheOnly.px === 139.55),
+            hiddenDuringOpen: visDuringOpen === null && visOpenCacheOnly === null,
+            visEarlyPost: Boolean(visEarlyPost && visEarlyPost.tag === 'AH' && visEarlyPost.px === 142.90),
+            visPost8pm: Boolean(visPost8pm && visPost8pm.tag === 'AH' && visPost8pm.px === 139.55),
+            visPreMkt: Boolean(visPreMkt && visPreMkt.tag === 'PM' && visPreMkt.px === 140.10),
+            visHoliday: Boolean(visHoliday && visHoliday.tag === 'AH' && visHoliday.px === 139.55),
+            visWeekend: Boolean(visWeekend && visWeekend.tag === 'AH' && visWeekend.px === 139.55),
+            visCachedFallback: Boolean(visCachedFallback && visCachedFallback.tag === 'AH' && visCachedFallback.px === 139.55),
+            visCacheOnlyClosed: Boolean(visCacheOnlyClosed && visCacheOnlyClosed.tag === 'AH' && visCacheOnlyClosed.px === 139.55),
           };
         })()""")
-        assert all(ext_unit.values()), f"Extended-hours persistence/visibility unit checks failed: {ext_unit}"
-        assert wl_ext_info["rows"] and all(r["tag"] in ("AH", "PM") and len(r["px"]) == 2 for r in wl_ext_info["rows"]), (
-            f"Expected AH/PM extended quotes ALWAYS visible on all US watchlist rows ({wl_ext_info['et']}): {wl_ext_info}"
-        )
+        assert all(ext_unit.values()), f"Extended-hours visibility unit checks failed: {ext_unit}"
+        # Live watchlist check: hidden when US regular market is open, visible (AH/PM) whenever US regular market is closed
+        live_us_open = cdp.eval("window.__mtgIsUsMarketOpenLive()")
+        if live_us_open:
+            assert wl_ext_info["rows"] and all(r["tag"] is None and len(r["px"]) == 1 for r in wl_ext_info["rows"]), (
+                f"Expected NO extended quotes while US market is open ({wl_ext_info['et']}): {wl_ext_info}"
+            )
+        else:
+            assert wl_ext_info["rows"] and all(r["tag"] in ("AH", "PM") and len(r["px"]) == 2 for r in wl_ext_info["rows"]), (
+                f"Expected AH/PM extended quotes on all US watchlist rows when US market is closed ({wl_ext_info['et']}): {wl_ext_info}"
+            )
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "16_watchlist_ext_hours.png")
-        results["wl_ext_hours"] = {"status": "PASS", "et": wl_ext_info["et"], "count": sum(1 for r in wl_ext_info["rows"] if r["tag"])}
+        results["wl_ext_hours"] = {"status": "PASS", "et": wl_ext_info["et"], "us_open": live_us_open, "count": sum(1 for r in wl_ext_info["rows"] if r["tag"])}
 
         # 8h2. Watchlist click CHG% stability: stale IndexedDB cache & embedded index bars must never flash on symbol switch
         wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).filter(r => ['NVDA','ETH/USD','BTC.D'].includes(r.querySelector('.wl-sym')?.textContent?.trim()) && !r.querySelector('.wl-chg span')?.textContent?.includes('\u2014')).length === 3", 20, "NVDA/ETH/BTC.D watchlist quotes loaded")

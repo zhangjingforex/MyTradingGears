@@ -454,7 +454,7 @@
     lastSyncTime = formatLocalClock(new Date());
     const prevClose = Number.isFinite(pc) && pc > 0 ? pc : getActiveDailyPrevClose();
     const resolvedExt = resolveWlExt(symId, parsed, displayedActiveQuote && displayedActiveQuote.symId === symId ? displayedActiveQuote : null);
-    publishActiveQuote(last, prevClose, { pctOverride: chgPct, ext: resolvedExt, status, src: "api", force: true });
+    publishActiveQuote(last, prevClose, { pctOverride: chgPct, ext: resolvedExt, status, regDate: parsed.regDate, src: "api", force: true });
     if (_checkAlerts) _checkAlerts(symId, last);
     const when = fq.last_timedate || lastSyncTime;
     const pollSec = status === "REG_MKT" ? CNBC_POLL_REG_MS / 1000 : CNBC_POLL_IDLE_MS / 1000;
