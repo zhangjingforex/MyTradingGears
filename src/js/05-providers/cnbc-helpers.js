@@ -90,56 +90,32 @@
     };
     if (!wlExtSaveTimer) wlExtSaveTimer = setTimeout(flushWlExtCache, 400);
   }
-  function isStaleMorningPm(ext, usClock) {
-    if (!ext || ext.tag !== "PM" || !usClock || !usClock.isWeekday || usClock.mins < 16 * 60) return false;
-    if (ext.dateIso !== usClock.dateIso) return false;
-    const extEt = Number.isFinite(ext.tsMs) ? getUsEtClock(ext.tsMs) : null;
-    return Boolean(extEt && extEt.dateIso === usClock.dateIso && extEt.mins < 9 * 60 + 30);
-  }
   function resolveWlExt(symId, parsed, prevQ = null) {
-    if (!parsed) return prevQ ? prevQ.ext || null : null;
-    if (isRegularMktStatus(parsed.status)) return null;
+    const getCached = () => {
+      const cand = (prevQ && prevQ.ext) || (symId ? wlExtCache[symId] : null);
+      if (!cand || !Number.isFinite(cand.px) || cand.px <= 0) return null;
+      return {
+        ...cand,
+        tsMs: cand.tsMs === null || cand.tsMs === undefined ? NaN : Number(cand.tsMs),
+        regTsMs: cand.regTsMs === null || cand.regTsMs === undefined ? NaN : Number(cand.regTsMs),
+      };
+    };
+    if (!parsed) return getCached();
     if (parsed.ext) {
+      const prev = getCached();
+      if (prev && Number.isFinite(prev.tsMs) && Number.isFinite(parsed.ext.tsMs) && prev.tsMs > parsed.ext.tsMs) {
+        return prev;
+      }
       saveWlExtCacheEntry(symId, parsed.ext);
       return parsed.ext;
     }
-    const cand = (prevQ && prevQ.ext) || (symId ? wlExtCache[symId] : null);
-    if (!cand || !Number.isFinite(cand.px) || cand.px <= 0) return null;
-    const regDate = parsed.regDate || "";
-    const candDate = cand.regDate || cand.dateIso || "";
-    if (regDate && candDate && regDate > candDate) return null;
-    if (isStaleMorningPm(cand, getUsEtClock())) return null;
-    return {
-      ...cand,
-      tsMs: cand.tsMs === null || cand.tsMs === undefined ? NaN : Number(cand.tsMs),
-      regTsMs: cand.regTsMs === null || cand.regTsMs === undefined ? NaN : Number(cand.regTsMs),
-    };
+    // Always keep showing the latest known extended-hours quote when no new extended quote is returned
+    return getCached();
   }
 
   function visibleWlExt(sym, q) {
-    const ext = q && q.ext;
+    const ext = (q && q.ext) || (sym && sym.id ? wlExtCache[sym.id] : null);
     if (!ext || !Number.isFinite(ext.px) || ext.px <= 0) return null;
-    const st = String((q && q.status) || "").toUpperCase();
-    if (isRegularMktStatus(st)) return null;
-    if (sym && sym.market === "us") {
-      const us = getUsEtClock();
-      if (us && us.isWeekday) {
-        if (us.mins >= 9 * 60 + 30 && us.mins < 16 * 60) {
-          // Suppress lingering same-day PM/AH during normal US regular open hours (09:30–16:00 ET).
-          // Keep genuine early-close half-day AH (13:00–16:00 ET) and prior-day closed/holiday AH/PM.
-          const halfDayAh = us.mins >= 13 * 60 && st === "POST_MKT" && ext.tag === "AH" &&
-            Number.isFinite(ext.tsMs) && Number.isFinite(ext.regTsMs) && ext.tsMs > ext.regTsMs &&
-            ext.dateIso === us.dateIso;
-          const holidayClosed = (st === "CLOSED" || st === "POST_MKT") &&
-            Boolean(ext.dateIso) && ext.dateIso < us.dateIso;
-          if (!halfDayAh && !holidayClosed) return null;
-        }
-        // Only drop a genuinely stale same-day *morning* pre-market quote (< 09:30 ET)
-        // after regular session has closed (>= 16:00 ET). Keep evening/overnight PM
-        // quotes (>= 16:00 ET, e.g. 20:00–23:59 ET after AH closes at 20:00 ET).
-        if (isStaleMorningPm(ext, us)) return null;
-      }
-    }
     return ext;
   }
 
@@ -155,7 +131,7 @@
     const regDate = /^\d{4}-\d{2}-\d{2}/.test(rawLastTime) ? rawLastTime.slice(0, 10) : "";
     const eq = fq.ExtendedMktQuote;
     let ext = null;
-    if (eq && !isRegularMktStatus(status)) {
+    if (eq) {
       const ePx = parseCnbcNum(eq.last);
       const ePctRaw = parseCnbcNum(String(eq.change_pct || "").replace("%", ""));
       const ePct = Number.isFinite(ePctRaw) ? ePctRaw : (Number.isFinite(ePx) ? ((ePx - px) / px) * 100 : NaN);
@@ -164,17 +140,22 @@
         const regTsMs = Date.parse(rawLastTime);
         const tsMs = Date.parse(eq.last_time || "");
         let tag = "AH";
-        if (eType.includes("PRE")) tag = "PM";
-        else if (eType.includes("POST") || eType.includes("AFTER")) tag = "AH";
+        if (eType.includes("POST") || eType.includes("AFTER")) tag = "AH";
+        else if (
+          eType.includes("PRE_MKT") || eType.includes("PREMKT") ||
+          eType.includes("PRE-MKT") || eType.includes("PRE_MARKET") ||
+          eType.includes("PRE-MARKET") || eType === "PRE"
+        ) tag = "PM";
         else if (Number.isFinite(tsMs)) {
           const extEt = getUsEtClock(tsMs);
-          if (extEt && (extEt.mins < 9 * 60 + 30 || extEt.mins >= 20 * 60)) tag = "PM";
+          if (extEt && extEt.mins < 9 * 60 + 30) tag = "PM";
         }
+        const rawChg = String(eq.change || "");
         ext = {
           tag,
           px: ePx,
           chgPct: ePct,
-          chg: String(eq.change || ""),
+          chg: rawChg.toUpperCase() === "UNCH" ? "0.00" : rawChg,
           when: String(eq.last_timedate || ""),
           tsMs: Number.isFinite(tsMs) ? tsMs : NaN,
           regTsMs: Number.isFinite(regTsMs) ? regTsMs : NaN,
@@ -185,3 +166,6 @@
     }
     return { fq, px, pc, chgPct, status, ext, regDate };
   }
+  window.__mtgParseCnbcQuote = parseCnbcQuote;
+  window.__mtgResolveWlExt = resolveWlExt;
+  window.__mtgVisibleWlExt = visibleWlExt;

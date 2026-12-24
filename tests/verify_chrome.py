@@ -931,7 +931,7 @@ def run_all(shots_dir=None):
         time.sleep(0.1)
         cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
         wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for wl ext test")
-        cdp.eval("document.getElementById('panel-btn')?.click(); document.querySelector('[data-stab=\"wl\"]')?.click();")
+        cdp.eval("if (document.getElementById('side-panel')?.hidden) document.getElementById('panel-btn')?.click(); if (document.getElementById('stab-wl')?.hidden) document.querySelector('[data-stab=\"wl\"]')?.click();")
         wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).some(r => r.textContent.includes('AAPL') && r.textContent.includes('$'))", 20, "AAPL quote loaded in watchlist")
         time.sleep(1.2)
         wl_ext_info = cdp.eval("""(() => {
@@ -953,10 +953,41 @@ def run_all(shots_dir=None):
             })),
           };
         })()""")
-        if not wl_ext_info["inReg"]:
-            assert wl_ext_info["rows"] and all(r["tag"] in ("AH", "PM") and len(r["px"]) == 2 for r in wl_ext_info["rows"]), (
-                f"Expected AH/PM extended quotes on all US watchlist rows outside regular hours ({wl_ext_info['et']}): {wl_ext_info}"
-            )
+        # Deterministic unit verification for always-visible AH/PM quotes (after AH closes with REG_MKT + POST_MKT_PREV,
+        # during regular hours, and when CNBC omits ExtendedMktQuote -> falls back to latest cached quote)
+        ext_unit = cdp.eval("""(() => {
+          const sym = { id: 'US:TESTEXT', market: 'us' };
+          const post8pm = window.__mtgParseCnbcQuote({
+            code: '0', last: '140.81', previous_day_closing: '140.00', change_pct: '+0.58%',
+            curmktstatus: 'REG_MKT', last_time: '2026-12-23',
+            ExtendedMktQuote: { type: 'POST_MKT_PREV', last: '139.55', change: '-1.26', change_pct: '-0.90%', last_time: '2026-12-23T19:59:58.000-0500', last_timedate: '7:59 PM EST' },
+          });
+          const res1 = window.__mtgResolveWlExt(sym.id, post8pm, null);
+          const vis1 = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', ext: res1 });
+          const noExtNextDay = window.__mtgParseCnbcQuote({
+            code: '0', last: '141.50', previous_day_closing: '140.81', change_pct: '+0.49%',
+            curmktstatus: 'REG_MKT', last_time: '2026-12-24',
+          });
+          const res2 = window.__mtgResolveWlExt(sym.id, noExtNextDay, null);
+          const vis2 = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', ext: res2 });
+          const visCacheOnly = window.__mtgVisibleWlExt(sym, { status: 'REG_MKT', ext: null });
+          const prePrev = window.__mtgParseCnbcQuote({
+            code: '0', last: '140.81', previous_day_closing: '140.00', change_pct: '+0.58%',
+            curmktstatus: 'REG_MKT', last_time: '2026-12-23',
+            ExtendedMktQuote: { type: 'PRE_MKT_PREV', last: '140.10', change: '+0.10', change_pct: '+0.07%', last_time: '2026-12-23T09:29:50.000-0500', last_timedate: '9:29 AM EST' },
+          });
+          return {
+            parsedAh: Boolean(post8pm && post8pm.ext && post8pm.ext.tag === 'AH' && post8pm.ext.px === 139.55),
+            parsedPmPrev: Boolean(prePrev && prePrev.ext && prePrev.ext.tag === 'PM' && prePrev.ext.px === 140.10),
+            visPost8pm: Boolean(vis1 && vis1.tag === 'AH' && vis1.px === 139.55),
+            visCachedFallback: Boolean(vis2 && vis2.tag === 'AH' && vis2.px === 139.55),
+            visCacheOnly: Boolean(visCacheOnly && visCacheOnly.tag === 'AH' && visCacheOnly.px === 139.55),
+          };
+        })()""")
+        assert all(ext_unit.values()), f"Extended-hours persistence/visibility unit checks failed: {ext_unit}"
+        assert wl_ext_info["rows"] and all(r["tag"] in ("AH", "PM") and len(r["px"]) == 2 for r in wl_ext_info["rows"]), (
+            f"Expected AH/PM extended quotes ALWAYS visible on all US watchlist rows ({wl_ext_info['et']}): {wl_ext_info}"
+        )
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "16_watchlist_ext_hours.png")
         results["wl_ext_hours"] = {"status": "PASS", "et": wl_ext_info["et"], "count": sum(1 for r in wl_ext_info["rows"] if r["tag"])}
@@ -1341,7 +1372,7 @@ def run_all(shots_dir=None):
 
             # 2) Tap Watchlist item (AAPL) -> jumps to TradingView-style Symbol Overview / Intraday Chart (1D) FIRST!
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
-            wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'US:AAPL' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 5", 20, "Watchlist tap opens AAPL Intraday Overview")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'US:AAPL' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 5 && document.querySelectorAll('#tv-ov-stats-grid .tv-ov-stat').length >= 6", 20, "Watchlist tap opens AAPL Intraday Overview")
             time.sleep(0.35)
             ov_ui = cdp.eval("""(() => {
               const st = window.__mtgAndroidOverviewState();
@@ -2528,7 +2559,7 @@ def run_all(shots_dir=None):
         cdp.eval("document.getElementById('ctx-menu').hidden = true;")
 
         # 2) Watchlist item right-click -> Add AAPL to watchlist... -> Crypto (verifies left-flip inside viewport on right sidebar!)
-        cdp.eval("if (document.getElementById('side-panel')?.hidden) document.getElementById('panel-btn')?.click(); document.querySelector('[data-stab=\"wl\"]')?.click();")
+        cdp.eval("if (document.getElementById('side-panel')?.hidden) document.getElementById('panel-btn')?.click(); if (document.getElementById('stab-wl')?.hidden) document.querySelector('[data-stab=\"wl\"]')?.click();")
         wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).some(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')", 15, "AAPL row in watchlist")
         time.sleep(0.2)
         cdp.eval("""(() => {

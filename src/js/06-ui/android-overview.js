@@ -568,7 +568,9 @@
     }
 
     if (tvOvExtEl) {
-      const ext = !scrubbing && liveQ && liveQ.ext && Number.isFinite(liveQ.ext.px) ? liveQ.ext : null;
+      const ext = !scrubbing && typeof visibleWlExt === "function"
+        ? visibleWlExt(sym, liveQ)
+        : (!scrubbing && liveQ && liveQ.ext && Number.isFinite(liveQ.ext.px) ? liveQ.ext : null);
       if (ext) {
         const sess = ext.tag === "PM" ? t("Pre-Mkt") : t("After-Hrs");
         const ePx = fmtWlPrice(sym, ext.px);
