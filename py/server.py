@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 import webbrowser
 
+from py.app_icon import APP_ICON_SVG, render_app_icon_png
 from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH
 from py.io_utils import write_bytes_atomic
 from py.state_schema import (
@@ -618,10 +619,39 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self.end_headers()
       return
 
-    if path == "/favicon.ico":
-      self.send_response(HTTPStatus.NO_CONTENT)
-      self.send_header("Content-Length", "0")
-      self.end_headers()
+    if path in ("/favicon.ico", "/favicon.png"):
+      self._send_bytes(HTTPStatus.OK, "image/png", render_app_icon_png(48), "public, max-age=86400")
+      return
+
+    if path == "/icon.svg":
+      self._send_bytes(HTTPStatus.OK, "image/svg+xml; charset=utf-8", APP_ICON_SVG.encode("utf-8"), "public, max-age=86400")
+      return
+
+    if path == "/icon-192.png":
+      self._send_bytes(HTTPStatus.OK, "image/png", render_app_icon_png(192), "public, max-age=86400")
+      return
+
+    if path == "/icon-512.png":
+      self._send_bytes(HTTPStatus.OK, "image/png", render_app_icon_png(512), "public, max-age=86400")
+      return
+
+    if path == "/manifest.webmanifest":
+      manifest = {
+          "name": "MyTradingGears",
+          "short_name": "MyTradingGears",
+          "description": "Multi-asset Market Charts, Watchlist & Signal Screener",
+          "start_url": "/market_charts.html",
+          "scope": "/",
+          "display": "standalone",
+          "background_color": "#ffffff",
+          "theme_color": "#0f172a",
+          "icons": [
+              {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+              {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+          ],
+      }
+      data = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+      self._send_bytes(HTTPStatus.OK, "application/manifest+json; charset=utf-8", data, "no-cache")
       return
 
     if path == "/market_charts.html":
@@ -634,6 +664,13 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
         msg = f"Missing {self.server.html_path.name}. Run build_market_charts.py first.\n".encode("utf-8")
         self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", msg)
         return
+      head_tags = (
+          b'<link rel="icon" type="image/png" href="/favicon.png">'
+          b'<link rel="manifest" href="/manifest.webmanifest">'
+          b'<meta name="theme-color" content="#0f172a">'
+      )
+      if b"</head>" in html and b"/manifest.webmanifest" not in html:
+        html = html.replace(b"</head>", head_tags + b"\n</head>", 1)
       snap = self.server.store.snapshot()
       snippet = b"<script>window.__SERVER_STATE__=" + _safe_inline_json(snap) + b";</script>"
       if STATE_MARKER in html:

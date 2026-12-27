@@ -78,6 +78,15 @@
 ```bash
 python3 serve_market_charts.py
 ```
+
+### 2b. ChromeOS / Linux 一键桌面启动器
+在 ChromeOS 的 **Linux (Crostini)** 终端（或常规 Linux 桌面）中运行一键安装脚本：
+```bash
+python3 install_chromeos.py                 # 安装应用图标、按需启动后台服务脚本与桌面快捷方式
+python3 install_chromeos.py --autostart     # 同时配置 Linux 启动时自动运行本地服务
+python3 install_chromeos.py --uninstall     # 干净卸载启动器文件（保留 user_state.json）
+```
+安装完成后，打开 **ChromeOS 启动器 → Linux 应用 → 右键 MyTradingGears → 固定到任务栏** 即可一键启动。打开后也可通过 Chrome 菜单 **⋮ → 投放、保存和分享 → 创建快捷方式… → 勾选“作为窗口打开”** 获得独立无地址栏应用窗口。
 在 `http://127.0.0.1:8765` 启动本地服务并自动将状态原子保存至 `user_state.json`（支持 `--no-open` 与 `--port <N>`）。
 
 ### 3. 修改源码或数据后重新构建

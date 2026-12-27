@@ -680,5 +680,96 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
                 httpd.server_close()
 
 
+class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
+    def test_app_icon_png_and_chromeos_install_uninstall(self):
+        import struct
+        import subprocess
+        import install_chromeos
+        from py.app_icon import APP_ICON_SVG, render_app_icon_png
+
+        # Verify generated PNG headers & dimensions for all sizes
+        for sz in (48, 128, 192, 256):
+            data = render_app_icon_png(sz)
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+            w, h = struct.unpack(">II", data[16:24])
+            self.assertEqual((w, h), (sz, sz))
+        self.assertIn("<svg", APP_ICON_SVG)
+
+        # Install into isolated temp HOME with --autostart and verify every artifact
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_home = Path(tmp) / "fake_home"
+            tmp_home.mkdir()
+            rc = install_chromeos.main(["--home", str(tmp_home), "--port", "18765", "--autostart"])
+            self.assertEqual(rc, 0)
+
+            launcher = tmp_home / ".local" / "bin" / "mytradinggears-launch"
+            desktop = tmp_home / ".local" / "share" / "applications" / "mytradinggears.desktop"
+            icon256 = tmp_home / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "mytradinggears.png"
+            svg_icon = tmp_home / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "mytradinggears.svg"
+            service = tmp_home / ".config" / "systemd" / "user" / "mytradinggears.service"
+
+            for p in (launcher, desktop, icon256, svg_icon, service):
+                self.assertTrue(p.is_file(), f"Expected installed file: {p}")
+
+            # Launcher must be executable and valid bash syntax
+            self.assertTrue(os.access(launcher, os.X_OK))
+            chk = subprocess.run(["bash", "-n", str(launcher)], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, f"bash -n failed: {chk.stderr}")
+            ltxt = launcher.read_text(encoding="utf-8")
+            self.assertIn("PORT=18765", ltxt)
+            self.assertIn("garcon-url-handler", ltxt)
+            self.assertIn("serve_market_charts.py", ltxt)
+
+            # Desktop entry must reference the launcher & 256px PNG icon
+            dtxt = desktop.read_text(encoding="utf-8")
+            self.assertIn("Name=MyTradingGears", dtxt)
+            self.assertIn(f"Icon={icon256}", dtxt)
+            self.assertIn(str(launcher), dtxt)
+            self.assertIn("[Desktop Action StopServer]", dtxt)
+
+            # Systemd service must bind the requested port
+            stxt = service.read_text(encoding="utf-8")
+            self.assertIn("--no-open --host 127.0.0.1 --port 18765", stxt)
+
+            # Uninstall must remove all installed files cleanly
+            rc_u = install_chromeos.main(["--home", str(tmp_home), "--uninstall"])
+            self.assertEqual(rc_u, 0)
+            for p in (launcher, desktop, icon256, svg_icon, service):
+                self.assertFalse(p.exists(), f"Expected uninstalled file removed: {p}")
+
+    def test_server_web_manifest_and_icons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "user_state.json"
+            html_file = Path(tmp) / "market_charts.html"
+            html_file.write_text("<!doctype html><html><head><title>T</title></head><body>ok</body></html>", encoding="utf-8")
+            store = server.StateStore(state_file)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_file, store, verbose=False)
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with opener.open(f"{base}/market_charts.html", timeout=5) as resp:
+                    body = resp.read().decode("utf-8")
+                self.assertIn('/manifest.webmanifest', body)
+                self.assertIn('/favicon.png', body)
+
+                with opener.open(f"{base}/manifest.webmanifest", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    mf = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(mf["name"], "MyTradingGears")
+                self.assertEqual(mf["display"], "standalone")
+                self.assertEqual(len(mf["icons"]), 2)
+
+                for pth in ("/favicon.png", "/favicon.ico", "/icon-192.png", "/icon-512.png"):
+                    with opener.open(f"{base}{pth}", timeout=5) as resp:
+                        raw = resp.read()
+                    self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"), f"{pth} did not return PNG")
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

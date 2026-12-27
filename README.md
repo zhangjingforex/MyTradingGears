@@ -112,6 +112,15 @@ python3 serve_market_charts.py
 ```
 Serves `market_charts.html` on `http://127.0.0.1:8765` and auto-saves watchlists, drawings, notes, alerts, and preferences to `user_state.json` (pass `--no-open` or `--port <N>` as needed).
 
+### 2b. ChromeOS / Linux 1-Click Desktop Launcher
+Run the built-in installer inside the ChromeOS **Linux (Crostini)** terminal (or any Linux desktop):
+```bash
+python3 install_chromeos.py                 # Installs app icon, on-demand server launcher & desktop entry
+python3 install_chromeos.py --autostart     # Also auto-starts the local server when Linux boots
+python3 install_chromeos.py --uninstall     # Cleanly removes launcher files (keeps user_state.json)
+```
+Then open **ChromeOS Launcher → Linux apps → right-click MyTradingGears → Pin to shelf** for 1-click launch. Once open in Chrome, you can also click **⋮ → Cast, save, and share → Create shortcut… → Open as window** to pin it as a standalone app window.
+
 ### 3. Rebuild `market_charts.html` after updating data or code
 ```bash
 python3 build_market_charts.py
