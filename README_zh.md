@@ -79,14 +79,14 @@
 python3 serve_market_charts.py
 ```
 
-### 2b. ChromeOS / Linux 一键桌面启动器
-在 ChromeOS 的 **Linux (Crostini)** 终端（或常规 Linux 桌面）中运行一键安装脚本：
+### 2b. 独立桌面应用与一键快捷方式（ChromeOS / Linux / macOS）
+像独立应用一样一键运行 MyTradingGears：自动内嵌本地自动保存服务与 SQLite 缓存、以无地址栏独立应用窗口（Chrome/Chromium `--app` 模式 + 独立配置文件）打开、自动单实例复用，并在关闭窗口时自动停止后台引擎：
 ```bash
-python3 install_chromeos.py                 # 安装应用图标、按需启动后台服务脚本与桌面快捷方式
-python3 install_chromeos.py --autostart     # 同时配置 Linux 启动时自动运行本地服务
-python3 install_chromeos.py --uninstall     # 干净卸载启动器文件（保留 user_state.json）
+python3 mytradinggears_app.py                     # 直接启动独立桌面应用
+python3 desktop/install_desktop_launcher.py       # 安装一键桌面/启动器快捷方式（亦支持 python3 install_chromeos.py）
+python3 desktop/install_desktop_launcher.py --uninstall
 ```
-安装完成后，打开 **ChromeOS 启动器 → Linux 应用 → 右键 MyTradingGears → 固定到任务栏** 即可一键启动。打开后也可通过 Chrome 菜单 **⋮ → 投放、保存和分享 → 创建快捷方式… → 勾选“作为窗口打开”** 获得独立无地址栏应用窗口。
+在 **ChromeOS (Crostini)** 中安装后，打开 **启动器 → Linux 应用 → 右键 MyTradingGears → 固定到任务栏** 即可一键启动。*（若 Crostini 内未安装 Linux Chromium，会自动回退通过 `garcon-url-handler` 在 ChromeOS 宿主浏览器中打开；可 `sudo apt install chromium` 或在 Chrome 中选择“创建快捷方式… → 作为窗口打开”以获得独立应用窗口。）*
 在 `http://127.0.0.1:8765` 启动本地服务并自动将状态原子保存至 `user_state.json`（支持 `--no-open` 与 `--port <N>`）。
 
 ### 3. 修改源码或数据后重新构建

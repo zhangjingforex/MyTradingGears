@@ -681,13 +681,19 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
 
 
 class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
-    def test_app_icon_png_and_chromeos_install_uninstall(self):
+    def test_standalone_desktop_app_lifecycle_and_installer(self):
         import struct
-        import subprocess
         import install_chromeos
+        from desktop.install_desktop_launcher import install_linux, install_macos, uninstall_linux
         from py.app_icon import APP_ICON_SVG, render_app_icon_png
+        from py.desktop_app import (
+            DesktopAppSession,
+            build_app_browser_cmd,
+            is_server_healthy,
+            launch_desktop_window,
+        )
 
-        # Verify generated PNG headers & dimensions for all sizes
+        # 1. Verify generated PNG headers & dimensions for all sizes
         for sz in (48, 128, 192, 256):
             data = render_app_icon_png(sz)
             self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
@@ -695,47 +701,124 @@ class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
             self.assertEqual((w, h), (sz, sz))
         self.assertIn("<svg", APP_ICON_SVG)
 
-        # Install into isolated temp HOME with --autostart and verify every artifact
+        # 2. Standalone embedded DesktopAppSession lifecycle + single-instance reuse + clean stop
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_home = Path(tmp) / "fake_home"
-            tmp_home.mkdir()
-            rc = install_chromeos.main(["--home", str(tmp_home), "--port", "18765", "--autostart"])
-            self.assertEqual(rc, 0)
+            tpath = Path(tmp)
+            rt_dir = tpath / "runtime"
+            html_file = tpath / "market_charts.html"
+            html_file.write_text("<!doctype html><html><head><title>T</title></head><body>ok</body></html>", encoding="utf-8")
+            state_file = tpath / "user_state.json"
 
-            launcher = tmp_home / ".local" / "bin" / "mytradinggears-launch"
-            desktop = tmp_home / ".local" / "share" / "applications" / "mytradinggears.desktop"
-            icon256 = tmp_home / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "mytradinggears.png"
-            svg_icon = tmp_home / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "mytradinggears.svg"
-            service = tmp_home / ".config" / "systemd" / "user" / "mytradinggears.service"
+            sess1 = DesktopAppSession(
+                preferred_port=0,
+                html_path=html_file,
+                state_path=state_file,
+                runtime_dir=rt_dir,
+            )
+            url1 = sess1.start()
+            try:
+                self.assertFalse(sess1.reused_existing)
+                self.assertTrue(is_server_healthy(url1))
+                self.assertTrue((rt_dir / "desktop_instance.json").is_file())
 
-            for p in (launcher, desktop, icon256, svg_icon, service):
-                self.assertTrue(p.is_file(), f"Expected installed file: {p}")
+                # Second launcher detects running instance and reuses it without spawning a duplicate server
+                sess2 = DesktopAppSession(
+                    preferred_port=0,
+                    html_path=html_file,
+                    state_path=state_file,
+                    runtime_dir=rt_dir,
+                )
+                url2 = sess2.start()
+                self.assertTrue(sess2.reused_existing)
+                self.assertEqual(url2, url1)
 
-            # Launcher must be executable and valid bash syntax
-            self.assertTrue(os.access(launcher, os.X_OK))
-            chk = subprocess.run(["bash", "-n", str(launcher)], capture_output=True, text=True)
-            self.assertEqual(chk.returncode, 0, f"bash -n failed: {chk.stderr}")
-            ltxt = launcher.read_text(encoding="utf-8")
-            self.assertIn("PORT=18765", ltxt)
-            self.assertIn("garcon-url-handler", ltxt)
-            self.assertIn("serve_market_charts.py", ltxt)
+                # Verify Chrome --app window launch command & wait_for_close behavior
+                captured: dict[str, object] = {}
 
-            # Desktop entry must reference the launcher & 256px PNG icon
-            dtxt = desktop.read_text(encoding="utf-8")
-            self.assertIn("Name=MyTradingGears", dtxt)
-            self.assertIn(f"Icon={icon256}", dtxt)
-            self.assertIn(str(launcher), dtxt)
-            self.assertIn("[Desktop Action StopServer]", dtxt)
+                class _FakeProc:
+                    def wait(self):
+                        captured["waited"] = True
+                        return 0
 
-            # Systemd service must bind the requested port
-            stxt = service.read_text(encoding="utf-8")
-            self.assertIn("--no-open --host 127.0.0.1 --port 18765", stxt)
+                def _fake_popen(cmd, **_kw):
+                    captured["cmd"] = list(cmd)
+                    return _FakeProc()
 
-            # Uninstall must remove all installed files cleanly
-            rc_u = install_chromeos.main(["--home", str(tmp_home), "--uninstall"])
-            self.assertEqual(rc_u, 0)
-            for p in (launcher, desktop, icon256, svg_icon, service):
-                self.assertFalse(p.exists(), f"Expected uninstalled file removed: {p}")
+                prof_dir = tpath / "browser-profile"
+                mode, rc = launch_desktop_window(
+                    url1,
+                    profile_dir=prof_dir,
+                    browser_finder=lambda: "/usr/bin/google-chrome",
+                    popen_fn=_fake_popen,
+                    wait_for_close=True,
+                )
+                self.assertEqual(mode, "chrome_app")
+                self.assertEqual(rc, 0)
+                self.assertTrue(captured.get("waited"))
+                cmd = captured["cmd"]
+                self.assertEqual(cmd, build_app_browser_cmd("/usr/bin/google-chrome", url1, prof_dir))
+                self.assertIn(f"--app={url1}", cmd)
+                self.assertIn("--class=MyTradingGears", cmd)
+                self.assertTrue(prof_dir.is_dir())
+
+                # Verify ChromeOS Crostini garcon-url-handler fallback when no Linux Chromium binary is present
+                garcon_cap: dict[str, object] = {}
+
+                def _fake_garcon_popen(cmd, **_kw):
+                    garcon_cap["cmd"] = list(cmd)
+                    return _FakeProc()
+
+                mode_g, rc_g = launch_desktop_window(
+                    url1,
+                    use_system_browser=True,
+                    garcon_finder=lambda: "/usr/bin/garcon-url-handler",
+                    popen_fn=_fake_garcon_popen,
+                )
+                self.assertEqual((mode_g, rc_g), ("garcon_browser", 0))
+                self.assertEqual(garcon_cap["cmd"], ["/usr/bin/garcon-url-handler", url1])
+            finally:
+                sess1.stop()
+
+            # After stop(), embedded server is down and instance file is cleaned up
+            self.assertFalse(is_server_healthy(url1, timeout=0.3))
+            self.assertFalse((rt_dir / "desktop_instance.json").exists())
+
+            # 3. Verify Linux/ChromeOS & macOS installers + install_chromeos.py wrapper + uninstall
+            fake_home = tpath / "home"
+            (fake_home / "Desktop").mkdir(parents=True)
+            res_lin = install_linux(
+                home_dir=fake_home,
+                python_bin="/usr/bin/python3",
+                port=18765,
+                autostart=True,
+            )
+            self.assertTrue(Path(res_lin["icon"]).is_file())
+            self.assertTrue(Path(res_lin["svgIcon"]).is_file())
+            self.assertTrue(Path(res_lin["appMenu"]).is_file())
+            self.assertTrue(Path(res_lin["desktopShortcut"]).is_file())
+            self.assertTrue((fake_home / ".config" / "systemd" / "user" / "mytradinggears.service").is_file())
+
+            desk_txt = Path(res_lin["appMenu"]).read_text(encoding="utf-8")
+            self.assertIn("Name=MyTradingGears", desk_txt)
+            self.assertIn("Terminal=false", desk_txt)
+            self.assertIn("StartupWMClass=MyTradingGears", desk_txt)
+            self.assertIn("mytradinggears_app.py", desk_txt)
+            self.assertIn("--port 18765", desk_txt)
+            self.assertIn("[Desktop Action StopApp]", desk_txt)
+
+            removed = uninstall_linux(home_dir=fake_home)
+            self.assertGreaterEqual(len(removed), 6)
+            self.assertFalse(Path(res_lin["appMenu"]).exists())
+            self.assertFalse(Path(res_lin["desktopShortcut"]).exists())
+
+            # Wrapper CLI (install_chromeos.py) roundtrip
+            self.assertEqual(install_chromeos.main(["--home", str(fake_home), "--no-desktop"]), 0)
+            self.assertTrue((fake_home / ".local" / "share" / "applications" / "mytradinggears.desktop").is_file())
+            self.assertEqual(install_chromeos.main(["--home", str(fake_home), "--uninstall"]), 0)
+            self.assertFalse((fake_home / ".local" / "share" / "applications" / "mytradinggears.desktop").exists())
+
+            res_mac = install_macos(home_dir=fake_home, python_bin="/usr/bin/python3")
+            self.assertTrue((Path(res_mac["appBundle"]) / "Contents" / "MacOS" / "MyTradingGears").is_file())
 
     def test_server_web_manifest_and_icons(self):
         with tempfile.TemporaryDirectory() as tmp:
