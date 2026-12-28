@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -426,6 +427,127 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
                     self.assertEqual(st_fast["countHourly"], 2)
                     self.assertNotIn("dailyIds", st_fast)
                     self.assertNotIn("hourlyIds", st_fast)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+    def test_server_sync_manager_and_wal_concurrency_no_deadlock(self):
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_file = root / "user_state.json"
+            html_file = root / "market_charts.html"
+            html_file.write_text("<html><!--__SERVER_STATE__--></html>", encoding="utf-8")
+            store = server.StateStore(state_file)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_file, store, verbose=False)
+            port = httpd.bound_port
+            th = threading.Thread(target=httpd.serve_forever, daemon=True)
+            th.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            base = f"http://127.0.0.1:{port}"
+
+            # 1. Stress concurrent SQLite WAL readers & writers (zero deadlocks / zero OperationalError)
+            rw_errors: list[str] = []
+            stop_rw = threading.Event()
+
+            def _writer():
+                try:
+                    for b in range(15):
+                        items = [{
+                            "id": f"US:T{b}_{j}",
+                            "gran": "daily",
+                            "rows": [["2026-12-20", 10, 11, 9, 10.5, 1000], ["2026-12-21", 10.5, 12, 10, 11.5, 1200]],
+                            "fullyLoaded": True,
+                        } for j in range(5)]
+                        httpd.candles.put_many(items)
+                except Exception as exc:
+                    rw_errors.append(f"writer:{exc}")
+                finally:
+                    stop_rw.set()
+
+            def _reader():
+                try:
+                    while not stop_rw.is_set():
+                        st = httpd.candles.stats(include_ids=False)
+                        self.assertIn("countDaily", st)
+                        httpd.candles.get("US:T0_0", "daily")
+                except Exception as exc:
+                    rw_errors.append(f"reader:{exc}")
+
+            w_th = threading.Thread(target=_writer)
+            r_ths = [threading.Thread(target=_reader) for _ in range(4)]
+            w_th.start()
+            for rt in r_ths:
+                rt.start()
+            w_th.join(timeout=10)
+            stop_rw.set()
+            for rt in r_ths:
+                rt.join(timeout=5)
+            self.assertEqual(rw_errors, [], f"Concurrent WAL read/write errors: {rw_errors}")
+            self.assertEqual(httpd.candles.stats(include_ids=False)["countDaily"], 75)
+
+            # 2. ServerSyncManager HTTP lifecycle: start -> double-start -> pause -> stop-while-paused -> restart
+            def _fake_prepare(_store, sym, *, tf_mode="all", force=False, **_kw):
+                time.sleep(0.03)
+                sid = str(sym["id"])
+                rows = [["2026-12-20", 100.0, 105.0, 99.0, 104.0, 5000], ["2026-12-21", 104.0, 108.0, 103.0, 107.0, 6000]]
+                return (
+                    "ok",
+                    "1D:2",
+                    [{"id": sid, "gran": "daily", "rows": rows, "fullyLoaded": True, "histVer": 2, "savedMs": 1000}],
+                    [],
+                    0,
+                )
+
+            def _post_json(path: str, obj: dict):
+                req = urllib.request.Request(
+                    f"{base}{path}",
+                    data=json.dumps(obj).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with opener.open(req, timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    return json.loads(resp.read().decode("utf-8"))
+
+            try:
+                with mock.patch.object(data_sync, "_prepare_symbol_writes", side_effect=_fake_prepare):
+                    syms = [f"US:SYM{i}" for i in range(40)]
+                    r1 = _post_json("/api/sync/start", {"scope": "us_all", "tfMode": "daily", "mode": "full", "concurrency": 4, "symbolIds": syms})
+                    self.assertTrue(r1["started"])
+                    self.assertTrue(r1["status"]["running"])
+
+                    # Re-entrant double start must NOT deadlock and must return started=False
+                    r2 = _post_json("/api/sync/start", {"scope": "us_all", "tfMode": "daily", "mode": "full", "concurrency": 4, "symbolIds": syms})
+                    self.assertFalse(r2["started"])
+
+                    # Pause, verify status responds instantly, then STOP WHILE PAUSED (deadlock check!)
+                    rp = _post_json("/api/sync/pause", {})
+                    self.assertTrue(rp["status"]["paused"])
+                    with opener.open(f"{base}/api/sync/status?stats=1", timeout=5) as resp:
+                        st_mid = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(st_mid["paused"])
+                    rs = _post_json("/api/sync/stop", {})
+                    self.assertFalse(rs["status"]["running"])
+                    self.assertTrue(rs["status"]["cancelled"])
+
+                    # Immediately restart a small batch and verify completion + SQLite persistence
+                    r3 = _post_json("/api/sync/start", {"scope": "us_all", "tfMode": "daily", "mode": "full", "concurrency": 4, "symbolIds": ["US:FIN1", "US:FIN2", "US:FIN3"]})
+                    self.assertTrue(r3["started"])
+                    deadline = time.monotonic() + 8.0
+                    st_end = None
+                    while time.monotonic() < deadline:
+                        with opener.open(f"{base}/api/sync/status?stats=1", timeout=5) as resp:
+                            st_end = json.loads(resp.read().decode("utf-8"))
+                        if not st_end["running"]:
+                            break
+                        time.sleep(0.05)
+                    self.assertIsNotNone(st_end)
+                    self.assertFalse(st_end["running"])
+                    self.assertEqual(st_end["done"], 3)
+                    self.assertEqual(st_end["synced"], 3)
+                    self.assertIsNotNone(httpd.candles.get("US:FIN1", "daily"))
             finally:
                 httpd.shutdown()
                 httpd.server_close()

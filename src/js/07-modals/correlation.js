@@ -529,22 +529,28 @@
           if (dRes) divInfo = dRes.dividends && dRes.dividends.length ? dRes : null;
         } catch (e) { if (signal && signal.aborted) throw e; }
       }
-      const cleanRows = corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut, divInfo);
-      if (saveToIdb && isSpotSymbol(sym)) {
-        const rec = {
-          id: sym.id,
-          rows,
-          altFixes: altFixesMap.size ? Array.from(altFixesMap.entries()) : undefined,
-          fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)),
-          histVer: DAILY_HIST_VERSION,
-          savedMs: Date.now(),
-        };
-        await idbPutRawRecord("daily", rec, forceRefresh);
-        if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
-        if (typeof saveDailyIndicatorsForSymbol === "function") {
-          await saveDailyIndicatorsForSymbol(sym, rows, altFixesMap, divInfo, cleanRows).catch(() => {});
+      const runPostDaily = async () => {
+        const cleanRows = corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut, divInfo);
+        if (saveToIdb && isSpotSymbol(sym)) {
+          const rec = {
+            id: sym.id,
+            rows,
+            altFixes: altFixesMap.size ? Array.from(altFixesMap.entries()) : undefined,
+            fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)),
+            histVer: DAILY_HIST_VERSION,
+            savedMs: Date.now(),
+          };
+          await idbPutRawRecord("daily", rec, forceRefresh);
+          if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
+          if (typeof saveDailyIndicatorsForSymbol === "function") {
+            await saveDailyIndicatorsForSymbol(sym, rows, altFixesMap, divInfo, cleanRows).catch(() => {});
+          }
         }
-      }
+        return cleanRows;
+      };
+      const cleanRows = (cfg.useSyncCpuLock && typeof withSyncCpuLock === "function")
+        ? await withSyncCpuLock(signal, runPostDaily)
+        : await runPostDaily();
       corrDailyCache.set(cacheKey, { rows, altFixes: altFixesMap.size ? altFixesMap : null, fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)) });
       if (corrDailyCache.size > CORR_CACHE_MAX) {
         const oldest = corrDailyCache.keys().next().value;

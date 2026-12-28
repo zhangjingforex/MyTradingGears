@@ -26,7 +26,7 @@ import urllib.request
 import webbrowser
 
 from py.app_icon import APP_ICON_SVG, render_app_icon_png
-from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH
+from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH, ServerSyncManager
 from py.io_utils import write_bytes_atomic
 from py.state_schema import (
     ALLOWED_STATE_KEYS,
@@ -547,6 +547,7 @@ class MarketChartsServer(ThreadingHTTPServer):
     self.html_path = html_path.resolve()
     self.store = store
     self.candles = candle_store or CandleCacheStore(store.path.parent / "market_data_cache.sqlite")
+    self.sync_mgr = ServerSyncManager(self.candles, base_dir=TRADING_DIR)
     self.dividends = DividendCache()
     self.volumes = VolumeCache()
     self.verbose = verbose
@@ -565,6 +566,10 @@ class MarketChartsServer(ThreadingHTTPServer):
 
   def server_close(self) -> None:
     try:
+      self.sync_mgr.stop(wait_sec=2.0)
+    except Exception:
+      pass
+    try:
       self.candles.close()
     except Exception:
       pass
@@ -574,6 +579,7 @@ class MarketChartsServer(ThreadingHTTPServer):
 class MarketChartsHandler(BaseHTTPRequestHandler):
   server: MarketChartsServer
   protocol_version = "HTTP/1.1"
+  timeout = 30
 
   def log_message(self, fmt: str, *args: object) -> None:
     if self.server.verbose:
@@ -809,15 +815,37 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.OK, rec)
       return
 
+    if path == "/api/sync/status":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      inc_stats = (qs.get("stats", ["1"])[0] or "1").strip().lower() not in ("0", "false", "no")
+      self._send_json(HTTPStatus.OK, self.server.sync_mgr.status(include_stats=inc_stats))
+      return
+
     self._send_bytes(HTTPStatus.NOT_FOUND, "text/plain; charset=utf-8", b"Not found")
 
   def do_POST(self) -> None:
     parsed = urlparse(self.path)
-    if parsed.path not in ("/api/state", "/api/candles", "/api/indicators"):
+    if parsed.path not in ("/api/state", "/api/candles", "/api/indicators", "/api/sync/start", "/api/sync/pause", "/api/sync/stop"):
       self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
       return
     if not self._check_same_origin(require_origin=True):
       self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+      return
+    if parsed.path in ("/api/sync/pause", "/api/sync/stop"):
+      try:
+        length = int(self.headers.get("Content-Length") or "0")
+      except ValueError:
+        length = 0
+      if 0 < length <= MAX_BODY_BYTES:
+        try:
+          self.rfile.read(length)
+        except Exception:
+          pass
+      st = self.server.sync_mgr.toggle_pause() if parsed.path == "/api/sync/pause" else self.server.sync_mgr.stop(wait_sec=0.0)
+      self._send_json(HTTPStatus.OK, {"ok": True, "status": st})
       return
     try:
       length = int(self.headers.get("Content-Length") or "0")
@@ -836,6 +864,20 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       return
     if not isinstance(body, dict):
       self._send_json(HTTPStatus.BAD_REQUEST, {"error": "expected json object"})
+      return
+    if parsed.path == "/api/sync/start":
+      sym_ids_raw = body.get("symbolIds")
+      sym_ids = [str(x).strip() for x in sym_ids_raw if isinstance(x, str) and x.strip()] if isinstance(sym_ids_raw, list) else None
+      started, st = self.server.sync_mgr.start(
+          scope=str(body.get("scope") or "all_avail"),
+          tf_mode=str(body.get("tfMode") or "all"),
+          mode=str(body.get("mode") or "incremental"),
+          concurrency=int(body.get("concurrency") or 6),
+          symbol_ids=sym_ids,
+          start_idx=int(body.get("startIdx") or 0),
+          keep_log=bool(body.get("keepLog", False)),
+      )
+      self._send_json(HTTPStatus.OK, {"ok": True, "started": started, "status": st})
       return
     if parsed.path == "/api/candles":
       items = body.get("items")

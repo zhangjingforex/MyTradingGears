@@ -573,6 +573,8 @@
       body,
       cache: "no-store",
     }, timeoutMs);
+    // Always drain body so HTTP/1.1 keep-alive connections return cleanly to Chrome's pool
+    try { await resp.text(); } catch (_) {}
     return { ok: resp.ok, status: resp.status };
   }
 

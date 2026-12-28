@@ -8,12 +8,15 @@ candle datasets across all available ticker symbols (~24,500+) into a crash-safe
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import contextlib
 import csv
 import datetime
 import json
 import math
 from pathlib import Path
+import queue
 import re
 import signal
 import sqlite3
@@ -103,10 +106,13 @@ class CandleCacheStore:
   def __init__(self, path: Path = DEFAULT_DB_PATH) -> None:
     self.path = path.resolve()
     self._lock = threading.Lock()
+    self._closed = False
+    self._read_pool: queue.LifoQueue[sqlite3.Connection] = queue.LifoQueue(maxsize=16)
     self.path.parent.mkdir(parents=True, exist_ok=True)
     self._conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=30.0)
     self._conn.execute("PRAGMA journal_mode=WAL;")
     self._conn.execute("PRAGMA synchronous=NORMAL;")
+    self._conn.execute("PRAGMA busy_timeout=5000;")
     self._conn.execute(
         """
         CREATE TABLE IF NOT EXISTS candles (
@@ -142,7 +148,47 @@ class CandleCacheStore:
     )
     self._conn.commit()
 
+  @contextlib.contextmanager
+  def _read_conn(self):
+    """Borrow a pooled WAL read-only SQLite connection so UI reads never block on sync writes."""
+    conn: sqlite3.Connection | None = None
+    try:
+      conn = self._read_pool.get_nowait()
+    except queue.Empty:
+      conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10.0)
+      conn.execute("PRAGMA query_only=ON;")
+      conn.execute("PRAGMA busy_timeout=5000;")
+    healthy = True
+    try:
+      yield conn
+    except sqlite3.Error:
+      healthy = False
+      raise
+    finally:
+      if conn is not None:
+        if healthy and not self._closed:
+          try:
+            self._read_pool.put_nowait(conn)
+            conn = None
+          except queue.Full:
+            pass
+        if conn is not None:
+          try:
+            conn.close()
+          except Exception:
+            pass
+
   def close(self) -> None:
+    self._closed = True
+    while True:
+      try:
+        rc = self._read_pool.get_nowait()
+        try:
+          rc.close()
+        except Exception:
+          pass
+      except queue.Empty:
+        break
     with self._lock:
       try:
         self._conn.close()
@@ -152,8 +198,8 @@ class CandleCacheStore:
   def get(self, sym_id: str, gran: str) -> dict[str, object] | None:
     if gran not in ("daily", "hourly") or not CANDLE_ID_RE.match(sym_id):
       return None
-    with self._lock:
-      cur = self._conn.execute(
+    with self._read_conn() as conn:
+      cur = conn.execute(
           "SELECT rows_json, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms, alt_fixes_json "
           "FROM candles WHERE sym_id=? AND gran=?",
           (sym_id, gran),
@@ -193,8 +239,8 @@ class CandleCacheStore:
   def get_meta(self, sym_id: str, gran: str) -> dict[str, object] | None:
     if gran not in ("daily", "hourly"):
       return None
-    with self._lock:
-      cur = self._conn.execute(
+    with self._read_conn() as conn:
+      cur = conn.execute(
           "SELECT bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms "
           "FROM candles WHERE sym_id=? AND gran=?",
           (sym_id, gran),
@@ -217,8 +263,8 @@ class CandleCacheStore:
     if gran not in ("daily", "hourly"):
       return {}
     out: dict[str, dict[str, object]] = {}
-    with self._lock:
-      cur = self._conn.execute(
+    with self._read_conn() as conn:
+      cur = conn.execute(
           "SELECT sym_id, bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms "
           "FROM candles WHERE gran=?",
           (gran,),
@@ -243,11 +289,11 @@ class CandleCacheStore:
     if not clean_ids:
       return {}
     out: dict[str, dict[str, object]] = {}
-    with self._lock:
+    with self._read_conn() as conn:
       for i in range(0, len(clean_ids), 400):
         chunk = clean_ids[i : i + 400]
         placeholders = ",".join("?" for _ in chunk)
-        cur = self._conn.execute(
+        cur = conn.execute(
             f"SELECT sym_id, rows_json, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms, alt_fixes_json "
             f"FROM candles WHERE gran=? AND sym_id IN ({placeholders})",
             [gran, *chunk],
@@ -465,8 +511,8 @@ class CandleCacheStore:
   def get_indicator(self, sym_id: str) -> dict[str, object] | None:
     if not CANDLE_ID_RE.match(sym_id):
       return None
-    with self._lock:
-      row = self._conn.execute(
+    with self._read_conn() as conn:
+      row = conn.execute(
           "SELECT payload_json FROM indicators WHERE sym_id=?",
           (sym_id,),
       ).fetchone()
@@ -485,11 +531,11 @@ class CandleCacheStore:
     if not clean_ids:
       return {}
     out: dict[str, dict[str, object]] = {}
-    with self._lock:
+    with self._read_conn() as conn:
       for i in range(0, len(clean_ids), 400):
         chunk = clean_ids[i : i + 400]
         placeholders = ",".join("?" for _ in chunk)
-        cur = self._conn.execute(
+        cur = conn.execute(
             f"SELECT sym_id, payload_json FROM indicators WHERE sym_id IN ({placeholders})",
             chunk,
         )
@@ -504,8 +550,8 @@ class CandleCacheStore:
 
   def get_all_indicator_sigs(self) -> dict[str, tuple[str, str, int]]:
     out: dict[str, tuple[str, str, int]] = {}
-    with self._lock:
-      for sid, d_sig, h_sig, saved_ms in self._conn.execute(
+    with self._read_conn() as conn:
+      for sid, d_sig, h_sig, saved_ms in conn.execute(
           "SELECT sym_id, daily_sig, hourly_sig, saved_ms FROM indicators"
       ).fetchall():
         out[str(sid)] = (str(d_sig or ""), str(h_sig or ""), int(saved_ms or 0))
@@ -586,20 +632,20 @@ class CandleCacheStore:
     return wrote
 
   def stats(self, include_ids: bool = True) -> dict[str, object]:
-    with self._lock:
+    with self._read_conn() as conn:
       if include_ids:
-        daily_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='daily'")]
-        hourly_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='hourly'")]
-        ind_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM indicators")]
+        daily_ids = [r[0] for r in conn.execute("SELECT sym_id FROM candles WHERE gran='daily'")]
+        hourly_ids = [r[0] for r in conn.execute("SELECT sym_id FROM candles WHERE gran='hourly'")]
+        ind_ids = [r[0] for r in conn.execute("SELECT sym_id FROM indicators")]
         cnt_daily = len(daily_ids)
         cnt_hourly = len(hourly_ids)
         cnt_ind = len(ind_ids)
       else:
         daily_ids = hourly_ids = ind_ids = None
-        cnt_daily = int(self._conn.execute("SELECT COUNT(*) FROM candles WHERE gran='daily'").fetchone()[0])
-        cnt_hourly = int(self._conn.execute("SELECT COUNT(*) FROM candles WHERE gran='hourly'").fetchone()[0])
-        cnt_ind = int(self._conn.execute("SELECT COUNT(*) FROM indicators").fetchone()[0])
-      row = self._conn.execute("SELECT MAX(saved_ms) FROM candles").fetchone()
+        cnt_daily = int(conn.execute("SELECT COUNT(*) FROM candles WHERE gran='daily'").fetchone()[0])
+        cnt_hourly = int(conn.execute("SELECT COUNT(*) FROM candles WHERE gran='hourly'").fetchone()[0])
+        cnt_ind = int(conn.execute("SELECT COUNT(*) FROM indicators").fetchone()[0])
+      row = conn.execute("SELECT MAX(saved_ms) FROM candles").fetchone()
     db_size = 0
     for suffix in ("", "-wal", "-shm"):
       p = Path(str(self.path) + suffix)
@@ -1848,3 +1894,659 @@ def main(argv: list[str] | None = None) -> int:
   print(f"Done in {time.monotonic() - t0:.1f}s: synced={synced}, fresh={fresh}, failed={failed}{batch_note} | Cache: {st['countDaily']:,} daily, {st['countHourly']:,} hourly, {st['countIndicators']:,} ind ({st['dbSizeBytes']/(1024*1024):.2f} MB)")
   store.close()
   return 0
+
+
+def _prepare_symbol_writes(
+    store: CandleCacheStore,
+    sym: dict[str, object],
+    *,
+    tf_mode: str = "all",
+    force: bool = False,
+    daily_ttl_sec: int = 12 * 3600,
+    hourly_ttl_sec: int = 3600,
+) -> tuple[str, str, list[dict[str, object]], list[dict[str, object]], int]:
+  """Lock-free worker step: fetch candles + compute indicators without acquiring SQLite write lock.
+
+  Returns (status, detail, candle_items, ind_items, anom_count) for batched WAL commit.
+  """
+  sid = str(sym["id"])
+  prov = str(sym.get("provider") or "cnbc")
+  want_daily = tf_mode in ("all", "daily")
+  want_hourly = tf_mode in ("all", "hourly") and not bool(sym.get("no_hourly")) and prov != "fng"
+  now_ms = int(time.time() * 1000)
+
+  candle_items: list[dict[str, object]] = []
+  ind_items: list[dict[str, object]] = []
+  d_fresh = False
+  h_fresh = False
+  d_cnt = 0
+  h_cnt = 0
+  stale_runs = 0
+  err = ""
+
+  if want_daily:
+    meta = store.get_meta(sid, "daily")
+    if (not force) and meta and meta["fullyLoaded"] and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
+      d_fresh = True
+      d_cnt = int(meta["barCount"])
+      rec = store.get(sid, "daily") or {}
+      existing_rows = rec.get("rows") or []
+      existing_af = rec.get("altFixes") or []
+      if prov == "coinbase":
+        new_af, stale_runs = collect_coinbase_stale_alt_fixes(sid, existing_rows, existing_af, force=False)
+        if len(new_af) > len(existing_af):
+          candle_items.append({
+              "id": sid,
+              "gran": "daily",
+              "rows": existing_rows,
+              "altFixes": new_af,
+              "fullyLoaded": True,
+              "histVer": DAILY_HIST_VERSION,
+              "savedMs": now_ms,
+              "overwrite": False,
+          })
+          existing_af = new_af
+          d_fresh = False
+      if existing_rows:
+        ind_cur = store.get_indicator(sid)
+        want_sig = f"{len(existing_rows)}|{existing_rows[0][0]}|{existing_rows[-1][0]}|{existing_rows[-1][4]}|{len(existing_af)}"
+        if not ind_cur or ind_cur.get("dailySig") != want_sig:
+          part = ind_calc.compute_daily_indicator_partial(sym, existing_rows, existing_af, saved_ms=int(meta["savedMs"]))
+          if part:
+            ind_items.append(part)
+    else:
+      rec = store.get(sid, "daily") or {}
+      existing = rec.get("rows") or []
+      existing_af = rec.get("altFixes") or []
+      alt_fixes: list[list] | None = None
+      try:
+        if prov == "cnbc":
+          rows = _fetch_cnbc_daily(sym, existing, force)
+        elif prov == "qq":
+          rows = _fetch_qq_daily(sym, existing, force)
+        elif prov == "coinbase":
+          rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, force)
+        elif prov == "fng":
+          rows = _fetch_fng_daily(sym)
+        else:
+          rows = []
+        if rows:
+          d_cnt = len(rows)
+          merged_af = alt_fixes if alt_fixes is not None else (existing_af if existing_af else None)
+          candle_items.append({
+              "id": sid,
+              "gran": "daily",
+              "rows": rows,
+              "altFixes": merged_af,
+              "fullyLoaded": True,
+              "histVer": DAILY_HIST_VERSION,
+              "savedMs": now_ms,
+              "overwrite": force,
+          })
+          part = ind_calc.compute_daily_indicator_partial(sym, rows, merged_af, saved_ms=now_ms)
+          if part:
+            ind_items.append(part)
+      except Exception as exc:
+        err = str(exc)
+
+  if want_hourly:
+    meta = store.get_meta(sid, "hourly")
+    min_hr_bars = 1 if (meta and meta.get("exhausted")) else (120 if prov == "qq" else 2100)
+    if (not force) and meta and int(meta["barCount"]) >= min_hr_bars and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
+      h_fresh = True
+      h_cnt = int(meta["barCount"])
+      h_rec = store.get(sid, "hourly") or {}
+      h_rows = h_rec.get("rows") or []
+      if h_rows:
+        ind_cur = store.get_indicator(sid)
+        want_hsig = f"{len(h_rows)}|{h_rows[0][0]}|{h_rows[-1][0]}|{h_rows[-1][4]}"
+        if not ind_cur or ind_cur.get("hourlySig") != want_hsig:
+          part = ind_calc.compute_hourly_indicator_partial(sym, h_rows, saved_ms=int(meta["savedMs"]))
+          if part:
+            ind_items.append(part)
+    else:
+      h_rec = store.get(sid, "hourly") or {}
+      existing = h_rec.get("rows") or []
+      was_exh = bool(h_rec.get("exhausted"))
+      is_exh = prov == "qq"
+      try:
+        if prov == "cnbc":
+          rows, is_exh = _fetch_cnbc_hourly(sym, existing, force, exhausted=was_exh)
+        elif prov == "qq":
+          rows = _fetch_qq_hourly(sym, existing, force)
+          is_exh = True
+        elif prov == "coinbase":
+          rows, is_exh = _fetch_coinbase_hourly(sym, existing, force, exhausted=was_exh)
+        else:
+          rows = []
+        if rows:
+          h_cnt = len(rows)
+          candle_items.append({
+              "id": sid,
+              "gran": "hourly",
+              "rows": rows,
+              "fullyLoaded": True,
+              "exhausted": is_exh,
+              "histVer": HOURLY_HIST_VERSION,
+              "savedMs": now_ms,
+              "overwrite": force,
+          })
+          part = ind_calc.compute_hourly_indicator_partial(sym, rows, saved_ms=now_ms)
+          if part:
+            ind_items.append(part)
+      except Exception as exc:
+        if not err:
+          err = str(exc)
+
+  ok = (d_cnt > 0 if want_daily else False) or (h_cnt > 0 if want_hourly else False)
+  all_fresh = ok and (not want_daily or d_fresh) and (not want_hourly or h_fresh)
+  parts = []
+  if want_daily:
+    parts.append(f"1D:{d_cnt}")
+  if want_hourly:
+    parts.append(f"1H:{h_cnt}")
+  elif tf_mode != "daily":
+    parts.append("1H:n/a")
+  if stale_runs > 0:
+    parts.append(f"{stale_runs} stale healed")
+  if not ok and err:
+    parts.append(err[:60])
+  return ("fresh" if all_fresh else ("ok" if ok else "fail"), " \u00b7 ".join(parts), candle_items, ind_items, stale_runs)
+
+
+def _infer_dynamic_symbol_entry(sid: str) -> dict[str, object] | None:
+  """Construct a sync descriptor for a symbol ID not present in the static catalog."""
+  s = str(sid or "").strip()
+  if not s or not CANDLE_ID_RE.match(s):
+    return None
+  if s.startswith("US:"):
+    t = s[3:].upper()
+    return {"id": s, "label": t, "provider": "cnbc", "cnbc_sym": t, "group": "us", "curated": False}
+  if s.startswith("HK:"):
+    code = _pad_hk_code(s[3:])
+    if code:
+      return {"id": f"HK:{code}", "label": f"{code}.HK", "provider": "cnbc", "cnbc_sym": f"{int(code)}-HK", "group": "hk_cn", "curated": False}
+  if s.startswith(("SH:", "SZ:", "BJ:")):
+    mkt, code = s.split(":", 1)
+    if code.isdigit() and len(code) == 6:
+      return {"id": s, "label": f"{code}.{'SS' if mkt == 'SH' else mkt}", "provider": "qq", "qq_sym": f"{mkt.lower()}{code}", "vol_mult": 100, "group": "hk_cn", "curated": False}
+  if s.endswith("-USD"):
+    return {"id": s, "label": s.replace("-", "/"), "provider": "coinbase", "group": "crypto", "curated": False}
+  return None
+
+
+class ServerSyncManager:
+  """Deadlock-free multi-threaded background downloader owned by MarketChartsServer.
+
+  Lock hierarchy (strictly disjoint leaf locks — zero lock nesting):
+    - `_state_lock`: microsecond in-memory status/log updates ONLY (never held across network,
+      SQLite I/O, or Event.wait()).
+    - `_stop_event` / `_resume_event`: lock-free worker lifecycle coordination.
+    - `write_q` (bounded Queue): decouples HTTP/compute worker threads from a single dedicated
+      SQLite WAL batch writer thread; workers use timeout-bounded `put()` checking `_stop_event`,
+      and the writer drains until sentinel `None` after all workers exit.
+  """
+
+  def __init__(self, store: CandleCacheStore, base_dir: Path = BASE_DIR) -> None:
+    self.store = store
+    self.base_dir = base_dir.resolve()
+    self._state_lock = threading.Lock()
+    self._stop_event = threading.Event()
+    self._resume_event = threading.Event()
+    self._resume_event.set()
+    self._runner: threading.Thread | None = None
+    self._gen = 0
+    self._catalog_lock = threading.Lock()
+    self._catalog_by_id: dict[str, dict[str, object]] | None = None
+    self._running = False
+    self._paused = False
+    self._cancelled = False
+    self._preparing = False
+    self._scope = "all_avail"
+    self._tf_mode = "all"
+    self._mode = "incremental"
+    self._concurrency = 6
+    self._used_batch_phase = False
+    self._done = 0
+    self._total = 0
+    self._synced = 0
+    self._fresh = 0
+    self._failed = 0
+    self._anomalies = 0
+    self._start_ms = 0
+    self._end_ms = 0
+    self._recent_log: deque[dict[str, str]] = deque(maxlen=120)
+    self._failed_ids: list[str] = []
+
+  def _load_catalog(self, include_live_coinbase: bool = False) -> dict[str, dict[str, object]]:
+    with self._catalog_lock:
+      if self._catalog_by_id is not None and not include_live_coinbase:
+        return self._catalog_by_id
+    syms = load_all_symbols(self.base_dir, scope="all", include_live_coinbase=include_live_coinbase)
+    by_id = {str(s["id"]): s for s in syms}
+    with self._catalog_lock:
+      if self._catalog_by_id is None:
+        self._catalog_by_id = by_id
+      else:
+        self._catalog_by_id.update(by_id)
+      return dict(self._catalog_by_id)
+
+  def _resolve_symbols(self, scope: str, symbol_ids: list[str] | None) -> list[dict[str, object]]:
+    inc_cb = (scope in ("all_avail", "crypto_all")) and not symbol_ids
+    by_id = self._load_catalog(include_live_coinbase=inc_cb)
+    if symbol_ids:
+      out: list[dict[str, object]] = []
+      seen: set[str] = set()
+      for raw_id in symbol_ids:
+        sid = str(raw_id or "").strip()
+        if not sid or sid in seen:
+          continue
+        seen.add(sid)
+        sym = by_id.get(sid) or _infer_dynamic_symbol_entry(sid)
+        if sym:
+          out.append(sym)
+      return out
+    scope_map = {
+        "all_avail": "all",
+        "all_curated": "curated",
+        "all_wl": "watchlist",
+        "us_all": "us",
+        "hk_cn_all": "hk_cn",
+        "crypto_all": "crypto",
+        "indices": "indices",
+        "comm_fut": "comm_fut",
+        "fx_all": "fx",
+    }
+    if scope in ("us_stocks", "hk_cn", "crypto", "fx"):
+      grp = {"us_stocks": "us", "hk_cn": "hk_cn", "crypto": "crypto", "fx": "fx"}[scope]
+      return [s for s in by_id.values() if s.get("group") == grp and s.get("curated")]
+    py_scope = scope_map.get(scope, "all")
+    return load_all_symbols(self.base_dir, scope=py_scope, include_live_coinbase=False)
+
+  def _snapshot_unlocked(self) -> dict[str, object]:
+    return {
+        "running": self._running,
+        "paused": self._paused,
+        "cancelled": self._cancelled,
+        "preparing": self._preparing,
+        "scope": self._scope,
+        "tfMode": self._tf_mode,
+        "mode": self._mode,
+        "concurrency": self._concurrency,
+        "usedBatchPhase": self._used_batch_phase,
+        "done": self._done,
+        "total": self._total,
+        "synced": self._synced,
+        "fresh": self._fresh,
+        "failed": self._failed,
+        "anomalies": self._anomalies,
+        "startMs": self._start_ms,
+        "endMs": self._end_ms,
+        "recentLog": list(self._recent_log),
+        "failedIds": list(self._failed_ids[-500:]),
+    }
+
+  def status(self, *, include_stats: bool = True) -> dict[str, object]:
+    with self._state_lock:
+      snap = self._snapshot_unlocked()
+    if include_stats:
+      try:
+        snap["stats"] = self.store.stats(include_ids=False)
+      except Exception:
+        snap["stats"] = None
+    return snap
+
+  def start(
+      self,
+      *,
+      scope: str = "all_avail",
+      tf_mode: str = "all",
+      mode: str = "incremental",
+      concurrency: int = 6,
+      symbol_ids: list[str] | None = None,
+      start_idx: int = 0,
+      keep_log: bool = False,
+  ) -> tuple[bool, dict[str, object]]:
+    tf_norm = tf_mode if tf_mode in ("all", "daily", "hourly") else "all"
+    mode_norm = mode if mode in ("incremental", "full") else "incremental"
+    conc = max(1, min(12, int(concurrency or 6)))
+    now_ms = int(time.time() * 1000)
+
+    with self._state_lock:
+      if self._running:
+        return False, self._snapshot_unlocked()
+      self._gen += 1
+      my_gen = self._gen
+      job_stop = threading.Event()
+      job_resume = threading.Event()
+      job_resume.set()
+      self._stop_event = job_stop
+      self._resume_event = job_resume
+      self._running = True
+      self._paused = False
+      self._cancelled = False
+      self._preparing = True
+      self._scope = str(scope or "all_avail")
+      self._tf_mode = tf_norm
+      self._mode = mode_norm
+      self._concurrency = conc
+      self._used_batch_phase = False
+      self._done = max(0, int(start_idx or 0))
+      self._total = 0
+      self._synced = 0
+      self._fresh = 0
+      self._failed = 0
+      self._anomalies = 0
+      self._start_ms = now_ms
+      self._end_ms = 0
+      if not keep_log:
+        self._recent_log.clear()
+      self._failed_ids = []
+      th = threading.Thread(
+          target=self._run_job,
+          args=(my_gen, job_stop, job_resume, self._scope, tf_norm, mode_norm == "full", conc, list(symbol_ids) if symbol_ids else None, max(0, int(start_idx or 0))),
+          name=f"mtg-sync-coord-{my_gen}",
+          daemon=True,
+      )
+      self._runner = th
+      th.start()
+
+    return True, self.status(include_stats=True)
+
+  def toggle_pause(self) -> dict[str, object]:
+    with self._state_lock:
+      if not self._running:
+        return self._snapshot_unlocked()
+      self._paused = not self._paused
+      paused_now = self._paused
+      resume_ev = self._resume_event
+      snap = self._snapshot_unlocked()
+    if paused_now:
+      resume_ev.clear()
+    else:
+      resume_ev.set()
+    return snap
+
+  def stop(self, *, wait_sec: float = 0.0) -> dict[str, object]:
+    with self._state_lock:
+      was_running = self._running
+      stop_ev = self._stop_event
+      resume_ev = self._resume_event
+      runner = self._runner
+      if was_running:
+        self._cancelled = True
+        self._running = False
+        self._paused = False
+        self._preparing = False
+        self._end_ms = int(time.time() * 1000)
+      snap = self._snapshot_unlocked()
+    stop_ev.set()
+    resume_ev.set()
+    if wait_sec > 0 and runner is not None and runner.is_alive() and runner is not threading.current_thread():
+      runner.join(timeout=wait_sec)
+    return snap
+
+  def _wait_if_paused(self, stop_ev: threading.Event, resume_ev: threading.Event) -> bool:
+    """Block cleanly while paused without holding any locks; returns False if stopped."""
+    while not resume_ev.is_set():
+      if stop_ev.is_set():
+        return False
+      resume_ev.wait(timeout=0.25)
+    return not stop_ev.is_set()
+
+  def _record_result(self, my_gen: int, sym: dict[str, object], status: str, detail: str, anomalies: int = 0) -> None:
+    sid = str(sym.get("id") or "")
+    lbl = str(sym.get("label") or sid)
+    with self._state_lock:
+      if self._gen != my_gen or not self._running:
+        return
+      self._done += 1
+      if status == "ok":
+        self._synced += 1
+      elif status == "fresh":
+        self._fresh += 1
+      else:
+        self._failed += 1
+        if sid:
+          self._failed_ids.append(sid)
+      if anomalies > 0:
+        self._anomalies += anomalies
+      self._recent_log.appendleft({"id": sid, "label": lbl, "status": status, "detail": detail})
+
+  def _run_job(
+      self,
+      my_gen: int,
+      stop_ev: threading.Event,
+      resume_ev: threading.Event,
+      scope: str,
+      tf_mode: str,
+      force: bool,
+      concurrency: int,
+      symbol_ids: list[str] | None,
+      start_idx: int,
+  ) -> None:
+    try:
+      all_syms = self._resolve_symbols(scope, symbol_ids)
+      total = len(all_syms)
+      offset = max(0, min(total, start_idx))
+      slice_syms = all_syms[offset:]
+      with self._state_lock:
+        if self._gen != my_gen:
+          return
+        self._total = total
+        self._done = offset
+        self._preparing = False
+        self._start_ms = int(time.time() * 1000)
+
+      if not slice_syms or stop_ev.is_set():
+        return
+
+      want_daily = tf_mode in ("all", "daily")
+      want_hourly_global = tf_mode in ("all", "hourly")
+      daily_ttl_ms = 12 * 3600 * 1000
+      work_queue: list[tuple[dict[str, object], str, tuple[int, bool, bool] | None]] = []
+
+      # Phase 1: Fast batch-quote daily delta for already-cached CNBC (50/req) & Tencent (60/req) symbols
+      if (not force) and want_daily and len(slice_syms) >= 2:
+        all_meta = self.store.get_all_meta("daily")
+        all_ind_sigs = self.store.get_all_indicator_sigs()
+        now_ms = int(time.time() * 1000)
+        cutoff_iso = _add_days_iso(_utc_today_iso(), -5)
+        cnbc_cands: list[dict[str, object]] = []
+        qq_cands: list[dict[str, object]] = []
+        for sym in slice_syms:
+          sid = str(sym["id"])
+          prov = str(sym.get("provider") or "cnbc")
+          has_hr = want_hourly_global and (not bool(sym.get("no_hourly"))) and prov != "fng"
+          meta = all_meta.get(sid)
+          if meta and meta["fullyLoaded"] and int(meta["barCount"]) >= 2:
+            if (now_ms - int(meta["savedMs"])) <= daily_ttl_ms:
+              has_daily_ind = bool(all_ind_sigs.get(sid, ("", "", 0))[0])
+              if not has_daily_ind:
+                work_queue.append((sym, tf_mode, None))
+              elif has_hr:
+                work_queue.append((sym, "hourly", (int(meta["barCount"]), False, False)))
+              elif prov == "coinbase":
+                work_queue.append((sym, tf_mode, None))
+              else:
+                self._record_result(my_gen, sym, "fresh", f"1D:{int(meta['barCount'])}" + (" \u00b7 1H:n/a" if tf_mode != "daily" else ""))
+              continue
+            if str(meta["latest"]) >= cutoff_iso:
+              if prov == "cnbc" and not bool(sym.get("cnbc_daily_only")):
+                cnbc_cands.append(sym)
+                continue
+              if prov == "qq" and sym.get("qq_sym"):
+                qq_cands.append(sym)
+                continue
+          work_queue.append((sym, tf_mode, None))
+
+        batches: list[tuple[str, list[dict[str, object]]]] = []
+        for i in range(0, len(cnbc_cands), CNBC_BATCH_SIZE):
+          batches.append(("cnbc", cnbc_cands[i : i + CNBC_BATCH_SIZE]))
+        for i in range(0, len(qq_cands), QQ_BATCH_SIZE):
+          batches.append(("qq", qq_cands[i : i + QQ_BATCH_SIZE]))
+
+        if batches and not stop_ev.is_set():
+          with self._state_lock:
+            if self._gen == my_gen:
+              self._used_batch_phase = True
+
+          def _run_batch(kind: str, b_syms: list[dict[str, object]]) -> tuple[list[tuple[dict[str, object], bool, int]], list[dict[str, object]]]:
+            if not self._wait_if_paused(stop_ev, resume_ev):
+              return [], []
+            q_map = _fetch_cnbc_batch_quotes(b_syms) if kind == "cnbc" else _fetch_qq_batch_quotes(b_syms)
+            rec_map = self.store.get_many([str(s["id"]) for s in b_syms], "daily")
+            writes: list[tuple[str, list[list] | None, int]] = []
+            ind_writes: list[dict[str, object]] = []
+            applied_ok: list[tuple[dict[str, object], bool, int]] = []
+            fallbacks: list[dict[str, object]] = []
+            ts_now_ms = int(time.time() * 1000)
+            for s in b_syms:
+              sid = str(s["id"])
+              rec = rec_map.get(sid)
+              q = q_map.get(sid)
+              if not rec or not q:
+                fallbacks.append(s)
+                continue
+              ok, next_rows, changed = apply_batch_quote_to_daily_rows(s, rec["rows"], q)
+              if not ok:
+                fallbacks.append(s)
+                continue
+              writes.append((sid, next_rows if changed else None, ts_now_ms))
+              part = ind_calc.compute_daily_indicator_partial(s, next_rows, rec.get("altFixes"), saved_ms=ts_now_ms)
+              if part:
+                ind_writes.append(part)
+              applied_ok.append((s, changed, len(next_rows)))
+            if writes:
+              self.store.put_many_daily(writes)
+            if ind_writes:
+              self.store.put_indicators_many(ind_writes)
+            return applied_ok, fallbacks
+
+          with ThreadPoolExecutor(max_workers=min(concurrency, len(batches))) as bpool:
+            bfuts = [bpool.submit(_run_batch, kind, b_syms) for kind, b_syms in batches]
+            for fut in as_completed(bfuts):
+              applied_ok, fallbacks = fut.result()
+              for fb in fallbacks:
+                work_queue.append((fb, tf_mode, None))
+              for s, changed, d_len in applied_ok:
+                has_hr = want_hourly_global and (not bool(s.get("no_hourly"))) and str(s.get("provider") or "") != "fng"
+                if has_hr:
+                  work_queue.append((s, "hourly", (d_len, True, changed)))
+                else:
+                  self._record_result(
+                      my_gen,
+                      s,
+                      "ok" if changed else "fresh",
+                      f"1D:{d_len} (batch)" + (" \u00b7 1H:n/a" if tf_mode != "daily" else ""),
+                  )
+      else:
+        work_queue = [(s, tf_mode, None) for s in slice_syms]
+
+      if not work_queue or stop_ev.is_set():
+        return
+
+      # Phase 2: Multi-threaded fetch+compute workers feeding ONE batched SQLite WAL writer thread
+      write_q: queue.Queue[tuple[list[dict[str, object]], list[dict[str, object]]] | None] = queue.Queue(maxsize=40)
+
+      def _writer_loop() -> None:
+        c_buf: list[dict[str, object]] = []
+        i_buf: list[dict[str, object]] = []
+        last_flush = time.monotonic()
+
+        def _flush() -> None:
+          nonlocal last_flush
+          if c_buf:
+            try:
+              self.store.put_many(c_buf)
+            except Exception:
+              pass
+            c_buf.clear()
+          if i_buf:
+            try:
+              self.store.put_indicators_many(i_buf)
+            except Exception:
+              pass
+            i_buf.clear()
+          last_flush = time.monotonic()
+
+        while True:
+          try:
+            item = write_q.get(timeout=0.25)
+          except queue.Empty:
+            if c_buf or i_buf:
+              _flush()
+            continue
+          if item is None:
+            _flush()
+            return
+          c_items, i_items = item
+          if c_items:
+            c_buf.extend(c_items)
+          if i_items:
+            i_buf.extend(i_items)
+          if len(c_buf) >= 10 or len(i_buf) >= 20 or (time.monotonic() - last_flush) >= 0.35:
+            _flush()
+
+      writer_th = threading.Thread(target=_writer_loop, name=f"mtg-sync-writer-{my_gen}", daemon=True)
+      writer_th.start()
+
+      q_idx_lock = threading.Lock()
+      q_cursor = [0]
+
+      def _worker() -> None:
+        while True:
+          if not self._wait_if_paused(stop_ev, resume_ev):
+            return
+          with q_idx_lock:
+            idx = q_cursor[0]
+            if idx >= len(work_queue):
+              return
+            q_cursor[0] = idx + 1
+          sym, item_tf, daily_pre = work_queue[idx]
+          try:
+            status, detail, c_items, i_items, anoms = _prepare_symbol_writes(
+                self.store,
+                sym,
+                tf_mode=item_tf,
+                force=force,
+            )
+            if daily_pre is not None:
+              d_len, is_batch, d_changed = daily_pre
+              if status == "fail":
+                status = "ok" if d_changed else "fresh"
+              elif status == "fresh" and d_changed:
+                status = "ok"
+              d_tag = f"1D:{d_len} (batch)" if is_batch else f"1D:{d_len}"
+              detail = f"{d_tag} \u00b7 {detail}"
+            if c_items or i_items:
+              while not stop_ev.is_set():
+                try:
+                  write_q.put((c_items, i_items), timeout=0.4)
+                  break
+                except queue.Full:
+                  continue
+            self._record_result(my_gen, sym, status, detail, anoms)
+          except Exception as exc:
+            self._record_result(my_gen, sym, "fail", str(exc)[:60], 0)
+
+      n_workers = max(1, min(concurrency, len(work_queue)))
+      try:
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+          futs = [pool.submit(_worker) for _ in range(n_workers)]
+          for fut in as_completed(futs):
+            try:
+              fut.result()
+            except Exception:
+              pass
+      finally:
+        # Always signal writer AFTER all workers exit so write_q never deadlocks on shutdown
+        write_q.put(None)
+        writer_th.join(timeout=10.0)
+    finally:
+      with self._state_lock:
+        if self._gen == my_gen:
+          self._running = False
+          self._paused = False
+          self._preparing = False
+          self._end_ms = int(time.time() * 1000)

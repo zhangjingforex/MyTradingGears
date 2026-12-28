@@ -307,6 +307,63 @@
     };
   }
 
+  async function computeDailyIndicatorPartialAsync(sym, rawDailyRows, altFixesMap = null, divInfo = null, preCleanedRows = null, yieldFn = null) {
+    if (!sym || !Array.isArray(rawDailyRows) || !rawDailyRows.length) return null;
+    const cleanRows = preCleanedRows && preCleanedRows.length === rawDailyRows.length
+      ? preCleanedRows
+      : corrApplyCleanDailyRows(sym, rawDailyRows, altFixesMap, null, divInfo);
+    if (!cleanRows || !cleanRows.length) return null;
+    const tfs = {};
+    for (let i = 0; i < DAILY_PLUS_TFS.length; i++) {
+      const tf = DAILY_PLUS_TFS[i];
+      const { keys, closes, lastDay } = resampleDailyCloses(cleanRows, tf);
+      const snap = computeTfIndicatorSnapshot(keys, closes, getMaPeriods(tf, sym), lastDay);
+      if (snap) tfs[tf] = snap;
+      if (yieldFn && cleanRows.length >= 1200 && (i % 3 === 2) && i < DAILY_PLUS_TFS.length - 1) {
+        await yieldFn();
+      }
+    }
+    const maSig = indMaSigForGran(sym, false);
+    const divSig = indDivSig(sym, divInfo);
+    const ovSig = indAnomOverrideSig(sym.id);
+    const savedMs = Date.now();
+    const mtv = computeMonthlyTradingValue(cleanRows, sym);
+    return {
+      id: sym.id,
+      v: IND_CACHE_VERSION,
+      savedMs,
+      dailySig: indDailyDataSig(rawDailyRows, altFixesMap),
+      dMeta: { anom: Boolean(anomalyFixEnabled), ov: ovSig, div: divSig, ma: maSig, savedMs },
+      mtv,
+      tfs,
+    };
+  }
+
+  async function computeHourlyIndicatorPartialAsync(sym, rawHourlyRows, divTbl = null, divInfo = null, yieldFn = null) {
+    if (!sym || !Array.isArray(rawHourlyRows) || !rawHourlyRows.length) return null;
+    const tfs = {};
+    for (let i = 0; i < HOURLY_TFS.length; i++) {
+      const tf = HOURLY_TFS[i];
+      const { keys, closes } = resampleHourlyCloses(rawHourlyRows, tf, divTbl);
+      const snap = computeTfIndicatorSnapshot(keys, closes, getMaPeriods(tf, sym), "");
+      if (snap) tfs[tf] = snap;
+      if (yieldFn && rawHourlyRows.length >= 1200 && (i % 3 === 2) && i < HOURLY_TFS.length - 1) {
+        await yieldFn();
+      }
+    }
+    const maSig = indMaSigForGran(sym, true);
+    const divSig = divTbl ? indDivSig(sym, divInfo) : "0";
+    const savedMs = Date.now();
+    return {
+      id: sym.id,
+      v: IND_CACHE_VERSION,
+      savedMs,
+      hourlySig: indHourlyDataSig(rawHourlyRows),
+      hMeta: { div: divSig, ma: maSig, savedMs },
+      tfs,
+    };
+  }
+
   function computeHourlyIndicatorPartial(sym, rawHourlyRows, divTbl = null, divInfo = null) {
     if (!sym || !Array.isArray(rawHourlyRows) || !rawHourlyRows.length) return null;
     const tfs = {};
@@ -684,7 +741,8 @@
   async function saveDailyIndicatorsForSymbol(sym, rawDailyRows, altFixesMap = null, divInfo = undefined, preCleanedRows = null) {
     if (!sym || !Array.isArray(rawDailyRows) || !rawDailyRows.length) return null;
     const resolvedDiv = divInfo !== undefined ? divInfo : (typeof loadCachedDivInfoForSymbol === "function" ? await loadCachedDivInfoForSymbol(sym) : null);
-    const partial = computeDailyIndicatorPartial(sym, rawDailyRows, altFixesMap, resolvedDiv, preCleanedRows);
+    const yfn = typeof yieldSyncToUi === "function" ? () => yieldSyncToUi(false) : null;
+    const partial = await computeDailyIndicatorPartialAsync(sym, rawDailyRows, altFixesMap, resolvedDiv, preCleanedRows, yfn);
     if (!partial) return null;
     await idbMergeIndicatorRecords([partial]);
     if (serverSyncEnabled) serverPutIndicatorRecord(partial);
@@ -710,7 +768,8 @@
         }
       }
     }
-    const partial = computeHourlyIndicatorPartial(sym, rawHourlyRows, resolvedDivTbl || null, resolvedDivInfo || null);
+    const yfn = typeof yieldSyncToUi === "function" ? () => yieldSyncToUi(false) : null;
+    const partial = await computeHourlyIndicatorPartialAsync(sym, rawHourlyRows, resolvedDivTbl || null, resolvedDivInfo || null, yfn);
     if (!partial) return null;
     await idbMergeIndicatorRecords([partial]);
     if (serverSyncEnabled) serverPutIndicatorRecord(partial);

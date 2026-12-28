@@ -355,20 +355,27 @@
     if (rows.length > 0) {
       if (rows.length > IDB_MAX_HOURLY_ROWS) rows = rows.slice(rows.length - IDB_MAX_HOURLY_ROWS);
       if (saveToIdb && isSpotSymbol(sym)) {
-        const rec = {
-          id: sym.id,
-          rows,
-          altFixes: idbRec && Array.isArray(idbRec.altFixes) ? idbRec.altFixes : undefined,
-          earliestTs: rows[0][0],
-          latestTs: rows[rows.length - 1][0],
-          exhausted: Boolean(reachedExhausted || sym.provider === "qq"),
-          histVer: HOURLY_HIST_VERSION,
-          savedMs: Date.now(),
+        const runPostHourly = async () => {
+          const rec = {
+            id: sym.id,
+            rows,
+            altFixes: idbRec && Array.isArray(idbRec.altFixes) ? idbRec.altFixes : undefined,
+            earliestTs: rows[0][0],
+            latestTs: rows[rows.length - 1][0],
+            exhausted: Boolean(reachedExhausted || sym.provider === "qq"),
+            histVer: HOURLY_HIST_VERSION,
+            savedMs: Date.now(),
+          };
+          await idbPutRawRecord("hourly", rec, forceRefresh);
+          if (serverSyncEnabled) serverPutCandleRecord("hourly", rec);
+          if (typeof saveHourlyIndicatorsForSymbol === "function") {
+            await saveHourlyIndicatorsForSymbol(sym, rows).catch(() => {});
+          }
         };
-        await idbPutRawRecord("hourly", rec, forceRefresh);
-        if (serverSyncEnabled) serverPutCandleRecord("hourly", rec);
-        if (typeof saveHourlyIndicatorsForSymbol === "function") {
-          await saveHourlyIndicatorsForSymbol(sym, rows).catch(() => {});
+        if (cfg.useSyncCpuLock && typeof withSyncCpuLock === "function") {
+          await withSyncCpuLock(signal, runPostHourly);
+        } else {
+          await runPostHourly();
         }
       }
       volHourlyCache.set(cacheKey, { rows, exhausted: Boolean(reachedExhausted || sym.provider === "qq") });
