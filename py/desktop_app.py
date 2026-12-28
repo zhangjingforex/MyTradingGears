@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 from typing import Any, Callable
+from urllib.parse import urlsplit
 import urllib.request
 import webbrowser
 
@@ -54,7 +55,18 @@ from py.server import (
     TRADING_DIR,
 )
 
-APP_WM_CLASS = "MyTradingGears"
+APP_PROFILE_NAME = "Default"
+APP_URL_PATH = "/mytradinggears"
+
+
+def wm_class_for_host(host: str = DEFAULT_HOST) -> str:
+  """Compute the exact Wayland app_id / X11 WM_CLASS Chrome emits for `--app=http://<host>:<port>/mytradinggears`."""
+  h = (host or DEFAULT_HOST).strip().strip("[]") or DEFAULT_HOST
+  slug = APP_URL_PATH.lstrip("/")
+  return f"chrome-{h}__{slug}-{APP_PROFILE_NAME}"
+
+
+APP_WM_CLASS = wm_class_for_host(DEFAULT_HOST)
 DEFAULT_WINDOW_WIDTH = 1480
 DEFAULT_WINDOW_HEIGHT = 920
 
@@ -141,11 +153,14 @@ def build_app_browser_cmd(
     height: int = DEFAULT_WINDOW_HEIGHT,
 ) -> list[str]:
   """Build command line for a clean, chromeless desktop app window."""
+  parsed = urlsplit(url)
+  wm_class = wm_class_for_host(parsed.hostname or DEFAULT_HOST)
   return [
       browser_bin,
       f"--app={url}",
       f"--user-data-dir={profile_dir}",
-      f"--class={APP_WM_CLASS}",
+      f"--profile-directory={APP_PROFILE_NAME}",
+      f"--class={wm_class}",
       f"--window-size={int(width)},{int(height)}",
       "--no-first-run",
       "--no-default-browser-check",
@@ -153,12 +168,20 @@ def build_app_browser_cmd(
   ]
 
 
+def _normalize_app_url(url: str) -> str:
+  """Ensure a loopback server URL points to APP_URL_PATH so Chrome's Wayland app_id matches StartupWMClass."""
+  p = urlsplit(url.strip())
+  if not p.scheme or not p.netloc:
+    return url.strip()
+  return f"{p.scheme}://{p.netloc}{APP_URL_PATH}"
+
+
 def is_server_healthy(url: str, *, timeout: float = 1.5) -> bool:
   """Return True if a local MyTradingGears engine is actively serving `url`."""
-  base = url.rstrip("/")
-  if base.endswith("/market_charts.html"):
-    base = base[: -len("/market_charts.html")]
-  check_url = base + "/api/state"
+  p = urlsplit(url.strip())
+  if not p.scheme or not p.netloc:
+    return False
+  check_url = f"{p.scheme}://{p.netloc}/api/state"
   try:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     req = urllib.request.Request(check_url, headers={"Accept": "application/json"})
@@ -260,13 +283,13 @@ def read_running_instance_url(
       info = json.loads(inst_file.read_text(encoding="utf-8"))
       url = str(info.get("url") or "").strip()
       if url and is_server_healthy(url, timeout=1.0):
-        return url
+        return _normalize_app_url(url)
     except Exception:
       pass
   # Also detect a manually started serve_market_charts.py on the default port
   if preferred_port > 0:
     host_disp = f"[{preferred_host}]" if ":" in preferred_host else preferred_host
-    cand = f"http://{host_disp}:{preferred_port}/"
+    cand = f"http://{host_disp}:{preferred_port}{APP_URL_PATH}"
     if is_server_healthy(cand, timeout=0.8):
       return cand
   return None
@@ -413,7 +436,7 @@ class DesktopAppSession:
     host_disp = f"[{self.host}]" if ":" in self.host else self.host
     self._server = srv
     self._server_thread = thread
-    self.url = f"http://{host_disp}:{actual_port}/"
+    self.url = f"http://{host_disp}:{actual_port}{APP_URL_PATH}"
     self.reused_existing = False
     self._write_instance_file(actual_port)
     return self.url

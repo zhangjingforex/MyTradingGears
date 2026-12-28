@@ -648,7 +648,7 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
           "name": "MyTradingGears",
           "short_name": "MyTradingGears",
           "description": "Multi-asset Market Charts, Watchlist & Signal Screener",
-          "start_url": "/market_charts.html",
+          "start_url": "/mytradinggears",
           "scope": "/",
           "display": "standalone",
           "background_color": "#ffffff",
@@ -662,7 +662,15 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_bytes(HTTPStatus.OK, "application/manifest+json; charset=utf-8", data, "no-cache")
       return
 
-    if path == "/market_charts.html":
+    if path == "/mytradinggears/":
+      self.send_response(HTTPStatus.FOUND)
+      self.send_header("Location", "/mytradinggears")
+      self.send_header("Content-Length", "0")
+      self.send_header("Cache-Control", "no-store")
+      self.end_headers()
+      return
+
+    if path in ("/market_charts.html", "/mytradinggears"):
       if not self._check_same_origin(require_origin=False):
         self._send_bytes(HTTPStatus.FORBIDDEN, "text/plain; charset=utf-8", b"Forbidden")
         return

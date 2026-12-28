@@ -33,7 +33,7 @@ if str(PROJECT_DIR) not in sys.path:
   sys.path.insert(0, str(PROJECT_DIR))
 
 from py.app_icon import APP_ICON_SVG, render_app_icon_png
-from py.desktop_app import APP_WM_CLASS, find_app_mode_browser, stop_running_instance
+from py.desktop_app import APP_WM_CLASS, find_app_mode_browser, stop_running_instance, wm_class_for_host
 from py.io_utils import write_bytes_atomic, write_text_atomic
 from py.server import DEFAULT_HOST, DEFAULT_PORT
 
@@ -84,7 +84,7 @@ def _desktop_entry_content(
       "Categories=Finance;Office;Utility;",
       "Keywords=stocks;crypto;charts;trading;screener;watchlist;replay;",
       "StartupNotify=true",
-      f"StartupWMClass={APP_WM_CLASS}",
+      f"StartupWMClass={wm_class_for_host(host)}",
       "Actions=StopApp;",
       "",
       "[Desktop Action StopApp]",

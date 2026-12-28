@@ -937,8 +937,10 @@ class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
                 self.assertTrue(captured.get("waited"))
                 cmd = captured["cmd"]
                 self.assertEqual(cmd, build_app_browser_cmd("/usr/bin/google-chrome", url1, prof_dir))
+                self.assertTrue(url1.endswith("/mytradinggears"))
                 self.assertIn(f"--app={url1}", cmd)
-                self.assertIn("--class=MyTradingGears", cmd)
+                self.assertIn("--profile-directory=Default", cmd)
+                self.assertIn("--class=chrome-127.0.0.1__mytradinggears-Default", cmd)
                 self.assertTrue(prof_dir.is_dir())
 
                 # Verify ChromeOS Crostini garcon-url-handler fallback when no Linux Chromium binary is present
@@ -981,7 +983,7 @@ class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
             desk_txt = Path(res_lin["appMenu"]).read_text(encoding="utf-8")
             self.assertIn("Name=MyTradingGears", desk_txt)
             self.assertIn("Terminal=false", desk_txt)
-            self.assertIn("StartupWMClass=MyTradingGears", desk_txt)
+            self.assertIn("StartupWMClass=chrome-127.0.0.1__mytradinggears-Default", desk_txt)
             self.assertIn("mytradinggears_app.py", desk_txt)
             self.assertIn("--port 18765", desk_txt)
             self.assertIn("[Desktop Action StopApp]", desk_txt)
@@ -1017,6 +1019,11 @@ class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
                     body = resp.read().decode("utf-8")
                 self.assertIn('/manifest.webmanifest', body)
                 self.assertIn('/favicon.png', body)
+
+                with opener.open(f"{base}/mytradinggears", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    body_app = resp.read().decode("utf-8")
+                self.assertEqual(body_app, body)
 
                 with opener.open(f"{base}/manifest.webmanifest", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
