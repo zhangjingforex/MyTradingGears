@@ -903,18 +903,27 @@
       } else if (sym.provider === "fng") {
         cmp.daily = await fetchFngRows(sym);
       } else if (sym.provider === "cnbc") {
-        const startStr = CNBC_DAILY_EARLIEST;
-        const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
-        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT");
-        const rows = []; let pc = null;
-        for (const b of bars) {
-          const tt = String(b && b.tradeTime || "");
-          if (tt.length < 8) continue;
-          const c = parseCnbcNum(b.close);
-          if (!Number.isFinite(c) || c <= 0) continue;
-          const o = parseCnbcNum(b.open) > 0 ? parseCnbcNum(b.open) : (pc || c);
-          rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, Math.max(o, c), Math.min(o, c), c, 0]);
-          pc = c;
+        let rows = [];
+        if (usesAltBars(sym)) {
+          try {
+            const altRes = await fetchAltBarsApi(sym.id, "daily");
+            if (altRes && altRes.rows.length) rows = altRes.rows;
+          } catch (_) {}
+        }
+        if (!rows.length) {
+          const startStr = CNBC_DAILY_EARLIEST;
+          const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
+          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT");
+          let pc = null;
+          for (const b of bars) {
+            const tt = String(b && b.tradeTime || "");
+            if (tt.length < 8) continue;
+            const c = parseCnbcNum(b.close);
+            if (!Number.isFinite(c) || c <= 0) continue;
+            const o = parseCnbcNum(b.open) > 0 ? parseCnbcNum(b.open) : (pc || c);
+            rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, Math.max(o, c), Math.min(o, c), c, 0]);
+            pc = c;
+          }
         }
         cmp.daily = rows;
       } else if (sym.provider === "qq") {
@@ -956,12 +965,24 @@
           cmp.hourly = res.rows;
         }
       } else if (cmp.sym.provider === "cnbc") {
-        const { bars } = await fetchCnbcBars(cmp.sym.cnbcSym || cmp.sym.ticker, "1H", formatCnbcTs(cur - CNBC_HOURLY_CHUNK_SEC, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC");
-        cmp.hourly = bars.map((b) => {
-          const ts = Math.round(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
-          const c = parseCnbcNum(b.close);
-          return Number.isFinite(c) && c > 0 ? [ts, c, c, c, c, 0] : null;
-        }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+        let altLoaded = false;
+        if (usesAltBars(cmp.sym)) {
+          try {
+            const altRes = await fetchAltBarsApi(cmp.sym.id, "hourly");
+            if (altRes && altRes.rows.length) {
+              cmp.hourly = altRes.rows;
+              altLoaded = true;
+            }
+          } catch (_) {}
+        }
+        if (!altLoaded) {
+          const { bars } = await fetchCnbcBars(cmp.sym.cnbcSym || cmp.sym.ticker, "1H", formatCnbcTs(cur - CNBC_HOURLY_CHUNK_SEC, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC");
+          cmp.hourly = bars.map((b) => {
+            const ts = Math.round(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
+            const c = parseCnbcNum(b.close);
+            return Number.isFinite(c) && c > 0 ? [ts, c, c, c, c, 0] : null;
+          }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+        }
       } else if (cmp.sym.provider === "qq") {
         const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(cmp.sym.qqSym)},m60,,500`);
         if (resp.ok) {

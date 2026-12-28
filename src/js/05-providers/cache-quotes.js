@@ -325,8 +325,8 @@
           getReq.onsuccess = () => {
             const existing = getReq.result;
             let finalRec = rec;
-            if (existing && Array.isArray(existing.rows) && existing.rows.length) {
-              if (existing.histVer === rec.histVer && existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+            if (existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
+              if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
                 const merged = new Map();
                 for (const r of existing.rows) merged.set(r[0], r);
                 for (const r of rec.rows) merged.set(r[0], r);
@@ -726,6 +726,7 @@
       latestTs: rec.latestTs,
       histVer: rec.histVer,
       savedMs: rec.savedMs || Date.now(),
+      overwrite: Boolean(rec.overwrite),
     };
     const key = `${storeName}:${rec.id}`;
     const prev = serverCandleQueue.get(key);
@@ -853,7 +854,7 @@
         rows: st.daily,
         altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
         fullyLoaded: st.dailyFullyLoaded,
-        histVer: DAILY_HIST_VERSION,
+        histVer: dailyHistVerFor(sym),
         savedMs: Date.now(),
       };
     } else {
@@ -867,7 +868,7 @@
         earliestTs: trimmed ? rows[0][0] : st.hourlyEarliestTs,
         latestTs: st.hourlyLatestTs,
         exhausted: trimmed ? false : st.hourlyExhausted,
-        histVer: HOURLY_HIST_VERSION,
+        histVer: hourlyHistVerFor(sym),
         savedMs: Date.now(),
       };
     }
@@ -881,8 +882,8 @@
         getReq.onsuccess = () => {
           const existing = getReq.result;
           let finalRec = rec;
-          if (existing && Array.isArray(existing.rows) && existing.rows.length) {
-            if (existing.histVer === rec.histVer && existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+          if (existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
+            if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
               const merged = new Map();
               for (const r of existing.rows) merged.set(r[0], r);
               for (const r of rec.rows) merged.set(r[0], r);
@@ -959,16 +960,19 @@
           st.divStatus = "ready";
         }
       }
+      const wantVer = dailyHistVerFor(sym);
+      const requireVer = usesAltBars(sym);
+      if (requireVer && rec && rec.histVer !== wantVer) rec = null;
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("daily", symId);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireVer || srvRec.histVer === wantVer)) {
           rec = srvRec;
-          idbPutRawRecord("daily", srvRec);
+          idbPutRawRecord("daily", srvRec, requireVer);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
       const isAct = activeSymbol && activeSymbol.id === symId;
-      const recFull = Boolean(rec.fullyLoaded) && rec.histVer === DAILY_HIST_VERSION;
+      const recFull = Boolean(rec.fullyLoaded) && rec.histVer === wantVer;
       let addedAlt = 0;
       if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
         if (!st.dailyAltFixes) st.dailyAltFixes = new Map();
@@ -1023,19 +1027,22 @@
     const st = getOrCreateSymbolState(sym);
     if (st.idbHourlyPromise) return st.idbHourlyPromise;
     st.idbHourlyPromise = (async () => {
+      const wantHVer = hourlyHistVerFor(sym);
+      const requireHVer = usesAltBars(sym);
       let rec = await idbGetRecord("hourly", symId);
+      if (requireHVer && rec && rec.histVer !== wantHVer) rec = null;
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", symId);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
           rec = srvRec;
-          idbPutRawRecord("hourly", srvRec);
+          idbPutRawRecord("hourly", srvRec, requireHVer);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recEarliest = Number.isFinite(rec.earliestTs) ? rec.earliestTs : rec.rows[0][0];
       const recLatest = Number.isFinite(rec.latestTs) ? rec.latestTs : rec.rows[rec.rows.length - 1][0];
-      const recExh = Boolean(rec.exhausted) && (!isPollSymbol(sym) || rec.histVer === HOURLY_HIST_VERSION);
+      const recExh = Boolean(rec.exhausted) && (!isPollSymbol(sym) || rec.histVer === wantHVer);
       let addedAlt = 0;
       if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
         if (!st.hourlyAltFixes) st.hourlyAltFixes = new Map();

@@ -33884,14 +33884,14 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
   };
 
-  const makeFut = (label, cnbcSym, desc, exch, aliases = [], volUnit = "ct", dec = null) => {
+  const makeFut = (label, cnbcSym, desc, exch, aliases = [], volUnit = "ct", dec = null, opts = null) => {
     const lbl = label.toUpperCase();
     const cs = cnbcSym.toUpperCase();
     const normSet = new Set();
     const exactKeys = [lbl, cs];
     for (const a of aliases) {
       const up = String(a).toUpperCase();
-      if (/^[A-Z0-9]+(1!|1|=F)$/.test(up)) exactKeys.push(up);
+      if (/^[A-Z0-9]+(1!|!|1|=F)$/.test(up)) exactKeys.push(up);
       const n = up.replace(/[^A-Z0-9]/g, "");
       if (n) normSet.add(n);
     }
@@ -33913,6 +33913,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       exactKeys,
     };
     if (typeof dec === "number") entry.dec = dec;
+    if (opts && typeof opts === "object") Object.assign(entry, opts);
     return entry;
   };
 
@@ -34263,7 +34264,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     makeFut("ES1!"  , "@SP.1" , "E-mini S&P 500 Futures"         , "CME"  , ["ES1", "ES=F", "SP1!", "ES", "SP500"], "ct", null),
     makeFut("NQ1!"  , "@ND.1" , "E-mini NASDAQ-100 Futures"      , "CME"  , ["NQ1", "NQ=F", "ND1!", "NQ", "NASDAQ100"], "ct", null),
     makeFut("YM1!"  , "@DJ.1" , "E-mini Dow Jones Futures"       , "CBOT" , ["YM1", "YM=F", "DJ1!", "YM", "DOW"], "ct", null),
-    makeFut("RTY1!" , "@TFS.1", "E-mini Russell 2000 Futures"    , "ICE"  , ["RTY1", "RTY=F", "TFS1!", "RTY", "RUSSELL"], "ct", null),
+    makeFut("RTY1!" , "@TFS.1", "E-mini Russell 2000 Futures"    , "CME"  , ["RTY!", "RTY1", "RTY=F", "TFS1!", "RTY", "RUSSELL"], "ct", null, { altBars: true, histVer: 3, source: "Yahoo / CNBC" }),
     makeFut("CL1!"  , "@CL.1" , "WTI Crude Oil Futures"          , "NYMEX", ["CL1", "CL=F", "CL", "WTI", "CRUDE", "OIL", "USOIL", "CRUDEOIL", "WTIOIL"], "ct", null),
     makeFut("BRN1!" , "@LCO.1", "ICE Brent Crude Oil Futures"    , "ICE"  , ["BZ1!", "BZ1", "BZ=F", "BRN1", "LCO1!", "BRENT", "UKOIL", "BRENTOIL", "OIL"], "ct", null),
     makeFut("NG1!"  , "@NG.1" , "Henry Hub Natural Gas Futures"  , "NYMEX", ["NG1", "NG=F", "NG", "NATGAS", "GAS", "NATURALGAS", "HENRYHUB"], "ct", 3),
@@ -34552,6 +34553,22 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function hasCryptoIndexApi() {
     return Boolean(serverSyncEnabled || (typeof isAndroidApp === "function" && isAndroidApp()));
+  }
+
+  function hasAltBarsApi() {
+    return hasCryptoIndexApi();
+  }
+
+  function usesAltBars(sym = activeSymbol) {
+    return Boolean(sym && sym.altBars && hasAltBarsApi());
+  }
+
+  function dailyHistVerFor(sym = activeSymbol) {
+    return usesAltBars(sym) && Number(sym.histVer) > 0 ? Number(sym.histVer) : DAILY_HIST_VERSION;
+  }
+
+  function hourlyHistVerFor(sym = activeSymbol) {
+    return usesAltBars(sym) && Number(sym.histVer) > 0 ? Number(sym.histVer) : HOURLY_HIST_VERSION;
   }
 
   function isIndexHourlyCapable(sym = activeSymbol) {
@@ -45892,8 +45909,8 @@ ZYN|PTL LTD (Class A)|Q</script>
           getReq.onsuccess = () => {
             const existing = getReq.result;
             let finalRec = rec;
-            if (existing && Array.isArray(existing.rows) && existing.rows.length) {
-              if (existing.histVer === rec.histVer && existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+            if (existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
+              if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
                 const merged = new Map();
                 for (const r of existing.rows) merged.set(r[0], r);
                 for (const r of rec.rows) merged.set(r[0], r);
@@ -46293,6 +46310,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       latestTs: rec.latestTs,
       histVer: rec.histVer,
       savedMs: rec.savedMs || Date.now(),
+      overwrite: Boolean(rec.overwrite),
     };
     const key = `${storeName}:${rec.id}`;
     const prev = serverCandleQueue.get(key);
@@ -46420,7 +46438,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         rows: st.daily,
         altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
         fullyLoaded: st.dailyFullyLoaded,
-        histVer: DAILY_HIST_VERSION,
+        histVer: dailyHistVerFor(sym),
         savedMs: Date.now(),
       };
     } else {
@@ -46434,7 +46452,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         earliestTs: trimmed ? rows[0][0] : st.hourlyEarliestTs,
         latestTs: st.hourlyLatestTs,
         exhausted: trimmed ? false : st.hourlyExhausted,
-        histVer: HOURLY_HIST_VERSION,
+        histVer: hourlyHistVerFor(sym),
         savedMs: Date.now(),
       };
     }
@@ -46448,8 +46466,8 @@ ZYN|PTL LTD (Class A)|Q</script>
         getReq.onsuccess = () => {
           const existing = getReq.result;
           let finalRec = rec;
-          if (existing && Array.isArray(existing.rows) && existing.rows.length) {
-            if (existing.histVer === rec.histVer && existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+          if (existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
+            if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
               const merged = new Map();
               for (const r of existing.rows) merged.set(r[0], r);
               for (const r of rec.rows) merged.set(r[0], r);
@@ -46526,16 +46544,19 @@ ZYN|PTL LTD (Class A)|Q</script>
           st.divStatus = "ready";
         }
       }
+      const wantVer = dailyHistVerFor(sym);
+      const requireVer = usesAltBars(sym);
+      if (requireVer && rec && rec.histVer !== wantVer) rec = null;
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("daily", symId);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireVer || srvRec.histVer === wantVer)) {
           rec = srvRec;
-          idbPutRawRecord("daily", srvRec);
+          idbPutRawRecord("daily", srvRec, requireVer);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
       const isAct = activeSymbol && activeSymbol.id === symId;
-      const recFull = Boolean(rec.fullyLoaded) && rec.histVer === DAILY_HIST_VERSION;
+      const recFull = Boolean(rec.fullyLoaded) && rec.histVer === wantVer;
       let addedAlt = 0;
       if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
         if (!st.dailyAltFixes) st.dailyAltFixes = new Map();
@@ -46590,19 +46611,22 @@ ZYN|PTL LTD (Class A)|Q</script>
     const st = getOrCreateSymbolState(sym);
     if (st.idbHourlyPromise) return st.idbHourlyPromise;
     st.idbHourlyPromise = (async () => {
+      const wantHVer = hourlyHistVerFor(sym);
+      const requireHVer = usesAltBars(sym);
       let rec = await idbGetRecord("hourly", symId);
+      if (requireHVer && rec && rec.histVer !== wantHVer) rec = null;
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", symId);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
           rec = srvRec;
-          idbPutRawRecord("hourly", srvRec);
+          idbPutRawRecord("hourly", srvRec, requireHVer);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recEarliest = Number.isFinite(rec.earliestTs) ? rec.earliestTs : rec.rows[0][0];
       const recLatest = Number.isFinite(rec.latestTs) ? rec.latestTs : rec.rows[rec.rows.length - 1][0];
-      const recExh = Boolean(rec.exhausted) && (!isPollSymbol(sym) || rec.histVer === HOURLY_HIST_VERSION);
+      const recExh = Boolean(rec.exhausted) && (!isPollSymbol(sym) || rec.histVer === wantHVer);
       let addedAlt = 0;
       if (Array.isArray(rec.altFixes) && rec.altFixes.length) {
         if (!st.hourlyAltFixes) st.hourlyAltFixes = new Map();
@@ -49497,6 +49521,60 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
 // === 05-providers/cnbc-provider.js ===
+  async function fetchAltBarsApi(symId, gran = "daily", signal = undefined) {
+    if (!hasAltBarsApi() || !symId) return null;
+    const url = `/api/alt-bars?id=${encodeURIComponent(symId)}&gran=${encodeURIComponent(gran)}`;
+    const resp = await fetchWithTimeout(url, { cache: "no-store", signal }, 20000);
+    if (!resp.ok) throw new Error(`AltBars API HTTP ${resp.status}`);
+    const j = await resp.json();
+    if (!j || !Array.isArray(j.rows)) return null;
+    const rows = [];
+    if (gran === "daily") {
+      const maxDate = addDaysIso(utcTodayIso(), 1);
+      for (let i = 0; i < j.rows.length; i++) {
+        const r = j.rows[i];
+        if (!Array.isArray(r) || r.length < 5) continue;
+        const d = String(r[0] || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > maxDate) continue;
+        const o = Number(r[1]), h = Number(r[2]), l = Number(r[3]), c = Number(r[4]), v = Number(r[5]);
+        if (![o, h, l, c].every(Number.isFinite) || o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+        rows.push([d, o, Math.max(o, h, l, c), Math.min(o, h, l, c), c, Number.isFinite(v) && v >= 0 ? v : 0]);
+      }
+    } else {
+      const maxTs = nowHourTs() + HOUR_SEC;
+      for (let i = 0; i < j.rows.length; i++) {
+        const r = j.rows[i];
+        if (!Array.isArray(r) || r.length < 5) continue;
+        const tsRaw = Number(r[0]);
+        if (!Number.isFinite(tsRaw) || tsRaw <= 0) continue;
+        const ts = Math.floor(tsRaw / HOUR_SEC) * HOUR_SEC;
+        if (ts > maxTs) continue;
+        const o = Number(r[1]), h = Number(r[2]), l = Number(r[3]), c = Number(r[4]), v = Number(r[5]);
+        if (![o, h, l, c].every(Number.isFinite) || o <= 0 || h <= 0 || l <= 0 || c <= 0) continue;
+        rows.push([ts, o, Math.max(o, h, l, c), Math.min(o, h, l, c), c, Number.isFinite(v) && v >= 0 ? v : 0]);
+      }
+    }
+    return {
+      rows,
+      exhausted: Boolean(j.exhausted),
+      source: String(j.source || "Yahoo"),
+      histVer: Number(j.histVer) || 3,
+      fetchedMs: Number(j.fetchedMs) || Date.now(),
+    };
+  }
+
+  function isFuturesGhostQuoteBar(sym, rawDate, last, qVol, lastDaily) {
+    if (!sym || sym.kind !== "fut" || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return false;
+    const y = Number(rawDate.slice(0, 4)), m = Number(rawDate.slice(5, 7)), d = Number(rawDate.slice(8, 10));
+    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    if (wd === 6) return true; // CME/ICE futures do not trade on Saturday
+    if ((m === 12 && d === 25) || (m === 1 && d === 1)) return true; // Christmas Day / New Year's Day
+    if (lastDaily && lastDaily[5] >= 5000 && Number.isFinite(qVol) && qVol > 0 && qVol <= 50) {
+      if (lastDaily[4] > 0 && Math.abs(last - lastDaily[4]) / lastDaily[4] < 0.001) return true;
+    }
+    return false;
+  }
+
   async function fetchCnbcBars(cnbcSym, interval, startStr, endStr, tz, signal, adjMode = "adjusted") {
     const url =
       `${CNBC_BARS_API}/${encodeURIComponent(cnbcSym)}/${interval}/` +
@@ -49522,7 +49600,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     const controller = new AbortController();
     dailyAbort = controller;
     dailyError = "";
-    dailyProgress = `Loading ${sym.label} history from CNBC\u2026`;
+    const altMode = usesAltBars(sym);
+    dailyProgress = altMode ? `Loading ${sym.label} history\u2026` : `Loading ${sym.label} history from CNBC\u2026`;
     scheduleDraw();
 
     try {
@@ -49533,97 +49612,114 @@ ZYN|PTL LTD (Class A)|Q</script>
         dailyProgress = "";
         scheduleDraw();
       }
-      const startStr = isDelta
-        ? addDaysIso(DAILY[DAILY.length - 1][0], -3).replace(/-/g, "") + "000000"
-        : CNBC_DAILY_EARLIEST;
-      const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
       const startedMs = Date.now();
-      const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", controller.signal);
-      if (controller.signal.aborted || activeSymbol.id !== symId) return;
-
-      const parseCnbcDailyBars = (srcBars) => {
-        const out = [];
-        let prevClose = null;
-        for (const b of srcBars) {
-          const tt = String(b && b.tradeTime || "");
-          if (tt.length < 8) continue;
-          const dateIso = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
-          const c = parseCnbcNum(b.close);
-          if (!Number.isFinite(c) || c <= 0) continue;
-          const oRaw = parseCnbcNum(b.open);
-          const hRaw = parseCnbcNum(b.high);
-          const lRaw = parseCnbcNum(b.low);
-          // Historical pre-1992 NASDAQ / pre-1962 index bars often report 0 (or -999301 / flat settlement) for missing OHLC.
-          const flatOnly = Boolean(sym.closeOnly);
-          const o = !flatOnly && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (prevClose !== null ? prevClose : c);
-          const h = !flatOnly && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
-          const l = !flatOnly && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
-          const vRaw = parseCnbcNum(b.volume);
-          const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
-          out.push([dateIso, o, h, l, c, v]);
-          prevClose = c;
-        }
-        return out;
-      };
-      const rows = parseCnbcDailyBars(bars);
-
-      // Some load-balanced CNBC CDN origin nodes truncate responses at signed 32-bit time_t min (1901-12-13).
-      // If a full index fetch lands right after that boundary (e.g. .DJI at 1902-05-26), probe tiny pre-1930 windows.
-      if (!isDelta && sym.kind === "stock_idx" && rows.length > 0 && rows[0][0] >= "1901-12-13" && rows[0][0] <= "1905-01-01") {
-        const cutoff = rows[0][0];
-        const probes = [
-          [CNBC_DAILY_EARLIEST, "19291231000000"],
-          ["18950101000000", "19291231000000"],
-          ["18960101000000", "19291231000000"],
-          [CNBC_DAILY_EARLIEST, "19250101000000"],
-          ["18950101000000", "19250101000000"],
-        ];
-        for (const [ps, pe] of probes) {
+      let rows = [];
+      let usedAlt = false;
+      if (altMode) {
+        try {
+          const altRes = await fetchAltBarsApi(symId, "daily", controller.signal);
           if (controller.signal.aborted || activeSymbol.id !== symId) return;
-          try {
-            const { bars: pBars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", ps, pe, "EST5EDT", controller.signal);
-            if (controller.signal.aborted || activeSymbol.id !== symId) return;
-            const older = parseCnbcDailyBars(pBars).filter((r) => r[0] < cutoff);
-            if (older.length) {
-              rows.unshift(...older);
-              break;
-            }
-          } catch (_) {}
+          if (altRes && altRes.rows.length) {
+            rows = altRes.rows;
+            usedAlt = true;
+          }
+        } catch (e) {
+          if (controller.signal.aborted || activeSymbol.id !== symId) return;
         }
       }
 
-      if (!rows.length && sym.kind === "fut") {
-        // Back-month & some micro futures on CNBC only publish 1H bars (no 1D series); roll up recent 1H bars.
-        const hEnd = formatCnbcTs(nowHourTs() + HOUR_SEC, true);
-        const hStart = formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, nowHourTs() - CNBC_HOURLY_CHUNK_SEC), true);
-        try {
-          const { bars: hBars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", hStart, hEnd, "UTC", controller.signal);
-          if (controller.signal.aborted || activeSymbol.id !== symId) return;
-          const byDay = new Map();
-          for (const b of hBars) {
+      if (!usedAlt) {
+        const startStr = isDelta
+          ? addDaysIso(DAILY[DAILY.length - 1][0], -3).replace(/-/g, "") + "000000"
+          : CNBC_DAILY_EARLIEST;
+        const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
+        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", controller.signal);
+        if (controller.signal.aborted || activeSymbol.id !== symId) return;
+
+        const parseCnbcDailyBars = (srcBars) => {
+          const out = [];
+          let prevClose = null;
+          for (const b of srcBars) {
             const tt = String(b && b.tradeTime || "");
             if (tt.length < 8) continue;
+            const dateIso = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
             const c = parseCnbcNum(b.close);
             if (!Number.isFinite(c) || c <= 0) continue;
-            const oRaw = parseCnbcNum(b.open), hRaw = parseCnbcNum(b.high), lRaw = parseCnbcNum(b.low), vRaw = parseCnbcNum(b.volume);
-            const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : c;
-            const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
-            const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+            const oRaw = parseCnbcNum(b.open);
+            const hRaw = parseCnbcNum(b.high);
+            const lRaw = parseCnbcNum(b.low);
+            // Historical pre-1992 NASDAQ / pre-1962 index bars often report 0 (or -999301 / flat settlement) for missing OHLC.
+            const flatOnly = Boolean(sym.closeOnly);
+            const o = !flatOnly && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (prevClose !== null ? prevClose : c);
+            const h = !flatOnly && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+            const l = !flatOnly && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+            const vRaw = parseCnbcNum(b.volume);
             const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
-            const dk = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
-            const cur = byDay.get(dk);
-            if (!cur) byDay.set(dk, [dk, o, h, l, c, v]);
-            else {
-              cur[2] = Math.max(cur[2], h);
-              cur[3] = Math.min(cur[3], l);
-              cur[4] = c;
-              cur[5] += v;
+            out.push([dateIso, o, h, l, c, v]);
+            prevClose = c;
+          }
+          return out;
+        };
+        rows = parseCnbcDailyBars(bars);
+
+        // Some load-balanced CNBC CDN origin nodes truncate responses at signed 32-bit time_t min (1901-12-13).
+        // If a full index fetch lands right after that boundary (e.g. .DJI at 1902-05-26), probe tiny pre-1930 windows.
+        if (!isDelta && sym.kind === "stock_idx" && rows.length > 0 && rows[0][0] >= "1901-12-13" && rows[0][0] <= "1905-01-01") {
+          const cutoff = rows[0][0];
+          const probes = [
+            [CNBC_DAILY_EARLIEST, "19291231000000"],
+            ["18950101000000", "19291231000000"],
+            ["18960101000000", "19291231000000"],
+            [CNBC_DAILY_EARLIEST, "19250101000000"],
+            ["18950101000000", "19250101000000"],
+          ];
+          for (const [ps, pe] of probes) {
+            if (controller.signal.aborted || activeSymbol.id !== symId) return;
+            try {
+              const { bars: pBars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", ps, pe, "EST5EDT", controller.signal);
+              if (controller.signal.aborted || activeSymbol.id !== symId) return;
+              const older = parseCnbcDailyBars(pBars).filter((r) => r[0] < cutoff);
+              if (older.length) {
+                rows.unshift(...older);
+                break;
+              }
+            } catch (_) {}
+          }
+        }
+
+        if (!rows.length && sym.kind === "fut") {
+          // Back-month & some micro futures on CNBC only publish 1H bars (no 1D series); roll up recent 1H bars.
+          const hEnd = formatCnbcTs(nowHourTs() + HOUR_SEC, true);
+          const hStart = formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, nowHourTs() - CNBC_HOURLY_CHUNK_SEC), true);
+          try {
+            const { bars: hBars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", hStart, hEnd, "UTC", controller.signal);
+            if (controller.signal.aborted || activeSymbol.id !== symId) return;
+            const byDay = new Map();
+            for (const b of hBars) {
+              const tt = String(b && b.tradeTime || "");
+              if (tt.length < 8) continue;
+              const c = parseCnbcNum(b.close);
+              if (!Number.isFinite(c) || c <= 0) continue;
+              const oRaw = parseCnbcNum(b.open), hRaw = parseCnbcNum(b.high), lRaw = parseCnbcNum(b.low), vRaw = parseCnbcNum(b.volume);
+              const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : c;
+              const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+              const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+              const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+              const dk = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
+              const cur = byDay.get(dk);
+              if (!cur) byDay.set(dk, [dk, o, h, l, c, v]);
+              else {
+                cur[2] = Math.max(cur[2], h);
+                cur[3] = Math.min(cur[3], l);
+                cur[4] = c;
+                cur[5] += v;
+              }
             }
-          }
-          if (byDay.size) {
-            for (const k of Array.from(byDay.keys()).sort()) rows.push(byDay.get(k));
-          }
-        } catch (_) {}
+            if (byDay.size) {
+              for (const k of Array.from(byDay.keys()).sort()) rows.push(byDay.get(k));
+            }
+          } catch (_) {}
+        }
       }
 
       if (!rows.length && DAILY.length === 0) {
@@ -49740,6 +49836,34 @@ ZYN|PTL LTD (Class A)|Q</script>
     let chunkIdx = 0;
     let emptyStreak = 0;
     try {
+      if (usesAltBars(sym)) {
+        try {
+          hourlyProgress = `Loading ${sym.label} hourly\u2026`;
+          scheduleDraw();
+          const startedMs = Date.now();
+          const altRes = await fetchAltBarsApi(symId, "hourly", controller.signal);
+          if (controller.signal.aborted || activeSymbol.id !== symId) return false;
+          if (altRes && altRes.rows.length) {
+            const rows = altRes.rows;
+            hourlyEarliestTs = hourlyEarliestTs === null ? rows[0][0] : Math.min(hourlyEarliestTs, rows[0][0]);
+            hourlyLatestTs = Math.max(hourlyLatestTs || 0, curHour, rows[rows.length - 1][0]);
+            hourlyExhausted = Boolean(altRes.exhausted);
+            lastHourlyRestSyncMs = startedMs;
+            if (!lastSyncTime) lastSyncTime = formatLocalClock(new Date());
+            upsertHourlyCandles(rows, true, false);
+            if (isHourly(timeframe) && N > 0) refreshTitle(true);
+            hourlyProgress = "";
+            pendingZoomSpan = null;
+            flushBatchedRebuild();
+            scheduleIdbSave("hourly", symId, 300);
+            scheduleDraw();
+            return true;
+          }
+        } catch (_) {
+          if (controller.signal.aborted || activeSymbol.id !== symId) return false;
+        }
+      }
+
       if (needRecent && hourlyLatestTs !== null) {
         const rStart = Math.max(earliest, hourlyLatestTs - HOUR_SEC);
         const rEnd = curHour + HOUR_SEC;
@@ -49909,7 +50033,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             bumpGranularityVer(false, false);
           }
         }
-      } else if (rawDate > lastDaily[0] && status === "REG_MKT") {
+      } else if (rawDate > lastDaily[0] && status === "REG_MKT" && !isFuturesGhostQuoteBar(activeSymbol, rawDate, last, qVol, lastDaily)) {
         const o = activeSymbol.closeOnly ? lastDaily[4] : (Number.isFinite(qOpen) && qOpen > 0 ? qOpen : last);
         const h = activeSymbol.closeOnly ? Math.max(o, last) : Math.max(o, last, Number.isFinite(qHigh) && qHigh > 0 ? qHigh : last);
         const l = activeSymbol.closeOnly ? Math.min(o, last) : Math.min(o, last, Number.isFinite(qLow) && qLow > 0 ? qLow : last);
@@ -54927,18 +55051,27 @@ ZYN|PTL LTD (Class A)|Q</script>
       } else if (sym.provider === "fng") {
         cmp.daily = await fetchFngRows(sym);
       } else if (sym.provider === "cnbc") {
-        const startStr = CNBC_DAILY_EARLIEST;
-        const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
-        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT");
-        const rows = []; let pc = null;
-        for (const b of bars) {
-          const tt = String(b && b.tradeTime || "");
-          if (tt.length < 8) continue;
-          const c = parseCnbcNum(b.close);
-          if (!Number.isFinite(c) || c <= 0) continue;
-          const o = parseCnbcNum(b.open) > 0 ? parseCnbcNum(b.open) : (pc || c);
-          rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, Math.max(o, c), Math.min(o, c), c, 0]);
-          pc = c;
+        let rows = [];
+        if (usesAltBars(sym)) {
+          try {
+            const altRes = await fetchAltBarsApi(sym.id, "daily");
+            if (altRes && altRes.rows.length) rows = altRes.rows;
+          } catch (_) {}
+        }
+        if (!rows.length) {
+          const startStr = CNBC_DAILY_EARLIEST;
+          const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
+          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT");
+          let pc = null;
+          for (const b of bars) {
+            const tt = String(b && b.tradeTime || "");
+            if (tt.length < 8) continue;
+            const c = parseCnbcNum(b.close);
+            if (!Number.isFinite(c) || c <= 0) continue;
+            const o = parseCnbcNum(b.open) > 0 ? parseCnbcNum(b.open) : (pc || c);
+            rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, Math.max(o, c), Math.min(o, c), c, 0]);
+            pc = c;
+          }
         }
         cmp.daily = rows;
       } else if (sym.provider === "qq") {
@@ -54980,12 +55113,24 @@ ZYN|PTL LTD (Class A)|Q</script>
           cmp.hourly = res.rows;
         }
       } else if (cmp.sym.provider === "cnbc") {
-        const { bars } = await fetchCnbcBars(cmp.sym.cnbcSym || cmp.sym.ticker, "1H", formatCnbcTs(cur - CNBC_HOURLY_CHUNK_SEC, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC");
-        cmp.hourly = bars.map((b) => {
-          const ts = Math.round(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
-          const c = parseCnbcNum(b.close);
-          return Number.isFinite(c) && c > 0 ? [ts, c, c, c, c, 0] : null;
-        }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+        let altLoaded = false;
+        if (usesAltBars(cmp.sym)) {
+          try {
+            const altRes = await fetchAltBarsApi(cmp.sym.id, "hourly");
+            if (altRes && altRes.rows.length) {
+              cmp.hourly = altRes.rows;
+              altLoaded = true;
+            }
+          } catch (_) {}
+        }
+        if (!altLoaded) {
+          const { bars } = await fetchCnbcBars(cmp.sym.cnbcSym || cmp.sym.ticker, "1H", formatCnbcTs(cur - CNBC_HOURLY_CHUNK_SEC, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC");
+          cmp.hourly = bars.map((b) => {
+            const ts = Math.round(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
+            const c = parseCnbcNum(b.close);
+            return Number.isFinite(c) && c > 0 ? [ts, c, c, c, c, 0] : null;
+          }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+        }
       } else if (cmp.sym.provider === "qq") {
         const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(cmp.sym.qqSym)},m60,,500`);
         if (resp.ok) {
@@ -61420,14 +61565,17 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL providers
+    const wantDVer = dailyHistVerFor(sym);
+    const requireDVer = usesAltBars(sym);
     let idbRec = null;
     try {
       idbRec = await idbGetRecord("daily", sym.id);
+      if (requireDVer && idbRec && idbRec.histVer !== wantDVer) idbRec = null;
       if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("daily", sym.id, signal);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireDVer || srvRec.histVer === wantDVer)) {
           idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("daily", srvRec);
+          if (saveToIdb) idbPutRawRecord("daily", srvRec, requireDVer);
         }
       }
     } catch (_) {}
@@ -61436,7 +61584,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const altFixesMap = new Map(
       idbRec && Array.isArray(idbRec.altFixes) && idbRec.altFixes.length ? idbRec.altFixes : []
     );
-    const idbFull = Boolean(idbRec && idbRows.length > 0 && (sym.provider === "fng" || (idbRec.fullyLoaded && idbRec.histVer === DAILY_HIST_VERSION)));
+    const idbFull = Boolean(idbRec && idbRows.length > 0 && (sym.provider === "fng" || (idbRec.fullyLoaded && idbRec.histVer === wantDVer)));
     if (cacheOnly) {
       return idbRows.length > 0 ? corrApplyCleanDailyRows(sym, idbRows, altFixesMap, cfg.metaOut, divInfo) : [];
     }
@@ -61479,40 +61627,55 @@ ZYN|PTL LTD (Class A)|Q</script>
       rows = await fetchFngRows(sym);
       didFull = rows.length > 0;
     } else if (sym.provider === "cnbc") {
-      const isDelta = !forceRefresh && idbFull && idbRows.length > 0;
-      const startStr = isDelta
-        ? addDaysIso(idbRows[idbRows.length - 1][0], -3).replace(/-/g, "") + "000000"
-        : CNBC_DAILY_EARLIEST;
-      const endIso = addDaysIso(today, 2).replace(/-/g, "") + "000000";
-      const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", signal);
-      const parsed = [];
-      let pc = isDelta && idbRows.length > 0 ? idbRows[idbRows.length - 1][4] : null;
-      const flatOnly = Boolean(sym.closeOnly);
-      for (const b of bars) {
-        const tt = String(b && b.tradeTime || "");
-        if (tt.length < 8) continue;
-        const c = parseCnbcNum(b.close);
-        if (!Number.isFinite(c) || c <= 0) continue;
-        const oRaw = parseCnbcNum(b.open);
-        const hRaw = parseCnbcNum(b.high);
-        const lRaw = parseCnbcNum(b.low);
-        const vRaw = parseCnbcNum(b.volume);
-        const o = !flatOnly && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (pc !== null ? pc : c);
-        const h = !flatOnly && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
-        const l = !flatOnly && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
-        const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
-        parsed.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, v]);
-        pc = c;
+      let usedAlt = false;
+      if (usesAltBars(sym)) {
+        try {
+          const altRes = await fetchAltBarsApi(sym.id, "daily", signal);
+          if (altRes && altRes.rows.length) {
+            rows = altRes.rows;
+            didFull = true;
+            usedAlt = true;
+          }
+        } catch (e) {
+          if (signal && signal.aborted) throw e;
+        }
       }
-      if (isDelta) {
-        const byDate = new Map();
-        for (const r of idbRows) byDate.set(r[0], r);
-        for (const r of parsed) byDate.set(r[0], r);
-        rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
-        didFull = true;
-      } else {
-        rows = parsed;
-        didFull = rows.length > 0;
+      if (!usedAlt) {
+        const isDelta = !forceRefresh && idbFull && idbRows.length > 0;
+        const startStr = isDelta
+          ? addDaysIso(idbRows[idbRows.length - 1][0], -3).replace(/-/g, "") + "000000"
+          : CNBC_DAILY_EARLIEST;
+        const endIso = addDaysIso(today, 2).replace(/-/g, "") + "000000";
+        const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", signal);
+        const parsed = [];
+        let pc = isDelta && idbRows.length > 0 ? idbRows[idbRows.length - 1][4] : null;
+        const flatOnly = Boolean(sym.closeOnly);
+        for (const b of bars) {
+          const tt = String(b && b.tradeTime || "");
+          if (tt.length < 8) continue;
+          const c = parseCnbcNum(b.close);
+          if (!Number.isFinite(c) || c <= 0) continue;
+          const oRaw = parseCnbcNum(b.open);
+          const hRaw = parseCnbcNum(b.high);
+          const lRaw = parseCnbcNum(b.low);
+          const vRaw = parseCnbcNum(b.volume);
+          const o = !flatOnly && Number.isFinite(oRaw) && oRaw > 0 ? oRaw : (pc !== null ? pc : c);
+          const h = !flatOnly && Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+          const l = !flatOnly && Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+          const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+          parsed.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, v]);
+          pc = c;
+        }
+        if (isDelta) {
+          const byDate = new Map();
+          for (const r of idbRows) byDate.set(r[0], r);
+          for (const r of parsed) byDate.set(r[0], r);
+          rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+          didFull = true;
+        } else {
+          rows = parsed;
+          didFull = rows.length > 0;
+        }
       }
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
@@ -61677,10 +61840,11 @@ ZYN|PTL LTD (Class A)|Q</script>
             rows,
             altFixes: altFixesMap.size ? Array.from(altFixesMap.entries()) : undefined,
             fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)),
-            histVer: DAILY_HIST_VERSION,
+            histVer: wantDVer,
             savedMs: Date.now(),
+            overwrite: Boolean(forceRefresh || requireDVer),
           };
-          await idbPutRawRecord("daily", rec, forceRefresh);
+          await idbPutRawRecord("daily", rec, Boolean(forceRefresh || requireDVer));
           if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
           if (typeof saveDailyIndicatorsForSymbol === "function") {
             await saveDailyIndicatorsForSymbol(sym, rows, altFixesMap, divInfo, cleanRows).catch(() => {});
@@ -62891,14 +63055,17 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL hourly-capable providers
+    const wantHVer = hourlyHistVerFor(sym);
+    const requireHVer = usesAltBars(sym);
     let idbRec = null;
     try {
       idbRec = await idbGetRecord("hourly", sym.id);
+      if (requireHVer && idbRec && idbRec.histVer !== wantHVer) idbRec = null;
       if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", sym.id, signal);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
           idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("hourly", srvRec);
+          if (saveToIdb) idbPutRawRecord("hourly", srvRec, requireHVer);
         }
       }
     } catch (_) {}
@@ -62961,55 +63128,70 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else if (sym.provider === "cnbc") {
-      const chunkSec = cnbcHourlyChunkSec(sym);
-      const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2100 : 150) || reachedExhausted);
-      if (isDeltaOnly) {
-        const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
+      let usedAlt = false;
+      if (usesAltBars(sym)) {
         try {
-          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
-          const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
-          for (const r of parsed) byTs.set(r[0], r);
+          const altRes = await fetchAltBarsApi(sym.id, "hourly", signal);
+          if (altRes && altRes.rows.length) {
+            rows = altRes.rows;
+            reachedExhausted = Boolean(altRes.exhausted);
+            usedAlt = true;
+          }
         } catch (e) {
           if (signal && signal.aborted) throw e;
         }
-      } else {
-        // First refresh tip if we already have older rows, then walk backward until deepTargetBars or exhaustion
-        if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
+      }
+      if (!usedAlt) {
+        const chunkSec = cnbcHourlyChunkSec(sym);
+        const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2100 : 150) || reachedExhausted);
+        if (isDeltaOnly) {
+          const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
           try {
-            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
+            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
             const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
             for (const r of parsed) byTs.set(r[0], r);
           } catch (e) {
             if (signal && signal.aborted) throw e;
           }
-        }
-        const maxChunks = deepHistory ? 10 : 2;
-        const targetBars = deepHistory ? deepTargetBars : 900;
-        let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : (cur + HOUR_SEC);
-        let emptyStreak = 0;
-        for (let ci = 0; ci < maxChunks && cEnd >= STOCK_HOURLY_EARLIEST_TS; ci++) {
-          if (byTs.size >= targetBars) break;
-          const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
-          try {
-            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
-            const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
-            for (const r of parsed) byTs.set(r[0], r);
-            if (!parsed.length) {
-              emptyStreak++;
-              if (emptyStreak >= 2) { reachedExhausted = true; break; }
-            } else {
-              emptyStreak = 0;
+        } else {
+          // First refresh tip if we already have older rows, then walk backward until deepTargetBars or exhaustion
+          if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
+            try {
+              const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
+              const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              for (const r of parsed) byTs.set(r[0], r);
+            } catch (e) {
+              if (signal && signal.aborted) throw e;
             }
-            const nextFloor = parsed.length >= 1000 && minTs > cStart ? minTs : cStart;
-            if (nextFloor >= cEnd) break;
-            cEnd = nextFloor - HOUR_SEC;
-          } catch (e) {
-            if (signal && signal.aborted) throw e;
-            break;
+          }
+          const maxChunks = deepHistory ? 10 : 2;
+          const targetBars = deepHistory ? deepTargetBars : 900;
+          let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : (cur + HOUR_SEC);
+          let emptyStreak = 0;
+          for (let ci = 0; ci < maxChunks && cEnd >= STOCK_HOURLY_EARLIEST_TS; ci++) {
+            if (byTs.size >= targetBars) break;
+            const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
+            try {
+              const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
+              const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              for (const r of parsed) byTs.set(r[0], r);
+              if (!parsed.length) {
+                emptyStreak++;
+                if (emptyStreak >= 2) { reachedExhausted = true; break; }
+              } else {
+                emptyStreak = 0;
+              }
+              const nextFloor = parsed.length >= 1000 && minTs > cStart ? minTs : cStart;
+              if (nextFloor >= cEnd) break;
+              cEnd = nextFloor - HOUR_SEC;
+            } catch (e) {
+              if (signal && signal.aborted) throw e;
+              break;
+            }
           }
         }
+        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
       }
-      rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
       const resp = await fetchWithTimeout(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store", signal }, 25000);
@@ -63095,10 +63277,11 @@ ZYN|PTL LTD (Class A)|Q</script>
             earliestTs: rows[0][0],
             latestTs: rows[rows.length - 1][0],
             exhausted: Boolean(reachedExhausted || sym.provider === "qq"),
-            histVer: HOURLY_HIST_VERSION,
+            histVer: wantHVer,
             savedMs: Date.now(),
+            overwrite: Boolean(forceRefresh || requireHVer),
           };
-          await idbPutRawRecord("hourly", rec, forceRefresh);
+          await idbPutRawRecord("hourly", rec, Boolean(forceRefresh || requireHVer));
           if (serverSyncEnabled) serverPutCandleRecord("hourly", rec);
           if (typeof saveHourlyIndicatorsForSymbol === "function") {
             await saveHourlyIndicatorsForSymbol(sym, rows).catch(() => {});
@@ -65651,7 +65834,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       const qqBatchPool = [];
       for (let i = 0; i < sliceSyms.length; i++) {
         const sym = sliceSyms[i];
-        if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && cachedDailyKeys.has(sym.id)) {
+        if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && !usesAltBars(sym) && cachedDailyKeys.has(sym.id)) {
           cnbcBatchPool.push(sym);
         } else if (sym.provider === "qq" && sym.qqSym && cachedDailyKeys.has(sym.id)) {
           qqBatchPool.push(sym);
@@ -68788,9 +68971,11 @@ ZYN|PTL LTD (Class A)|Q</script>
               wantIdxBatch = true;
             }
           } else {
-            const stale = !dRec || !Array.isArray(dRec.rows) || dRec.rows.length < 2 || !dRec.savedMs || (vNowMs - dRec.savedMs) > SCAN_VERIFY_DAILY_FRESH_MS;
+            const wantDVer = dailyHistVerFor(sym);
+            const verStale = usesAltBars(sym) && (!dRec || dRec.histVer !== wantDVer);
+            const stale = verStale || !dRec || !Array.isArray(dRec.rows) || dRec.rows.length < 2 || !dRec.savedMs || (vNowMs - dRec.savedMs) > SCAN_VERIFY_DAILY_FRESH_MS;
             if (stale) {
-              if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
+              if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && !usesAltBars(sym) && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
                 needDailyQuote = true;
                 cnbcBatchSyms.push(sym);
               } else if (sym.provider === "qq" && sym.qqSym && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
@@ -68805,7 +68990,9 @@ ZYN|PTL LTD (Class A)|Q</script>
 
         let needHourly = false;
         if (!isAct && hasAnyHourlyCrit && hasHourlyData(sym)) {
-          const hStale = !hRec || !Array.isArray(hRec.rows) || !hRec.rows.length || !hRec.savedMs || (vNowMs - hRec.savedMs) > SCAN_VERIFY_HOURLY_FRESH_MS || (Number.isFinite(hRec.latestTs) && hRec.latestTs < vCurHour);
+          const wantHVer = hourlyHistVerFor(sym);
+          const hVerStale = usesAltBars(sym) && (!hRec || hRec.histVer !== wantHVer);
+          const hStale = hVerStale || !hRec || !Array.isArray(hRec.rows) || !hRec.rows.length || !hRec.savedMs || (vNowMs - hRec.savedMs) > SCAN_VERIFY_HOURLY_FRESH_MS || (Number.isFinite(hRec.latestTs) && hRec.latestTs < vCurHour);
           if (hStale) needHourly = true;
         }
 

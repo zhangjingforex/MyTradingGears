@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import urllib.request
 import webbrowser
 
+from py.alt_bars_feeds import ALL_SUPPORTED_ALT_BARS_IDS, AltBarsFeedCache
 from py.app_icon import APP_ICON_SVG, render_app_icon_png
 from py.crypto_index_feeds import ALL_SUPPORTED_INDEX_IDS, CryptoIndexFeedCache
 from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH, ServerSyncManager
@@ -552,6 +553,7 @@ class MarketChartsServer(ThreadingHTTPServer):
     self.dividends = DividendCache()
     self.volumes = VolumeCache()
     self.crypto_indices = CryptoIndexFeedCache()
+    self.alt_bars = AltBarsFeedCache()
     self.verbose = verbose
     super().__init__(addr, MarketChartsHandler)
     self.bound_port = self.server_address[1]
@@ -799,6 +801,26 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.OK, payload)
       return
 
+    if path == "/api/alt-bars":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      sym_id = (qs.get("id", [""])[0] or qs.get("symbol", [""])[0] or "").strip().upper()
+      gran = (qs.get("gran", ["daily"])[0] or "daily").strip().lower()
+      if gran not in ("daily", "hourly") or sym_id not in ALL_SUPPORTED_ALT_BARS_IDS:
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid alt-bars parameters"})
+        return
+      try:
+        payload = self.server.alt_bars.get(sym_id, gran)
+      except Exception as exc:
+        if self.server.verbose:
+          sys.stderr.write(f"[warn] Alt-bars fetch failed for {sym_id} ({gran}): {exc}\n")
+        self._send_json(HTTPStatus.BAD_GATEWAY, {"error": "upstream unavailable", "symbol": sym_id})
+        return
+      self._send_json(HTTPStatus.OK, payload)
+      return
+
     if path == "/api/candles/stats":
       if not self._check_same_origin(require_origin=False):
         self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
@@ -944,6 +966,7 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
             exhausted=bool(body.get("exhausted", False)),
             hist_ver=int(body.get("histVer") or 2),
             saved_ms=int(body.get("savedMs") or int(time.time() * 1000)),
+            overwrite=bool(body.get("overwrite", False)),
         )
       except Exception as exc:
         self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})

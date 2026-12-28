@@ -110,7 +110,7 @@ object CryptoIndexFetcher {
         val tvol: Double,
         val avol: Double
     )
-    private data class TvResult(val rows: JSONArray, val exhausted: Boolean)
+    internal data class TvResult(val rows: JSONArray, val exhausted: Boolean)
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
     private val keyLocks = ConcurrentHashMap<String, Any>()
@@ -334,7 +334,7 @@ object CryptoIndexFetcher {
         return out
     }
 
-    private fun fetchTvCandles(
+    internal fun fetchTvCandles(
         tvSym: String,
         gran: String,
         bars: Int,

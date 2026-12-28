@@ -1150,6 +1150,186 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_alt_bars_feeds_parsing_merge_failover_and_cache(self):
+        from unittest import mock
+        from py import alt_bars_feeds as abf
+        from py import crypto_index_feeds as cif
+
+        # 1. Daily Yahoo parsing: NY timezone mapping, weekend skip, bad-bar skip, drop_volume
+        daily_payload = {
+            "chart": {
+                "result": [{
+                    "meta": {"exchangeTimezoneName": "America/New_York", "gmtoffset": -18000},
+                    "timestamp": [
+                        1499659200,  # 2017-07-10 00:00 EDT (Mon)
+                        1499745600,  # 2017-07-11 00:00 EDT (Tue)
+                        1500091200,  # 2017-07-15 00:00 EDT (Sat -> must skip)
+                        1499832000,  # 2017-07-12 00:00 EDT (Wed, null close -> must skip)
+                    ],
+                    "indicators": {
+                        "quote": [{
+                            "open": [1416.4, 1408.6, 1420.0, 1413.5],
+                            "high": [1419.3, 1414.1, 1425.0, 1432.8],
+                            "low": [1403.7, 1400.0, 1415.0, 1411.6],
+                            "close": [1408.7, 1413.1, 1422.0, None],
+                            "volume": [2658, 5843, 10, 5998],
+                        }]
+                    },
+                }]
+            }
+        }
+        d_rows = abf.parse_yahoo_chart_payload(daily_payload, "daily", now_ts=1800000000)
+        self.assertEqual([r[0] for r in d_rows], ["2017-07-10", "2017-07-11"])
+        self.assertEqual(d_rows[0][5], 2658.0)
+        d_novol = abf.parse_yahoo_chart_payload(daily_payload, "daily", drop_volume=True, now_ts=1800000000)
+        self.assertEqual([r[5] for r in d_novol], [0.0, 0.0])
+
+        # 2. Hourly Yahoo parsing: merges :30 early-close bar and trailing live tick (:07) into UTC hour buckets
+        hourly_payload = {
+            "chart": {
+                "result": [{
+                    "meta": {"exchangeTimezoneName": "America/New_York", "gmtoffset": -18000},
+                    "timestamp": [
+                        1798484400,       # 14:00 EST
+                        1798488000,       # 15:00 EST
+                        1798488000 + 420, # 15:07 EST live tick -> merges into 15:00
+                    ],
+                    "indicators": {
+                        "quote": [{
+                            "open": [2710.1, 2711.9, 2711.4],
+                            "high": [2712.0, 2712.5, 2713.2],
+                            "low": [2709.5, 2711.0, 2710.8],
+                            "close": [2711.8, 2711.4, 2712.9],
+                            "volume": [5812, 839, 120],
+                        }]
+                    },
+                }]
+            }
+        }
+        h_rows = abf.parse_yahoo_chart_payload(hourly_payload, "hourly", now_ts=1798489000)
+        self.assertEqual(len(h_rows), 2)
+        self.assertEqual(h_rows[1][0], 1798488000)
+        self.assertEqual(h_rows[1][1], 2711.9)  # first open kept
+        self.assertEqual(h_rows[1][2], 2713.2)  # max high
+        self.assertEqual(h_rows[1][3], 2710.8)  # min low
+        self.assertEqual(h_rows[1][4], 2712.9)  # last close
+        self.assertEqual(h_rows[1][5], 959.0)   # summed volume
+
+        # 3. Backfill merge prepends strictly older dates with zero overlap
+        bf = [["2017-07-07", 1401.3, 1416.7, 1401.3, 1415.8, 0.0], ["2017-07-10", 1415.3, 1418.1, 1405.8, 1408.5, 0.0]]
+        merged = abf.merge_backfill_daily_rows(d_rows, bf)
+        self.assertEqual([r[0] for r in merged], ["2017-07-07", "2017-07-10", "2017-07-11"])
+        self.assertEqual(merged[1][1], 1416.4)  # primary CME row preserved on cutoff date
+
+        # 4. Failover to TradingView CAPITALCOM:RTY when Yahoo raises
+        fake_tv = ([[1798484400, 2710.0, 2713.0, 2709.0, 2712.0, 100.0]], False)
+        with mock.patch.object(abf, "fetch_yahoo_chart_rows", side_effect=RuntimeError("yahoo 429")), \
+             mock.patch.object(cif, "fetch_tv_candles", return_value=fake_tv) as m_tv:
+            res = abf.fetch_alt_bars("FUT:RTY1!", "hourly")
+            self.assertIn("TradingView", str(res["source"]))
+            self.assertEqual(res["rows"], fake_tv[0])
+            m_tv.assert_called_once()
+
+        # 5. Cache deduplication
+        cache = abf.AltBarsFeedCache(ttl_sec=60.0)
+        with mock.patch.object(abf, "fetch_alt_bars", return_value={"symbol": "FUT:RTY1!", "gran": "daily", "rows": merged, "histVer": 3}) as m_fb:
+            c1 = cache.get("FUT:RTY1!", "daily")
+            c2 = cache.get("FUT:RTY1!", "daily")
+            self.assertEqual(c1["rows"], c2["rows"])
+            self.assertEqual(m_fb.call_count, 1)
+
+    def test_server_alt_bars_endpoint_and_rty_cache_upgrade(self):
+        from unittest import mock
+        from py import alt_bars_feeds as abf
+        from py import data_sync
+
+        syms = {str(s["id"]): s for s in data_sync.load_all_symbols(ROOT, scope="comm_fut", include_live_coinbase=False)}
+        self.assertIn("FUT:RTY1!", syms)
+        self.assertEqual(syms["FUT:RTY1!"].get("alt_bars_id"), "FUT:RTY1!")
+        self.assertEqual(syms["FUT:RTY1!"].get("hist_ver"), 3)
+
+        fake_daily = {
+            "symbol": "FUT:RTY1!",
+            "gran": "daily",
+            "source": "Yahoo (RTY=F + ^RUT)",
+            "rows": [
+                ["2015-06-01", 1245.0, 1255.0, 1240.0, 1250.0, 0.0],
+                ["2026-04-21", 2805.6, 2828.7, 2767.7, 2775.2, 241283.0],
+                ["2026-12-24", 2712.3, 2728.2, 2706.7, 2719.5, 113194.0],
+                ["2026-12-28", 2714.1, 2722.0, 2703.9, 2711.4, 72309.0],
+            ],
+            "exhausted": True,
+            "histVer": 3,
+            "fetchedMs": 1798488000000,
+        }
+        fake_hourly = {
+            "symbol": "FUT:RTY1!",
+            "gran": "hourly",
+            "source": "Yahoo (RTY=F)",
+            "rows": [[1798488000 - i * 3600, 2710.0, 2715.0, 2705.0, 2712.0, 5000.0] for i in range(60, -1, -1)],
+            "exhausted": True,
+            "histVer": 3,
+            "fetchedMs": 1798488000000,
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "user_state.json"
+            html_file = Path(tmp) / "market_charts.html"
+            html_file.write_text("<!doctype html><html><head></head><body>ok</body></html>", encoding="utf-8")
+            store = server.StateStore(state_file)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_file, store, verbose=False)
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with mock.patch.object(abf, "fetch_alt_bars", side_effect=lambda sid, g: fake_daily if g == "daily" else fake_hourly):
+                    with opener.open(f"{base}/api/alt-bars?id=FUT%3ARTY1%21&gran=daily", timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        got = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(got["symbol"], "FUT:RTY1!")
+                    self.assertEqual(got["histVer"], 3)
+                    self.assertEqual(len(got["rows"]), 4)
+
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        opener.open(f"{base}/api/alt-bars?id=US%3AAAPL&gran=daily", timeout=5)
+                    self.assertEqual(ctx.exception.code, 400)
+
+                    # Seed stale histVer=2 corrupt CNBC record (with Dec 25 ghost bar & stale altFixes)
+                    httpd.candles.put(
+                        "FUT:RTY1!",
+                        "daily",
+                        [["2026-12-24", 2712.3, 2728.2, 2706.7, 2719.5, 65528], ["2026-12-25", 2718.5, 2718.5, 2718.5, 2718.5, 3]],
+                        alt_fixes=[["2026-04-21", [2800.0, 2810.0, 2790.0, 2805.0, 100.0, "old"]]],
+                        fully_loaded=True,
+                        hist_ver=2,
+                        saved_ms=int(time.time() * 1000),
+                    )
+                    httpd.candles.put(
+                        "FUT:RTY1!",
+                        "hourly",
+                        [[1798484400, 2710.0, 2711.0, 2709.0, 2710.5, 100]],
+                        fully_loaded=True,
+                        exhausted=True,
+                        hist_ver=2,
+                        saved_ms=int(time.time() * 1000),
+                    )
+
+                    # Non-forced incremental sync MUST upgrade stale histVer=2 -> histVer=3 and wipe ghost bar / old altFixes
+                    status, detail = data_sync.sync_symbol_to_store(httpd.candles, syms["FUT:RTY1!"], tf_mode="all", force=False)
+                    self.assertEqual(status, "ok", detail)
+                    d_rec = httpd.candles.get("FUT:RTY1!", "daily")
+                    h_rec = httpd.candles.get("FUT:RTY1!", "hourly")
+                    self.assertEqual(d_rec["histVer"], 3)
+                    self.assertEqual([r[0] for r in d_rec["rows"]], ["2015-06-01", "2026-04-21", "2026-12-24", "2026-12-28"])
+                    self.assertNotIn("altFixes", d_rec)
+                    self.assertEqual(h_rec["histVer"], 3)
+                    self.assertEqual(len(h_rec["rows"]), 61)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

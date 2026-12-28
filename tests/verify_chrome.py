@@ -3034,6 +3034,135 @@ def run_all(shots_dir=None):
                 "total2es_1h_readout": total2es_1h_readout[:80],
                 **idx_api_check,
             }
+
+            # 8p. RTY1! clean alternative data source (Yahoo RTY=F + ^RUT backfill via /api/alt-bars,
+            # auto-replacing stale histVer=2 corrupt CNBC cache, deep 1H for MA5(2048), CME metadata & RTY! search alias)
+            cdp.eval("""(async () => {
+              await new Promise((resolve) => {
+                const req = indexedDB.open('tv_candles_v1');
+                req.onsuccess = () => {
+                  const tx = req.result.transaction(['daily', 'hourly'], 'readwrite');
+                  tx.objectStore('daily').put({
+                    id: 'FUT:RTY1!',
+                    rows: [
+                      ['2014-09-05', 1170, 1175, 1165, 1172, 100000],
+                      ['2017-07-05', 1420, 1425, 1415, 1418, 5000],
+                      ['2026-12-25', 2718.5, 2718.5, 2718.5, 2718.5, 3],
+                    ],
+                    fullyLoaded: true,
+                    histVer: 2,
+                    savedMs: Date.now(),
+                  });
+                  tx.objectStore('hourly').put({
+                    id: 'FUT:RTY1!',
+                    rows: [[1798484400, 2710, 2712, 2709, 2711, 100]],
+                    exhausted: true,
+                    histVer: 2,
+                    savedMs: Date.now(),
+                  });
+                  tx.oncomplete = () => resolve(true);
+                };
+              });
+            })()""", await_promise=True)
+            cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#FUT:RTY1!"})
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'RTY1!'", 20, "RTY1! server load")
+            wait_for(cdp, """(() => {
+              const txt = document.getElementById('readout')?.innerText || '';
+              return /\\d{4}-\\d{2}-\\d{2}/.test(txt) && !txt.includes('Loading');
+            })()""", 20, "RTY1! 1D loaded")
+            # Ensure we are on 1D first (8o ended on 1H)
+            cdp.eval("document.querySelector('.tf-strip [data-tf=\"1D\"]')?.click()")
+            wait_for(cdp, "document.querySelector('.tf-strip [data-tf=\"1D\"]')?.classList.contains('active')", 10, "RTY1! 1D active")
+            # Wait for IDB histVer=3 upgrade to flush
+            t_rty_d = time.time() + 20
+            while time.time() < t_rty_d:
+                ok_d = cdp.eval("""(async () => new Promise((resolve) => {
+                  const req = indexedDB.open('tv_candles_v1');
+                  req.onsuccess = () => {
+                    const gr = req.result.transaction('daily', 'readonly').objectStore('daily').get('FUT:RTY1!');
+                    gr.onsuccess = () => resolve(Boolean(gr.result && gr.result.histVer === 3 && gr.result.rows && gr.result.rows.length > 5000));
+                    gr.onerror = () => resolve(false);
+                  };
+                  req.onerror = () => resolve(false);
+                }))()""", await_promise=True)
+                if ok_d:
+                    break
+                time.sleep(0.25)
+            rty_daily_check = cdp.eval("""(async () => {
+              const rec = await new Promise((resolve) => {
+                const req = indexedDB.open('tv_candles_v1');
+                req.onsuccess = () => {
+                  const gr = req.result.transaction('daily', 'readonly').objectStore('daily').get('FUT:RTY1!');
+                  gr.onsuccess = () => resolve(gr.result || null);
+                  gr.onerror = () => resolve(null);
+                };
+              });
+              const rows = (rec && rec.rows) || [];
+              const has2015 = rows.some(r => r[0].startsWith('2015-'));
+              const has2016 = rows.some(r => r[0].startsWith('2016-'));
+              const hasGhostDec25 = rows.some(r => r[0] === '2026-12-25' || r[0] === '2026-12-26');
+              const aprMay = rows.filter(r => r[0] >= '2026-04-06' && r[0] <= '2026-05-14');
+              const aprMinVol = aprMay.length ? Math.min(...aprMay.map(r => r[5])) : 0;
+              const badOhlc = rows.filter(r => r[1] <= 0 || r[2] < Math.max(r[1], r[4]) - 1e-6 || r[3] > Math.min(r[1], r[4]) + 1e-6).length;
+              return {
+                count: rows.length,
+                histVer: rec ? rec.histVer : 0,
+                first: rows.length ? rows[0][0] : '',
+                last: rows.length ? rows[rows.length - 1][0] : '',
+                has2015,
+                has2016,
+                hasGhostDec25,
+                aprMayCount: aprMay.length,
+                aprMinVol,
+                badOhlc,
+                tag: document.getElementById('sym-tag')?.textContent?.trim() || '',
+              };
+            })()""", await_promise=True)
+            assert rty_daily_check["histVer"] == 3 and rty_daily_check["count"] >= 9000, f"RTY1! daily incomplete: {rty_daily_check}"
+            assert rty_daily_check["has2015"] and rty_daily_check["has2016"], f"RTY1! 2014-2017 gap not filled: {rty_daily_check}"
+            assert not rty_daily_check["hasGhostDec25"], f"RTY1! holiday ghost bar survived upgrade: {rty_daily_check}"
+            assert rty_daily_check["aprMayCount"] >= 25 and rty_daily_check["aprMinVol"] >= 50000, f"RTY1! Apr-May 2026 volume broken: {rty_daily_check}"
+            assert rty_daily_check["badOhlc"] == 0, f"RTY1! bad OHLC detected: {rty_daily_check}"
+            # Switch to 1H and verify deep CME hourly history (>= 5000 bars so MA5(2048) renders)
+            cdp.eval("document.querySelector('.tf-strip [data-tf=\"1H\"]')?.click()")
+            t_rty_h = time.time() + 25
+            while time.time() < t_rty_h:
+                ok_h = cdp.eval("""(async () => new Promise((resolve) => {
+                  const req = indexedDB.open('tv_candles_v1');
+                  req.onsuccess = () => {
+                    const gr = req.result.transaction('hourly', 'readonly').objectStore('hourly').get('FUT:RTY1!');
+                    gr.onsuccess = () => resolve(Boolean(gr.result && gr.result.histVer === 3 && gr.result.rows && gr.result.rows.length >= 5000));
+                    gr.onerror = () => resolve(false);
+                  };
+                  req.onerror = () => resolve(false);
+                }))()""", await_promise=True)
+                if ok_h:
+                    break
+                time.sleep(0.25)
+            rty_1h_check = cdp.eval("""(async () => {
+              const rec = await new Promise((resolve) => {
+                const req = indexedDB.open('tv_candles_v1');
+                req.onsuccess = () => {
+                  const gr = req.result.transaction('hourly', 'readonly').objectStore('hourly').get('FUT:RTY1!');
+                  gr.onsuccess = () => resolve(gr.result || null);
+                  gr.onerror = () => resolve(null);
+                };
+              });
+              const rows = (rec && rec.rows) || [];
+              return {
+                count: rows.length,
+                histVer: rec ? rec.histVer : 0,
+                readout: (document.getElementById('readout')?.innerText || '').slice(0, 120),
+              };
+            })()""", await_promise=True)
+            assert rty_1h_check["histVer"] == 3 and rty_1h_check["count"] >= 5000, f"RTY1! 1H too short: {rty_1h_check}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "30_rty1_1h.png")
+            results["rty1_alt_bars"] = {
+                "status": "PASS",
+                "daily": rty_daily_check,
+                "hourly": rty_1h_check,
+            }
         finally:
             idx_httpd.shutdown()
             idx_httpd.server_close()

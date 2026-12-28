@@ -376,14 +376,14 @@
     };
   };
 
-  const makeFut = (label, cnbcSym, desc, exch, aliases = [], volUnit = "ct", dec = null) => {
+  const makeFut = (label, cnbcSym, desc, exch, aliases = [], volUnit = "ct", dec = null, opts = null) => {
     const lbl = label.toUpperCase();
     const cs = cnbcSym.toUpperCase();
     const normSet = new Set();
     const exactKeys = [lbl, cs];
     for (const a of aliases) {
       const up = String(a).toUpperCase();
-      if (/^[A-Z0-9]+(1!|1|=F)$/.test(up)) exactKeys.push(up);
+      if (/^[A-Z0-9]+(1!|!|1|=F)$/.test(up)) exactKeys.push(up);
       const n = up.replace(/[^A-Z0-9]/g, "");
       if (n) normSet.add(n);
     }
@@ -405,6 +405,7 @@
       exactKeys,
     };
     if (typeof dec === "number") entry.dec = dec;
+    if (opts && typeof opts === "object") Object.assign(entry, opts);
     return entry;
   };
 
@@ -755,7 +756,7 @@
     makeFut("ES1!"  , "@SP.1" , "E-mini S&P 500 Futures"         , "CME"  , ["ES1", "ES=F", "SP1!", "ES", "SP500"], "ct", null),
     makeFut("NQ1!"  , "@ND.1" , "E-mini NASDAQ-100 Futures"      , "CME"  , ["NQ1", "NQ=F", "ND1!", "NQ", "NASDAQ100"], "ct", null),
     makeFut("YM1!"  , "@DJ.1" , "E-mini Dow Jones Futures"       , "CBOT" , ["YM1", "YM=F", "DJ1!", "YM", "DOW"], "ct", null),
-    makeFut("RTY1!" , "@TFS.1", "E-mini Russell 2000 Futures"    , "ICE"  , ["RTY1", "RTY=F", "TFS1!", "RTY", "RUSSELL"], "ct", null),
+    makeFut("RTY1!" , "@TFS.1", "E-mini Russell 2000 Futures"    , "CME"  , ["RTY!", "RTY1", "RTY=F", "TFS1!", "RTY", "RUSSELL"], "ct", null, { altBars: true, histVer: 3, source: "Yahoo / CNBC" }),
     makeFut("CL1!"  , "@CL.1" , "WTI Crude Oil Futures"          , "NYMEX", ["CL1", "CL=F", "CL", "WTI", "CRUDE", "OIL", "USOIL", "CRUDEOIL", "WTIOIL"], "ct", null),
     makeFut("BRN1!" , "@LCO.1", "ICE Brent Crude Oil Futures"    , "ICE"  , ["BZ1!", "BZ1", "BZ=F", "BRN1", "LCO1!", "BRENT", "UKOIL", "BRENTOIL", "OIL"], "ct", null),
     makeFut("NG1!"  , "@NG.1" , "Henry Hub Natural Gas Futures"  , "NYMEX", ["NG1", "NG=F", "NG", "NATGAS", "GAS", "NATURALGAS", "HENRYHUB"], "ct", 3),
@@ -1044,6 +1045,22 @@
 
   function hasCryptoIndexApi() {
     return Boolean(serverSyncEnabled || (typeof isAndroidApp === "function" && isAndroidApp()));
+  }
+
+  function hasAltBarsApi() {
+    return hasCryptoIndexApi();
+  }
+
+  function usesAltBars(sym = activeSymbol) {
+    return Boolean(sym && sym.altBars && hasAltBarsApi());
+  }
+
+  function dailyHistVerFor(sym = activeSymbol) {
+    return usesAltBars(sym) && Number(sym.histVer) > 0 ? Number(sym.histVer) : DAILY_HIST_VERSION;
+  }
+
+  function hourlyHistVerFor(sym = activeSymbol) {
+    return usesAltBars(sym) && Number(sym.histVer) > 0 ? Number(sym.histVer) : HOURLY_HIST_VERSION;
   }
 
   function isIndexHourlyCapable(sym = activeSymbol) {

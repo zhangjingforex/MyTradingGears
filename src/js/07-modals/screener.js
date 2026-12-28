@@ -2450,9 +2450,11 @@
               wantIdxBatch = true;
             }
           } else {
-            const stale = !dRec || !Array.isArray(dRec.rows) || dRec.rows.length < 2 || !dRec.savedMs || (vNowMs - dRec.savedMs) > SCAN_VERIFY_DAILY_FRESH_MS;
+            const wantDVer = dailyHistVerFor(sym);
+            const verStale = usesAltBars(sym) && (!dRec || dRec.histVer !== wantDVer);
+            const stale = verStale || !dRec || !Array.isArray(dRec.rows) || dRec.rows.length < 2 || !dRec.savedMs || (vNowMs - dRec.savedMs) > SCAN_VERIFY_DAILY_FRESH_MS;
             if (stale) {
-              if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
+              if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && !usesAltBars(sym) && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
                 needDailyQuote = true;
                 cnbcBatchSyms.push(sym);
               } else if (sym.provider === "qq" && sym.qqSym && dRec && Array.isArray(dRec.rows) && dRec.rows.length >= 2) {
@@ -2467,7 +2469,9 @@
 
         let needHourly = false;
         if (!isAct && hasAnyHourlyCrit && hasHourlyData(sym)) {
-          const hStale = !hRec || !Array.isArray(hRec.rows) || !hRec.rows.length || !hRec.savedMs || (vNowMs - hRec.savedMs) > SCAN_VERIFY_HOURLY_FRESH_MS || (Number.isFinite(hRec.latestTs) && hRec.latestTs < vCurHour);
+          const wantHVer = hourlyHistVerFor(sym);
+          const hVerStale = usesAltBars(sym) && (!hRec || hRec.histVer !== wantHVer);
+          const hStale = hVerStale || !hRec || !Array.isArray(hRec.rows) || !hRec.rows.length || !hRec.savedMs || (vNowMs - hRec.savedMs) > SCAN_VERIFY_HOURLY_FRESH_MS || (Number.isFinite(hRec.latestTs) && hRec.latestTs < vCurHour);
           if (hStale) needHourly = true;
         }
 

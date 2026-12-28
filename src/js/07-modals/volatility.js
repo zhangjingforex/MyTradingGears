@@ -171,14 +171,17 @@
     }
 
     // Check persistent IndexedDB (and optional local server cache) for ALL hourly-capable providers
+    const wantHVer = hourlyHistVerFor(sym);
+    const requireHVer = usesAltBars(sym);
     let idbRec = null;
     try {
       idbRec = await idbGetRecord("hourly", sym.id);
+      if (requireHVer && idbRec && idbRec.histVer !== wantHVer) idbRec = null;
       if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", sym.id, signal);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
           idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("hourly", srvRec);
+          if (saveToIdb) idbPutRawRecord("hourly", srvRec, requireHVer);
         }
       }
     } catch (_) {}
@@ -241,55 +244,70 @@
       }
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else if (sym.provider === "cnbc") {
-      const chunkSec = cnbcHourlyChunkSec(sym);
-      const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2100 : 150) || reachedExhausted);
-      if (isDeltaOnly) {
-        const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
+      let usedAlt = false;
+      if (usesAltBars(sym)) {
         try {
-          const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
-          const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
-          for (const r of parsed) byTs.set(r[0], r);
+          const altRes = await fetchAltBarsApi(sym.id, "hourly", signal);
+          if (altRes && altRes.rows.length) {
+            rows = altRes.rows;
+            reachedExhausted = Boolean(altRes.exhausted);
+            usedAlt = true;
+          }
         } catch (e) {
           if (signal && signal.aborted) throw e;
         }
-      } else {
-        // First refresh tip if we already have older rows, then walk backward until deepTargetBars or exhaustion
-        if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
+      }
+      if (!usedAlt) {
+        const chunkSec = cnbcHourlyChunkSec(sym);
+        const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2100 : 150) || reachedExhausted);
+        if (isDeltaOnly) {
+          const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
           try {
-            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
+            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
             const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
             for (const r of parsed) byTs.set(r[0], r);
           } catch (e) {
             if (signal && signal.aborted) throw e;
           }
-        }
-        const maxChunks = deepHistory ? 10 : 2;
-        const targetBars = deepHistory ? deepTargetBars : 900;
-        let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : (cur + HOUR_SEC);
-        let emptyStreak = 0;
-        for (let ci = 0; ci < maxChunks && cEnd >= STOCK_HOURLY_EARLIEST_TS; ci++) {
-          if (byTs.size >= targetBars) break;
-          const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
-          try {
-            const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
-            const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
-            for (const r of parsed) byTs.set(r[0], r);
-            if (!parsed.length) {
-              emptyStreak++;
-              if (emptyStreak >= 2) { reachedExhausted = true; break; }
-            } else {
-              emptyStreak = 0;
+        } else {
+          // First refresh tip if we already have older rows, then walk backward until deepTargetBars or exhaustion
+          if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
+            try {
+              const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
+              const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              for (const r of parsed) byTs.set(r[0], r);
+            } catch (e) {
+              if (signal && signal.aborted) throw e;
             }
-            const nextFloor = parsed.length >= 1000 && minTs > cStart ? minTs : cStart;
-            if (nextFloor >= cEnd) break;
-            cEnd = nextFloor - HOUR_SEC;
-          } catch (e) {
-            if (signal && signal.aborted) throw e;
-            break;
+          }
+          const maxChunks = deepHistory ? 10 : 2;
+          const targetBars = deepHistory ? deepTargetBars : 900;
+          let cEnd = existingEarliest !== null ? (existingEarliest - HOUR_SEC) : (cur + HOUR_SEC);
+          let emptyStreak = 0;
+          for (let ci = 0; ci < maxChunks && cEnd >= STOCK_HOURLY_EARLIEST_TS; ci++) {
+            if (byTs.size >= targetBars) break;
+            const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
+            try {
+              const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
+              const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              for (const r of parsed) byTs.set(r[0], r);
+              if (!parsed.length) {
+                emptyStreak++;
+                if (emptyStreak >= 2) { reachedExhausted = true; break; }
+              } else {
+                emptyStreak = 0;
+              }
+              const nextFloor = parsed.length >= 1000 && minTs > cStart ? minTs : cStart;
+              if (nextFloor >= cEnd) break;
+              cEnd = nextFloor - HOUR_SEC;
+            } catch (e) {
+              if (signal && signal.aborted) throw e;
+              break;
+            }
           }
         }
+        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
       }
-      rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
       const resp = await fetchWithTimeout(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store", signal }, 25000);
@@ -375,10 +393,11 @@
             earliestTs: rows[0][0],
             latestTs: rows[rows.length - 1][0],
             exhausted: Boolean(reachedExhausted || sym.provider === "qq"),
-            histVer: HOURLY_HIST_VERSION,
+            histVer: wantHVer,
             savedMs: Date.now(),
+            overwrite: Boolean(forceRefresh || requireHVer),
           };
-          await idbPutRawRecord("hourly", rec, forceRefresh);
+          await idbPutRawRecord("hourly", rec, Boolean(forceRefresh || requireHVer));
           if (serverSyncEnabled) serverPutCandleRecord("hourly", rec);
           if (typeof saveHourlyIndicatorsForSymbol === "function") {
             await saveHourlyIndicatorsForSymbol(sym, rows).catch(() => {});

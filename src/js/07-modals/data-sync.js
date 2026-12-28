@@ -1152,7 +1152,7 @@
       const qqBatchPool = [];
       for (let i = 0; i < sliceSyms.length; i++) {
         const sym = sliceSyms[i];
-        if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && cachedDailyKeys.has(sym.id)) {
+        if (sym.provider === "cnbc" && !sym.cnbcDailyOnly && !usesAltBars(sym) && cachedDailyKeys.has(sym.id)) {
           cnbcBatchPool.push(sym);
         } else if (sym.provider === "qq" && sym.qqSym && cachedDailyKeys.has(sym.id)) {
           qqBatchPool.push(sym);

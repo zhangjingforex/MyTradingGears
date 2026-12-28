@@ -25,6 +25,7 @@ import threading
 import time
 from urllib.parse import quote
 
+from py import alt_bars_feeds
 from py import crypto_feeds
 from py import crypto_index_feeds
 from py import indicators as ind_calc
@@ -395,14 +396,14 @@ class CandleCacheStore:
       )
       prev = cur.fetchone()
       if prev:
-        if prev[4]:
-          try:
-            for pair in json.loads(prev[4]):
-              if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
-                af_map[pair[0]] = pair[1]
-          except Exception:
-            pass
         if int(prev[3]) == ver:
+          if prev[4]:
+            try:
+              for pair in json.loads(prev[4]):
+                if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
+                  af_map[pair[0]] = pair[1]
+            except Exception:
+              pass
           try:
             old_rows = json.loads(prev[0])
           except Exception:
@@ -716,7 +717,12 @@ def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[st
   # 4. makeFut("ES1!", "@SP.1", ...)
   for m in re.finditer(r'makeFut\(\s*"([^"]+)"\s*,\s*"([^"]+)"', text):
     lbl, cnbc = m.group(1).strip(), m.group(2).strip()
-    add({"id": f"FUT:{lbl}", "label": lbl, "provider": "cnbc", "cnbc_sym": cnbc, "group": "comm_fut", "curated": True})
+    sid = f"FUT:{lbl}"
+    entry: dict[str, object] = {"id": sid, "label": lbl, "provider": "cnbc", "cnbc_sym": cnbc, "group": "comm_fut", "curated": True}
+    if alt_bars_feeds.get_alt_bars_spec(sid):
+      entry["alt_bars_id"] = sid
+      entry["hist_ver"] = alt_bars_feeds.get_alt_bars_hist_ver(sid, DAILY_HIST_VERSION)
+    add(entry)
 
   # 5. Object literals with provider: "cnbc" | "qq" | "fng" | "index"
   for m in re.finditer(r"\{[^{}]*?\bid:\s*\"([^\"]+)\"[^{}]*?\bprovider:\s*\"(cnbc|qq|fng|index)\"[^{}]*?\}", text):
@@ -863,6 +869,37 @@ def load_all_symbols(
   if scope in ("us", "hk_cn", "crypto", "indices", "comm_fut", "fx"):
     return [v for v in by_id.values() if v.get("group") == scope]
   return list(by_id.values())
+
+
+def _sym_hist_ver(sym: dict[str, object], gran: str) -> int:
+  hv = sym.get("hist_ver")
+  if isinstance(hv, int) and hv > 0:
+    return hv
+  return DAILY_HIST_VERSION if gran == "daily" else HOURLY_HIST_VERSION
+
+
+def _fetch_alt_bars_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  sid = str(sym.get("alt_bars_id") or sym["id"]).strip().upper()
+  try:
+    res = alt_bars_feeds.fetch_alt_bars(sid, "daily")
+    rows = res.get("rows") if isinstance(res, dict) else []
+    if isinstance(rows, list) and rows:
+      return rows
+  except Exception:
+    pass
+  return _fetch_cnbc_daily(sym, existing_rows, force)
+
+
+def _fetch_alt_bars_hourly(sym: dict[str, object], existing_rows: list[list], force: bool, exhausted: bool = False) -> tuple[list[list], bool]:
+  sid = str(sym.get("alt_bars_id") or sym["id"]).strip().upper()
+  try:
+    res = alt_bars_feeds.fetch_alt_bars(sid, "hourly")
+    rows = res.get("rows") if isinstance(res, dict) else []
+    if isinstance(rows, list) and rows:
+      return rows, bool(res.get("exhausted", True))
+  except Exception:
+    pass
+  return _fetch_cnbc_hourly(sym, existing_rows, force, exhausted=exhausted)
 
 
 def _fetch_cnbc_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
@@ -1542,8 +1579,10 @@ def sync_symbol_to_store(
   err = ""
 
   if want_daily:
+    d_ver = _sym_hist_ver(sym, "daily")
     meta = store.get_meta(sid, "daily")
-    if (not force) and meta and meta["fullyLoaded"] and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
+    ver_match = bool(meta and int(meta.get("histVer") or 0) == d_ver)
+    if (not force) and meta and meta["fullyLoaded"] and ver_match and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
       d_fresh = True
       d_cnt = int(meta["barCount"])
       rec = store.get(sid, "daily") or {}
@@ -1552,7 +1591,7 @@ def sync_symbol_to_store(
       if prov == "coinbase":
         new_af, stale_runs = collect_coinbase_stale_alt_fixes(sid, existing_rows, existing_af, force=False)
         if len(new_af) > len(existing_af):
-          store.put(sid, "daily", existing_rows, alt_fixes=new_af, fully_loaded=True, overwrite=False)
+          store.put(sid, "daily", existing_rows, alt_fixes=new_af, fully_loaded=True, hist_ver=d_ver, overwrite=False)
           existing_af = new_af
           d_fresh = False
       if existing_rows:
@@ -1563,25 +1602,29 @@ def sync_symbol_to_store(
           if part:
             store.put_indicator(part)
     else:
-      rec = store.get(sid, "daily") or {}
+      rec = (store.get(sid, "daily") or {}) if ver_match else {}
       existing = rec.get("rows") or []
       existing_af = rec.get("altFixes") or []
       alt_fixes: list[list] | None = None
+      replace_all = force or (not ver_match)
       try:
-        if prov == "cnbc":
-          rows = _fetch_cnbc_daily(sym, existing, force)
+        if sym.get("alt_bars_id"):
+          rows = _fetch_alt_bars_daily(sym, existing, replace_all)
+          replace_all = True
+        elif prov == "cnbc":
+          rows = _fetch_cnbc_daily(sym, existing, replace_all)
         elif prov == "qq":
-          rows = _fetch_qq_daily(sym, existing, force)
+          rows = _fetch_qq_daily(sym, existing, replace_all)
         elif prov == "coinbase":
-          rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, force)
+          rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, replace_all)
         elif prov == "fng":
           rows = _fetch_fng_daily(sym)
         elif prov == "index":
-          rows = _fetch_index_daily(sym, existing, force)
+          rows = _fetch_index_daily(sym, existing, replace_all)
         else:
           rows = []
         if rows:
-          d_cnt = store.put(sid, "daily", rows, alt_fixes=alt_fixes, fully_loaded=True, overwrite=force)
+          d_cnt = store.put(sid, "daily", rows, alt_fixes=alt_fixes, fully_loaded=True, hist_ver=d_ver, overwrite=replace_all)
           saved_rec = store.get(sid, "daily") or {}
           part = ind_calc.compute_daily_indicator_partial(
               sym,
@@ -1595,9 +1638,11 @@ def sync_symbol_to_store(
         err = str(exc)
 
   if want_hourly:
+    h_ver = _sym_hist_ver(sym, "hourly")
     meta = store.get_meta(sid, "hourly")
+    h_ver_match = bool(meta and int(meta.get("histVer") or 0) == h_ver)
     min_hr_bars = 1 if (meta and meta.get("exhausted")) else (120 if prov == "qq" else 2100)
-    if (not force) and meta and int(meta["barCount"]) >= min_hr_bars and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
+    if (not force) and meta and h_ver_match and int(meta["barCount"]) >= min_hr_bars and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
       h_fresh = True
       h_cnt = int(meta["barCount"])
       h_rec = store.get(sid, "hourly") or {}
@@ -1610,24 +1655,28 @@ def sync_symbol_to_store(
           if part:
             store.put_indicator(part)
     else:
-      h_rec = store.get(sid, "hourly") or {}
+      h_rec = (store.get(sid, "hourly") or {}) if h_ver_match else {}
       existing = h_rec.get("rows") or []
       was_exh = bool(h_rec.get("exhausted"))
       is_exh = prov == "qq"
+      replace_h = force or (not h_ver_match)
       try:
-        if prov == "cnbc":
-          rows, is_exh = _fetch_cnbc_hourly(sym, existing, force, exhausted=was_exh)
+        if sym.get("alt_bars_id"):
+          rows, is_exh = _fetch_alt_bars_hourly(sym, existing, replace_h, exhausted=was_exh)
+          replace_h = True
+        elif prov == "cnbc":
+          rows, is_exh = _fetch_cnbc_hourly(sym, existing, replace_h, exhausted=was_exh)
         elif prov == "qq":
-          rows = _fetch_qq_hourly(sym, existing, force)
+          rows = _fetch_qq_hourly(sym, existing, replace_h)
           is_exh = True
         elif prov == "coinbase":
-          rows, is_exh = _fetch_coinbase_hourly(sym, existing, force, exhausted=was_exh)
+          rows, is_exh = _fetch_coinbase_hourly(sym, existing, replace_h, exhausted=was_exh)
         elif prov == "index":
-          rows, is_exh = _fetch_index_hourly(sym, existing, force)
+          rows, is_exh = _fetch_index_hourly(sym, existing, replace_h)
         else:
           rows = []
         if rows:
-          h_cnt = store.put(sid, "hourly", rows, fully_loaded=True, exhausted=is_exh, overwrite=force)
+          h_cnt = store.put(sid, "hourly", rows, fully_loaded=True, exhausted=is_exh, hist_ver=h_ver, overwrite=replace_h)
           saved_rec = store.get(sid, "hourly") or {}
           part = ind_calc.compute_hourly_indicator_partial(
               sym,
@@ -1960,8 +2009,9 @@ def main(argv: list[str] | None = None) -> int:
       sid = str(sym["id"])
       prov = str(sym.get("provider") or "cnbc")
       has_hr = want_hourly_global and (not bool(sym.get("no_hourly"))) and prov != "fng"
+      d_ver = _sym_hist_ver(sym, "daily")
       meta = all_meta.get(sid)
-      if meta and meta["fullyLoaded"] and int(meta["barCount"]) >= 2:
+      if meta and meta["fullyLoaded"] and int(meta.get("histVer") or 0) == d_ver and int(meta["barCount"]) >= 2:
         if (now_ms - int(meta["savedMs"])) <= daily_ttl_ms:
           has_daily_ind = bool(all_ind_sigs.get(sid, ("", "", 0))[0])
           if not has_daily_ind:
@@ -1975,7 +2025,7 @@ def main(argv: list[str] | None = None) -> int:
             fresh += 1
           continue
         if str(meta["latest"]) >= cutoff_iso:
-          if prov == "cnbc" and not bool(sym.get("cnbc_daily_only")):
+          if prov == "cnbc" and not bool(sym.get("cnbc_daily_only")) and not sym.get("alt_bars_id"):
             cnbc_cands.append(sym)
             continue
           if prov == "qq" and sym.get("qq_sym"):
@@ -2130,8 +2180,10 @@ def _prepare_symbol_writes(
   err = ""
 
   if want_daily:
+    d_ver = _sym_hist_ver(sym, "daily")
     meta = store.get_meta(sid, "daily")
-    if (not force) and meta and meta["fullyLoaded"] and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
+    ver_match = bool(meta and int(meta.get("histVer") or 0) == d_ver)
+    if (not force) and meta and meta["fullyLoaded"] and ver_match and (now_ms - int(meta["savedMs"])) <= daily_ttl_sec * 1000:
       d_fresh = True
       d_cnt = int(meta["barCount"])
       rec = store.get(sid, "daily") or {}
@@ -2146,7 +2198,7 @@ def _prepare_symbol_writes(
               "rows": existing_rows,
               "altFixes": new_af,
               "fullyLoaded": True,
-              "histVer": DAILY_HIST_VERSION,
+              "histVer": d_ver,
               "savedMs": now_ms,
               "overwrite": False,
           })
@@ -2160,35 +2212,39 @@ def _prepare_symbol_writes(
           if part:
             ind_items.append(part)
     else:
-      rec = store.get(sid, "daily") or {}
+      rec = (store.get(sid, "daily") or {}) if ver_match else {}
       existing = rec.get("rows") or []
       existing_af = rec.get("altFixes") or []
       alt_fixes: list[list] | None = None
+      replace_all = force or (not ver_match)
       try:
-        if prov == "cnbc":
-          rows = _fetch_cnbc_daily(sym, existing, force)
+        if sym.get("alt_bars_id"):
+          rows = _fetch_alt_bars_daily(sym, existing, replace_all)
+          replace_all = True
+        elif prov == "cnbc":
+          rows = _fetch_cnbc_daily(sym, existing, replace_all)
         elif prov == "qq":
-          rows = _fetch_qq_daily(sym, existing, force)
+          rows = _fetch_qq_daily(sym, existing, replace_all)
         elif prov == "coinbase":
-          rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, force)
+          rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, replace_all)
         elif prov == "fng":
           rows = _fetch_fng_daily(sym)
         elif prov == "index":
-          rows = _fetch_index_daily(sym, existing, force)
+          rows = _fetch_index_daily(sym, existing, replace_all)
         else:
           rows = []
         if rows:
           d_cnt = len(rows)
-          merged_af = alt_fixes if alt_fixes is not None else (existing_af if existing_af else None)
+          merged_af = alt_fixes if alt_fixes is not None else (existing_af if (existing_af and not replace_all) else None)
           candle_items.append({
               "id": sid,
               "gran": "daily",
               "rows": rows,
               "altFixes": merged_af,
               "fullyLoaded": True,
-              "histVer": DAILY_HIST_VERSION,
+              "histVer": d_ver,
               "savedMs": now_ms,
-              "overwrite": force,
+              "overwrite": replace_all,
           })
           part = ind_calc.compute_daily_indicator_partial(sym, rows, merged_af, saved_ms=now_ms)
           if part:
@@ -2197,9 +2253,11 @@ def _prepare_symbol_writes(
         err = str(exc)
 
   if want_hourly:
+    h_ver = _sym_hist_ver(sym, "hourly")
     meta = store.get_meta(sid, "hourly")
+    h_ver_match = bool(meta and int(meta.get("histVer") or 0) == h_ver)
     min_hr_bars = 1 if (meta and meta.get("exhausted")) else (120 if prov == "qq" else 2100)
-    if (not force) and meta and int(meta["barCount"]) >= min_hr_bars and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
+    if (not force) and meta and h_ver_match and int(meta["barCount"]) >= min_hr_bars and (now_ms - int(meta["savedMs"])) <= hourly_ttl_sec * 1000:
       h_fresh = True
       h_cnt = int(meta["barCount"])
       h_rec = store.get(sid, "hourly") or {}
@@ -2212,20 +2270,24 @@ def _prepare_symbol_writes(
           if part:
             ind_items.append(part)
     else:
-      h_rec = store.get(sid, "hourly") or {}
+      h_rec = (store.get(sid, "hourly") or {}) if h_ver_match else {}
       existing = h_rec.get("rows") or []
       was_exh = bool(h_rec.get("exhausted"))
       is_exh = prov == "qq"
+      replace_h = force or (not h_ver_match)
       try:
-        if prov == "cnbc":
-          rows, is_exh = _fetch_cnbc_hourly(sym, existing, force, exhausted=was_exh)
+        if sym.get("alt_bars_id"):
+          rows, is_exh = _fetch_alt_bars_hourly(sym, existing, replace_h, exhausted=was_exh)
+          replace_h = True
+        elif prov == "cnbc":
+          rows, is_exh = _fetch_cnbc_hourly(sym, existing, replace_h, exhausted=was_exh)
         elif prov == "qq":
-          rows = _fetch_qq_hourly(sym, existing, force)
+          rows = _fetch_qq_hourly(sym, existing, replace_h)
           is_exh = True
         elif prov == "coinbase":
-          rows, is_exh = _fetch_coinbase_hourly(sym, existing, force, exhausted=was_exh)
+          rows, is_exh = _fetch_coinbase_hourly(sym, existing, replace_h, exhausted=was_exh)
         elif prov == "index":
-          rows, is_exh = _fetch_index_hourly(sym, existing, force)
+          rows, is_exh = _fetch_index_hourly(sym, existing, replace_h)
         else:
           rows = []
         if rows:
@@ -2236,9 +2298,9 @@ def _prepare_symbol_writes(
               "rows": rows,
               "fullyLoaded": True,
               "exhausted": is_exh,
-              "histVer": HOURLY_HIST_VERSION,
+              "histVer": h_ver,
               "savedMs": now_ms,
-              "overwrite": force,
+              "overwrite": replace_h,
           })
           part = ind_calc.compute_hourly_indicator_partial(sym, rows, saved_ms=now_ms)
           if part:
@@ -2579,8 +2641,9 @@ class ServerSyncManager:
           sid = str(sym["id"])
           prov = str(sym.get("provider") or "cnbc")
           has_hr = want_hourly_global and (not bool(sym.get("no_hourly"))) and prov != "fng"
+          d_ver = _sym_hist_ver(sym, "daily")
           meta = all_meta.get(sid)
-          if meta and meta["fullyLoaded"] and int(meta["barCount"]) >= 2:
+          if meta and meta["fullyLoaded"] and int(meta.get("histVer") or 0) == d_ver and int(meta["barCount"]) >= 2:
             if (now_ms - int(meta["savedMs"])) <= daily_ttl_ms:
               has_daily_ind = bool(all_ind_sigs.get(sid, ("", "", 0))[0])
               if not has_daily_ind:
@@ -2593,7 +2656,7 @@ class ServerSyncManager:
                 self._record_result(my_gen, sym, "fresh", f"1D:{int(meta['barCount'])}" + (" \u00b7 1H:n/a" if tf_mode != "daily" else ""))
               continue
             if str(meta["latest"]) >= cutoff_iso:
-              if prov == "cnbc" and not bool(sym.get("cnbc_daily_only")):
+              if prov == "cnbc" and not bool(sym.get("cnbc_daily_only")) and not sym.get("alt_bars_id"):
                 cnbc_cands.append(sym)
                 continue
               if prov == "qq" and sym.get("qq_sym"):

@@ -229,6 +229,28 @@ class MainActivity : AppCompatActivity() {
                             ByteArrayInputStream(bytes)
                         )
                     }
+                    if (uri.host == ASSET_HOST && uri.path == "/api/alt-bars") {
+                        val symId = (uri.getQueryParameter("id") ?: uri.getQueryParameter("symbol") ?: "").trim()
+                        val gran = (uri.getQueryParameter("gran") ?: "daily").trim()
+                        val (status, bytes) = AltBarsFetcher.fetchJsonBytes(symId, gran)
+                        val reason = when (status) {
+                            200 -> "OK"
+                            400 -> "Bad Request"
+                            else -> "Bad Gateway"
+                        }
+                        val hdrs = mapOf(
+                            "Cache-Control" to "no-store",
+                            "Access-Control-Allow-Origin" to "https://$ASSET_HOST"
+                        )
+                        return WebResourceResponse(
+                            "application/json",
+                            "utf-8",
+                            status,
+                            reason,
+                            hdrs,
+                            ByteArrayInputStream(bytes)
+                        )
+                    }
                     return assetLoader.shouldInterceptRequest(uri)
                 }
 
