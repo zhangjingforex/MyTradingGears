@@ -92,6 +92,7 @@ class TestServerStateStore(unittest.TestCase):
                 body = json.dumps({
                     "patch": {
                         "tv.fixAnomalies": False,
+                        "tv.theme": "dark",
                         "tv.tradeHistory": {"trades": [{"id": "th_1", "sym": "AAPL"}]},
                         "tv.disallowedEvilKey": "nope",
                     },
@@ -115,6 +116,7 @@ class TestServerStateStore(unittest.TestCase):
                     got = json.loads(resp.read().decode("utf-8"))
                 st = got.get("state", {})
                 self.assertIs(st.get("tv.fixAnomalies"), False)
+                self.assertEqual(st.get("tv.theme"), "dark")
                 self.assertEqual(st["tv.tradeHistory"]["trades"][0]["sym"], "AAPL")
                 self.assertEqual(st["tv.drawings"]["BTC-USD"][0]["id"], "d1")
                 self.assertNotIn("tv.disallowedEvilKey", st)
@@ -122,6 +124,7 @@ class TestServerStateStore(unittest.TestCase):
                 # Verify disk persistence + 0600 permissions
                 disk = json.loads(state_file.read_text(encoding="utf-8"))
                 self.assertIs(disk["state"].get("tv.fixAnomalies"), False)
+                self.assertEqual(disk["state"].get("tv.theme"), "dark")
                 self.assertEqual(os.stat(state_file).st_mode & 0o777, 0o600)
 
                 # Verify /api/volume rejects invalid symbol cleanly
@@ -719,7 +722,28 @@ class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
             try:
                 self.assertFalse(sess1.reused_existing)
                 self.assertTrue(is_server_healthy(url1))
-                self.assertTrue((rt_dir / "desktop_instance.json").is_file())
+                inst_path = rt_dir / "desktop_instance.json"
+                self.assertTrue(inst_path.is_file())
+                inst_info = json.loads(inst_path.read_text(encoding="utf-8"))
+                self.assertEqual(len(str(inst_info.get("codeFingerprint") or "")), 16)
+
+                # Verify stale external codeFingerprint triggers automatic restart
+                from unittest import mock
+                from py.desktop_app import stop_stale_instance
+                stale_dir = tpath / "stale_rt"
+                stale_dir.mkdir()
+                (stale_dir / "desktop_instance.json").write_text(
+                    json.dumps({"pid": 999999, "codeFingerprint": "0000000000000000"}),
+                    encoding="utf-8",
+                )
+                with mock.patch("py.desktop_app.stop_running_instance", return_value=True) as m_stop, \
+                     mock.patch("py.desktop_app._pid_is_alive", return_value=False):
+                    self.assertTrue(stop_stale_instance(stale_dir, inst_info["codeFingerprint"]))
+                    m_stop.assert_called_once_with(stale_dir)
+                # Matching fingerprint does NOT stop the running instance
+                with mock.patch("py.desktop_app.stop_running_instance", return_value=True) as m_stop:
+                    self.assertFalse(stop_stale_instance(stale_dir, "0000000000000000"))
+                    m_stop.assert_not_called()
 
                 # Second launcher detects running instance and reuses it without spawning a duplicate server
                 sess2 = DesktopAppSession(

@@ -81,7 +81,7 @@
     const norm = normalizeThemeMode(nextMode);
     const changed = norm !== themeMode;
     themeMode = norm;
-    if (persist && changed) lsSet("tv.theme", themeMode);
+    if (persist && (changed || readLsRaw("tv.theme") === null)) lsSet("tv.theme", themeMode);
     applyThemeToDom(false);
     syncThemeBtnUi(false);
     if (typeof renderTvMenuView === "function" && typeof tvMenuViewEl !== "undefined" && tvMenuViewEl && !tvMenuViewEl.hidden) {

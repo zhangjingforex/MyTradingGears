@@ -45,6 +45,7 @@
     if (typeof syncProjUi === "function") syncProjUi(true);
     if (typeof syncAnomPillUi === "function") syncAnomPillUi();
     syncServerStatusUi();
+    if (typeof syncThemeBtnUi === "function") syncThemeBtnUi();
     syncWlSelectorLabel();
     renderWatchlist();
     updateStatsBox();

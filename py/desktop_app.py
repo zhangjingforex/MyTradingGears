@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -184,6 +185,68 @@ def _choose_bind_port(host: str, preferred_port: int) -> int:
       return 0
 
 
+def compute_code_fingerprint(repo_dir: Path = TRADING_DIR) -> str:
+  """Return a short deterministic content hash of py/*.py to detect stale engines after updates."""
+  h = hashlib.sha256()
+  py_dir = repo_dir / "py"
+  if py_dir.is_dir():
+    for p in sorted(py_dir.glob("*.py")):
+      try:
+        h.update(p.name.encode("utf-8"))
+        h.update(b"\0")
+        h.update(p.read_bytes())
+        h.update(b"\0")
+      except OSError:
+        continue
+  return h.hexdigest()[:16]
+
+
+def _pid_is_alive(pid: int) -> bool:
+  if pid <= 0:
+    return False
+  try:
+    os.kill(pid, 0)
+    return True
+  except ProcessLookupError:
+    return False
+  except PermissionError:
+    return True
+  except OSError:
+    return False
+
+
+def stop_stale_instance(
+    runtime_dir: Path,
+    expected_fingerprint: str,
+    *,
+    wait_sec: float = 3.0,
+) -> bool:
+  """If desktop_instance.json points to an older background engine, stop it so updates take effect."""
+  inst_file = runtime_dir / "desktop_instance.json"
+  if not inst_file.is_file():
+    return False
+  try:
+    info = json.loads(inst_file.read_text(encoding="utf-8"))
+  except Exception:
+    return False
+  if info.get("codeFingerprint") == expected_fingerprint:
+    return False
+  try:
+    pid = int(info.get("pid") or 0)
+  except Exception:
+    return False
+  if pid <= 0 or pid == os.getpid():
+    return False
+  if not stop_running_instance(runtime_dir):
+    return False
+  deadline = time.monotonic() + max(0.2, float(wait_sec))
+  while time.monotonic() < deadline:
+    if not _pid_is_alive(pid):
+      break
+    time.sleep(0.05)
+  return True
+
+
 def read_running_instance_url(
     runtime_dir: Path,
     *,
@@ -258,6 +321,7 @@ class DesktopAppSession:
     self._lock_fh: Any = None
     self._server: MarketChartsServer | None = None
     self._server_thread: threading.Thread | None = None
+    self._code_fingerprint: str = compute_code_fingerprint()
     self.url: str = ""
     self.reused_existing: bool = False
 
@@ -282,6 +346,7 @@ class DesktopAppSession:
         "port": port,
         "url": self.url,
         "stateFile": str(self.state_path),
+        "codeFingerprint": self._code_fingerprint,
         "startedAt": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     inst_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -302,6 +367,7 @@ class DesktopAppSession:
 
   def start(self) -> str:
     """Start embedded loopback server or attach to an already-running healthy instance."""
+    stop_stale_instance(self.runtime_dir, self._code_fingerprint)
     existing = read_running_instance_url(
         self.runtime_dir,
         preferred_host=self.host,

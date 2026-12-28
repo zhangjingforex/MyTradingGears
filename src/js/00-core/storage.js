@@ -263,9 +263,13 @@
       }
     }
   }
+  const LOCAL_FALLBACK_KEYS = new Set(["tv.theme", "tv.lang"]);
+
   function flushServerQueueBeacon() {
     if (!serverSyncEnabled) return;
-    if (serverSyncStatus === "err" && serverDirtyKeys.size) requeueDirtyKeysFromStorage();
+    if ((serverSyncStatus === "err" || serverFlushInFlight) && serverDirtyKeys.size) {
+      requeueDirtyKeysFromStorage();
+    }
     const payload = takeServerPayload();
     if (!payload) return;
     const raw = JSON.stringify(payload);
@@ -279,18 +283,32 @@
   if (serverSyncEnabled && !IS_EMBED) {
     if (_srvInit.exists) {
       const st = _srvInit.state && typeof _srvInit.state === "object" ? _srvInit.state : {};
+      let anyBackfill = false;
       for (const k of SERVER_PERSISTED_KEYS) {
         try {
           if (Object.prototype.hasOwnProperty.call(st, k)) {
             const raw = JSON.stringify(st[k]);
             window.localStorage.setItem(k, raw);
             lastSeenLsRaw.set(k, raw);
+          } else if (LOCAL_FALLBACK_KEYS.has(k)) {
+            const localRaw = readLsRaw(k);
+            if (localRaw !== null) {
+              lastSeenLsRaw.set(k, localRaw);
+              try {
+                (serverPendingPatch ||= {})[k] = JSON.parse(localRaw);
+                serverDirtyKeys.add(k);
+                anyBackfill = true;
+              } catch (_) {}
+            } else {
+              lastSeenLsRaw.set(k, null);
+            }
           } else {
             window.localStorage.removeItem(k);
             lastSeenLsRaw.set(k, null);
           }
         } catch (_) {}
       }
+      if (anyBackfill) flushServerQueue();
     } else {
       let anyLocal = false;
       for (const k of SERVER_PERSISTED_KEYS) {
