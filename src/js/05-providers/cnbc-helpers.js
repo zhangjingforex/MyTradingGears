@@ -157,19 +157,76 @@
     return true;
   }
 
+  function isUsStockSym(sym) {
+    if (!sym || sym.market !== "us") return false;
+    if (sym.kind) return sym.kind === "stock";
+    return typeof sym.id === "string" && sym.id.startsWith("US:");
+  }
+
+  function isUsPostClosePeriod(q, nowMs = Date.now(), ext = null) {
+    const et = getUsEtClock(nowMs);
+    if (!et || !et.isWeekday) return false;
+    const closeMins = usNyseRegCloseMins(et.dateIso);
+    if (closeMins <= 0) return false;
+    if (et.mins >= closeMins) return true;
+    if (et.mins >= 9 * 60 + 30) {
+      const st = String((q && q.status) || "").toUpperCase();
+      if (st.includes("POST") || st.includes("AFTER")) return true;
+      const liveExt = (q && q.ext) || ext || null;
+      const liveExtType = String((liveExt && liveExt.type) || "").toUpperCase();
+      if (liveExt && liveExt.dateIso === et.dateIso && (liveExtType.includes("POST") || liveExtType.includes("AFTER"))) {
+        return true;
+      }
+      if (usMarketPostSeenTodayIso === et.dateIso && et.mins >= 12 * 60 + 55) return true;
+    }
+    return false;
+  }
+
+  function makeFlatAhExt(q, dateIso) {
+    const px = q && Number.isFinite(q.px) && q.px > 0 ? q.px : NaN;
+    if (!Number.isFinite(px)) return null;
+    const regDate = (q && q.regDate) || dateIso || "";
+    return {
+      tag: "AH",
+      type: "POST_MKT_FLAT",
+      px,
+      chgPct: 0,
+      chg: "0.00",
+      when: "Close",
+      tsMs: NaN,
+      regTsMs: NaN,
+      dateIso: dateIso || regDate,
+      regDate,
+      synthetic: true,
+    };
+  }
+
   function effectiveUsMktStatus(sym, q, nowMs = Date.now()) {
     const raw = String((q && q.status) || "").toUpperCase();
     if (!sym || sym.market !== "us" || sym.kind !== "stock") return raw;
     if (isUsRegularMarketOpen(q, nowMs)) return "REG_MKT";
-    if (raw === "PRE_MKT" || raw === "POST_MKT") return raw;
     const et = getUsEtClock(nowMs);
     const liveExt = (q && q.ext) || null;
     const liveExtType = String((liveExt && liveExt.type) || "").toUpperCase();
+    if (et && isUsPostClosePeriod(q, nowMs, liveExt)) {
+      if (raw === "POST_MKT") return et.mins < 20 * 60 ? "POST_MKT" : "CLOSED";
+      if (liveExt && liveExtType && !liveExtType.includes("PREV") &&
+          (liveExtType.includes("POST") || liveExtType.includes("AFTER")) &&
+          liveExt.dateIso === et.dateIso && et.mins < 20 * 60) {
+        return "POST_MKT";
+      }
+      const closeMins = usNyseRegCloseMins(et.dateIso);
+      const ahEndMins = closeMins > 0 ? Math.min(20 * 60, closeMins + 4 * 60) : 20 * 60;
+      if (et.mins < ahEndMins) return "POST_MKT";
+      return "CLOSED";
+    }
+    if (raw === "PRE_MKT" || raw === "POST_MKT") return raw;
     if (et && liveExt && liveExtType && !liveExtType.includes("PREV")) {
       if ((liveExtType.includes("POST") || liveExtType.includes("AFTER")) && liveExt.dateIso === et.dateIso && et.mins < 20 * 60) {
         return "POST_MKT";
       }
-      if ((liveExtType.includes("PRE_MKT") || liveExtType.includes("PREMKT")) && (et.mins < 9 * 60 + 30 || et.mins >= 20 * 60)) {
+      if ((liveExtType.includes("PRE_MKT") || liveExtType.includes("PREMKT")) &&
+          liveExt.dateIso === et.dateIso && et.mins < 9 * 60 + 30) {
         return "PRE_MKT";
       }
     }
@@ -235,9 +292,42 @@
 
   function visibleWlExt(sym, q, nowMs = Date.now()) {
     const ext = (q && q.ext) || (sym && sym.id ? wlExtCache[sym.id] : null);
-    if (!ext || !Number.isFinite(ext.px) || ext.px <= 0) return null;
-    if ((!sym || sym.market === "us") && isUsRegularMarketOpen(q, nowMs, ext)) return null;
-    return ext;
+    const hasValidExt = Boolean(ext && Number.isFinite(ext.px) && ext.px > 0);
+    if ((!sym || sym.market === "us") && isUsRegularMarketOpen(q, nowMs, hasValidExt ? ext : null)) {
+      return null;
+    }
+    if (isUsStockSym(sym)) {
+      const et = getUsEtClock(nowMs);
+      const regDate = (q && q.regDate) || "";
+      const extDateIso = hasValidExt
+        ? (ext.dateIso || (Number.isFinite(ext.tsMs) ? (getUsEtClock(ext.tsMs)?.dateIso || "") : ""))
+        : "";
+      const postCloseToday = isUsPostClosePeriod(q, nowMs, hasValidExt ? ext : null);
+      if (postCloseToday && et) {
+        // After regular close on a trading day, only show a real after-hours quote from today.
+        // Never leak a stale morning PM quote or an earlier day's extended quote; instead default
+        // the first AH quote to the regular close price with 0.00% change.
+        if (hasValidExt && ext.tag === "AH" && (!extDateIso || extDateIso >= et.dateIso)) {
+          return ext;
+        }
+        return makeFlatAhExt(q, et.dateIso);
+      }
+      // Outside today's post-close window (weekend, holiday, or pre-open next morning):
+      // discard stale PM quotes from an already-closed session (extDateIso <= regDate)
+      // and stale AH quotes from before the latest completed regular session (extDateIso < regDate).
+      const isTodayPreOpenPm = Boolean(
+        et && hasValidExt && ext.tag === "PM" && extDateIso === et.dateIso && et.mins < 9 * 60 + 30
+      );
+      if (hasValidExt && !isTodayPreOpenPm && regDate && extDateIso) {
+        if (ext.tag === "PM" && extDateIso <= regDate) {
+          return makeFlatAhExt(q, regDate);
+        }
+        if (ext.tag === "AH" && extDateIso < regDate) {
+          return makeFlatAhExt(q, regDate);
+        }
+      }
+    }
+    return hasValidExt ? ext : null;
   }
 
   function parseCnbcQuote(fq) {
@@ -272,6 +362,10 @@
           if (extEt && extEt.mins < 9 * 60 + 30) tag = "PM";
         }
         const rawChg = String(eq.change || "");
+        const rawExtTime = String(eq.last_time || "");
+        const extDateIso = (Number.isFinite(tsMs) && rawExtTime.includes("T"))
+          ? (getUsEtClock(tsMs)?.dateIso || rawExtTime.slice(0, 10))
+          : rawExtTime.slice(0, 10);
         ext = {
           tag,
           type: eType,
@@ -281,7 +375,7 @@
           when: String(eq.last_timedate || ""),
           tsMs: Number.isFinite(tsMs) ? tsMs : NaN,
           regTsMs: Number.isFinite(regTsMs) ? regTsMs : NaN,
-          dateIso: String(eq.last_time || "").slice(0, 10),
+          dateIso: extDateIso,
           regDate,
         };
       }

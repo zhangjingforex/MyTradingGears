@@ -757,16 +757,9 @@
       if (!wlDrag) {
         for (const [sid, ref] of wlRowRefs) {
           if (!ref.sym || ref.sym.market !== "us") continue;
-          const storedQ = wlQuotes.get(sid);
-          const isAct = shouldUseActiveQuoteForWl(sid, storedQ);
-          const curQ = isAct
-            ? {
-                ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (storedQ ? storedQ.ext : null),
-                status: displayedActiveQuote.status !== undefined ? displayedActiveQuote.status : (storedQ ? storedQ.status : ""),
-                regDate: displayedActiveQuote.regDate !== undefined ? displayedActiveQuote.regDate : (storedQ ? storedQ.regDate : ""),
-              }
-            : storedQ;
-          if (Boolean(visibleWlExt(ref.sym, curQ)) !== ref.hasExt) {
+          const curQ = getWlDisplayQuote(sid);
+          const vis = visibleWlExt(ref.sym, curQ);
+          if (Boolean(vis) !== ref.hasExt || (vis && ref.extTagEl && ref.extTagEl.textContent !== vis.tag)) {
             renderWatchlist();
             break;
           }
