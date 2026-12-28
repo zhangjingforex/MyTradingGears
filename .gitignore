@@ -16,3 +16,8 @@ __pycache__/
 # Accidental ImageMagick desktop screenshots (not project artifacts)
 /logging
 /pd
+
+# Local Android signing secrets (never commit)
+*.keystore
+*.jks
+android_signing*.json
