@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -28,8 +29,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.util.Locale
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
@@ -52,6 +55,7 @@ class MainActivity : AppCompatActivity() {
         val tf: String
     )
 
+    private lateinit var rootView: FrameLayout
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingSave: PendingSave? = null
@@ -130,6 +134,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
         }
+        rootView = root
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val bars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime()
@@ -379,5 +384,26 @@ class MainActivity : AppCompatActivity() {
         fun openGuide(relPath: String) {
             runOnUiThread { openGuideActivity(relPath) }
         }
+
+        @JavascriptInterface
+        fun setSystemBarTheme(theme: String) {
+            runOnUiThread { applySystemBarAppearance(theme) }
+        }
+    }
+
+    private fun applySystemBarAppearance(theme: String) {
+        val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val useDark = when (theme.lowercase(Locale.US)) {
+            "dark" -> true
+            "light" -> false
+            else -> nightMode
+        }
+        if (::rootView.isInitialized) {
+            rootView.setBackgroundColor(if (useDark) 0xFF14171C.toInt() else 0xFFFFFFFF.toInt())
+        }
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !useDark
+        controller.isAppearanceLightNavigationBars = !useDark
     }
 }

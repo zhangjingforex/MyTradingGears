@@ -572,6 +572,12 @@
           renderTvMenuView();
         },
       },
+      {
+        label: "Theme",
+        val: typeof themeModeLabel === "function" ? themeModeLabel(themeMode) : "System",
+        on: typeof themeMode !== "undefined" && themeMode !== "system",
+        onClick: () => { if (typeof cycleThemeMode === "function") cycleThemeMode(); renderTvMenuView(); },
+      },
       { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
       { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
     ]);

@@ -1049,6 +1049,56 @@ def run_all(shots_dir=None):
             save_shot(cdp, Path(shots_dir) / "15_user_guide_zh_html.png")
         results["zh_cn_i18n_and_guide"] = "PASS"
 
+        # 8g2. Theme mode switch (System / Light / Dark): cycling, computed CSS tokens, persistence across reload
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD for theme switch test")
+        cdp.eval("if (document.getElementById('side-panel')?.hidden) document.getElementById('panel-btn')?.click();")
+        time.sleep(0.2)
+        th0 = cdp.eval("""(() => ({
+          mode: document.documentElement.getAttribute('data-theme-mode'),
+          eff: document.documentElement.getAttribute('data-theme'),
+          hasBtn: Boolean(document.getElementById('theme-btn')),
+          lbl: document.getElementById('theme-btn-lbl')?.textContent?.trim(),
+        }))()""")
+        assert th0["hasBtn"] and th0["mode"] == "system" and th0["eff"] in ("light", "dark") and th0["lbl"] == "Theme: System", f"Initial theme state mismatch: {th0}"
+        # System -> Light
+        cdp.eval("document.getElementById('theme-btn')?.click()")
+        time.sleep(0.15)
+        th_light = cdp.eval("""(() => ({
+          mode: document.documentElement.getAttribute('data-theme-mode'),
+          eff: document.documentElement.getAttribute('data-theme'),
+          stored: JSON.parse(localStorage.getItem('tv.theme') || 'null'),
+          rootBg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase(),
+          lbl: document.getElementById('theme-btn-lbl')?.textContent?.trim(),
+        }))()""")
+        assert th_light["mode"] == "light" and th_light["eff"] == "light" and th_light["stored"] == "light" and th_light["rootBg"] == "#ffffff" and th_light["lbl"] == "Theme: Light", f"Light theme failed: {th_light}"
+        # Light -> Dark
+        cdp.eval("document.getElementById('theme-btn')?.click()")
+        time.sleep(0.2)
+        th_dark = cdp.eval("""(() => ({
+          mode: document.documentElement.getAttribute('data-theme-mode'),
+          eff: document.documentElement.getAttribute('data-theme'),
+          stored: JSON.parse(localStorage.getItem('tv.theme') || 'null'),
+          rootBg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase(),
+          stageBg: getComputedStyle(document.querySelector('.stage')).backgroundColor,
+          lbl: document.getElementById('theme-btn-lbl')?.textContent?.trim(),
+        }))()""")
+        assert th_dark["mode"] == "dark" and th_dark["eff"] == "dark" and th_dark["stored"] == "dark" and th_dark["rootBg"] == "#14171c" and th_dark["stageBg"] == "rgb(255, 255, 255)" and th_dark["lbl"] == "Theme: Dark", f"Dark theme failed: {th_dark}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "15b_theme_dark_mode.png")
+        # Reload and verify dark mode persists cleanly, then cycle back to System
+        cdp.call("Page.navigate", {"url": "about:blank"})
+        time.sleep(0.1)
+        cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
+        wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD reload in dark mode")
+        assert cdp.eval("document.documentElement.getAttribute('data-theme-mode')") == "dark" and cdp.eval("document.documentElement.getAttribute('data-theme')") == "dark", "Dark theme did not persist across reload"
+        cdp.eval("document.getElementById('theme-btn')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("document.documentElement.getAttribute('data-theme-mode')") == "system" and cdp.eval("JSON.parse(localStorage.getItem('tv.theme') || 'null')") == "system", "Cycling back to System theme failed"
+        results["theme_mode_switch"] = "PASS"
+
         # 8h. Watchlist extended-hours (AH/PM) display when after-hours trading is closed
         cdp.call("Page.navigate", {"url": "about:blank"})
         time.sleep(0.1)

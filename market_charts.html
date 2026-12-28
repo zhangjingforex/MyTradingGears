@@ -27,6 +27,14 @@
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
 
+  :root[data-theme="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+  }
+
   * { box-sizing: border-box; }
 
   html, body {
@@ -2881,193 +2889,198 @@
   .split-title { display: none; font-size: 12.5px; font-weight: 600; color: var(--text); align-items: center; gap: 6px; }
 
 /* === 08-theme-dark.css === */
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #14171c;
-      --surface: #1b1f26;
-      --border: #2e343e;
-      --grid: #232830;
-      --text: #e6eaf0;
-      --muted: #9aa3b0;
-      --up: #18b89a;
-      --up-vol: rgba(24, 184, 154, 0.28);
-      --down: #f87171;
-      --down-vol: rgba(248, 113, 113, 0.26);
-      --btn-hover: #252b34;
-      --btn-active: #2e3642;
-      --btn-active-border: #556070;
-    }
-
-    /* Keep the candle chart area & overlays strictly light on a white canvas. */
-    .stage {
-      background: #ffffff;
-      color: #0f172a;
-      color-scheme: light;
-      --bg: #ffffff;
-      --surface: #f8fafc;
-      --border: #e2e8f0;
-      --grid: #eef2f6;
-      --text: #0f172a;
-      --muted: #64748b;
-      --up: #089981;
-      --down: #d92d20;
-      --btn-hover: #f1f5f9;
-      --btn-active: #e2e8f0;
-      --btn-active-border: #94a3b8;
-    }
-
-    .sig-select {
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239aa3b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    }
-
-    .sym-pop,
-    .pop-menu,
-    .ctx-menu,
-    .ctx-submenu,
-    .nl-confirm-card {
-      border-color: #3f4754;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
-    }
-    .nl-confirm-backdrop { background: rgba(0, 0, 0, 0.52); }
-    .nl-confirm-del { background: #dc2626; border-color: #ef4444; color: #ffffff; }
-    .nl-confirm-del:hover { background: #b91c1c; border-color: #ef4444; color: #ffffff; }
-
-    .sym-search,
-    .pop-input,
-    .proj-num,
-    .ma-tf-sel,
-    .al-form select,
-    .al-form input {
-      border-color: #3f4754;
-    }
-
-    .sym-search:focus,
-    .pop-input:focus,
-    .proj-num:focus,
-    .ma-tf-sel:focus {
-      border-color: #38bdf8;
-    }
-    .sym-search:focus {
-      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
-    }
-
-    .pop-item input[type="checkbox"],
-    .vis-grp-toggle input { accent-color: #38bdf8; }
-    .btn-group.ma-group .ma-cfg-btn.custom,
-    .btn-group.proj-group .ma-cfg-btn.custom,
-    .wl-pop-chkmark { color: #38bdf8; }
-    .wl-pop-add { color: #7dd3fc; }
-    .wl-pop-in { border-color: #38bdf8; }
-
-    .proj-switch-track { background: #3f4754; }
-    .proj-switch[aria-checked="true"] .proj-switch-track { background: #0284c7; }
-    .more-dot { background: #38bdf8; }
-    .proj-switch:focus-visible .proj-switch-track { outline-color: #38bdf8; }
-    .proj-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
-    .proj-chip.active.up { background: rgba(24, 184, 154, 0.18); border-color: var(--up); color: var(--up); }
-    .proj-chip.active.down { background: rgba(248, 113, 113, 0.18); border-color: var(--down); color: var(--down); }
-    .proj-pt-badge { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
-    .pt-seg button.active, .pt-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
-    .pt-bal-in, .pt-pct-in, .pt-num { border-color: #3f4754; }
-    .pt-bal-in:focus, .pt-pct-in:focus, .pt-num:focus { border-color: #38bdf8; }
-
-    .tool-btn.active,
-    .db-btn.active,
-    .rp-badge,
-    .nl-badge.locked,
-    .nl-badge.alert-up,
-    .nl-al-chip.upcoming,
-    .nl-hover-badge.locked,
-    .nl-hover-badge.alert-up,
-    .nl-hover-al-chip.upcoming {
-      background: rgba(56, 189, 248, 0.16);
-      border-color: rgba(56, 189, 248, 0.48);
-      color: #7dd3fc;
-    }
-    .nl-badge.alert-due,
-    .nl-al-chip.due,
-    .nl-hover-badge.alert-due,
-    .nl-hover-al-chip.due,
-    .icon-btn.has-note-alert {
-      background: rgba(245, 158, 11, 0.2);
-      border-color: rgba(245, 158, 11, 0.55);
-      color: #fbbf24;
-    }
-    .nl-al-ack { background: rgba(251, 191, 36, 0.22); color: #fde68a; }
-    .nl-al-ack:hover { background: rgba(251, 191, 36, 0.36); }
-    .db-btn.active:disabled:hover {
-      background: rgba(56, 189, 248, 0.16);
-      border-color: rgba(56, 189, 248, 0.48);
-      color: #7dd3fc;
-    }
-    .db-btn.danger:hover,
-    .wl-pop-act.danger:hover {
-      background: rgba(248, 113, 113, 0.16);
-      border-color: rgba(248, 113, 113, 0.48);
-      color: var(--down);
-    }
-    .stage .db-btn.active { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
-    .tool-btn.active.magnet-strong {
-      background: #0284c7;
-      border-color: #38bdf8;
-      color: #ffffff;
-    }
-    .tool-btn.active.magnet-strong:hover { background: #0369a1; color: #ffffff; }
-    .mag-chk { color: #38bdf8; }
-    .stage .db-btn.danger:hover { background: #fee2e2; border-color: #fca5a5; color: var(--down); }
-
-    .swatch-btn { border-color: rgba(255, 255, 255, 0.28); }
-    .swatch-btn.active { outline-color: #38bdf8; }
-    #ma-pop .ma-swatch { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28); }
-
-    .wl-row.active { background: rgba(56, 189, 248, 0.14); }
-    .wl-row.drop-before { box-shadow: inset 0 2px 0 #38bdf8; }
-    .wl-row.drop-after { box-shadow: inset 0 -2px 0 #38bdf8; }
-    .wl-fs-val.custom { color: #7dd3fc; }
-    .wl-hover-pop,
-    .nl-hover-pop { border-color: #3f4754; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
-    .wl-hover-pop.active-sym { border-color: #38bdf8; }
-    .nl-hover-pop.has-due { border-color: rgba(245, 158, 11, 0.55); background: #23201a; }
-    .th-item.active { background: rgba(56, 189, 248, 0.14); }
-    .th-tag.open { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
-    .th-tag.proxy { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.38); color: #7dd3fc; }
-
-    .live-btn.snapshot .dot { background: #38bdf8; }
-    .live-btn.syncing .dot { background: #f59e0b; }
-    .live-btn.paused .dot { background: #64748b; }
-
-    #split-grid { background: #2e343e; }
-    .corr-card { box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55); }
-    .corr-sym-btn.a { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.12); color: #e0f2fe; }
-    .corr-sym-btn.b { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.12); color: #fef3c7; }
-    .corr-seg button.active, .corr-chip.active { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: #7dd3fc; }
-    .corr-badge.strong-pos { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
-    .corr-badge.strong-neg { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
-    .corr-badge.med-pos { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
-    .corr-badge.med-neg { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
-    .corr-badge.weak-pos { background: rgba(16, 185, 129, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #a7f3d0; }
-    .corr-badge.weak-neg { background: rgba(239, 68, 68, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #fecaca; }
-    .scan-pill.bull { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
-    .scan-pill.bear { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
-    .scan-pill.cur { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
-    .scan-pill.tf-tag { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
-    .scan-add-btn { background: rgba(56, 189, 248, 0.14) !important; border-color: rgba(56, 189, 248, 0.4) !important; color: #7dd3fc !important; }
-    .scan-add-btn:hover { background: rgba(56, 189, 248, 0.24) !important; border-color: rgba(56, 189, 248, 0.6) !important; }
-    .scan-op-seg button.active.op-and { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
-    .scan-op-seg button.active.op-or { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
-    .scan-crit-rm:hover { background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
-    .scan-chk input[type="checkbox"] { accent-color: #38bdf8; }
-    .scan-more-btn { color: #7dd3fc; }
-    .scan-act-btn.active,
-    .scan-chain-bar { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
-    .sync-resume-bar { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
-    .sync-mini-pill { background: rgba(56, 189, 248, 0.18) !important; border-color: rgba(56, 189, 248, 0.5) !important; color: #7dd3fc !important; }
-    .sync-mini-pill.paused { background: rgba(245, 158, 11, 0.2) !important; border-color: rgba(245, 158, 11, 0.5) !important; color: #fbbf24 !important; }
-    .syminfo-base-card { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.42); }
-    .syminfo-base-k { color: #7dd3fc; }
-    .syminfo-lev-note { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.42); color: #fcd34d; }
-    .vol-side-tabs { background: rgba(255, 255, 255, 0.92); }
+  /* Dark chrome theme (activated via :root[data-theme="dark"] from System / Dark mode). */
+  :root[data-theme="dark"] {
+    --bg: #14171c;
+    --surface: #1b1f26;
+    --border: #2e343e;
+    --grid: #232830;
+    --text: #e6eaf0;
+    --muted: #9aa3b0;
+    --up: #18b89a;
+    --up-vol: rgba(24, 184, 154, 0.28);
+    --down: #f87171;
+    --down-vol: rgba(248, 113, 113, 0.26);
+    --btn-hover: #252b34;
+    --btn-active: #2e3642;
+    --btn-active-border: #556070;
   }
+
+  /* Keep the candle chart area & overlays strictly light on a white canvas. */
+  :root[data-theme="dark"] .stage {
+    background: #ffffff;
+    color: #0f172a;
+    color-scheme: light;
+    --bg: #ffffff;
+    --surface: #f8fafc;
+    --border: #e2e8f0;
+    --grid: #eef2f6;
+    --text: #0f172a;
+    --muted: #64748b;
+    --up: #089981;
+    --down: #d92d20;
+    --btn-hover: #f1f5f9;
+    --btn-active: #e2e8f0;
+    --btn-active-border: #94a3b8;
+  }
+
+  :root[data-theme="dark"] .sig-select {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239aa3b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+
+  :root[data-theme="dark"] .sym-pop,
+  :root[data-theme="dark"] .pop-menu,
+  :root[data-theme="dark"] .ctx-menu,
+  :root[data-theme="dark"] .ctx-submenu,
+  :root[data-theme="dark"] .nl-confirm-card {
+    border-color: #3f4754;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48), 0 2px 6px rgba(0, 0, 0, 0.32);
+  }
+  :root[data-theme="dark"] .nl-confirm-backdrop { background: rgba(0, 0, 0, 0.52); }
+  :root[data-theme="dark"] .nl-confirm-del { background: #dc2626; border-color: #ef4444; color: #ffffff; }
+  :root[data-theme="dark"] .nl-confirm-del:hover { background: #b91c1c; border-color: #ef4444; color: #ffffff; }
+
+  :root[data-theme="dark"] .sym-search,
+  :root[data-theme="dark"] .pop-input,
+  :root[data-theme="dark"] .proj-num,
+  :root[data-theme="dark"] .ma-tf-sel,
+  :root[data-theme="dark"] .al-form select,
+  :root[data-theme="dark"] .al-form input {
+    border-color: #3f4754;
+  }
+
+  :root[data-theme="dark"] .sym-search:focus,
+  :root[data-theme="dark"] .pop-input:focus,
+  :root[data-theme="dark"] .proj-num:focus,
+  :root[data-theme="dark"] .ma-tf-sel:focus {
+    border-color: #38bdf8;
+  }
+  :root[data-theme="dark"] .sym-search:focus {
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.2);
+  }
+
+  :root[data-theme="dark"] .pop-item input[type="checkbox"],
+  :root[data-theme="dark"] .vis-grp-toggle input { accent-color: #38bdf8; }
+  :root[data-theme="dark"] .btn-group.ma-group .ma-cfg-btn.custom,
+  :root[data-theme="dark"] .btn-group.proj-group .ma-cfg-btn.custom,
+  :root[data-theme="dark"] .wl-pop-chkmark { color: #38bdf8; }
+  :root[data-theme="dark"] .wl-pop-add { color: #7dd3fc; }
+  :root[data-theme="dark"] .wl-pop-in { border-color: #38bdf8; }
+
+  :root[data-theme="dark"] .proj-switch-track { background: #3f4754; }
+  :root[data-theme="dark"] .proj-switch[aria-checked="true"] .proj-switch-track { background: #0284c7; }
+  :root[data-theme="dark"] .more-dot { background: #38bdf8; }
+  :root[data-theme="dark"] .proj-switch:focus-visible .proj-switch-track { outline-color: #38bdf8; }
+  :root[data-theme="dark"] .proj-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
+  :root[data-theme="dark"] .proj-chip.active.up { background: rgba(24, 184, 154, 0.18); border-color: var(--up); color: var(--up); }
+  :root[data-theme="dark"] .proj-chip.active.down { background: rgba(248, 113, 113, 0.18); border-color: var(--down); color: var(--down); }
+  :root[data-theme="dark"] .proj-pt-badge { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+  :root[data-theme="dark"] .pt-seg button.active,
+  :root[data-theme="dark"] .pt-chip.active { background: rgba(56, 189, 248, 0.16); border-color: #38bdf8; color: #7dd3fc; }
+  :root[data-theme="dark"] .pt-bal-in,
+  :root[data-theme="dark"] .pt-pct-in,
+  :root[data-theme="dark"] .pt-num { border-color: #3f4754; }
+  :root[data-theme="dark"] .pt-bal-in:focus,
+  :root[data-theme="dark"] .pt-pct-in:focus,
+  :root[data-theme="dark"] .pt-num:focus { border-color: #38bdf8; }
+
+  :root[data-theme="dark"] .tool-btn.active,
+  :root[data-theme="dark"] .db-btn.active,
+  :root[data-theme="dark"] .rp-badge,
+  :root[data-theme="dark"] .nl-badge.locked,
+  :root[data-theme="dark"] .nl-badge.alert-up,
+  :root[data-theme="dark"] .nl-al-chip.upcoming,
+  :root[data-theme="dark"] .nl-hover-badge.locked,
+  :root[data-theme="dark"] .nl-hover-badge.alert-up,
+  :root[data-theme="dark"] .nl-hover-al-chip.upcoming {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.48);
+    color: #7dd3fc;
+  }
+  :root[data-theme="dark"] .nl-badge.alert-due,
+  :root[data-theme="dark"] .nl-al-chip.due,
+  :root[data-theme="dark"] .nl-hover-badge.alert-due,
+  :root[data-theme="dark"] .nl-hover-al-chip.due,
+  :root[data-theme="dark"] .icon-btn.has-note-alert {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: rgba(245, 158, 11, 0.55);
+    color: #fbbf24;
+  }
+  :root[data-theme="dark"] .nl-al-ack { background: rgba(251, 191, 36, 0.22); color: #fde68a; }
+  :root[data-theme="dark"] .nl-al-ack:hover { background: rgba(251, 191, 36, 0.36); }
+  :root[data-theme="dark"] .db-btn.active:disabled:hover {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: rgba(56, 189, 248, 0.48);
+    color: #7dd3fc;
+  }
+  :root[data-theme="dark"] .db-btn.danger:hover,
+  :root[data-theme="dark"] .wl-pop-act.danger:hover {
+    background: rgba(248, 113, 113, 0.16);
+    border-color: rgba(248, 113, 113, 0.48);
+    color: var(--down);
+  }
+  :root[data-theme="dark"] .stage .db-btn.active { background: #e0f2fe; border-color: #7dd3fc; color: #0369a1; }
+  :root[data-theme="dark"] .tool-btn.active.magnet-strong {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+  :root[data-theme="dark"] .tool-btn.active.magnet-strong:hover { background: #0369a1; color: #ffffff; }
+  :root[data-theme="dark"] .mag-chk { color: #38bdf8; }
+  :root[data-theme="dark"] .stage .db-btn.danger:hover { background: #fee2e2; border-color: #fca5a5; color: var(--down); }
+
+  :root[data-theme="dark"] .swatch-btn { border-color: rgba(255, 255, 255, 0.28); }
+  :root[data-theme="dark"] .swatch-btn.active { outline-color: #38bdf8; }
+  :root[data-theme="dark"] #ma-pop .ma-swatch { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28); }
+
+  :root[data-theme="dark"] .wl-row.active { background: rgba(56, 189, 248, 0.14); }
+  :root[data-theme="dark"] .wl-row.drop-before { box-shadow: inset 0 2px 0 #38bdf8; }
+  :root[data-theme="dark"] .wl-row.drop-after { box-shadow: inset 0 -2px 0 #38bdf8; }
+  :root[data-theme="dark"] .wl-fs-val.custom { color: #7dd3fc; }
+  :root[data-theme="dark"] .wl-hover-pop,
+  :root[data-theme="dark"] .nl-hover-pop { border-color: #3f4754; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
+  :root[data-theme="dark"] .wl-hover-pop.active-sym { border-color: #38bdf8; }
+  :root[data-theme="dark"] .nl-hover-pop.has-due { border-color: rgba(245, 158, 11, 0.55); background: #23201a; }
+  :root[data-theme="dark"] .th-item.active { background: rgba(56, 189, 248, 0.14); }
+  :root[data-theme="dark"] .th-tag.open { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+  :root[data-theme="dark"] .th-tag.proxy { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.38); color: #7dd3fc; }
+
+  :root[data-theme="dark"] .live-btn.snapshot .dot { background: #38bdf8; }
+  :root[data-theme="dark"] .live-btn.syncing .dot { background: #f59e0b; }
+  :root[data-theme="dark"] .live-btn.paused .dot { background: #64748b; }
+
+  :root[data-theme="dark"] #split-grid { background: #2e343e; }
+  :root[data-theme="dark"] .corr-card { box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55); }
+  :root[data-theme="dark"] .corr-sym-btn.a { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.12); color: #e0f2fe; }
+  :root[data-theme="dark"] .corr-sym-btn.b { border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.12); color: #fef3c7; }
+  :root[data-theme="dark"] .corr-seg button.active,
+  :root[data-theme="dark"] .corr-chip.active { background: rgba(56, 189, 248, 0.2); border-color: rgba(56, 189, 248, 0.55); color: #7dd3fc; }
+  :root[data-theme="dark"] .corr-badge.strong-pos { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+  :root[data-theme="dark"] .corr-badge.strong-neg { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
+  :root[data-theme="dark"] .corr-badge.med-pos { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+  :root[data-theme="dark"] .corr-badge.med-neg { background: rgba(245, 158, 11, 0.16); border-color: rgba(245, 158, 11, 0.45); color: #fbbf24; }
+  :root[data-theme="dark"] .corr-badge.weak-pos { background: rgba(16, 185, 129, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #a7f3d0; }
+  :root[data-theme="dark"] .corr-badge.weak-neg { background: rgba(239, 68, 68, 0.08); border-color: rgba(148, 163, 184, 0.38); color: #fecaca; }
+  :root[data-theme="dark"] .scan-pill.bull { background: rgba(16, 185, 129, 0.16); border-color: rgba(16, 185, 129, 0.45); color: #34d399; }
+  :root[data-theme="dark"] .scan-pill.bear { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
+  :root[data-theme="dark"] .scan-pill.cur { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+  :root[data-theme="dark"] .scan-pill.tf-tag { background: rgba(148, 163, 184, 0.16); border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
+  :root[data-theme="dark"] .scan-add-btn { background: rgba(56, 189, 248, 0.14) !important; border-color: rgba(56, 189, 248, 0.4) !important; color: #7dd3fc !important; }
+  :root[data-theme="dark"] .scan-add-btn:hover { background: rgba(56, 189, 248, 0.24) !important; border-color: rgba(56, 189, 248, 0.6) !important; }
+  :root[data-theme="dark"] .scan-op-seg button.active.op-and { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+  :root[data-theme="dark"] .scan-op-seg button.active.op-or { background: rgba(245, 158, 11, 0.22); color: #fbbf24; }
+  :root[data-theme="dark"] .scan-crit-rm:hover { background: rgba(239, 68, 68, 0.18); border-color: rgba(239, 68, 68, 0.45); color: #f87171; }
+  :root[data-theme="dark"] .scan-chk input[type="checkbox"] { accent-color: #38bdf8; }
+  :root[data-theme="dark"] .scan-more-btn { color: #7dd3fc; }
+  :root[data-theme="dark"] .scan-act-btn.active,
+  :root[data-theme="dark"] .scan-chain-bar { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+  :root[data-theme="dark"] .sync-resume-bar { background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+  :root[data-theme="dark"] .sync-mini-pill { background: rgba(56, 189, 248, 0.18) !important; border-color: rgba(56, 189, 248, 0.5) !important; color: #7dd3fc !important; }
+  :root[data-theme="dark"] .sync-mini-pill.paused { background: rgba(245, 158, 11, 0.2) !important; border-color: rgba(245, 158, 11, 0.5) !important; color: #fbbf24 !important; }
+  :root[data-theme="dark"] .syminfo-base-card { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.42); }
+  :root[data-theme="dark"] .syminfo-base-k { color: #7dd3fc; }
+  :root[data-theme="dark"] .syminfo-lev-note { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.42); color: #fcd34d; }
+  :root[data-theme="dark"] .vol-side-tabs { background: rgba(255, 255, 255, 0.92); }
 
 /* === 09-modals-responsive.css === */
   /* Correlation Chart Modal */
@@ -5295,46 +5308,44 @@
   }
 
   /* Dark mode for TradingView Android components */
-  @media (prefers-color-scheme: dark) {
-    body.android-app .tv-nav-btn.active,
-    body.android-app .tv-menu-val.on,
-    body.android-app .sym-close-btn {
-      color: #38bdf8;
-    }
-    body.android-app .tv-cb-ico.active,
-    body.android-app .tv-sh-btn.active,
-    body.android-app .tv-sh-pill.on {
-      background: rgba(56, 189, 248, 0.18);
-      border-color: rgba(56, 189, 248, 0.55);
-      color: #7dd3fc;
-    }
-    body.android-app .tv-draw-banner {
-      background: #1e293b;
-      border: 1px solid #334155;
-    }
-    body.android-app .tv-sheet {
-      box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.58);
-    }
-    body.android-app .tv-ov-full-btn,
-    body.android-app .tv-ov-ranges button.active {
-      background: rgba(56, 189, 248, 0.18);
-      border-color: rgba(56, 189, 248, 0.55);
-      color: #7dd3fc;
-    }
-    body.android-app .tv-ov-loading {
-      background: rgba(15, 23, 42, 0.72);
-    }
-    body.android-app .tv-ov-expand {
-      background: rgba(30, 41, 59, 0.92);
-      border-color: #334155;
-      color: #f8fafc;
-    }
-    body.android-app .tv-ov-base-card {
-      background: rgba(56, 189, 248, 0.12);
-      border-color: rgba(56, 189, 248, 0.42);
-    }
-    body.android-app .tv-ov-base-k { color: #7dd3fc; }
+  :root[data-theme="dark"] body.android-app .tv-nav-btn.active,
+  :root[data-theme="dark"] body.android-app .tv-menu-val.on,
+  :root[data-theme="dark"] body.android-app .sym-close-btn {
+    color: #38bdf8;
   }
+  :root[data-theme="dark"] body.android-app .tv-cb-ico.active,
+  :root[data-theme="dark"] body.android-app .tv-sh-btn.active,
+  :root[data-theme="dark"] body.android-app .tv-sh-pill.on {
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #7dd3fc;
+  }
+  :root[data-theme="dark"] body.android-app .tv-draw-banner {
+    background: #1e293b;
+    border: 1px solid #334155;
+  }
+  :root[data-theme="dark"] body.android-app .tv-sheet {
+    box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.58);
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-full-btn,
+  :root[data-theme="dark"] body.android-app .tv-ov-ranges button.active {
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #7dd3fc;
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-loading {
+    background: rgba(15, 23, 42, 0.72);
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-expand {
+    background: rgba(30, 41, 59, 0.92);
+    border-color: #334155;
+    color: #f8fafc;
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-base-card {
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.42);
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-base-k { color: #7dd3fc; }
 
 </style>
 </head>
@@ -5638,6 +5649,10 @@
           <button type="button" id="guide-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="guide" title="User Guide &amp; Manual (F1)" aria-label="User Guide">
             <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M6.3 6.3a1.85 1.85 0 0 1 3.55.75c0 1.15-1.85 1.45-1.85 2.55"/><circle cx="8" cy="11.75" r="0.65" fill="currentColor" stroke="none"/></svg>
             <span class="ctrl-lbl">User Guide</span><span class="ctrl-k">F1</span>
+          </button>
+          <button type="button" id="theme-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="theme" title="Theme: System · Click to switch (System / Light / Dark)" aria-label="Switch theme">
+            <svg id="theme-btn-ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5A5.5 5.5 0 0 1 8 13.5Z" fill="currentColor" stroke="none"/></svg>
+            <span class="ctrl-lbl" id="theme-btn-lbl">Theme: System</span>
           </button>
           <button type="button" id="lang-btn" class="icon-btn ctrl-item hide-embed" data-ctrl-id="lang" title="Switch language (English / 简体中文)" aria-label="Switch language">
             <span class="ctrl-short" id="lang-btn-short" style="font-size:11.5px;font-weight:700;letter-spacing:-0.02em;">EN</span>
@@ -31411,6 +31426,9 @@ ZYN|PTL LTD (Class A)|Q</script>
   const langBtn = document.getElementById("lang-btn");
   const langBtnShort = document.getElementById("lang-btn-short");
   const langBtnLbl = document.getElementById("lang-btn-lbl");
+  const themeBtn = document.getElementById("theme-btn");
+  const themeBtnIco = document.getElementById("theme-btn-ico");
+  const themeBtnLbl = document.getElementById("theme-btn-lbl");
   const tradesPanelBtn = document.getElementById("trades-panel-btn");
   const notesPanelBtn = document.getElementById("notes-panel-btn");
   const panelBtn = document.getElementById("panel-btn");
@@ -31574,7 +31592,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
 // === 00-core/storage.js ===
 
-  const SERVER_PERSISTED_KEYS = new Set(["tv.watchlists","tv.drawings","tv.alerts","tv.alertMuted","tv.maPeriods","tv.showMa","tv.maEnabled","tv.showMacd","tv.ind","tv.chartType","tv.proj","tv.paneFracs","tv.drawPrefs","tv.scaleMode","tv.signalMode","tv.wlFontSize","tv.wlDetails","tv.showAlerts","tv.sidePanel","tv.splitPanes","tv.adjDiv","tv.noteList","tv.fixAnomalies","tv.tradeHistory","tv.lang"]);
+  const SERVER_PERSISTED_KEYS = new Set(["tv.watchlists","tv.drawings","tv.alerts","tv.alertMuted","tv.maPeriods","tv.showMa","tv.maEnabled","tv.showMacd","tv.ind","tv.chartType","tv.proj","tv.paneFracs","tv.drawPrefs","tv.scaleMode","tv.signalMode","tv.wlFontSize","tv.wlDetails","tv.showAlerts","tv.sidePanel","tv.splitPanes","tv.adjDiv","tv.noteList","tv.fixAnomalies","tv.tradeHistory","tv.lang","tv.theme"]);
   const _srvInit = window.__SERVER_STATE__ && typeof window.__SERVER_STATE__ === "object" ? window.__SERVER_STATE__ : null;
   try { delete window.__SERVER_STATE__; } catch (_) {}
   const serverSyncEnabled = Boolean(_srvInit);
@@ -32101,6 +32119,13 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Unlink": "取消关联",
     "Fullscreen": "全屏显示",
     "User Guide": "使用指南",
+    "Theme": "主题模式",
+    "System": "跟随系统",
+    "Light": "浅色",
+    "Dark": "深色",
+    "Theme: System": "主题：跟随系统",
+    "Theme: Light": "主题：浅色",
+    "Theme: Dark": "主题：深色",
     "Syncing": "同步中",
     "Live": "实时",
     "Paused": "已暂停",
@@ -32857,7 +32882,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     "th-pop-sym", "th-pop-badge", "th-pop-desc", "th-pop-proxy-lbl",
     "th-pop-proxy-btn", "th-pop-open-px", "th-pop-open-dt", "th-pop-close-px",
     "th-pop-close-dt", "th-pop-pnl", "th-pop-pnl-pct", "th-pop-meta",
-    "lang-btn-short", "lang-btn-lbl", "state-sync-row",
+    "lang-btn-short", "lang-btn-lbl", "theme-btn-lbl", "state-sync-row",
   ]);
 
   function applyI18nToDom(root = document) {
@@ -32886,7 +32911,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     const withTitle = root.querySelectorAll("[title]");
     for (let i = 0; i < withTitle.length; i++) {
-      if (withTitle[i].id === "lang-btn") continue;
+      if (withTitle[i].id === "lang-btn" || withTitle[i].id === "theme-btn") continue;
       translateAttr(withTitle[i], "title", "i18nTitleEn");
     }
     const withPh = root.querySelectorAll("[placeholder]");
@@ -32915,9 +32940,128 @@ ZYN|PTL LTD (Class A)|Q</script>
     uiLang = norm;
     if (persist && changed) lsSet("tv.lang", uiLang);
     syncLangBtnUi();
+    if (typeof syncThemeBtnUi === "function") syncThemeBtnUi();
     applyI18nToDom(document);
     if (typeof _onLangChanged === "function") _onLangChanged();
   }
+
+// === 00-core/theme.js ===
+  // --- Theme Mode (System / Light / Dark) ---
+  const THEME_MODES = ["system", "light", "dark"];
+  function normalizeThemeMode(v) {
+    return v === "light" || v === "dark" ? v : "system";
+  }
+  let themeMode = normalizeThemeMode(lsGet("tv.theme", "system"));
+  const _themeDarkMql = typeof window.matchMedia === "function"
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+
+  function isDarkThemeActive() {
+    if (themeMode === "dark") return true;
+    if (themeMode === "light") return false;
+    return Boolean(_themeDarkMql && _themeDarkMql.matches);
+  }
+
+  function themeModeLabel(mode = themeMode) {
+    if (mode === "light") return "Light";
+    if (mode === "dark") return "Dark";
+    return "System";
+  }
+
+  function _setSvgIcon(svgEl, mode) {
+    if (!svgEl) return;
+    svgEl.textContent = "";
+    const NS = "http://www.w3.org/2000/svg";
+    const add = (tag, attrs) => {
+      const el = document.createElementNS(NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      svgEl.appendChild(el);
+    };
+    if (mode === "light") {
+      // Sun icon
+      add("circle", { cx: "8", cy: "8", r: "3.1" });
+      add("path", { d: "M8 1.6v1.7M8 12.7v1.7M1.6 8h1.7M12.7 8h1.7M3.5 3.5l1.2 1.2M11.3 11.3l1.2 1.2M12.5 3.5l-1.2 1.2M4.7 11.3l-1.2 1.2" });
+    } else if (mode === "dark") {
+      // Crescent moon icon
+      add("path", { d: "M12.8 9.9A5.2 5.2 0 0 1 6.1 3.2a5.5 5.5 0 1 0 6.7 6.7z" });
+    } else {
+      // System / auto half-contrast circle icon
+      add("circle", { cx: "8", cy: "8", r: "5.5" });
+      add("path", { d: "M8 2.5A5.5 5.5 0 0 1 8 13.5Z", fill: "currentColor", stroke: "none" });
+    }
+  }
+
+  function syncThemeBtnUi(isBoot = false) {
+    const lblEn = themeModeLabel(themeMode);
+    const lblZh = themeMode === "light" ? "\u6d45\u8272" : themeMode === "dark" ? "\u6df1\u8272" : "\u8ddf\u968f\u7cfb\u7edf";
+    if (themeBtn) {
+      themeBtn.classList.toggle("active", themeMode !== "system");
+      themeBtn.setAttribute("aria-pressed", String(themeMode !== "system"));
+      themeBtn.title = isZh()
+        ? `\u4e3b\u9898\u6a21\u5f0f\uff1a${lblZh} \u00b7 \u70b9\u51fb\u5207\u6362\uff08\u8ddf\u968f\u7cfb\u7edf / \u6d45\u8272 / \u6df1\u8272\uff09`
+        : `Theme: ${lblEn} \u00b7 Click to switch (System / Light / Dark)`;
+    }
+    _setSvgIcon(themeBtnIco, themeMode);
+    if (themeBtnLbl) {
+      themeBtnLbl.textContent = isZh() ? `\u4e3b\u9898\uff1a${lblZh}` : `Theme: ${lblEn}`;
+    }
+    if (!isBoot && typeof syncMoreBtnIndicator === "function") syncMoreBtnIndicator();
+  }
+
+  function applyThemeToDom(isBoot = false) {
+    const dark = isDarkThemeActive();
+    const root = document.documentElement;
+    root.setAttribute("data-theme-mode", themeMode);
+    root.setAttribute("data-theme", dark ? "dark" : "light");
+    const csMeta = document.querySelector('meta[name="color-scheme"]');
+    if (csMeta) csMeta.setAttribute("content", themeMode === "system" ? "light dark" : (dark ? "dark" : "light"));
+    const tcMeta = document.querySelector('meta[name="theme-color"]');
+    if (tcMeta) tcMeta.setAttribute("content", dark ? "#14171c" : "#ffffff");
+    try {
+      if (window.MyTradingGearsAndroid && typeof window.MyTradingGearsAndroid.setSystemBarTheme === "function") {
+        window.MyTradingGearsAndroid.setSystemBarTheme(themeMode);
+      }
+    } catch (_) {}
+    if (!isBoot && typeof scheduleAndroidOverviewDraw === "function") scheduleAndroidOverviewDraw();
+  }
+
+  function setThemeMode(nextMode, persist = true, notify = false) {
+    const norm = normalizeThemeMode(nextMode);
+    const changed = norm !== themeMode;
+    themeMode = norm;
+    if (persist && changed) lsSet("tv.theme", themeMode);
+    applyThemeToDom(false);
+    syncThemeBtnUi(false);
+    if (typeof renderTvMenuView === "function" && typeof tvMenuViewEl !== "undefined" && tvMenuViewEl && !tvMenuViewEl.hidden) {
+      renderTvMenuView();
+    }
+    if (notify && typeof showToast === "function") {
+      showToast(`Theme: ${themeModeLabel(themeMode)}`);
+    }
+  }
+
+  function cycleThemeMode() {
+    const idx = THEME_MODES.indexOf(themeMode);
+    const next = THEME_MODES[(idx + 1) % THEME_MODES.length];
+    setThemeMode(next, true, true);
+  }
+
+  if (_themeDarkMql) {
+    const onOsThemeChange = () => {
+      if (themeMode === "system") {
+        applyThemeToDom(false);
+        syncThemeBtnUi(false);
+      }
+    };
+    if (typeof _themeDarkMql.addEventListener === "function") {
+      _themeDarkMql.addEventListener("change", onOsThemeChange);
+    } else if (typeof _themeDarkMql.addListener === "function") {
+      _themeDarkMql.addListener(onOsThemeChange);
+    }
+  }
+
+  applyThemeToDom(true);
+  syncThemeBtnUi(true);
 
 // === 00-core/state.js ===
   let autoScale = true;
@@ -54579,6 +54723,12 @@ ZYN|PTL LTD (Class A)|Q</script>
   if (guideBtn) {
     guideBtn.addEventListener("click", () => openUserGuide());
   }
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      closeAllPopovers();
+      cycleThemeMode();
+    });
+  }
   if (langBtn) {
     langBtn.addEventListener("click", () => {
       closeAllPopovers();
@@ -59162,7 +59312,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     "tv.maPeriods", "tv.showMa", "tv.maEnabled", "tv.showMacd",
     "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
-    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang",
+    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang", "tv.theme",
   ];
   function snapshotLsKeys() {
     for (const k of SYNCED_LS_KEYS) lastSeenLsRaw.set(k, readLsRaw(k));
@@ -59256,6 +59406,9 @@ ZYN|PTL LTD (Class A)|Q</script>
         break;
       case "tv.lang":
         setUiLang(lsGet("tv.lang", "en"), false);
+        break;
+      case "tv.theme":
+        setThemeMode(lsGet("tv.theme", "system"), false, false);
         break;
       case "tv.scaleMode":
         if (compareList.length === 0) setScale(loadSavedScaleMode(), false);
@@ -70969,6 +71122,12 @@ ZYN|PTL LTD (Class A)|Q</script>
           renderTvMenuView();
         },
       },
+      {
+        label: "Theme",
+        val: typeof themeModeLabel === "function" ? themeModeLabel(themeMode) : "System",
+        on: typeof themeMode !== "undefined" && themeMode !== "system",
+        onClick: () => { if (typeof cycleThemeMode === "function") cycleThemeMode(); renderTvMenuView(); },
+      },
       { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
       { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
     ]);
@@ -71637,7 +71796,14 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       const days = Array.from(byDay.keys()).sort();
       let pickIdx = days.length - 1;
-      // If a brand-new pre-market day only has 1 bar, keep it unless empty; if previous day exists use its close as prevClose
+      // Skip stray weekend/single-bar ghost artifacts when a real prior session exists
+      while (pickIdx > 0) {
+        const dIso = days[pickIdx];
+        const arr = byDay.get(dIso) || [];
+        const wd = new Date(dIso + "T12:00:00Z").getUTCDay();
+        if (wd === 0 || wd === 6 || arr.length < 2) { pickIdx--; continue; }
+        break;
+      }
       const sessDay = days[pickIdx];
       const sessPts = byDay.get(sessDay) || [];
       let prevDayClose = NaN;
@@ -72175,7 +72341,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     const gridCol = cs.getPropertyValue("--grid").trim() || "#e2e8f0";
     const mutedCol = cs.getPropertyValue("--muted").trim() || "#64748b";
     const textCol = cs.getPropertyValue("--text").trim() || "#0f172a";
-    const isDark = Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const isDark = typeof isDarkThemeActive === "function"
+      ? isDarkThemeActive()
+      : Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
 
     ctx.fillStyle = bgCol;
     ctx.fillRect(0, 0, cssW, cssH);

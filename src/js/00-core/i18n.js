@@ -95,6 +95,13 @@
     "Unlink": "取消关联",
     "Fullscreen": "全屏显示",
     "User Guide": "使用指南",
+    "Theme": "主题模式",
+    "System": "跟随系统",
+    "Light": "浅色",
+    "Dark": "深色",
+    "Theme: System": "主题：跟随系统",
+    "Theme: Light": "主题：浅色",
+    "Theme: Dark": "主题：深色",
     "Syncing": "同步中",
     "Live": "实时",
     "Paused": "已暂停",
@@ -851,7 +858,7 @@
     "th-pop-sym", "th-pop-badge", "th-pop-desc", "th-pop-proxy-lbl",
     "th-pop-proxy-btn", "th-pop-open-px", "th-pop-open-dt", "th-pop-close-px",
     "th-pop-close-dt", "th-pop-pnl", "th-pop-pnl-pct", "th-pop-meta",
-    "lang-btn-short", "lang-btn-lbl", "state-sync-row",
+    "lang-btn-short", "lang-btn-lbl", "theme-btn-lbl", "state-sync-row",
   ]);
 
   function applyI18nToDom(root = document) {
@@ -880,7 +887,7 @@
     }
     const withTitle = root.querySelectorAll("[title]");
     for (let i = 0; i < withTitle.length; i++) {
-      if (withTitle[i].id === "lang-btn") continue;
+      if (withTitle[i].id === "lang-btn" || withTitle[i].id === "theme-btn") continue;
       translateAttr(withTitle[i], "title", "i18nTitleEn");
     }
     const withPh = root.querySelectorAll("[placeholder]");
@@ -909,6 +916,7 @@
     uiLang = norm;
     if (persist && changed) lsSet("tv.lang", uiLang);
     syncLangBtnUi();
+    if (typeof syncThemeBtnUi === "function") syncThemeBtnUi();
     applyI18nToDom(document);
     if (typeof _onLangChanged === "function") _onLangChanged();
   }

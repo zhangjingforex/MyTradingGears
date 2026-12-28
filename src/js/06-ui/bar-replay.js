@@ -563,6 +563,12 @@
   if (guideBtn) {
     guideBtn.addEventListener("click", () => openUserGuide());
   }
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      closeAllPopovers();
+      cycleThemeMode();
+    });
+  }
   if (langBtn) {
     langBtn.addEventListener("click", () => {
       closeAllPopovers();

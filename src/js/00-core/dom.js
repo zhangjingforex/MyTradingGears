@@ -101,6 +101,9 @@
   const langBtn = document.getElementById("lang-btn");
   const langBtnShort = document.getElementById("lang-btn-short");
   const langBtnLbl = document.getElementById("lang-btn-lbl");
+  const themeBtn = document.getElementById("theme-btn");
+  const themeBtnIco = document.getElementById("theme-btn-ico");
+  const themeBtnLbl = document.getElementById("theme-btn-lbl");
   const tradesPanelBtn = document.getElementById("trades-panel-btn");
   const notesPanelBtn = document.getElementById("notes-panel-btn");
   const panelBtn = document.getElementById("panel-btn");

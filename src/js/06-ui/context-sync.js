@@ -201,7 +201,7 @@
     "tv.maPeriods", "tv.showMa", "tv.maEnabled", "tv.showMacd",
     "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
-    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang",
+    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang", "tv.theme",
   ];
   function snapshotLsKeys() {
     for (const k of SYNCED_LS_KEYS) lastSeenLsRaw.set(k, readLsRaw(k));
@@ -295,6 +295,9 @@
         break;
       case "tv.lang":
         setUiLang(lsGet("tv.lang", "en"), false);
+        break;
+      case "tv.theme":
+        setThemeMode(lsGet("tv.theme", "system"), false, false);
         break;
       case "tv.scaleMode":
         if (compareList.length === 0) setScale(loadSavedScaleMode(), false);

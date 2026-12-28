@@ -35,6 +35,7 @@ PERSISTED_STATE_KEYS: tuple[str, ...] = (
     "tv.fixAnomalies",
     "tv.tradeHistory",
     "tv.lang",
+    "tv.theme",
 )
 
 ALLOWED_STATE_KEYS: frozenset[str] = frozenset(PERSISTED_STATE_KEYS)

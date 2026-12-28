@@ -1329,43 +1329,41 @@
   }
 
   /* Dark mode for TradingView Android components */
-  @media (prefers-color-scheme: dark) {
-    body.android-app .tv-nav-btn.active,
-    body.android-app .tv-menu-val.on,
-    body.android-app .sym-close-btn {
-      color: #38bdf8;
-    }
-    body.android-app .tv-cb-ico.active,
-    body.android-app .tv-sh-btn.active,
-    body.android-app .tv-sh-pill.on {
-      background: rgba(56, 189, 248, 0.18);
-      border-color: rgba(56, 189, 248, 0.55);
-      color: #7dd3fc;
-    }
-    body.android-app .tv-draw-banner {
-      background: #1e293b;
-      border: 1px solid #334155;
-    }
-    body.android-app .tv-sheet {
-      box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.58);
-    }
-    body.android-app .tv-ov-full-btn,
-    body.android-app .tv-ov-ranges button.active {
-      background: rgba(56, 189, 248, 0.18);
-      border-color: rgba(56, 189, 248, 0.55);
-      color: #7dd3fc;
-    }
-    body.android-app .tv-ov-loading {
-      background: rgba(15, 23, 42, 0.72);
-    }
-    body.android-app .tv-ov-expand {
-      background: rgba(30, 41, 59, 0.92);
-      border-color: #334155;
-      color: #f8fafc;
-    }
-    body.android-app .tv-ov-base-card {
-      background: rgba(56, 189, 248, 0.12);
-      border-color: rgba(56, 189, 248, 0.42);
-    }
-    body.android-app .tv-ov-base-k { color: #7dd3fc; }
+  :root[data-theme="dark"] body.android-app .tv-nav-btn.active,
+  :root[data-theme="dark"] body.android-app .tv-menu-val.on,
+  :root[data-theme="dark"] body.android-app .sym-close-btn {
+    color: #38bdf8;
   }
+  :root[data-theme="dark"] body.android-app .tv-cb-ico.active,
+  :root[data-theme="dark"] body.android-app .tv-sh-btn.active,
+  :root[data-theme="dark"] body.android-app .tv-sh-pill.on {
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #7dd3fc;
+  }
+  :root[data-theme="dark"] body.android-app .tv-draw-banner {
+    background: #1e293b;
+    border: 1px solid #334155;
+  }
+  :root[data-theme="dark"] body.android-app .tv-sheet {
+    box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.58);
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-full-btn,
+  :root[data-theme="dark"] body.android-app .tv-ov-ranges button.active {
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.55);
+    color: #7dd3fc;
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-loading {
+    background: rgba(15, 23, 42, 0.72);
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-expand {
+    background: rgba(30, 41, 59, 0.92);
+    border-color: #334155;
+    color: #f8fafc;
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-base-card {
+    background: rgba(56, 189, 248, 0.12);
+    border-color: rgba(56, 189, 248, 0.42);
+  }
+  :root[data-theme="dark"] body.android-app .tv-ov-base-k { color: #7dd3fc; }

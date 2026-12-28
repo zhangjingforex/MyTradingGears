@@ -235,7 +235,14 @@
       }
       const days = Array.from(byDay.keys()).sort();
       let pickIdx = days.length - 1;
-      // If a brand-new pre-market day only has 1 bar, keep it unless empty; if previous day exists use its close as prevClose
+      // Skip stray weekend/single-bar ghost artifacts when a real prior session exists
+      while (pickIdx > 0) {
+        const dIso = days[pickIdx];
+        const arr = byDay.get(dIso) || [];
+        const wd = new Date(dIso + "T12:00:00Z").getUTCDay();
+        if (wd === 0 || wd === 6 || arr.length < 2) { pickIdx--; continue; }
+        break;
+      }
       const sessDay = days[pickIdx];
       const sessPts = byDay.get(sessDay) || [];
       let prevDayClose = NaN;
@@ -773,7 +780,9 @@
     const gridCol = cs.getPropertyValue("--grid").trim() || "#e2e8f0";
     const mutedCol = cs.getPropertyValue("--muted").trim() || "#64748b";
     const textCol = cs.getPropertyValue("--text").trim() || "#0f172a";
-    const isDark = Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    const isDark = typeof isDarkThemeActive === "function"
+      ? isDarkThemeActive()
+      : Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
 
     ctx.fillStyle = bgCol;
     ctx.fillRect(0, 0, cssW, cssH);
