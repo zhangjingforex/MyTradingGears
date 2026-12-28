@@ -340,15 +340,26 @@
     // Check persistent IndexedDB (and optional local server cache) for ALL providers
     const wantDVer = dailyHistVerFor(sym);
     const requireDVer = usesAltBars(sym);
+    let forceReplaceIdb = Boolean(forceRefresh || requireDVer);
     let idbRec = null;
     try {
       idbRec = await idbGetRecord("daily", sym.id);
+      if (idbRec && hasFuturesDailyGhostInfection(sym, idbRec.rows)) {
+        idbRec = null;
+        forceReplaceIdb = true;
+      }
       if (requireDVer && idbRec && idbRec.histVer !== wantDVer) idbRec = null;
       if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("daily", sym.id, signal);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireDVer || srvRec.histVer === wantDVer)) {
+        if (
+          srvRec &&
+          Array.isArray(srvRec.rows) &&
+          srvRec.rows.length &&
+          (!requireDVer || srvRec.histVer === wantDVer) &&
+          !hasFuturesDailyGhostInfection(sym, srvRec.rows)
+        ) {
           idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("daily", srvRec, requireDVer);
+          if (saveToIdb) idbPutRawRecord("daily", srvRec, forceReplaceIdb);
         }
       }
     } catch (_) {}
@@ -416,7 +427,7 @@
       if (!usedAlt) {
         const isDelta = !forceRefresh && idbFull && idbRows.length > 0;
         const startStr = isDelta
-          ? addDaysIso(idbRows[idbRows.length - 1][0], -3).replace(/-/g, "") + "000000"
+          ? addDaysIso(idbRows[idbRows.length - 1][0], -7).replace(/-/g, "") + "000000"
           : CNBC_DAILY_EARLIEST;
         const endIso = addDaysIso(today, 2).replace(/-/g, "") + "000000";
         const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", signal);
@@ -615,9 +626,9 @@
             fullyLoaded: Boolean(didFull || (idbRec && idbRec.fullyLoaded)),
             histVer: wantDVer,
             savedMs: Date.now(),
-            overwrite: Boolean(forceRefresh || requireDVer),
+            overwrite: forceReplaceIdb,
           };
-          await idbPutRawRecord("daily", rec, Boolean(forceRefresh || requireDVer));
+          await idbPutRawRecord("daily", rec, forceReplaceIdb);
           if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
           if (typeof saveDailyIndicatorsForSymbol === "function") {
             await saveDailyIndicatorsForSymbol(sym, rows, altFixesMap, divInfo, cleanRows).catch(() => {});

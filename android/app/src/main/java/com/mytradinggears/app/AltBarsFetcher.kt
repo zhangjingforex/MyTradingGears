@@ -38,7 +38,7 @@ object AltBarsFetcher {
             yahooSym = "RTY=F",
             backfillYahooSym = "^RUT",
             tvFallbackSym = "CAPITALCOM:RTY",
-            histVer = 3
+            histVer = 4
         )
     )
 
@@ -46,6 +46,7 @@ object AltBarsFetcher {
     private data class HourlyAcc(val o: Double, var h: Double, var l: Double, var c: Double, var v: Double)
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+    private val backfillCache = ConcurrentHashMap<String, JSONArray>()
     private val keyLocks = ConcurrentHashMap<String, Any>()
     private val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd", Locale.US)
 
@@ -94,8 +95,23 @@ object AltBarsFetcher {
                     var src = "Yahoo (${spec.yahooSym})"
                     if (gran == "daily" && spec.backfillYahooSym.isNotEmpty()) {
                         try {
-                            val bf = fetchYahooChartRows(spec.backfillYahooSym, "daily", dropVolume = true)
-                            if (bf.length() > 0) {
+                            val cutoff = rows.optJSONArray(0)?.optString(0) ?: ""
+                            val bfKey = "${spec.backfillYahooSym}|$cutoff"
+                            var bf = backfillCache[bfKey]
+                            if (bf == null) {
+                                val rawBf = fetchYahooChartRows(spec.backfillYahooSym, "daily", dropVolume = true)
+                                val trimmed = JSONArray()
+                                for (i in 0 until rawBf.length()) {
+                                    val r = rawBf.optJSONArray(i) ?: continue
+                                    val d = r.optString(0)
+                                    if (d.isNotEmpty() && (cutoff.isEmpty() || d < cutoff)) trimmed.put(r)
+                                }
+                                if (trimmed.length() > 0) {
+                                    backfillCache[bfKey] = trimmed
+                                    bf = trimmed
+                                }
+                            }
+                            if (bf != null && bf.length() > 0) {
                                 rows = mergeBackfillDailyRows(rows, bf)
                                 src = "Yahoo (${spec.yahooSym} + ${spec.backfillYahooSym})"
                             }
@@ -246,6 +262,7 @@ object AltBarsFetcher {
                 val lo = min(min(o, c), min(h, l))
                 val vRaw = if (!dropVolume && vols != null && i < vols.length() && !vols.isNull(i)) vols.optDouble(i, 0.0) else 0.0
                 val v = if (vRaw.isFinite() && vRaw >= 0.0) vRaw else 0.0
+                if (!dropVolume && v == 0.0 && (dIso.endsWith("-01-01") || dIso.endsWith("-07-04") || dIso.endsWith("-12-25"))) continue
                 byDate[dIso] = JSONArray().put(dIso).put(o).put(hi).put(lo).put(c).put(v)
             }
             val out = JSONArray()
@@ -270,6 +287,14 @@ object AltBarsFetcher {
             val lo = min(min(o, c), min(h, l))
             val vRaw = if (!dropVolume && vols != null && i < vols.length() && !vols.isNull(i)) vols.optDouble(i, 0.0) else 0.0
             val v = if (vRaw.isFinite() && vRaw >= 0.0) vRaw else 0.0
+            val zdtH = Instant.ofEpochSecond(hrTs).atZone(zone)
+            val dow = zdtH.dayOfWeek
+            val hr = zdtH.hour
+            val isClosed = (dow == DayOfWeek.SATURDAY) ||
+                (dow == DayOfWeek.FRIDAY && hr >= 17) ||
+                (dow == DayOfWeek.SUNDAY && hr < 18) ||
+                (hr == 17)
+            if (isClosed && (hi == lo || v <= 10.0)) continue
             val prev = byHr[hrTs]
             if (prev != null) {
                 if (hi > prev.h) prev.h = hi

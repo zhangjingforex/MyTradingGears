@@ -105,9 +105,9 @@
         }
       }
 
-      if (!usedAlt) {
+      if (!usedAlt && !(altMode && DAILY.length > 0)) {
         const startStr = isDelta
-          ? addDaysIso(DAILY[DAILY.length - 1][0], -3).replace(/-/g, "") + "000000"
+          ? addDaysIso(DAILY[DAILY.length - 1][0], -7).replace(/-/g, "") + "000000"
           : CNBC_DAILY_EARLIEST;
         const endIso = addDaysIso(utcTodayIso(), 2).replace(/-/g, "") + "000000";
         const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1D", startStr, endIso, "EST5EDT", controller.signal);
@@ -164,8 +164,9 @@
           }
         }
 
-        if (!rows.length && sym.kind === "fut") {
+        if (!isDelta && DAILY.length === 0 && !rows.length && sym.kind === "fut") {
           // Back-month & some micro futures on CNBC only publish 1H bars (no 1D series); roll up recent 1H bars.
+          // Never run this on delta refreshes (holiday weekends return 0 daily bars) and filter weekend/holiday flat ticks.
           const hEnd = formatCnbcTs(nowHourTs() + HOUR_SEC, true);
           const hStart = formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, nowHourTs() - CNBC_HOURLY_CHUNK_SEC), true);
           try {
@@ -182,7 +183,10 @@
               const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
               const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
               const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+              if (h === l && v <= 5) continue;
               const dk = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
+              const wd = new Date(Date.UTC(Number(dk.slice(0, 4)), Number(dk.slice(5, 7)) - 1, Number(dk.slice(8, 10)))).getUTCDay();
+              if (wd === 0 || wd === 6 || dk.endsWith("-12-25") || dk.endsWith("-01-01")) continue;
               const cur = byDay.get(dk);
               if (!cur) byDay.set(dk, [dk, o, h, l, c, v]);
               else {
@@ -207,7 +211,10 @@
         return;
       }
 
-      if (rows.length) upsertDailyCandles(rows, true, false);
+      if (rows.length) {
+        if (usedAlt) replaceDailyCandles(rows, true, false);
+        else upsertDailyCandles(rows, true, false);
+      }
       dailyFullyLoaded = true;
       if (needsDivAdjust(sym)) syncAdjBtn();
       dailyProgress = "";
@@ -322,12 +329,12 @@
           if (controller.signal.aborted || activeSymbol.id !== symId) return false;
           if (altRes && altRes.rows.length) {
             const rows = altRes.rows;
-            hourlyEarliestTs = hourlyEarliestTs === null ? rows[0][0] : Math.min(hourlyEarliestTs, rows[0][0]);
-            hourlyLatestTs = Math.max(hourlyLatestTs || 0, curHour, rows[rows.length - 1][0]);
+            hourlyEarliestTs = rows[0][0];
+            hourlyLatestTs = Math.max(curHour, rows[rows.length - 1][0]);
             hourlyExhausted = Boolean(altRes.exhausted);
             lastHourlyRestSyncMs = startedMs;
             if (!lastSyncTime) lastSyncTime = formatLocalClock(new Date());
-            upsertHourlyCandles(rows, true, false);
+            replaceHourlyCandles(rows, true, false);
             if (isHourly(timeframe) && N > 0) refreshTitle(true);
             hourlyProgress = "";
             pendingZoomSpan = null;
@@ -338,6 +345,11 @@
           }
         } catch (_) {
           if (controller.signal.aborted || activeSymbol.id !== symId) return false;
+        }
+        if (HOURLY.length > 0) {
+          hourlyProgress = "";
+          scheduleDraw();
+          return true;
         }
       }
 

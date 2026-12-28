@@ -1155,7 +1155,7 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
         from py import alt_bars_feeds as abf
         from py import crypto_index_feeds as cif
 
-        # 1. Daily Yahoo parsing: NY timezone mapping, weekend skip, bad-bar skip, drop_volume
+        # 1. Daily Yahoo parsing: NY timezone mapping, weekend skip, holiday V=0 skip, bad-bar skip, drop_volume
         daily_payload = {
             "chart": {
                 "result": [{
@@ -1164,15 +1164,16 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
                         1499659200,  # 2017-07-10 00:00 EDT (Mon)
                         1499745600,  # 2017-07-11 00:00 EDT (Tue)
                         1500091200,  # 2017-07-15 00:00 EDT (Sat -> must skip)
+                        1751601600,  # 2025-07-04 00:00 EDT (July 4 holiday V=0 -> must skip)
                         1499832000,  # 2017-07-12 00:00 EDT (Wed, null close -> must skip)
                     ],
                     "indicators": {
                         "quote": [{
-                            "open": [1416.4, 1408.6, 1420.0, 1413.5],
-                            "high": [1419.3, 1414.1, 1425.0, 1432.8],
-                            "low": [1403.7, 1400.0, 1415.0, 1411.6],
-                            "close": [1408.7, 1413.1, 1422.0, None],
-                            "volume": [2658, 5843, 10, 5998],
+                            "open": [1416.4, 1408.6, 1420.0, 2262.0, 1413.5],
+                            "high": [1419.3, 1414.1, 1425.0, 2262.0, 1432.8],
+                            "low": [1403.7, 1400.0, 1415.0, 2235.7, 1411.6],
+                            "close": [1408.7, 1413.1, 1422.0, 2239.0, None],
+                            "volume": [2658, 5843, 10, 0, 5998],
                         }]
                     },
                 }]
@@ -1182,9 +1183,9 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
         self.assertEqual([r[0] for r in d_rows], ["2017-07-10", "2017-07-11"])
         self.assertEqual(d_rows[0][5], 2658.0)
         d_novol = abf.parse_yahoo_chart_payload(daily_payload, "daily", drop_volume=True, now_ts=1800000000)
-        self.assertEqual([r[5] for r in d_novol], [0.0, 0.0])
+        self.assertEqual([r[5] for r in d_novol], [0.0, 0.0, 0.0])
 
-        # 2. Hourly Yahoo parsing: merges :30 early-close bar and trailing live tick (:07) into UTC hour buckets
+        # 2. Hourly Yahoo parsing: merges :30 early-close bar and trailing live tick (:07), skips 17:00 ET CME closed-hour flat tick
         hourly_payload = {
             "chart": {
                 "result": [{
@@ -1193,20 +1194,21 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
                         1798484400,       # 14:00 EST
                         1798488000,       # 15:00 EST
                         1798488000 + 420, # 15:07 EST live tick -> merges into 15:00
+                        1798495200,       # 17:00 EST CME maintenance flat tick V=1 -> must skip
                     ],
                     "indicators": {
                         "quote": [{
-                            "open": [2710.1, 2711.9, 2711.4],
-                            "high": [2712.0, 2712.5, 2713.2],
-                            "low": [2709.5, 2711.0, 2710.8],
-                            "close": [2711.8, 2711.4, 2712.9],
-                            "volume": [5812, 839, 120],
+                            "open": [2710.1, 2711.9, 2711.4, 2712.9],
+                            "high": [2712.0, 2712.5, 2713.2, 2712.9],
+                            "low": [2709.5, 2711.0, 2710.8, 2712.9],
+                            "close": [2711.8, 2711.4, 2712.9, 2712.9],
+                            "volume": [5812, 839, 120, 1],
                         }]
                     },
                 }]
             }
         }
-        h_rows = abf.parse_yahoo_chart_payload(hourly_payload, "hourly", now_ts=1798489000)
+        h_rows = abf.parse_yahoo_chart_payload(hourly_payload, "hourly", now_ts=1798499000)
         self.assertEqual(len(h_rows), 2)
         self.assertEqual(h_rows[1][0], 1798488000)
         self.assertEqual(h_rows[1][1], 2711.9)  # first open kept
@@ -1246,7 +1248,7 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
         syms = {str(s["id"]): s for s in data_sync.load_all_symbols(ROOT, scope="comm_fut", include_live_coinbase=False)}
         self.assertIn("FUT:RTY1!", syms)
         self.assertEqual(syms["FUT:RTY1!"].get("alt_bars_id"), "FUT:RTY1!")
-        self.assertEqual(syms["FUT:RTY1!"].get("hist_ver"), 3)
+        self.assertEqual(syms["FUT:RTY1!"].get("hist_ver"), 4)
 
         fake_daily = {
             "symbol": "FUT:RTY1!",
@@ -1259,7 +1261,7 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
                 ["2026-12-28", 2714.1, 2722.0, 2703.9, 2711.4, 72309.0],
             ],
             "exhausted": True,
-            "histVer": 3,
+            "histVer": 4,
             "fetchedMs": 1798488000000,
         }
         fake_hourly = {
@@ -1268,7 +1270,7 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
             "source": "Yahoo (RTY=F)",
             "rows": [[1798488000 - i * 3600, 2710.0, 2715.0, 2705.0, 2712.0, 5000.0] for i in range(60, -1, -1)],
             "exhausted": True,
-            "histVer": 3,
+            "histVer": 4,
             "fetchedMs": 1798488000000,
         }
 
@@ -1289,21 +1291,21 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
                         self.assertEqual(resp.status, 200)
                         got = json.loads(resp.read().decode("utf-8"))
                     self.assertEqual(got["symbol"], "FUT:RTY1!")
-                    self.assertEqual(got["histVer"], 3)
+                    self.assertEqual(got["histVer"], 4)
                     self.assertEqual(len(got["rows"]), 4)
 
                     with self.assertRaises(urllib.error.HTTPError) as ctx:
                         opener.open(f"{base}/api/alt-bars?id=US%3AAAPL&gran=daily", timeout=5)
                     self.assertEqual(ctx.exception.code, 400)
 
-                    # Seed stale histVer=2 corrupt CNBC record (with Dec 25 ghost bar & stale altFixes)
+                    # Seed stale histVer=3 infected record (with Dec 25/26 ghost bars & stale altFixes)
                     httpd.candles.put(
                         "FUT:RTY1!",
                         "daily",
-                        [["2026-12-24", 2712.3, 2728.2, 2706.7, 2719.5, 65528], ["2026-12-25", 2718.5, 2718.5, 2718.5, 2718.5, 3]],
+                        [["2026-12-24", 2712.3, 2728.2, 2706.7, 2719.5, 65528], ["2026-12-25", 2718.5, 2718.5, 2718.5, 2718.5, 3], ["2026-12-26", 2718.5, 2718.5, 2718.5, 2718.5, 2]],
                         alt_fixes=[["2026-04-21", [2800.0, 2810.0, 2790.0, 2805.0, 100.0, "old"]]],
                         fully_loaded=True,
-                        hist_ver=2,
+                        hist_ver=3,
                         saved_ms=int(time.time() * 1000),
                     )
                     httpd.candles.put(
@@ -1312,19 +1314,19 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
                         [[1798484400, 2710.0, 2711.0, 2709.0, 2710.5, 100]],
                         fully_loaded=True,
                         exhausted=True,
-                        hist_ver=2,
+                        hist_ver=3,
                         saved_ms=int(time.time() * 1000),
                     )
 
-                    # Non-forced incremental sync MUST upgrade stale histVer=2 -> histVer=3 and wipe ghost bar / old altFixes
+                    # Non-forced incremental sync MUST upgrade stale histVer=3 -> histVer=4 and wipe ghost bars / old altFixes
                     status, detail = data_sync.sync_symbol_to_store(httpd.candles, syms["FUT:RTY1!"], tf_mode="all", force=False)
                     self.assertEqual(status, "ok", detail)
                     d_rec = httpd.candles.get("FUT:RTY1!", "daily")
                     h_rec = httpd.candles.get("FUT:RTY1!", "hourly")
-                    self.assertEqual(d_rec["histVer"], 3)
+                    self.assertEqual(d_rec["histVer"], 4)
                     self.assertEqual([r[0] for r in d_rec["rows"]], ["2015-06-01", "2026-04-21", "2026-12-24", "2026-12-28"])
                     self.assertNotIn("altFixes", d_rec)
-                    self.assertEqual(h_rec["histVer"], 3)
+                    self.assertEqual(h_rec["histVer"], 4)
                     self.assertEqual(len(h_rec["rows"]), 61)
             finally:
                 httpd.shutdown()

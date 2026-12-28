@@ -40,9 +40,12 @@ ALT_BARS_SPECS: dict[str, dict[str, object]] = {
         "yahoo_sym": "RTY=F",
         "backfill_yahoo_sym": "^RUT",
         "tv_fallback_sym": "CAPITALCOM:RTY",
-        "hist_ver": 3,
+        "hist_ver": 4,
     },
 }
+
+_STATIC_BACKFILL_LOCK = threading.Lock()
+_STATIC_BACKFILL_CACHE: dict[str, list[list]] = {}
 
 ALL_SUPPORTED_ALT_BARS_IDS: frozenset[str] = frozenset(ALT_BARS_SPECS.keys())
 
@@ -152,6 +155,8 @@ def parse_yahoo_chart_payload(
       hi = max(o, h, lo, c)
       lw = min(o, h, lo, c)
       v = 0.0 if drop_volume else (v_raw if (math.isfinite(v_raw) and v_raw >= 0) else 0.0)
+      if not drop_volume and v == 0.0 and d_iso[5:] in ("01-01", "07-04", "12-25"):
+        continue
       by_date[d_iso] = [d_iso, o, hi, lw, c, v]
     return [by_date[k] for k in sorted(by_date.keys())]
 
@@ -177,6 +182,12 @@ def parse_yahoo_chart_payload(
     hi = max(o, h, lo, c)
     lw = min(o, h, lo, c)
     v = 0.0 if drop_volume else (v_raw if (math.isfinite(v_raw) and v_raw >= 0) else 0.0)
+    # Skip stray CME maintenance/weekend closed-hour flat or tiny-volume ticks (17:00 ET, Sat, Sun < 18:00 ET, Fri >= 17:00 ET)
+    h_dt = dt.datetime.fromtimestamp(hr_ts, tz=tz)
+    wd_h = h_dt.weekday()
+    hr_h = h_dt.hour
+    if (wd_h == 5 or (wd_h == 4 and hr_h >= 17) or (wd_h == 6 and hr_h < 18) or hr_h == 17) and (hi == lw or v <= 10.0):
+      continue
     prev = by_hr.get(hr_ts)
     if prev is not None:
       prev[2] = max(prev[2], hi)
@@ -239,7 +250,16 @@ def fetch_alt_bars(sym_id: str, gran: str = "daily", *, timeout: float = 14.0) -
         src = f"Yahoo ({yahoo_sym})"
         if g == "daily" and backfill_sym:
           try:
-            bf_rows = fetch_yahoo_chart_rows(backfill_sym, "daily", drop_volume=True, timeout=timeout)
+            cutoff = str(rows[0][0])
+            bf_key = f"{backfill_sym}|{cutoff}"
+            with _STATIC_BACKFILL_LOCK:
+              bf_rows = _STATIC_BACKFILL_CACHE.get(bf_key)
+            if bf_rows is None:
+              raw_bf = fetch_yahoo_chart_rows(backfill_sym, "daily", drop_volume=True, timeout=timeout)
+              bf_rows = [r for r in raw_bf if isinstance(r, list) and len(r) >= 6 and str(r[0]) < cutoff]
+              if bf_rows:
+                with _STATIC_BACKFILL_LOCK:
+                  _STATIC_BACKFILL_CACHE[bf_key] = bf_rows
             if bf_rows:
               rows = merge_backfill_daily_rows(rows, bf_rows)
               src = f"Yahoo ({yahoo_sym} + {backfill_sym})"

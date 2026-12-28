@@ -3036,7 +3036,8 @@ def run_all(shots_dir=None):
             }
 
             # 8p. RTY1! clean alternative data source (Yahoo RTY=F + ^RUT backfill via /api/alt-bars,
-            # auto-replacing stale histVer=2 corrupt CNBC cache, deep 1H for MA5(2048), CME metadata & RTY! search alias)
+            # auto-replacing stale/infected histVer=3 cache with Dec 25/26/27 weekend/holiday ghost bars,
+            # deep 1H for MA5(2048), AND auto-purging infected ES1! futures IDB ghost bars)
             cdp.eval("""(async () => {
               await new Promise((resolve) => {
                 const req = indexedDB.open('tv_candles_v1');
@@ -3047,17 +3048,23 @@ def run_all(shots_dir=None):
                     rows: [
                       ['2014-09-05', 1170, 1175, 1165, 1172, 100000],
                       ['2017-07-05', 1420, 1425, 1415, 1418, 5000],
+                      ['2026-12-19', 2709.1, 2709.1, 2709.1, 2709.1, 2],
+                      ['2026-12-20', 2709.1, 2713.7, 2709.1, 2713.7, 2],
+                      ['2026-12-24', 2712.3, 2728.2, 2706.7, 2719.5, 113194],
                       ['2026-12-25', 2718.5, 2718.5, 2718.5, 2718.5, 3],
+                      ['2026-12-26', 2718.5, 2718.5, 2718.5, 2718.5, 2],
+                      ['2026-12-27', 2714.1, 2720.0, 2712.3, 2712.6, 1123],
+                      ['2026-12-28', 2714.1, 2722.0, 2703.9, 2711.4, 72000],
                     ],
                     fullyLoaded: true,
-                    histVer: 2,
+                    histVer: 3,
                     savedMs: Date.now(),
                   });
                   tx.objectStore('hourly').put({
                     id: 'FUT:RTY1!',
                     rows: [[1798484400, 2710, 2712, 2709, 2711, 100]],
                     exhausted: true,
-                    histVer: 2,
+                    histVer: 3,
                     savedMs: Date.now(),
                   });
                   tx.oncomplete = () => resolve(true);
@@ -3073,14 +3080,14 @@ def run_all(shots_dir=None):
             # Ensure we are on 1D first (8o ended on 1H)
             cdp.eval("document.querySelector('.tf-strip [data-tf=\"1D\"]')?.click()")
             wait_for(cdp, "document.querySelector('.tf-strip [data-tf=\"1D\"]')?.classList.contains('active')", 10, "RTY1! 1D active")
-            # Wait for IDB histVer=3 upgrade to flush
+            # Wait for IDB histVer=4 upgrade to flush
             t_rty_d = time.time() + 20
             while time.time() < t_rty_d:
                 ok_d = cdp.eval("""(async () => new Promise((resolve) => {
                   const req = indexedDB.open('tv_candles_v1');
                   req.onsuccess = () => {
                     const gr = req.result.transaction('daily', 'readonly').objectStore('daily').get('FUT:RTY1!');
-                    gr.onsuccess = () => resolve(Boolean(gr.result && gr.result.histVer === 3 && gr.result.rows && gr.result.rows.length > 5000));
+                    gr.onsuccess = () => resolve(Boolean(gr.result && gr.result.histVer === 4 && gr.result.rows && gr.result.rows.length > 5000));
                     gr.onerror = () => resolve(false);
                   };
                   req.onerror = () => resolve(false);
@@ -3100,7 +3107,11 @@ def run_all(shots_dir=None):
               const rows = (rec && rec.rows) || [];
               const has2015 = rows.some(r => r[0].startsWith('2015-'));
               const has2016 = rows.some(r => r[0].startsWith('2016-'));
-              const hasGhostDec25 = rows.some(r => r[0] === '2026-12-25' || r[0] === '2026-12-26');
+              const hasGhostDates = rows.some(r => {
+                const d = r[0];
+                const wd = new Date(d + 'T00:00:00Z').getUTCDay();
+                return wd === 0 || wd === 6 || d === '2026-12-25' || d === '2025-07-04';
+              });
               const aprMay = rows.filter(r => r[0] >= '2026-04-06' && r[0] <= '2026-05-14');
               const aprMinVol = aprMay.length ? Math.min(...aprMay.map(r => r[5])) : 0;
               const badOhlc = rows.filter(r => r[1] <= 0 || r[2] < Math.max(r[1], r[4]) - 1e-6 || r[3] > Math.min(r[1], r[4]) + 1e-6).length;
@@ -3111,16 +3122,16 @@ def run_all(shots_dir=None):
                 last: rows.length ? rows[rows.length - 1][0] : '',
                 has2015,
                 has2016,
-                hasGhostDec25,
+                hasGhostDates,
                 aprMayCount: aprMay.length,
                 aprMinVol,
                 badOhlc,
                 tag: document.getElementById('sym-tag')?.textContent?.trim() || '',
               };
             })()""", await_promise=True)
-            assert rty_daily_check["histVer"] == 3 and rty_daily_check["count"] >= 9000, f"RTY1! daily incomplete: {rty_daily_check}"
+            assert rty_daily_check["histVer"] == 4 and rty_daily_check["count"] >= 9000, f"RTY1! daily incomplete: {rty_daily_check}"
             assert rty_daily_check["has2015"] and rty_daily_check["has2016"], f"RTY1! 2014-2017 gap not filled: {rty_daily_check}"
-            assert not rty_daily_check["hasGhostDec25"], f"RTY1! holiday ghost bar survived upgrade: {rty_daily_check}"
+            assert not rty_daily_check["hasGhostDates"], f"RTY1! weekend/holiday ghost bar survived upgrade: {rty_daily_check}"
             assert rty_daily_check["aprMayCount"] >= 25 and rty_daily_check["aprMinVol"] >= 50000, f"RTY1! Apr-May 2026 volume broken: {rty_daily_check}"
             assert rty_daily_check["badOhlc"] == 0, f"RTY1! bad OHLC detected: {rty_daily_check}"
             # Switch to 1H and verify deep CME hourly history (>= 5000 bars so MA5(2048) renders)
@@ -3131,7 +3142,7 @@ def run_all(shots_dir=None):
                   const req = indexedDB.open('tv_candles_v1');
                   req.onsuccess = () => {
                     const gr = req.result.transaction('hourly', 'readonly').objectStore('hourly').get('FUT:RTY1!');
-                    gr.onsuccess = () => resolve(Boolean(gr.result && gr.result.histVer === 3 && gr.result.rows && gr.result.rows.length >= 5000));
+                    gr.onsuccess = () => resolve(Boolean(gr.result && gr.result.histVer === 4 && gr.result.rows && gr.result.rows.length >= 5000));
                     gr.onerror = () => resolve(false);
                   };
                   req.onerror = () => resolve(false);
@@ -3155,13 +3166,61 @@ def run_all(shots_dir=None):
                 readout: (document.getElementById('readout')?.innerText || '').slice(0, 120),
               };
             })()""", await_promise=True)
-            assert rty_1h_check["histVer"] == 3 and rty_1h_check["count"] >= 5000, f"RTY1! 1H too short: {rty_1h_check}"
+            assert rty_1h_check["histVer"] == 4 and rty_1h_check["count"] >= 5000, f"RTY1! 1H too short: {rty_1h_check}"
+            # Also verify infected FUT:ES1! IDB record (from old holiday 1H-rollup bug) is automatically purged
+            cdp.eval("""(async () => {
+              await new Promise((resolve) => {
+                const req = indexedDB.open('tv_candles_v1');
+                req.onsuccess = () => {
+                  const tx = req.result.transaction('daily', 'readwrite');
+                  const rows = [];
+                  for (let d = 14; d <= 28; d++) {
+                    rows.push([`2026-12-${String(d).padStart(2,'0')}`, 7400, 7450, 7380, 7420, d === 25 || d === 26 ? 2 : 1000000]);
+                  }
+                  tx.objectStore('daily').put({ id: 'FUT:ES1!', rows, fullyLoaded: true, histVer: 2, savedMs: Date.now() });
+                  tx.oncomplete = () => resolve(true);
+                };
+              });
+            })()""", await_promise=True)
+            cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#FUT:ES1!"})
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'ES1!'", 20, "ES1! ghost-purge load")
+            cdp.eval("document.querySelector('.tf-strip [data-tf=\"1D\"]')?.click()")
+            t_es_d = time.time() + 20
+            while time.time() < t_es_d:
+                ok_es = cdp.eval("""(async () => new Promise((resolve) => {
+                  const req = indexedDB.open('tv_candles_v1');
+                  req.onsuccess = () => {
+                    const gr = req.result.transaction('daily', 'readonly').objectStore('daily').get('FUT:ES1!');
+                    gr.onsuccess = () => {
+                      const rows = (gr.result && gr.result.rows) || [];
+                      resolve(rows.length > 500 && !rows.some(r => r[0] === '2026-12-25' || r[0] === '2026-12-26'));
+                    };
+                    gr.onerror = () => resolve(false);
+                  };
+                  req.onerror = () => resolve(false);
+                }))()""", await_promise=True)
+                if ok_es:
+                    break
+                time.sleep(0.25)
+            es_purged = cdp.eval("""(async () => new Promise((resolve) => {
+              const req = indexedDB.open('tv_candles_v1');
+              req.onsuccess = () => {
+                const gr = req.result.transaction('daily', 'readonly').objectStore('daily').get('FUT:ES1!');
+                gr.onsuccess = () => {
+                  const rows = (gr.result && gr.result.rows) || [];
+                  resolve({ count: rows.length, hasDec25: rows.some(r => r[0] === '2026-12-25'), hasDec26: rows.some(r => r[0] === '2026-12-26') });
+                };
+                gr.onerror = () => resolve({ count: 0, hasDec25: true, hasDec26: true });
+              };
+            }))()""", await_promise=True)
+            assert es_purged["count"] > 500 and not es_purged["hasDec25"] and not es_purged["hasDec26"], f"Infected ES1! ghost bars were not purged: {es_purged}"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "30_rty1_1h.png")
             results["rty1_alt_bars"] = {
                 "status": "PASS",
                 "daily": rty_daily_check,
                 "hourly": rty_1h_check,
+                "es1_ghost_purge": es_purged,
             }
         finally:
             idx_httpd.shutdown()

@@ -837,6 +837,23 @@
     };
   }
 
+  function hasFuturesDailyGhostInfection(sym, rows) {
+    if (!sym || sym.kind !== "fut" || sym.crypto7d || sym.volUnit !== "ct" || !Array.isArray(rows) || rows.length < 10) return false;
+    const start = Math.max(0, rows.length - 120);
+    let ghostHits = 0;
+    for (let i = start; i < rows.length; i++) {
+      const d = String(rows[i] && rows[i][0] || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+      const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)), day = Number(d.slice(8, 10));
+      const wd = new Date(Date.UTC(y, m - 1, day)).getUTCDay();
+      if (wd === 0 || wd === 6 || (m === 12 && day === 25) || (m === 1 && day === 1)) {
+        ghostHits++;
+        if (ghostHits >= 2) return true;
+      }
+    }
+    return false;
+  }
+
   function flushIdbSave(storeName, symId) {
     const key = `${storeName}:${symId}`;
     const prev = idbSaveTimers.get(key);
@@ -882,7 +899,8 @@
         getReq.onsuccess = () => {
           const existing = getReq.result;
           let finalRec = rec;
-          if (existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
+          const existingInfected = storeName === "daily" && existing && hasFuturesDailyGhostInfection(sym, existing.rows);
+          if (!existingInfected && existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
             if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
               const merged = new Map();
               for (const r of existing.rows) merged.set(r[0], r);
@@ -962,12 +980,23 @@
       }
       const wantVer = dailyHistVerFor(sym);
       const requireVer = usesAltBars(sym);
+      let forceReplaceIdb = requireVer;
+      if (rec && hasFuturesDailyGhostInfection(sym, rec.rows)) {
+        rec = null;
+        forceReplaceIdb = true;
+      }
       if (requireVer && rec && rec.histVer !== wantVer) rec = null;
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("daily", symId);
-        if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireVer || srvRec.histVer === wantVer)) {
+        if (
+          srvRec &&
+          Array.isArray(srvRec.rows) &&
+          srvRec.rows.length &&
+          (!requireVer || srvRec.histVer === wantVer) &&
+          !hasFuturesDailyGhostInfection(sym, srvRec.rows)
+        ) {
           rec = srvRec;
-          idbPutRawRecord("daily", srvRec, requireVer);
+          idbPutRawRecord("daily", srvRec, forceReplaceIdb);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
@@ -2176,6 +2205,49 @@
       else out.push(sorted[i]);
     }
     return out;
+  }
+
+  function replaceDailyCandles(newRows, rebuild = true, persist = true) {
+    if (!Array.isArray(newRows) || !newRows.length) return 0;
+    const cmp = (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+    DAILY = dedupSortedByKey(newRows, cmp);
+    if (activeState) {
+      activeState.daily = DAILY;
+      activeState.dailyIndexDirty = true;
+      activeState.dailyAnomCache = null;
+      activeState.dailyVer++;
+      if (persist && supportsCandleCache(activeSymbol)) scheduleIdbSave("daily", activeSymbol.id);
+    }
+    if (!isHourly(timeframe)) {
+      if (rebuild) rebuildTimeframe();
+      else scheduleBatchedRebuild();
+    } else if (isDivAdjustActive() && HOURLY.length > 0 && activeState) {
+      const prevTblVer = activeState.divTable ? activeState.divTable.ver : 0;
+      const nextTbl = getDivFactorTable();
+      if (nextTbl && nextTbl.ver !== prevTblVer) {
+        if (rebuild) rebuildTimeframe();
+        else scheduleBatchedRebuild();
+      }
+    }
+    return DAILY.length;
+  }
+
+  function replaceHourlyCandles(newRows, rebuild = true, persist = true) {
+    if (!Array.isArray(newRows) || !newRows.length) return 0;
+    const cmp = (a, b) => a[0] - b[0];
+    HOURLY = dedupSortedByKey(newRows, cmp);
+    if (activeState) {
+      activeState.hourly = HOURLY;
+      activeState.hourlyIndexDirty = true;
+      activeState.hourlyAnomCache = null;
+      activeState.hourlyVer++;
+      if (persist && supportsCandleCache(activeSymbol)) scheduleIdbSave("hourly", activeSymbol.id);
+    }
+    if (isHourly(timeframe)) {
+      if (rebuild) rebuildTimeframe();
+      else scheduleBatchedRebuild();
+    }
+    return HOURLY.length;
   }
 
   function upsertDailyCandles(newRows, rebuild = true, persist = true, preferExisting = false) {
