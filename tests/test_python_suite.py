@@ -392,6 +392,40 @@ class TestDataSyncAndCandleCacheApi(unittest.TestCase):
                     st = json.loads(r.read().decode("utf-8"))
                     self.assertEqual(st["countDaily"], 2)
                     self.assertIn("BTC-USD", st["dailyIds"])
+
+                # Batch POST /api/candles + fast counts_only=1 stats
+                batch_body = json.dumps({
+                    "items": [
+                        {
+                            "id": "US:MSFT",
+                            "gran": "daily",
+                            "rows": [["2026-12-21", 440, 445, 438, 444, 18000]],
+                            "fullyLoaded": True,
+                        },
+                        {
+                            "id": "US:NVDA",
+                            "gran": "hourly",
+                            "rows": [[1797724800, 140, 142, 139, 141, 9000]],
+                            "exhausted": False,
+                        },
+                    ]
+                }).encode("utf-8")
+                req_batch = urllib.request.Request(
+                    f"{base}/api/candles",
+                    data=batch_body,
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with opener.open(req_batch, timeout=5) as r:
+                    self.assertEqual(r.status, 200)
+                    self.assertEqual(json.loads(r.read().decode("utf-8")).get("count"), 2)
+
+                with opener.open(f"{base}/api/candles/stats?counts_only=1", timeout=5) as r:
+                    st_fast = json.loads(r.read().decode("utf-8"))
+                    self.assertEqual(st_fast["countDaily"], 3)
+                    self.assertEqual(st_fast["countHourly"], 2)
+                    self.assertNotIn("dailyIds", st_fast)
+                    self.assertNotIn("hourlyIds", st_fast)
             finally:
                 httpd.shutdown()
                 httpd.server_close()

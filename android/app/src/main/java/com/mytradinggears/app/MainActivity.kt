@@ -13,6 +13,7 @@ import android.os.Message
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -56,6 +57,7 @@ class MainActivity : AppCompatActivity() {
     )
 
     private lateinit var rootView: FrameLayout
+    private lateinit var assetLoader: WebViewAssetLoader
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingSave: PendingSave? = null
@@ -143,16 +145,42 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        val assetLoader = WebViewAssetLoader.Builder()
+        assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
 
-        webView = WebView(this).apply {
+        webView = createConfiguredWebView()
+        root.addView(webView)
+        setContentView(root)
+        webView.loadUrl(START_URL)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!pageLoaded) {
+                    finish()
+                    return
+                }
+                webView.evaluateJavascript(
+                    "(function(){ return (typeof window.__mtgHandleBack === 'function' && window.__mtgHandleBack()) ? '1' : '0'; })()"
+                ) { raw ->
+                    val handled = raw != null && raw.contains("1")
+                    if (!handled) {
+                        finish()
+                    }
+                }
+            }
+        })
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createConfiguredWebView(): WebView {
+        return WebView(this).apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
             overScrollMode = WebView.OVER_SCROLL_NEVER
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
@@ -209,6 +237,23 @@ class MainActivity : AppCompatActivity() {
                         view.postDelayed({ dispatchOpenNote(target) }, 650L)
                     }
                 }
+
+                override fun onRenderProcessGone(
+                    view: WebView,
+                    detail: RenderProcessGoneDetail
+                ): Boolean {
+                    // Gracefully recover if Android's OS reclaims the WebView renderer while backgrounded
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        pageLoaded = false
+                        rootView.removeView(view)
+                        try { view.destroy() } catch (_: Exception) {}
+                        webView = createConfiguredWebView()
+                        rootView.addView(webView)
+                        webView.loadUrl(START_URL)
+                    }
+                    return true
+                }
             }
 
             webChromeClient = object : WebChromeClient() {
@@ -256,27 +301,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-
-        root.addView(webView)
-        setContentView(root)
-        webView.loadUrl(START_URL)
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (!pageLoaded) {
-                    finish()
-                    return
-                }
-                webView.evaluateJavascript(
-                    "(function(){ return (typeof window.__mtgHandleBack === 'function' && window.__mtgHandleBack()) ? '1' : '0'; })()"
-                ) { raw ->
-                    val handled = raw != null && raw.contains("1")
-                    if (!handled) {
-                        finish()
-                    }
-                }
-            }
-        })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -293,6 +317,14 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         webView.onResume()
+        if (pageLoaded) {
+            webView.post {
+                webView.evaluateJavascript(
+                    "window.__mtgOnAppResume && window.__mtgOnAppResume();",
+                    null
+                )
+            }
+        }
     }
 
     override fun onPause() {

@@ -37639,6 +37639,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   let _indBackfillRunning = false;
   async function backfillCachedIndicators(opts = null) {
     if (_indBackfillRunning) return { updated: 0, total: 0 };
+    if (typeof syncRunning !== "undefined" && syncRunning) return { updated: 0, total: 0 };
     const cfg = opts && typeof opts === "object" ? opts : {};
     const force = Boolean(cfg.force);
     const onProgress = typeof cfg.onProgress === "function" ? cfg.onProgress : null;
@@ -37708,9 +37709,11 @@ ZYN|PTL LTD (Class A)|Q</script>
       const total = toCompute.length;
       if (!total) return { updated: 0, total: 0 };
 
-      const BATCH = 20;
+      const BATCH = 12;
       for (let i = 0; i < total; i += BATCH) {
         if (signal && signal.aborted) break;
+        if (typeof syncRunning !== "undefined" && syncRunning) break;
+        if (typeof waitForServerUploadHeadroom === "function") await waitForServerUploadHeadroom(signal);
         const batchIds = toCompute.slice(i, i + BATCH);
         const wantD = batchIds.filter((id) => dailySet.has(id));
         const wantH = batchIds.filter((id) => hourlySet.has(id));
@@ -37783,8 +37786,9 @@ ZYN|PTL LTD (Class A)|Q</script>
           updated += partials.length;
         }
         if (onProgress) onProgress(Math.min(total, i + batchIds.length), total, updated);
-        // Yield to UI event loop so charts stay buttery smooth during large backfills
-        await sleep(0);
+        // Yield a paint frame to UI event loop so charts stay buttery smooth during large backfills
+        if (typeof yieldSyncToUi === "function") await yieldSyncToUi(true);
+        else await sleep(16);
       }
       return { updated, total };
     } finally {
@@ -41027,22 +41031,72 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function resize() {
     const rect = stage.getBoundingClientRect();
-    width = Math.floor(rect.width);
-    height = Math.floor(rect.height);
+    const nextW = Math.floor(rect.width);
+    const nextH = Math.floor(rect.height);
+    if (nextW <= 0 || nextH <= 0) {
+      // Never wipe canvas backing buffers to 1x1 while hidden/minimized; mark dirty for resume repaint.
+      baseDirty = true;
+      overlayDirty = true;
+      return;
+    }
+    width = nextW;
+    height = nextH;
     dpr = window.devicePixelRatio || 1;
     const pw = Math.max(1, Math.floor(width * dpr));
     const ph = Math.max(1, Math.floor(height * dpr));
-    canvas.width = pw;
-    canvas.height = ph;
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (overlayCanvas && overlayCanvas !== canvas) {
-      overlayCanvas.width = pw;
-      overlayCanvas.height = ph;
+      if (overlayCanvas.width !== pw || overlayCanvas.height !== ph) {
+        overlayCanvas.width = pw;
+        overlayCanvas.height = ph;
+      }
       octx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     canvasRectCache = canvas.getBoundingClientRect();
     scheduleDraw(true);
   }
+
+  // Recover from GPU 2D canvas eviction, zero-size minimize, or paused background rAF on foreground return.
+  function recoverCanvasOnResume() {
+    if (document.hidden) return;
+    if (rafId) {
+      try { cancelAnimationFrame(rafId); } catch (_) {}
+      rafId = 0;
+    }
+    baseDirty = true;
+    overlayDirty = true;
+    lastBaseSnap = null;
+    resize();
+    if (typeof scheduleAndroidOverviewDraw === "function") scheduleAndroidOverviewDraw();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (!document.hidden && (baseDirty || !lastBaseSnap || width <= 0 || height <= 0)) resize();
+      });
+    }
+  }
+  window.__mtgOnAppResume = recoverCanvasOnResume;
+
+  for (const cv of [canvas, overlayCanvas]) {
+    if (!cv) continue;
+    cv.addEventListener("contextlost", (e) => {
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+      baseDirty = true;
+      overlayDirty = true;
+      lastBaseSnap = null;
+    });
+    cv.addEventListener("contextrestored", () => recoverCanvasOnResume());
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) recoverCanvasOnResume();
+  });
+  window.addEventListener("pageshow", () => recoverCanvasOnResume());
+  window.addEventListener("focus", () => {
+    if (!document.hidden) recoverCanvasOnResume();
+  });
   window.addEventListener("scroll", invalidateCanvasRect, { passive: true });
   window.addEventListener("resize", invalidateCanvasRect, { passive: true });
 
@@ -45469,7 +45523,25 @@ ZYN|PTL LTD (Class A)|Q</script>
     });
   }
 
+  const _idbPruningStores = new Set();
+  async function idbCountStore(storeName) {
+    const db = await openCandleDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return 0;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readonly");
+        const req = tx.objectStore(storeName).count();
+        req.onsuccess = () => resolve(Number(req.result) || 0);
+        req.onerror = () => resolve(0);
+      } catch (_) {
+        resolve(0);
+      }
+    });
+  }
+
   async function idbPruneStore(db, storeName) {
+    if (_idbPruningStores.has(storeName)) return;
+    _idbPruningStores.add(storeName);
     try {
       const cnt = await new Promise((resolve) => {
         try {
@@ -45497,7 +45569,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       const tx = db.transaction(storeName, "readwrite");
       const st = tx.objectStore(storeName);
       for (const [k] of drop) st.delete(k);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _idbPruningStores.delete(storeName);
+    }
   }
 
   async function idbGetAllKeys(storeName) {
@@ -45694,38 +45769,229 @@ ZYN|PTL LTD (Class A)|Q</script>
     return out;
   }
 
+  // Bounded, coalescing, batched upload queue for /api/candles and /api/indicators.
+  // Keeps <= 2 local server POSTs in flight at any time (1 candle batch + 1 indicator batch)
+  // so bulk sync never saturates Chrome's 6-socket per-origin pool or spikes renderer RAM.
+  const SERVER_CANDLE_Q_SOFT_BYTES = 6 * 1024 * 1024;
+  const SERVER_CANDLE_Q_HARD_BYTES = 18 * 1024 * 1024;
+  const SERVER_CANDLE_BATCH_MAX = 8;
+  const SERVER_CANDLE_BATCH_BYTES = 3 * 1024 * 1024;
+  const SERVER_IND_Q_SOFT_BYTES = 3 * 1024 * 1024;
+  const SERVER_IND_Q_HARD_BYTES = 10 * 1024 * 1024;
+  const SERVER_IND_BATCH_MAX = 25;
+  const SERVER_IND_BATCH_BYTES = 2 * 1024 * 1024;
+  const serverCandleQueue = new Map(); // `${gran}:${id}` -> { payload, bytes }
+  let serverCandleQueueBytes = 0;
+  let serverCandlePumpRunning = false;
+  let serverCandleBatchSupported = true;
+  const serverIndQueue = new Map(); // id -> { rec, bytes }
+  let serverIndQueueBytes = 0;
+  let serverIndPumpRunning = false;
+  let serverUploadDrainWaiters = [];
+
+  function _notifyServerUploadWaiters() {
+    if (!serverUploadDrainWaiters.length) return;
+    const list = serverUploadDrainWaiters.splice(0, serverUploadDrainWaiters.length);
+    for (let i = 0; i < list.length; i++) {
+      try { list[i](); } catch (_) {}
+    }
+  }
+
+  function _isServerUploadBackpressured() {
+    return (
+      serverCandleQueueBytes >= SERVER_CANDLE_Q_SOFT_BYTES ||
+      serverIndQueueBytes >= SERVER_IND_Q_SOFT_BYTES ||
+      serverCandleQueue.size >= 40 ||
+      serverIndQueue.size >= 120
+    );
+  }
+
+  function waitForServerUploadHeadroom(signal = undefined) {
+    if (!serverSyncEnabled || !_isServerUploadBackpressured()) return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(tm);
+        if (signal) signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      const check = () => {
+        if (!_isServerUploadBackpressured() || (signal && signal.aborted)) finish();
+        else serverUploadDrainWaiters.push(check);
+      };
+      const tm = setTimeout(finish, 4000);
+      if (signal) {
+        if (signal.aborted) { finish(); return; }
+        signal.addEventListener("abort", finish, { once: true });
+      }
+      serverUploadDrainWaiters.push(check);
+    });
+  }
+
+  function flushServerCacheUploads(timeoutMs = 8000) {
+    if (!serverSyncEnabled) return Promise.resolve();
+    if (!serverCandleQueue.size && !serverIndQueue.size && !serverCandlePumpRunning && !serverIndPumpRunning) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(tm);
+        resolve();
+      };
+      const check = () => {
+        if (!serverCandleQueue.size && !serverIndQueue.size && !serverCandlePumpRunning && !serverIndPumpRunning) {
+          finish();
+        } else {
+          serverUploadDrainWaiters.push(check);
+        }
+      };
+      const tm = setTimeout(finish, Math.max(200, timeoutMs));
+      serverUploadDrainWaiters.push(check);
+    });
+  }
+
+  async function _postServerJson(url, payload, timeoutMs = 25000) {
+    const body = JSON.stringify(payload);
+    if (body.length > 9 * 1024 * 1024) return { ok: false, status: 413 };
+    const fetchFn = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+    const resp = await fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      cache: "no-store",
+    }, timeoutMs);
+    return { ok: resp.ok, status: resp.status };
+  }
+
+  async function _pumpServerCandleQueue() {
+    if (serverCandlePumpRunning || !serverSyncEnabled) return;
+    serverCandlePumpRunning = true;
+    try {
+      while (serverCandleQueue.size > 0) {
+        if (serverCandleQueue.size < SERVER_CANDLE_BATCH_MAX) {
+          await sleep(120);
+        }
+        const batch = [];
+        let batchBytes = 0;
+        for (const [key, entry] of serverCandleQueue) {
+          if (batch.length > 0 && (batch.length >= SERVER_CANDLE_BATCH_MAX || batchBytes + entry.bytes > SERVER_CANDLE_BATCH_BYTES)) {
+            break;
+          }
+          serverCandleQueue.delete(key);
+          serverCandleQueueBytes = Math.max(0, serverCandleQueueBytes - entry.bytes);
+          batch.push(entry.payload);
+          batchBytes += entry.bytes;
+        }
+        if (!batch.length) continue;
+        try {
+          if (batch.length > 1 && serverCandleBatchSupported) {
+            const res = await _postServerJson("/api/candles", { items: batch }, 25000);
+            if (!res.ok && res.status === 400) {
+              serverCandleBatchSupported = false;
+              for (let i = 0; i < batch.length; i++) {
+                await _postServerJson("/api/candles", batch[i], 20000).catch(() => {});
+              }
+            }
+          } else {
+            for (let i = 0; i < batch.length; i++) {
+              await _postServerJson("/api/candles", batch[i], 20000).catch(() => {});
+            }
+          }
+        } catch (_) {}
+        _notifyServerUploadWaiters();
+      }
+    } finally {
+      serverCandlePumpRunning = false;
+      _notifyServerUploadWaiters();
+      if (serverCandleQueue.size > 0) _pumpServerCandleQueue();
+    }
+  }
+
+  async function _pumpServerIndQueue() {
+    if (serverIndPumpRunning || !serverSyncEnabled) return;
+    serverIndPumpRunning = true;
+    try {
+      while (serverIndQueue.size > 0) {
+        if (serverIndQueue.size < SERVER_IND_BATCH_MAX) {
+          await sleep(140);
+        }
+        const batch = [];
+        let batchBytes = 0;
+        for (const [id, entry] of serverIndQueue) {
+          if (batch.length > 0 && (batch.length >= SERVER_IND_BATCH_MAX || batchBytes + entry.bytes > SERVER_IND_BATCH_BYTES)) {
+            break;
+          }
+          serverIndQueue.delete(id);
+          serverIndQueueBytes = Math.max(0, serverIndQueueBytes - entry.bytes);
+          batch.push(entry.rec);
+          batchBytes += entry.bytes;
+        }
+        if (!batch.length) continue;
+        try {
+          await _postServerJson("/api/indicators", { items: batch }, 25000);
+        } catch (_) {}
+        _notifyServerUploadWaiters();
+      }
+    } finally {
+      serverIndPumpRunning = false;
+      _notifyServerUploadWaiters();
+      if (serverIndQueue.size > 0) _pumpServerIndQueue();
+    }
+  }
+
+  function _enqueueServerIndicator(rec) {
+    if (!serverSyncEnabled || !rec || !rec.id || !rec.tfs || typeof rec.tfs !== "object") return;
+    const prev = serverIndQueue.get(rec.id);
+    let merged = rec;
+    if (prev && prev.rec) {
+      serverIndQueueBytes = Math.max(0, serverIndQueueBytes - prev.bytes);
+      const p = prev.rec;
+      merged = {
+        ...p,
+        ...rec,
+        dailySig: rec.dailySig !== undefined ? rec.dailySig : p.dailySig,
+        hourlySig: rec.hourlySig !== undefined ? rec.hourlySig : p.hourlySig,
+        dMeta: rec.dMeta !== undefined ? rec.dMeta : p.dMeta,
+        hMeta: rec.hMeta !== undefined ? rec.hMeta : p.hMeta,
+        mtv: rec.mtv !== undefined ? rec.mtv : p.mtv,
+        tfs: { ...(p.tfs || {}), ...(rec.tfs || {}) },
+      };
+    }
+    const tfCnt = Object.keys(merged.tfs || {}).length;
+    const estBytes = Math.max(512, tfCnt * 1400);
+    serverIndQueue.delete(rec.id);
+    serverIndQueue.set(rec.id, { rec: merged, bytes: estBytes });
+    serverIndQueueBytes += estBytes;
+    while (serverIndQueueBytes > SERVER_IND_Q_HARD_BYTES && serverIndQueue.size > 1) {
+      const oldestKey = serverIndQueue.keys().next().value;
+      const old = serverIndQueue.get(oldestKey);
+      serverIndQueue.delete(oldestKey);
+      if (old) serverIndQueueBytes = Math.max(0, serverIndQueueBytes - old.bytes);
+    }
+  }
+
   function serverPutIndicatorRecord(rec) {
     if (!serverSyncEnabled || !rec || !rec.id || !rec.tfs || typeof rec.tfs !== "object") return;
-    try {
-      const body = JSON.stringify(rec);
-      if (body.length > 4 * 1024 * 1024) return;
-      fetch("/api/indicators", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        cache: "no-store",
-      }).catch(() => {});
-    } catch (_) {}
+    _enqueueServerIndicator(rec);
+    _pumpServerIndQueue();
   }
 
   function serverPutIndicatorsBatch(recs) {
     if (!serverSyncEnabled || !Array.isArray(recs) || !recs.length) return;
-    try {
-      const body = JSON.stringify({ items: recs });
-      if (body.length > 8 * 1024 * 1024) return;
-      fetch("/api/indicators", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        cache: "no-store",
-      }).catch(() => {});
-    } catch (_) {}
+    for (let i = 0; i < recs.length; i++) _enqueueServerIndicator(recs[i]);
+    _pumpServerIndQueue();
   }
 
   async function serverGetCandleRecord(storeName, id, signal = undefined) {
     if (!serverSyncEnabled || !id) return null;
     try {
-      const resp = await fetch(`/api/candles?id=${encodeURIComponent(id)}&gran=${encodeURIComponent(storeName)}`, { cache: "no-store", signal });
+      const fetchFn = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await fetchFn(`/api/candles?id=${encodeURIComponent(id)}&gran=${encodeURIComponent(storeName)}`, { cache: "no-store", signal }, 15000);
       if (!resp.ok) return null;
       const data = await resp.json();
       if (!data || !Array.isArray(data.rows) || !data.rows.length) return null;
@@ -45737,33 +46003,41 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function serverPutCandleRecord(storeName, rec) {
     if (!serverSyncEnabled || !rec || !rec.id || !Array.isArray(rec.rows) || !rec.rows.length) return;
-    try {
-      const body = JSON.stringify({
-        id: rec.id,
-        gran: storeName,
-        rows: rec.rows,
-        altFixes: Array.isArray(rec.altFixes) && rec.altFixes.length ? rec.altFixes : undefined,
-        fullyLoaded: Boolean(rec.fullyLoaded),
-        exhausted: Boolean(rec.exhausted),
-        earliestTs: rec.earliestTs,
-        latestTs: rec.latestTs,
-        histVer: rec.histVer,
-        savedMs: rec.savedMs || Date.now(),
-      });
-      if (body.length > 9 * 1024 * 1024) return;
-      fetch("/api/candles", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        cache: "no-store",
-      }).catch(() => {});
-    } catch (_) {}
+    const estBytes = rec.rows.length * 64 + (Array.isArray(rec.altFixes) ? rec.altFixes.length * 80 : 0) + 256;
+    if (estBytes > 9 * 1024 * 1024) return;
+    const payload = {
+      id: rec.id,
+      gran: storeName,
+      rows: rec.rows,
+      altFixes: Array.isArray(rec.altFixes) && rec.altFixes.length ? rec.altFixes : undefined,
+      fullyLoaded: Boolean(rec.fullyLoaded),
+      exhausted: Boolean(rec.exhausted),
+      earliestTs: rec.earliestTs,
+      latestTs: rec.latestTs,
+      histVer: rec.histVer,
+      savedMs: rec.savedMs || Date.now(),
+    };
+    const key = `${storeName}:${rec.id}`;
+    const prev = serverCandleQueue.get(key);
+    if (prev) serverCandleQueueBytes = Math.max(0, serverCandleQueueBytes - prev.bytes);
+    serverCandleQueue.delete(key);
+    serverCandleQueue.set(key, { payload, bytes: estBytes });
+    serverCandleQueueBytes += estBytes;
+    while (serverCandleQueueBytes > SERVER_CANDLE_Q_HARD_BYTES && serverCandleQueue.size > 1) {
+      const oldestKey = serverCandleQueue.keys().next().value;
+      const old = serverCandleQueue.get(oldestKey);
+      serverCandleQueue.delete(oldestKey);
+      if (old) serverCandleQueueBytes = Math.max(0, serverCandleQueueBytes - old.bytes);
+    }
+    _pumpServerCandleQueue();
   }
 
-  async function serverGetCandleStats() {
+  async function serverGetCandleStats(countsOnly = false) {
     if (!serverSyncEnabled) return null;
     try {
-      const resp = await fetch("/api/candles/stats", { cache: "no-store" });
+      const url = countsOnly ? "/api/candles/stats?counts_only=1" : "/api/candles/stats";
+      const fetchFn = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await fetchFn(url, { cache: "no-store" }, 10000);
       if (!resp.ok) return null;
       return await resp.json();
     } catch (_) {
@@ -45771,41 +46045,78 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
   }
 
-  async function idbGetStoreStats() {
-    const [dailyArr, hourlyArr, indArr, srvStats] = await Promise.all([
-      idbGetAllKeys("daily"),
-      idbGetAllKeys("hourly"),
-      idbGetAllKeys("indicators"),
-      serverGetCandleStats(),
-    ]);
-    const dailyKeys = new Set(dailyArr);
-    const hourlyKeys = new Set(hourlyArr);
-    const indicatorKeys = new Set(indArr);
-    if (srvStats && Array.isArray(srvStats.dailyIds)) {
-      for (const k of srvStats.dailyIds) dailyKeys.add(String(k));
-    }
-    if (srvStats && Array.isArray(srvStats.hourlyIds)) {
-      for (const k of srvStats.hourlyIds) hourlyKeys.add(String(k));
-    }
-    if (srvStats && Array.isArray(srvStats.indicatorIds)) {
-      for (const k of srvStats.indicatorIds) indicatorKeys.add(String(k));
+  async function idbGetStoreStats(opts = null) {
+    const countsOnly = Boolean(opts && opts.countsOnly);
+    const skipEstimate = Boolean(opts && opts.skipEstimate);
+    let dailyCount = 0;
+    let hourlyCount = 0;
+    let indicatorCount = 0;
+    let idbDailyCount = 0;
+    let idbHourlyCount = 0;
+    let idbIndicatorCount = 0;
+    let dailyKeys = null;
+    let hourlyKeys = null;
+    let indicatorKeys = null;
+    let srvStats = null;
+    if (countsOnly) {
+      const [dCnt, hCnt, iCnt, srv] = await Promise.all([
+        idbCountStore("daily"),
+        idbCountStore("hourly"),
+        idbCountStore("indicators"),
+        serverGetCandleStats(true),
+      ]);
+      srvStats = srv;
+      idbDailyCount = dCnt;
+      idbHourlyCount = hCnt;
+      idbIndicatorCount = iCnt;
+      dailyCount = Math.max(dCnt, Number(srv && srv.countDaily) || 0);
+      hourlyCount = Math.max(hCnt, Number(srv && srv.countHourly) || 0);
+      indicatorCount = Math.max(iCnt, Number(srv && srv.countIndicators) || 0);
+    } else {
+      const [dailyArr, hourlyArr, indArr, srv] = await Promise.all([
+        idbGetAllKeys("daily"),
+        idbGetAllKeys("hourly"),
+        idbGetAllKeys("indicators"),
+        serverGetCandleStats(false),
+      ]);
+      srvStats = srv;
+      dailyKeys = new Set(dailyArr);
+      hourlyKeys = new Set(hourlyArr);
+      indicatorKeys = new Set(indArr);
+      if (srv && Array.isArray(srv.dailyIds)) {
+        for (const k of srv.dailyIds) dailyKeys.add(String(k));
+      }
+      if (srv && Array.isArray(srv.hourlyIds)) {
+        for (const k of srv.hourlyIds) hourlyKeys.add(String(k));
+      }
+      if (srv && Array.isArray(srv.indicatorIds)) {
+        for (const k of srv.indicatorIds) indicatorKeys.add(String(k));
+      }
+      dailyCount = dailyKeys.size;
+      hourlyCount = hourlyKeys.size;
+      indicatorCount = indicatorKeys.size;
+      idbDailyCount = dailyArr.length;
+      idbHourlyCount = hourlyArr.length;
+      idbIndicatorCount = indArr.length;
     }
     let storageUsageBytes = null;
     let storageQuotaBytes = null;
-    try {
-      if (navigator.storage && typeof navigator.storage.estimate === "function") {
-        const est = await navigator.storage.estimate();
-        if (est && Number.isFinite(est.usage)) storageUsageBytes = est.usage;
-        if (est && Number.isFinite(est.quota)) storageQuotaBytes = est.quota;
-      }
-    } catch (_) {}
+    if (!skipEstimate) {
+      try {
+        if (navigator.storage && typeof navigator.storage.estimate === "function") {
+          const est = await navigator.storage.estimate();
+          if (est && Number.isFinite(est.usage)) storageUsageBytes = est.usage;
+          if (est && Number.isFinite(est.quota)) storageQuotaBytes = est.quota;
+        }
+      } catch (_) {}
+    }
     return {
-      dailyCount: dailyKeys.size,
-      hourlyCount: hourlyKeys.size,
-      indicatorCount: indicatorKeys.size,
-      idbDailyCount: dailyArr.length,
-      idbHourlyCount: hourlyArr.length,
-      idbIndicatorCount: indArr.length,
+      dailyCount,
+      hourlyCount,
+      indicatorCount,
+      idbDailyCount,
+      idbHourlyCount,
+      idbIndicatorCount,
       dailyKeys,
       hourlyKeys,
       indicatorKeys,
@@ -46121,6 +46432,50 @@ ZYN|PTL LTD (Class A)|Q</script>
     });
   }
 
+  let _divPruneInFlight = false;
+  function _maybePruneDivStore(db) {
+    if (_divPruneInFlight) return;
+    _divPruneInFlight = true;
+    try {
+      const ctx = db.transaction("dividends", "readonly");
+      const cntReq = ctx.objectStore("dividends").count();
+      cntReq.onsuccess = () => {
+        if ((Number(cntReq.result) || 0) <= DIV_IDB_MAX_SYMBOLS) {
+          _divPruneInFlight = false;
+          return;
+        }
+        try {
+          const entries = [];
+          const rtx = db.transaction("dividends", "readonly");
+          const cur = rtx.objectStore("dividends").openCursor();
+          cur.onsuccess = () => {
+            const c = cur.result;
+            if (c) {
+              entries.push([c.key, (c.value && c.value.savedMs) || 0]);
+              c.continue();
+            } else {
+              try {
+                if (entries.length > DIV_IDB_MAX_SYMBOLS) {
+                  entries.sort((a, b) => a[1] - b[1]);
+                  const dtx = db.transaction("dividends", "readwrite");
+                  const st = dtx.objectStore("dividends");
+                  for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
+                }
+              } catch (_) {}
+              _divPruneInFlight = false;
+            }
+          };
+          cur.onerror = () => { _divPruneInFlight = false; };
+        } catch (_) {
+          _divPruneInFlight = false;
+        }
+      };
+      cntReq.onerror = () => { _divPruneInFlight = false; };
+    } catch (_) {
+      _divPruneInFlight = false;
+    }
+  }
+
   function idbPutDivRecord(rec) {
     return openDivDb().then((db) => {
       if (!db) return false;
@@ -46132,21 +46487,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           tx.onerror = () => resolve(false);
           tx.onabort = () => resolve(false);
           divIdbWriteCount++;
-          if (divIdbWriteCount % 200 === 0) {
-            const entries = [];
-            const rtx = db.transaction("dividends", "readonly");
-            const cur = rtx.objectStore("dividends").openCursor();
-            cur.onsuccess = () => {
-              const c = cur.result;
-              if (c) { entries.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
-              else if (entries.length > DIV_IDB_MAX_SYMBOLS) {
-                entries.sort((a, b) => a[1] - b[1]);
-                const dtx = db.transaction("dividends", "readwrite");
-                const st = dtx.objectStore("dividends");
-                for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
-              }
-            };
-          }
+          if (divIdbWriteCount % 250 === 0) _maybePruneDivStore(db);
         } catch (_) {
           resolve(false);
         }
@@ -48311,7 +48652,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         source: "SECURITIES",
         client: "PC",
       });
-      const resp = await fetch(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store", signal });
+      const resp = await fetchWithTimeout(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store", signal }, 20000);
       if (!resp.ok) throw new Error(`EM HTTP ${resp.status}`);
       const j = await resp.json();
       if (!j || typeof j !== "object") throw new Error("EM bad JSON");
@@ -48724,7 +49065,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (serverSyncEnabled) {
           const ySym = yahooSymbolFor(sym);
           if (ySym) {
-            const resp = await fetch(`/api/dividends?symbol=${encodeURIComponent(ySym)}`, { cache: "no-store", signal });
+            const resp = await fetchWithTimeout(`/api/dividends?symbol=${encodeURIComponent(ySym)}`, { cache: "no-store", signal }, 20000);
             if (resp.ok) {
               const payload = await resp.json();
               res = {
@@ -48868,7 +49209,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       `${CNBC_BARS_API}/${encodeURIComponent(cnbcSym)}/${interval}/` +
       `${startStr}/${endStr}/${adjMode}/${tz}.json`;
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const resp = await fetch(url, { signal });
+      const resp = await fetchWithTimeout(url, { signal }, 25000);
       if (resp.ok) {
         const payload = await resp.json();
         const bars = payload && payload.barData && Array.isArray(payload.barData.priceBars)
@@ -49487,7 +49828,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const endPart = endDateIso || "";
     const url = `${QQ_DAILY_API}?param=${encodeURIComponent(qqSym)},day,${startPart},${endPart},640,qfq`;
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const resp = await fetch(url, { signal, cache: endDateIso ? "default" : "no-store" });
+      const resp = await fetchWithTimeout(url, { signal, cache: endDateIso ? "default" : "no-store" }, 25000);
       if (resp.ok) {
         const j = await resp.json();
         const sd = j && j.data && typeof j.data === "object" ? j.data[qqSym] : null;
@@ -61754,7 +62095,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
-      const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store", signal });
+      const resp = await fetchWithTimeout(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store", signal }, 25000);
       if (resp.ok) {
         const j = await resp.json();
         const sd = j && j.data && typeof j.data === "object" ? j.data[sym.qqSym] : null;
@@ -63500,9 +63841,15 @@ ZYN|PTL LTD (Class A)|Q</script>
   let syncPaused = false;
   let syncAbortCtrl = null;
   let syncPauseResolvers = [];
+  let syncBgResolvers = [];
   let syncLogEntries = [];
+  let syncLogDirty = false;
   let syncFailedSyms = [];
   let syncProgressState = null; // { done, total, synced, fresh, failed, startMs, scope, tfMode, cancelled }
+  let _syncFullStatsPromise = null;
+  let _syncStatsInFlight = false;
+  let _syncLastStatsMs = 0;
+  const SYNC_BG_MAX_WORKERS = 2;
 
   function waitIfSyncPaused(myGen) {
     if (!syncPaused || myGen !== syncGen) return Promise.resolve();
@@ -63514,8 +63861,41 @@ ZYN|PTL LTD (Class A)|Q</script>
     for (const fn of list) fn();
   }
 
-  async function refreshSyncCacheStats() {
-    cachedStoreStats = await idbGetStoreStats();
+  function waitIfSyncBgThrottled(workerIdx, myGen) {
+    if (workerIdx < SYNC_BG_MAX_WORKERS || !document.hidden || myGen !== syncGen) return Promise.resolve();
+    return new Promise((resolve) => { syncBgResolvers.push(resolve); });
+  }
+
+  function releaseSyncBgWaiters() {
+    const list = syncBgResolvers.splice(0, syncBgResolvers.length);
+    for (const fn of list) fn();
+  }
+
+  // Yields back to the browser event loop / compositor so charts & clicks stay responsive during heavy sync.
+  function yieldSyncToUi(preferFrame = false) {
+    if (document.hidden) {
+      return new Promise((resolve) => {
+        if (typeof bgSetTimeout === "function") bgSetTimeout(resolve, 20, false);
+        else setTimeout(resolve, 20);
+      });
+    }
+    if (preferFrame && typeof requestAnimationFrame === "function") {
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(tm);
+          resolve();
+        };
+        const tm = setTimeout(finish, 48);
+        requestAnimationFrame(finish);
+      });
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function _applySyncStatsDom() {
     if (syncDailyStatEl) {
       const totalD = cachedStoreStats.dailyCount + EMBEDDED_INDEX_COUNT;
       syncDailyStatEl.textContent = isZh()
@@ -63550,7 +63930,48 @@ ZYN|PTL LTD (Class A)|Q</script>
         : `${cachedStoreStats.dailyCount.toLocaleString()} daily \u00b7 ${cachedStoreStats.hourlyCount.toLocaleString()} hourly \u00b7 ${indCnt.toLocaleString()} ind cached`;
     }
     if (typeof syncScreenerCacheCounts === "function") syncScreenerCacheCounts();
-    return cachedStoreStats;
+  }
+
+  async function refreshSyncCacheStats(opts = null) {
+    const countsOnly = Boolean(opts && opts.countsOnly);
+    const skipEstimate = Boolean(opts && opts.skipEstimate);
+    if (countsOnly) {
+      if (_syncStatsInFlight || _syncFullStatsPromise) return cachedStoreStats;
+      _syncStatsInFlight = true;
+      try {
+        const fresh = await idbGetStoreStats({ countsOnly: true, skipEstimate });
+        const prev = cachedStoreStats;
+        cachedStoreStats = {
+          ...fresh,
+          dailyKeys: prev.dailyKeys || new Set(),
+          hourlyKeys: prev.hourlyKeys || new Set(),
+          indicatorKeys: prev.indicatorKeys || new Set(),
+          storageUsageBytes: fresh.storageUsageBytes !== null ? fresh.storageUsageBytes : prev.storageUsageBytes,
+          storageQuotaBytes: fresh.storageQuotaBytes !== null ? fresh.storageQuotaBytes : prev.storageQuotaBytes,
+        };
+        _syncLastStatsMs = Date.now();
+        _applySyncStatsDom();
+      } catch (_) {
+      } finally {
+        _syncStatsInFlight = false;
+      }
+      return cachedStoreStats;
+    }
+    if (_syncFullStatsPromise) return _syncFullStatsPromise;
+    _syncFullStatsPromise = (async () => {
+      _syncStatsInFlight = true;
+      try {
+        cachedStoreStats = await idbGetStoreStats({ countsOnly: false, skipEstimate });
+        _syncLastStatsMs = Date.now();
+        _applySyncStatsDom();
+      } catch (_) {
+      } finally {
+        _syncStatsInFlight = false;
+        _syncFullStatsPromise = null;
+      }
+      return cachedStoreStats;
+    })();
+    return _syncFullStatsPromise;
   }
 
   function populateSyncScopes() {
@@ -63703,6 +64124,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function renderSyncLog() {
     if (!syncLogEl) return;
+    syncLogDirty = false;
     syncLogEl.textContent = "";
     if (!syncLogEntries.length) {
       const emp = document.createElement("div");
@@ -63832,7 +64254,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const qs = syms.map((s) => s.cnbcSym || s.ticker).join("|");
     const url = `${CNBC_QUOTE_API}?symbols=${encodeURIComponent(qs)}&output=json&exthrs=0`;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const resp = await fetch(url, { signal, cache: "no-store" });
+      const resp = await fetchWithTimeout(url, { signal, cache: "no-store" }, 20000);
       if (resp.ok) {
         const d = await resp.json();
         const fqs = d && d.FormattedQuoteResult && d.FormattedQuoteResult.FormattedQuote;
@@ -63876,7 +64298,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const qs = syms.map((s) => encodeURIComponent(s.qqSym)).join(",");
     const url = `${QQ_QUOTE_API}${qs}`;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const resp = await fetch(url, { signal, cache: "no-store" });
+      const resp = await fetchWithTimeout(url, { signal, cache: "no-store" }, 20000);
       if (resp.ok) {
         const text = await resp.text();
         const qMap = parseQqQuoteMap(text);
@@ -63962,6 +64384,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
     if (wantHourly) {
       if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+      if (wantDaily) await yieldSyncToUi(false);
       try {
         const rows = await fetchVolHourlyRows(sym, {
           forceRefresh,
@@ -64066,12 +64489,14 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     let lastUiMs = 0;
+    let lastLogUiMs = 0;
     let lastCpSaveMs = Date.now();
     let statsCounter = 0;
 
     const pushLog = (sym, res) => {
       syncLogEntries.unshift({ sym, status: res.status, detail: res.detail });
       if (syncLogEntries.length > SYNC_LOG_MAX) syncLogEntries.length = SYNC_LOG_MAX;
+      syncLogDirty = true;
     };
 
     // --- Fast-path Phase 1: Batch-Quote Daily Delta (CNBC 50/req & Tencent 60/req) ---
@@ -64114,9 +64539,12 @@ ZYN|PTL LTD (Class A)|Q</script>
         const cutoffIso = addDaysIso(utcTodayIso(), -5);
         let bNext = 0;
 
-        const batchWorker = async () => {
+        const batchWorker = async (workerIdx) => {
           while (myGen === syncGen) {
             if (syncPaused) await waitIfSyncPaused(myGen);
+            if (document.hidden && workerIdx >= SYNC_BG_MAX_WORKERS) await waitIfSyncBgThrottled(workerIdx, myGen);
+            if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+            await waitForServerUploadHeadroom(syncAbortCtrl.signal);
             if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
             const bi = bNext++;
             if (bi >= batches.length) return;
@@ -64299,19 +64727,25 @@ ZYN|PTL LTD (Class A)|Q</script>
             }
 
             const now = Date.now();
-            if (now - lastUiMs > 150) {
+            if (!document.hidden && now - lastUiMs > 220) {
               lastUiMs = now;
               updateSyncStatusText();
-              if (syncModal && !syncModal.hidden) renderSyncLog();
+              if (syncModal && !syncModal.hidden && syncLogDirty && now - lastLogUiMs > 320) {
+                lastLogUiMs = now;
+                renderSyncLog();
+              }
             }
+            await yieldSyncToUi(true);
           }
         };
 
         const nBatchWorkers = Math.min(concurrency, batches.length);
-        await Promise.all(Array.from({ length: nBatchWorkers }, () => batchWorker()));
+        await Promise.all(Array.from({ length: nBatchWorkers }, (_, wIdx) => batchWorker(wIdx)));
         if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
-        updateSyncStatusText();
-        if (syncModal && !syncModal.hidden) renderSyncLog();
+        if (!document.hidden) {
+          updateSyncStatusText();
+          if (syncModal && !syncModal.hidden && syncLogDirty) renderSyncLog();
+        }
       }
     } else {
       for (let i = 0; i < sliceSyms.length; i++) {
@@ -64321,9 +64755,12 @@ ZYN|PTL LTD (Class A)|Q</script>
 
     // --- Phase 2: Per-Symbol Workers (uncached symbols, Coinbase, hourly, and batch fallbacks) ---
     let qIdx = 0;
-    const worker = async () => {
+    const worker = async (workerIdx) => {
       while (myGen === syncGen) {
         if (syncPaused) await waitIfSyncPaused(myGen);
+        if (document.hidden && workerIdx >= SYNC_BG_MAX_WORKERS) await waitIfSyncBgThrottled(workerIdx, myGen);
+        if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+        await waitForServerUploadHeadroom(syncAbortCtrl.signal);
         if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
         const idx = qIdx++;
         if (idx >= workQueue.length) return;
@@ -64361,22 +64798,26 @@ ZYN|PTL LTD (Class A)|Q</script>
           lastCpSaveMs = now;
           saveSyncCheckpoint({ scope, tfMode, nextIdx: Math.min(total, syncProgressState.done), total, savedMs: now });
         }
-        if (syncProgressState.done === total || now - lastUiMs > 180) {
+        if (!document.hidden && (syncProgressState.done === total || now - lastUiMs > 220)) {
           lastUiMs = now;
           updateSyncStatusText();
-          if (syncModal && !syncModal.hidden) renderSyncLog();
-          if (statsCounter >= 20) {
+          if (syncModal && !syncModal.hidden && syncLogDirty && (syncProgressState.done === total || now - lastLogUiMs > 320)) {
+            lastLogUiMs = now;
+            renderSyncLog();
+          }
+          if (statsCounter >= 25 && now - _syncLastStatsMs > 3000 && syncModal && !syncModal.hidden) {
             statsCounter = 0;
-            refreshSyncCacheStats();
+            refreshSyncCacheStats({ countsOnly: true, skipEstimate: true });
           }
         }
+        await yieldSyncToUi(true);
       }
     };
 
     if (workQueue.length > 0) {
       const nWorkers = Math.min(concurrency, workQueue.length);
       const workers = [];
-      for (let w = 0; w < nWorkers; w++) workers.push(worker());
+      for (let w = 0; w < nWorkers; w++) workers.push(worker(w));
       await Promise.all(workers);
     }
 
@@ -64384,7 +64825,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     syncRunning = false;
     syncPaused = false;
     syncAbortCtrl = null;
+    releaseSyncBgWaiters();
     if (!cfg.customSyms) saveSyncCheckpoint(null);
+    if (typeof flushServerCacheUploads === "function") await flushServerCacheUploads(4000);
     await refreshSyncCacheStats();
     syncDataControlsUi();
     updateSyncStatusText();
@@ -64431,6 +64874,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     syncRunning = false;
     syncPaused = false;
     releaseSyncPauseWaiters();
+    releaseSyncBgWaiters();
     if (syncAbortCtrl) {
       try { syncAbortCtrl.abort(); } catch (_) {}
       syncAbortCtrl = null;
@@ -64543,16 +64987,20 @@ ZYN|PTL LTD (Class A)|Q</script>
     updateSyncStatusText();
     renderSyncLog();
     syncModal.hidden = false;
-    refreshSyncCacheStats().then((st) => {
-      if (st && typeof backfillCachedIndicators === "function") {
-        const missingInd = (st.idbDailyCount > 0 || st.idbHourlyCount > 0) && st.idbIndicatorCount < Math.max(st.idbDailyCount, st.idbHourlyCount);
-        if (missingInd) {
-          backfillCachedIndicators().then((res) => {
-            if (res && res.updated > 0) refreshSyncCacheStats();
-          }).catch(() => {});
+    if (syncRunning) {
+      refreshSyncCacheStats({ countsOnly: true, skipEstimate: true });
+    } else {
+      refreshSyncCacheStats().then((st) => {
+        if (!syncRunning && st && typeof backfillCachedIndicators === "function") {
+          const missingInd = (st.idbDailyCount > 0 || st.idbHourlyCount > 0) && st.idbIndicatorCount < Math.max(st.idbDailyCount, st.idbHourlyCount);
+          if (missingInd) {
+            backfillCachedIndicators().then((res) => {
+              if (res && res.updated > 0) refreshSyncCacheStats();
+            }).catch(() => {});
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   function closeSyncModal() {
@@ -64674,6 +65122,31 @@ ZYN|PTL LTD (Class A)|Q</script>
       });
     });
   }
+  // Flush pending sync progress UI immediately when returning from background, and checkpoint when hidden
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (syncRunning && syncProgressState && !syncProgressState.usedBatchPhase && syncProgressState.done > 0 && syncProgressState.done < syncProgressState.total) {
+        saveSyncCheckpoint({
+          scope: syncProgressState.scope,
+          tfMode: syncProgressState.tfMode,
+          nextIdx: syncProgressState.done,
+          total: syncProgressState.total,
+          savedMs: Date.now(),
+        });
+      }
+      return;
+    }
+    releaseSyncBgWaiters();
+    if (syncRunning || syncProgressState) {
+      updateSyncStatusText();
+      updateSyncMiniPill();
+      if (syncModal && !syncModal.hidden) {
+        if (syncLogDirty) renderSyncLog();
+        refreshSyncCacheStats({ countsOnly: true, skipEstimate: true });
+      }
+    }
+  });
+
   // Hydrate initial cache stats asynchronously without blocking startup
   if (!IS_EMBED) setTimeout(() => { refreshSyncCacheStats(); }, 1500);
 
@@ -72854,7 +73327,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     setTimeout(triggerDailyDividendRefresh, 2500);
     divBgTimer = setInterval(triggerDailyDividendRefresh, DIV_BG_POLL_MS);
     setTimeout(() => {
-      if (typeof backfillCachedIndicators === "function") {
+      if (typeof backfillCachedIndicators === "function" && !(typeof syncRunning !== "undefined" && syncRunning)) {
         backfillCachedIndicators().then((res) => {
           if (res && res.updated > 0 && typeof refreshSyncCacheStats === "function") refreshSyncCacheStats();
         }).catch(() => {});

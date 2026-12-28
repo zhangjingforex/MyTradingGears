@@ -63,7 +63,7 @@
     const endPart = endDateIso || "";
     const url = `${QQ_DAILY_API}?param=${encodeURIComponent(qqSym)},day,${startPart},${endPart},640,qfq`;
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const resp = await fetch(url, { signal, cache: endDateIso ? "default" : "no-store" });
+      const resp = await fetchWithTimeout(url, { signal, cache: endDateIso ? "default" : "no-store" }, 25000);
       if (resp.ok) {
         const j = await resp.json();
         const sd = j && j.data && typeof j.data === "object" ? j.data[qqSym] : null;

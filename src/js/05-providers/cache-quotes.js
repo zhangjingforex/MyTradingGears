@@ -231,7 +231,25 @@
     });
   }
 
+  const _idbPruningStores = new Set();
+  async function idbCountStore(storeName) {
+    const db = await openCandleDb();
+    if (!db || !db.objectStoreNames.contains(storeName)) return 0;
+    return new Promise((resolve) => {
+      try {
+        const tx = db.transaction(storeName, "readonly");
+        const req = tx.objectStore(storeName).count();
+        req.onsuccess = () => resolve(Number(req.result) || 0);
+        req.onerror = () => resolve(0);
+      } catch (_) {
+        resolve(0);
+      }
+    });
+  }
+
   async function idbPruneStore(db, storeName) {
+    if (_idbPruningStores.has(storeName)) return;
+    _idbPruningStores.add(storeName);
     try {
       const cnt = await new Promise((resolve) => {
         try {
@@ -259,7 +277,10 @@
       const tx = db.transaction(storeName, "readwrite");
       const st = tx.objectStore(storeName);
       for (const [k] of drop) st.delete(k);
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      _idbPruningStores.delete(storeName);
+    }
   }
 
   async function idbGetAllKeys(storeName) {
@@ -456,38 +477,229 @@
     return out;
   }
 
+  // Bounded, coalescing, batched upload queue for /api/candles and /api/indicators.
+  // Keeps <= 2 local server POSTs in flight at any time (1 candle batch + 1 indicator batch)
+  // so bulk sync never saturates Chrome's 6-socket per-origin pool or spikes renderer RAM.
+  const SERVER_CANDLE_Q_SOFT_BYTES = 6 * 1024 * 1024;
+  const SERVER_CANDLE_Q_HARD_BYTES = 18 * 1024 * 1024;
+  const SERVER_CANDLE_BATCH_MAX = 8;
+  const SERVER_CANDLE_BATCH_BYTES = 3 * 1024 * 1024;
+  const SERVER_IND_Q_SOFT_BYTES = 3 * 1024 * 1024;
+  const SERVER_IND_Q_HARD_BYTES = 10 * 1024 * 1024;
+  const SERVER_IND_BATCH_MAX = 25;
+  const SERVER_IND_BATCH_BYTES = 2 * 1024 * 1024;
+  const serverCandleQueue = new Map(); // `${gran}:${id}` -> { payload, bytes }
+  let serverCandleQueueBytes = 0;
+  let serverCandlePumpRunning = false;
+  let serverCandleBatchSupported = true;
+  const serverIndQueue = new Map(); // id -> { rec, bytes }
+  let serverIndQueueBytes = 0;
+  let serverIndPumpRunning = false;
+  let serverUploadDrainWaiters = [];
+
+  function _notifyServerUploadWaiters() {
+    if (!serverUploadDrainWaiters.length) return;
+    const list = serverUploadDrainWaiters.splice(0, serverUploadDrainWaiters.length);
+    for (let i = 0; i < list.length; i++) {
+      try { list[i](); } catch (_) {}
+    }
+  }
+
+  function _isServerUploadBackpressured() {
+    return (
+      serverCandleQueueBytes >= SERVER_CANDLE_Q_SOFT_BYTES ||
+      serverIndQueueBytes >= SERVER_IND_Q_SOFT_BYTES ||
+      serverCandleQueue.size >= 40 ||
+      serverIndQueue.size >= 120
+    );
+  }
+
+  function waitForServerUploadHeadroom(signal = undefined) {
+    if (!serverSyncEnabled || !_isServerUploadBackpressured()) return Promise.resolve();
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(tm);
+        if (signal) signal.removeEventListener("abort", finish);
+        resolve();
+      };
+      const check = () => {
+        if (!_isServerUploadBackpressured() || (signal && signal.aborted)) finish();
+        else serverUploadDrainWaiters.push(check);
+      };
+      const tm = setTimeout(finish, 4000);
+      if (signal) {
+        if (signal.aborted) { finish(); return; }
+        signal.addEventListener("abort", finish, { once: true });
+      }
+      serverUploadDrainWaiters.push(check);
+    });
+  }
+
+  function flushServerCacheUploads(timeoutMs = 8000) {
+    if (!serverSyncEnabled) return Promise.resolve();
+    if (!serverCandleQueue.size && !serverIndQueue.size && !serverCandlePumpRunning && !serverIndPumpRunning) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(tm);
+        resolve();
+      };
+      const check = () => {
+        if (!serverCandleQueue.size && !serverIndQueue.size && !serverCandlePumpRunning && !serverIndPumpRunning) {
+          finish();
+        } else {
+          serverUploadDrainWaiters.push(check);
+        }
+      };
+      const tm = setTimeout(finish, Math.max(200, timeoutMs));
+      serverUploadDrainWaiters.push(check);
+    });
+  }
+
+  async function _postServerJson(url, payload, timeoutMs = 25000) {
+    const body = JSON.stringify(payload);
+    if (body.length > 9 * 1024 * 1024) return { ok: false, status: 413 };
+    const fetchFn = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+    const resp = await fetchFn(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+      cache: "no-store",
+    }, timeoutMs);
+    return { ok: resp.ok, status: resp.status };
+  }
+
+  async function _pumpServerCandleQueue() {
+    if (serverCandlePumpRunning || !serverSyncEnabled) return;
+    serverCandlePumpRunning = true;
+    try {
+      while (serverCandleQueue.size > 0) {
+        if (serverCandleQueue.size < SERVER_CANDLE_BATCH_MAX) {
+          await sleep(120);
+        }
+        const batch = [];
+        let batchBytes = 0;
+        for (const [key, entry] of serverCandleQueue) {
+          if (batch.length > 0 && (batch.length >= SERVER_CANDLE_BATCH_MAX || batchBytes + entry.bytes > SERVER_CANDLE_BATCH_BYTES)) {
+            break;
+          }
+          serverCandleQueue.delete(key);
+          serverCandleQueueBytes = Math.max(0, serverCandleQueueBytes - entry.bytes);
+          batch.push(entry.payload);
+          batchBytes += entry.bytes;
+        }
+        if (!batch.length) continue;
+        try {
+          if (batch.length > 1 && serverCandleBatchSupported) {
+            const res = await _postServerJson("/api/candles", { items: batch }, 25000);
+            if (!res.ok && res.status === 400) {
+              serverCandleBatchSupported = false;
+              for (let i = 0; i < batch.length; i++) {
+                await _postServerJson("/api/candles", batch[i], 20000).catch(() => {});
+              }
+            }
+          } else {
+            for (let i = 0; i < batch.length; i++) {
+              await _postServerJson("/api/candles", batch[i], 20000).catch(() => {});
+            }
+          }
+        } catch (_) {}
+        _notifyServerUploadWaiters();
+      }
+    } finally {
+      serverCandlePumpRunning = false;
+      _notifyServerUploadWaiters();
+      if (serverCandleQueue.size > 0) _pumpServerCandleQueue();
+    }
+  }
+
+  async function _pumpServerIndQueue() {
+    if (serverIndPumpRunning || !serverSyncEnabled) return;
+    serverIndPumpRunning = true;
+    try {
+      while (serverIndQueue.size > 0) {
+        if (serverIndQueue.size < SERVER_IND_BATCH_MAX) {
+          await sleep(140);
+        }
+        const batch = [];
+        let batchBytes = 0;
+        for (const [id, entry] of serverIndQueue) {
+          if (batch.length > 0 && (batch.length >= SERVER_IND_BATCH_MAX || batchBytes + entry.bytes > SERVER_IND_BATCH_BYTES)) {
+            break;
+          }
+          serverIndQueue.delete(id);
+          serverIndQueueBytes = Math.max(0, serverIndQueueBytes - entry.bytes);
+          batch.push(entry.rec);
+          batchBytes += entry.bytes;
+        }
+        if (!batch.length) continue;
+        try {
+          await _postServerJson("/api/indicators", { items: batch }, 25000);
+        } catch (_) {}
+        _notifyServerUploadWaiters();
+      }
+    } finally {
+      serverIndPumpRunning = false;
+      _notifyServerUploadWaiters();
+      if (serverIndQueue.size > 0) _pumpServerIndQueue();
+    }
+  }
+
+  function _enqueueServerIndicator(rec) {
+    if (!serverSyncEnabled || !rec || !rec.id || !rec.tfs || typeof rec.tfs !== "object") return;
+    const prev = serverIndQueue.get(rec.id);
+    let merged = rec;
+    if (prev && prev.rec) {
+      serverIndQueueBytes = Math.max(0, serverIndQueueBytes - prev.bytes);
+      const p = prev.rec;
+      merged = {
+        ...p,
+        ...rec,
+        dailySig: rec.dailySig !== undefined ? rec.dailySig : p.dailySig,
+        hourlySig: rec.hourlySig !== undefined ? rec.hourlySig : p.hourlySig,
+        dMeta: rec.dMeta !== undefined ? rec.dMeta : p.dMeta,
+        hMeta: rec.hMeta !== undefined ? rec.hMeta : p.hMeta,
+        mtv: rec.mtv !== undefined ? rec.mtv : p.mtv,
+        tfs: { ...(p.tfs || {}), ...(rec.tfs || {}) },
+      };
+    }
+    const tfCnt = Object.keys(merged.tfs || {}).length;
+    const estBytes = Math.max(512, tfCnt * 1400);
+    serverIndQueue.delete(rec.id);
+    serverIndQueue.set(rec.id, { rec: merged, bytes: estBytes });
+    serverIndQueueBytes += estBytes;
+    while (serverIndQueueBytes > SERVER_IND_Q_HARD_BYTES && serverIndQueue.size > 1) {
+      const oldestKey = serverIndQueue.keys().next().value;
+      const old = serverIndQueue.get(oldestKey);
+      serverIndQueue.delete(oldestKey);
+      if (old) serverIndQueueBytes = Math.max(0, serverIndQueueBytes - old.bytes);
+    }
+  }
+
   function serverPutIndicatorRecord(rec) {
     if (!serverSyncEnabled || !rec || !rec.id || !rec.tfs || typeof rec.tfs !== "object") return;
-    try {
-      const body = JSON.stringify(rec);
-      if (body.length > 4 * 1024 * 1024) return;
-      fetch("/api/indicators", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        cache: "no-store",
-      }).catch(() => {});
-    } catch (_) {}
+    _enqueueServerIndicator(rec);
+    _pumpServerIndQueue();
   }
 
   function serverPutIndicatorsBatch(recs) {
     if (!serverSyncEnabled || !Array.isArray(recs) || !recs.length) return;
-    try {
-      const body = JSON.stringify({ items: recs });
-      if (body.length > 8 * 1024 * 1024) return;
-      fetch("/api/indicators", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        cache: "no-store",
-      }).catch(() => {});
-    } catch (_) {}
+    for (let i = 0; i < recs.length; i++) _enqueueServerIndicator(recs[i]);
+    _pumpServerIndQueue();
   }
 
   async function serverGetCandleRecord(storeName, id, signal = undefined) {
     if (!serverSyncEnabled || !id) return null;
     try {
-      const resp = await fetch(`/api/candles?id=${encodeURIComponent(id)}&gran=${encodeURIComponent(storeName)}`, { cache: "no-store", signal });
+      const fetchFn = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await fetchFn(`/api/candles?id=${encodeURIComponent(id)}&gran=${encodeURIComponent(storeName)}`, { cache: "no-store", signal }, 15000);
       if (!resp.ok) return null;
       const data = await resp.json();
       if (!data || !Array.isArray(data.rows) || !data.rows.length) return null;
@@ -499,33 +711,41 @@
 
   function serverPutCandleRecord(storeName, rec) {
     if (!serverSyncEnabled || !rec || !rec.id || !Array.isArray(rec.rows) || !rec.rows.length) return;
-    try {
-      const body = JSON.stringify({
-        id: rec.id,
-        gran: storeName,
-        rows: rec.rows,
-        altFixes: Array.isArray(rec.altFixes) && rec.altFixes.length ? rec.altFixes : undefined,
-        fullyLoaded: Boolean(rec.fullyLoaded),
-        exhausted: Boolean(rec.exhausted),
-        earliestTs: rec.earliestTs,
-        latestTs: rec.latestTs,
-        histVer: rec.histVer,
-        savedMs: rec.savedMs || Date.now(),
-      });
-      if (body.length > 9 * 1024 * 1024) return;
-      fetch("/api/candles", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-        cache: "no-store",
-      }).catch(() => {});
-    } catch (_) {}
+    const estBytes = rec.rows.length * 64 + (Array.isArray(rec.altFixes) ? rec.altFixes.length * 80 : 0) + 256;
+    if (estBytes > 9 * 1024 * 1024) return;
+    const payload = {
+      id: rec.id,
+      gran: storeName,
+      rows: rec.rows,
+      altFixes: Array.isArray(rec.altFixes) && rec.altFixes.length ? rec.altFixes : undefined,
+      fullyLoaded: Boolean(rec.fullyLoaded),
+      exhausted: Boolean(rec.exhausted),
+      earliestTs: rec.earliestTs,
+      latestTs: rec.latestTs,
+      histVer: rec.histVer,
+      savedMs: rec.savedMs || Date.now(),
+    };
+    const key = `${storeName}:${rec.id}`;
+    const prev = serverCandleQueue.get(key);
+    if (prev) serverCandleQueueBytes = Math.max(0, serverCandleQueueBytes - prev.bytes);
+    serverCandleQueue.delete(key);
+    serverCandleQueue.set(key, { payload, bytes: estBytes });
+    serverCandleQueueBytes += estBytes;
+    while (serverCandleQueueBytes > SERVER_CANDLE_Q_HARD_BYTES && serverCandleQueue.size > 1) {
+      const oldestKey = serverCandleQueue.keys().next().value;
+      const old = serverCandleQueue.get(oldestKey);
+      serverCandleQueue.delete(oldestKey);
+      if (old) serverCandleQueueBytes = Math.max(0, serverCandleQueueBytes - old.bytes);
+    }
+    _pumpServerCandleQueue();
   }
 
-  async function serverGetCandleStats() {
+  async function serverGetCandleStats(countsOnly = false) {
     if (!serverSyncEnabled) return null;
     try {
-      const resp = await fetch("/api/candles/stats", { cache: "no-store" });
+      const url = countsOnly ? "/api/candles/stats?counts_only=1" : "/api/candles/stats";
+      const fetchFn = typeof fetchWithTimeout === "function" ? fetchWithTimeout : fetch;
+      const resp = await fetchFn(url, { cache: "no-store" }, 10000);
       if (!resp.ok) return null;
       return await resp.json();
     } catch (_) {
@@ -533,41 +753,78 @@
     }
   }
 
-  async function idbGetStoreStats() {
-    const [dailyArr, hourlyArr, indArr, srvStats] = await Promise.all([
-      idbGetAllKeys("daily"),
-      idbGetAllKeys("hourly"),
-      idbGetAllKeys("indicators"),
-      serverGetCandleStats(),
-    ]);
-    const dailyKeys = new Set(dailyArr);
-    const hourlyKeys = new Set(hourlyArr);
-    const indicatorKeys = new Set(indArr);
-    if (srvStats && Array.isArray(srvStats.dailyIds)) {
-      for (const k of srvStats.dailyIds) dailyKeys.add(String(k));
-    }
-    if (srvStats && Array.isArray(srvStats.hourlyIds)) {
-      for (const k of srvStats.hourlyIds) hourlyKeys.add(String(k));
-    }
-    if (srvStats && Array.isArray(srvStats.indicatorIds)) {
-      for (const k of srvStats.indicatorIds) indicatorKeys.add(String(k));
+  async function idbGetStoreStats(opts = null) {
+    const countsOnly = Boolean(opts && opts.countsOnly);
+    const skipEstimate = Boolean(opts && opts.skipEstimate);
+    let dailyCount = 0;
+    let hourlyCount = 0;
+    let indicatorCount = 0;
+    let idbDailyCount = 0;
+    let idbHourlyCount = 0;
+    let idbIndicatorCount = 0;
+    let dailyKeys = null;
+    let hourlyKeys = null;
+    let indicatorKeys = null;
+    let srvStats = null;
+    if (countsOnly) {
+      const [dCnt, hCnt, iCnt, srv] = await Promise.all([
+        idbCountStore("daily"),
+        idbCountStore("hourly"),
+        idbCountStore("indicators"),
+        serverGetCandleStats(true),
+      ]);
+      srvStats = srv;
+      idbDailyCount = dCnt;
+      idbHourlyCount = hCnt;
+      idbIndicatorCount = iCnt;
+      dailyCount = Math.max(dCnt, Number(srv && srv.countDaily) || 0);
+      hourlyCount = Math.max(hCnt, Number(srv && srv.countHourly) || 0);
+      indicatorCount = Math.max(iCnt, Number(srv && srv.countIndicators) || 0);
+    } else {
+      const [dailyArr, hourlyArr, indArr, srv] = await Promise.all([
+        idbGetAllKeys("daily"),
+        idbGetAllKeys("hourly"),
+        idbGetAllKeys("indicators"),
+        serverGetCandleStats(false),
+      ]);
+      srvStats = srv;
+      dailyKeys = new Set(dailyArr);
+      hourlyKeys = new Set(hourlyArr);
+      indicatorKeys = new Set(indArr);
+      if (srv && Array.isArray(srv.dailyIds)) {
+        for (const k of srv.dailyIds) dailyKeys.add(String(k));
+      }
+      if (srv && Array.isArray(srv.hourlyIds)) {
+        for (const k of srv.hourlyIds) hourlyKeys.add(String(k));
+      }
+      if (srv && Array.isArray(srv.indicatorIds)) {
+        for (const k of srv.indicatorIds) indicatorKeys.add(String(k));
+      }
+      dailyCount = dailyKeys.size;
+      hourlyCount = hourlyKeys.size;
+      indicatorCount = indicatorKeys.size;
+      idbDailyCount = dailyArr.length;
+      idbHourlyCount = hourlyArr.length;
+      idbIndicatorCount = indArr.length;
     }
     let storageUsageBytes = null;
     let storageQuotaBytes = null;
-    try {
-      if (navigator.storage && typeof navigator.storage.estimate === "function") {
-        const est = await navigator.storage.estimate();
-        if (est && Number.isFinite(est.usage)) storageUsageBytes = est.usage;
-        if (est && Number.isFinite(est.quota)) storageQuotaBytes = est.quota;
-      }
-    } catch (_) {}
+    if (!skipEstimate) {
+      try {
+        if (navigator.storage && typeof navigator.storage.estimate === "function") {
+          const est = await navigator.storage.estimate();
+          if (est && Number.isFinite(est.usage)) storageUsageBytes = est.usage;
+          if (est && Number.isFinite(est.quota)) storageQuotaBytes = est.quota;
+        }
+      } catch (_) {}
+    }
     return {
-      dailyCount: dailyKeys.size,
-      hourlyCount: hourlyKeys.size,
-      indicatorCount: indicatorKeys.size,
-      idbDailyCount: dailyArr.length,
-      idbHourlyCount: hourlyArr.length,
-      idbIndicatorCount: indArr.length,
+      dailyCount,
+      hourlyCount,
+      indicatorCount,
+      idbDailyCount,
+      idbHourlyCount,
+      idbIndicatorCount,
       dailyKeys,
       hourlyKeys,
       indicatorKeys,
@@ -883,6 +1140,50 @@
     });
   }
 
+  let _divPruneInFlight = false;
+  function _maybePruneDivStore(db) {
+    if (_divPruneInFlight) return;
+    _divPruneInFlight = true;
+    try {
+      const ctx = db.transaction("dividends", "readonly");
+      const cntReq = ctx.objectStore("dividends").count();
+      cntReq.onsuccess = () => {
+        if ((Number(cntReq.result) || 0) <= DIV_IDB_MAX_SYMBOLS) {
+          _divPruneInFlight = false;
+          return;
+        }
+        try {
+          const entries = [];
+          const rtx = db.transaction("dividends", "readonly");
+          const cur = rtx.objectStore("dividends").openCursor();
+          cur.onsuccess = () => {
+            const c = cur.result;
+            if (c) {
+              entries.push([c.key, (c.value && c.value.savedMs) || 0]);
+              c.continue();
+            } else {
+              try {
+                if (entries.length > DIV_IDB_MAX_SYMBOLS) {
+                  entries.sort((a, b) => a[1] - b[1]);
+                  const dtx = db.transaction("dividends", "readwrite");
+                  const st = dtx.objectStore("dividends");
+                  for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
+                }
+              } catch (_) {}
+              _divPruneInFlight = false;
+            }
+          };
+          cur.onerror = () => { _divPruneInFlight = false; };
+        } catch (_) {
+          _divPruneInFlight = false;
+        }
+      };
+      cntReq.onerror = () => { _divPruneInFlight = false; };
+    } catch (_) {
+      _divPruneInFlight = false;
+    }
+  }
+
   function idbPutDivRecord(rec) {
     return openDivDb().then((db) => {
       if (!db) return false;
@@ -894,21 +1195,7 @@
           tx.onerror = () => resolve(false);
           tx.onabort = () => resolve(false);
           divIdbWriteCount++;
-          if (divIdbWriteCount % 200 === 0) {
-            const entries = [];
-            const rtx = db.transaction("dividends", "readonly");
-            const cur = rtx.objectStore("dividends").openCursor();
-            cur.onsuccess = () => {
-              const c = cur.result;
-              if (c) { entries.push([c.key, (c.value && c.value.savedMs) || 0]); c.continue(); }
-              else if (entries.length > DIV_IDB_MAX_SYMBOLS) {
-                entries.sort((a, b) => a[1] - b[1]);
-                const dtx = db.transaction("dividends", "readwrite");
-                const st = dtx.objectStore("dividends");
-                for (const [k] of entries.slice(0, entries.length - DIV_IDB_MAX_SYMBOLS)) st.delete(k);
-              }
-            };
-          }
+          if (divIdbWriteCount % 250 === 0) _maybePruneDivStore(db);
         } catch (_) {
           resolve(false);
         }

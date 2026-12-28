@@ -3,7 +3,7 @@
       `${CNBC_BARS_API}/${encodeURIComponent(cnbcSym)}/${interval}/` +
       `${startStr}/${endStr}/${adjMode}/${tz}.json`;
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const resp = await fetch(url, { signal });
+      const resp = await fetchWithTimeout(url, { signal }, 25000);
       if (resp.ok) {
         const payload = await resp.json();
         const bars = payload && payload.barData && Array.isArray(payload.barData.priceBars)

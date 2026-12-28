@@ -114,7 +114,7 @@
         source: "SECURITIES",
         client: "PC",
       });
-      const resp = await fetch(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store", signal });
+      const resp = await fetchWithTimeout(`${EM_DATACENTER_API}?${params.toString()}`, { cache: "no-store", signal }, 20000);
       if (!resp.ok) throw new Error(`EM HTTP ${resp.status}`);
       const j = await resp.json();
       if (!j || typeof j !== "object") throw new Error("EM bad JSON");
@@ -527,7 +527,7 @@
         if (serverSyncEnabled) {
           const ySym = yahooSymbolFor(sym);
           if (ySym) {
-            const resp = await fetch(`/api/dividends?symbol=${encodeURIComponent(ySym)}`, { cache: "no-store", signal });
+            const resp = await fetchWithTimeout(`/api/dividends?symbol=${encodeURIComponent(ySym)}`, { cache: "no-store", signal }, 20000);
             if (resp.ok) {
               const payload = await resp.json();
               res = {

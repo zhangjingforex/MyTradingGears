@@ -16,7 +16,7 @@
     setTimeout(triggerDailyDividendRefresh, 2500);
     divBgTimer = setInterval(triggerDailyDividendRefresh, DIV_BG_POLL_MS);
     setTimeout(() => {
-      if (typeof backfillCachedIndicators === "function") {
+      if (typeof backfillCachedIndicators === "function" && !(typeof syncRunning !== "undefined" && syncRunning)) {
         backfillCachedIndicators().then((res) => {
           if (res && res.updated > 0 && typeof refreshSyncCacheStats === "function") refreshSyncCacheStats();
         }).catch(() => {});

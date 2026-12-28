@@ -266,9 +266,15 @@
   let syncPaused = false;
   let syncAbortCtrl = null;
   let syncPauseResolvers = [];
+  let syncBgResolvers = [];
   let syncLogEntries = [];
+  let syncLogDirty = false;
   let syncFailedSyms = [];
   let syncProgressState = null; // { done, total, synced, fresh, failed, startMs, scope, tfMode, cancelled }
+  let _syncFullStatsPromise = null;
+  let _syncStatsInFlight = false;
+  let _syncLastStatsMs = 0;
+  const SYNC_BG_MAX_WORKERS = 2;
 
   function waitIfSyncPaused(myGen) {
     if (!syncPaused || myGen !== syncGen) return Promise.resolve();
@@ -280,8 +286,41 @@
     for (const fn of list) fn();
   }
 
-  async function refreshSyncCacheStats() {
-    cachedStoreStats = await idbGetStoreStats();
+  function waitIfSyncBgThrottled(workerIdx, myGen) {
+    if (workerIdx < SYNC_BG_MAX_WORKERS || !document.hidden || myGen !== syncGen) return Promise.resolve();
+    return new Promise((resolve) => { syncBgResolvers.push(resolve); });
+  }
+
+  function releaseSyncBgWaiters() {
+    const list = syncBgResolvers.splice(0, syncBgResolvers.length);
+    for (const fn of list) fn();
+  }
+
+  // Yields back to the browser event loop / compositor so charts & clicks stay responsive during heavy sync.
+  function yieldSyncToUi(preferFrame = false) {
+    if (document.hidden) {
+      return new Promise((resolve) => {
+        if (typeof bgSetTimeout === "function") bgSetTimeout(resolve, 20, false);
+        else setTimeout(resolve, 20);
+      });
+    }
+    if (preferFrame && typeof requestAnimationFrame === "function") {
+      return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          clearTimeout(tm);
+          resolve();
+        };
+        const tm = setTimeout(finish, 48);
+        requestAnimationFrame(finish);
+      });
+    }
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  function _applySyncStatsDom() {
     if (syncDailyStatEl) {
       const totalD = cachedStoreStats.dailyCount + EMBEDDED_INDEX_COUNT;
       syncDailyStatEl.textContent = isZh()
@@ -316,7 +355,48 @@
         : `${cachedStoreStats.dailyCount.toLocaleString()} daily \u00b7 ${cachedStoreStats.hourlyCount.toLocaleString()} hourly \u00b7 ${indCnt.toLocaleString()} ind cached`;
     }
     if (typeof syncScreenerCacheCounts === "function") syncScreenerCacheCounts();
-    return cachedStoreStats;
+  }
+
+  async function refreshSyncCacheStats(opts = null) {
+    const countsOnly = Boolean(opts && opts.countsOnly);
+    const skipEstimate = Boolean(opts && opts.skipEstimate);
+    if (countsOnly) {
+      if (_syncStatsInFlight || _syncFullStatsPromise) return cachedStoreStats;
+      _syncStatsInFlight = true;
+      try {
+        const fresh = await idbGetStoreStats({ countsOnly: true, skipEstimate });
+        const prev = cachedStoreStats;
+        cachedStoreStats = {
+          ...fresh,
+          dailyKeys: prev.dailyKeys || new Set(),
+          hourlyKeys: prev.hourlyKeys || new Set(),
+          indicatorKeys: prev.indicatorKeys || new Set(),
+          storageUsageBytes: fresh.storageUsageBytes !== null ? fresh.storageUsageBytes : prev.storageUsageBytes,
+          storageQuotaBytes: fresh.storageQuotaBytes !== null ? fresh.storageQuotaBytes : prev.storageQuotaBytes,
+        };
+        _syncLastStatsMs = Date.now();
+        _applySyncStatsDom();
+      } catch (_) {
+      } finally {
+        _syncStatsInFlight = false;
+      }
+      return cachedStoreStats;
+    }
+    if (_syncFullStatsPromise) return _syncFullStatsPromise;
+    _syncFullStatsPromise = (async () => {
+      _syncStatsInFlight = true;
+      try {
+        cachedStoreStats = await idbGetStoreStats({ countsOnly: false, skipEstimate });
+        _syncLastStatsMs = Date.now();
+        _applySyncStatsDom();
+      } catch (_) {
+      } finally {
+        _syncStatsInFlight = false;
+        _syncFullStatsPromise = null;
+      }
+      return cachedStoreStats;
+    })();
+    return _syncFullStatsPromise;
   }
 
   function populateSyncScopes() {
@@ -469,6 +549,7 @@
 
   function renderSyncLog() {
     if (!syncLogEl) return;
+    syncLogDirty = false;
     syncLogEl.textContent = "";
     if (!syncLogEntries.length) {
       const emp = document.createElement("div");
@@ -598,7 +679,7 @@
     const qs = syms.map((s) => s.cnbcSym || s.ticker).join("|");
     const url = `${CNBC_QUOTE_API}?symbols=${encodeURIComponent(qs)}&output=json&exthrs=0`;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const resp = await fetch(url, { signal, cache: "no-store" });
+      const resp = await fetchWithTimeout(url, { signal, cache: "no-store" }, 20000);
       if (resp.ok) {
         const d = await resp.json();
         const fqs = d && d.FormattedQuoteResult && d.FormattedQuoteResult.FormattedQuote;
@@ -642,7 +723,7 @@
     const qs = syms.map((s) => encodeURIComponent(s.qqSym)).join(",");
     const url = `${QQ_QUOTE_API}${qs}`;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const resp = await fetch(url, { signal, cache: "no-store" });
+      const resp = await fetchWithTimeout(url, { signal, cache: "no-store" }, 20000);
       if (resp.ok) {
         const text = await resp.text();
         const qMap = parseQqQuoteMap(text);
@@ -728,6 +809,7 @@
 
     if (wantHourly) {
       if (signal && signal.aborted) throw new DOMException("Aborted", "AbortError");
+      if (wantDaily) await yieldSyncToUi(false);
       try {
         const rows = await fetchVolHourlyRows(sym, {
           forceRefresh,
@@ -832,12 +914,14 @@
     }
 
     let lastUiMs = 0;
+    let lastLogUiMs = 0;
     let lastCpSaveMs = Date.now();
     let statsCounter = 0;
 
     const pushLog = (sym, res) => {
       syncLogEntries.unshift({ sym, status: res.status, detail: res.detail });
       if (syncLogEntries.length > SYNC_LOG_MAX) syncLogEntries.length = SYNC_LOG_MAX;
+      syncLogDirty = true;
     };
 
     // --- Fast-path Phase 1: Batch-Quote Daily Delta (CNBC 50/req & Tencent 60/req) ---
@@ -880,9 +964,12 @@
         const cutoffIso = addDaysIso(utcTodayIso(), -5);
         let bNext = 0;
 
-        const batchWorker = async () => {
+        const batchWorker = async (workerIdx) => {
           while (myGen === syncGen) {
             if (syncPaused) await waitIfSyncPaused(myGen);
+            if (document.hidden && workerIdx >= SYNC_BG_MAX_WORKERS) await waitIfSyncBgThrottled(workerIdx, myGen);
+            if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+            await waitForServerUploadHeadroom(syncAbortCtrl.signal);
             if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
             const bi = bNext++;
             if (bi >= batches.length) return;
@@ -1065,19 +1152,25 @@
             }
 
             const now = Date.now();
-            if (now - lastUiMs > 150) {
+            if (!document.hidden && now - lastUiMs > 220) {
               lastUiMs = now;
               updateSyncStatusText();
-              if (syncModal && !syncModal.hidden) renderSyncLog();
+              if (syncModal && !syncModal.hidden && syncLogDirty && now - lastLogUiMs > 320) {
+                lastLogUiMs = now;
+                renderSyncLog();
+              }
             }
+            await yieldSyncToUi(true);
           }
         };
 
         const nBatchWorkers = Math.min(concurrency, batches.length);
-        await Promise.all(Array.from({ length: nBatchWorkers }, () => batchWorker()));
+        await Promise.all(Array.from({ length: nBatchWorkers }, (_, wIdx) => batchWorker(wIdx)));
         if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
-        updateSyncStatusText();
-        if (syncModal && !syncModal.hidden) renderSyncLog();
+        if (!document.hidden) {
+          updateSyncStatusText();
+          if (syncModal && !syncModal.hidden && syncLogDirty) renderSyncLog();
+        }
       }
     } else {
       for (let i = 0; i < sliceSyms.length; i++) {
@@ -1087,9 +1180,12 @@
 
     // --- Phase 2: Per-Symbol Workers (uncached symbols, Coinbase, hourly, and batch fallbacks) ---
     let qIdx = 0;
-    const worker = async () => {
+    const worker = async (workerIdx) => {
       while (myGen === syncGen) {
         if (syncPaused) await waitIfSyncPaused(myGen);
+        if (document.hidden && workerIdx >= SYNC_BG_MAX_WORKERS) await waitIfSyncBgThrottled(workerIdx, myGen);
+        if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
+        await waitForServerUploadHeadroom(syncAbortCtrl.signal);
         if (myGen !== syncGen || syncAbortCtrl.signal.aborted) return;
         const idx = qIdx++;
         if (idx >= workQueue.length) return;
@@ -1127,22 +1223,26 @@
           lastCpSaveMs = now;
           saveSyncCheckpoint({ scope, tfMode, nextIdx: Math.min(total, syncProgressState.done), total, savedMs: now });
         }
-        if (syncProgressState.done === total || now - lastUiMs > 180) {
+        if (!document.hidden && (syncProgressState.done === total || now - lastUiMs > 220)) {
           lastUiMs = now;
           updateSyncStatusText();
-          if (syncModal && !syncModal.hidden) renderSyncLog();
-          if (statsCounter >= 20) {
+          if (syncModal && !syncModal.hidden && syncLogDirty && (syncProgressState.done === total || now - lastLogUiMs > 320)) {
+            lastLogUiMs = now;
+            renderSyncLog();
+          }
+          if (statsCounter >= 25 && now - _syncLastStatsMs > 3000 && syncModal && !syncModal.hidden) {
             statsCounter = 0;
-            refreshSyncCacheStats();
+            refreshSyncCacheStats({ countsOnly: true, skipEstimate: true });
           }
         }
+        await yieldSyncToUi(true);
       }
     };
 
     if (workQueue.length > 0) {
       const nWorkers = Math.min(concurrency, workQueue.length);
       const workers = [];
-      for (let w = 0; w < nWorkers; w++) workers.push(worker());
+      for (let w = 0; w < nWorkers; w++) workers.push(worker(w));
       await Promise.all(workers);
     }
 
@@ -1150,7 +1250,9 @@
     syncRunning = false;
     syncPaused = false;
     syncAbortCtrl = null;
+    releaseSyncBgWaiters();
     if (!cfg.customSyms) saveSyncCheckpoint(null);
+    if (typeof flushServerCacheUploads === "function") await flushServerCacheUploads(4000);
     await refreshSyncCacheStats();
     syncDataControlsUi();
     updateSyncStatusText();
@@ -1197,6 +1299,7 @@
     syncRunning = false;
     syncPaused = false;
     releaseSyncPauseWaiters();
+    releaseSyncBgWaiters();
     if (syncAbortCtrl) {
       try { syncAbortCtrl.abort(); } catch (_) {}
       syncAbortCtrl = null;
@@ -1309,16 +1412,20 @@
     updateSyncStatusText();
     renderSyncLog();
     syncModal.hidden = false;
-    refreshSyncCacheStats().then((st) => {
-      if (st && typeof backfillCachedIndicators === "function") {
-        const missingInd = (st.idbDailyCount > 0 || st.idbHourlyCount > 0) && st.idbIndicatorCount < Math.max(st.idbDailyCount, st.idbHourlyCount);
-        if (missingInd) {
-          backfillCachedIndicators().then((res) => {
-            if (res && res.updated > 0) refreshSyncCacheStats();
-          }).catch(() => {});
+    if (syncRunning) {
+      refreshSyncCacheStats({ countsOnly: true, skipEstimate: true });
+    } else {
+      refreshSyncCacheStats().then((st) => {
+        if (!syncRunning && st && typeof backfillCachedIndicators === "function") {
+          const missingInd = (st.idbDailyCount > 0 || st.idbHourlyCount > 0) && st.idbIndicatorCount < Math.max(st.idbDailyCount, st.idbHourlyCount);
+          if (missingInd) {
+            backfillCachedIndicators().then((res) => {
+              if (res && res.updated > 0) refreshSyncCacheStats();
+            }).catch(() => {});
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   function closeSyncModal() {
@@ -1440,5 +1547,30 @@
       });
     });
   }
+  // Flush pending sync progress UI immediately when returning from background, and checkpoint when hidden
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (syncRunning && syncProgressState && !syncProgressState.usedBatchPhase && syncProgressState.done > 0 && syncProgressState.done < syncProgressState.total) {
+        saveSyncCheckpoint({
+          scope: syncProgressState.scope,
+          tfMode: syncProgressState.tfMode,
+          nextIdx: syncProgressState.done,
+          total: syncProgressState.total,
+          savedMs: Date.now(),
+        });
+      }
+      return;
+    }
+    releaseSyncBgWaiters();
+    if (syncRunning || syncProgressState) {
+      updateSyncStatusText();
+      updateSyncMiniPill();
+      if (syncModal && !syncModal.hidden) {
+        if (syncLogDirty) renderSyncLog();
+        refreshSyncCacheStats({ countsOnly: true, skipEstimate: true });
+      }
+    }
+  });
+
   // Hydrate initial cache stats asynchronously without blocking startup
   if (!IS_EMBED) setTimeout(() => { refreshSyncCacheStats(); }, 1500);

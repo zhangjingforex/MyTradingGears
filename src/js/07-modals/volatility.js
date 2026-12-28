@@ -280,7 +280,7 @@
       rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
-      const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store", signal });
+      const resp = await fetchWithTimeout(`${QQ_HOURLY_API}?param=${encodeURIComponent(sym.qqSym)},m60,,1000`, { cache: "no-store", signal }, 25000);
       if (resp.ok) {
         const j = await resp.json();
         const sd = j && j.data && typeof j.data === "object" ? j.data[sym.qqSym] : null;

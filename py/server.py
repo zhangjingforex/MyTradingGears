@@ -763,7 +763,9 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       if not self._check_same_origin(require_origin=False):
         self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
         return
-      self._send_json(HTTPStatus.OK, self.server.candles.stats(include_ids=True))
+      qs = parse_qs(parsed.query)
+      counts_only = (qs.get("counts_only", ["0"])[0] or "").strip().lower() in ("1", "true", "yes")
+      self._send_json(HTTPStatus.OK, self.server.candles.stats(include_ids=not counts_only))
       return
 
     if path == "/api/candles":
@@ -836,6 +838,18 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.BAD_REQUEST, {"error": "expected json object"})
       return
     if parsed.path == "/api/candles":
+      items = body.get("items")
+      if isinstance(items, list):
+        if not items or len(items) > 100:
+          self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid candle batch"})
+          return
+        try:
+          wrote = self.server.candles.put_many(items)
+        except Exception as exc:
+          self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+          return
+        self._send_json(HTTPStatus.OK, {"ok": True, "count": wrote})
+        return
       sym_id = str(body.get("id") or "").strip()
       gran = str(body.get("gran") or "daily").strip().lower()
       rows = body.get("rows")

@@ -2260,22 +2260,72 @@
 
   function resize() {
     const rect = stage.getBoundingClientRect();
-    width = Math.floor(rect.width);
-    height = Math.floor(rect.height);
+    const nextW = Math.floor(rect.width);
+    const nextH = Math.floor(rect.height);
+    if (nextW <= 0 || nextH <= 0) {
+      // Never wipe canvas backing buffers to 1x1 while hidden/minimized; mark dirty for resume repaint.
+      baseDirty = true;
+      overlayDirty = true;
+      return;
+    }
+    width = nextW;
+    height = nextH;
     dpr = window.devicePixelRatio || 1;
     const pw = Math.max(1, Math.floor(width * dpr));
     const ph = Math.max(1, Math.floor(height * dpr));
-    canvas.width = pw;
-    canvas.height = ph;
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (overlayCanvas && overlayCanvas !== canvas) {
-      overlayCanvas.width = pw;
-      overlayCanvas.height = ph;
+      if (overlayCanvas.width !== pw || overlayCanvas.height !== ph) {
+        overlayCanvas.width = pw;
+        overlayCanvas.height = ph;
+      }
       octx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     canvasRectCache = canvas.getBoundingClientRect();
     scheduleDraw(true);
   }
+
+  // Recover from GPU 2D canvas eviction, zero-size minimize, or paused background rAF on foreground return.
+  function recoverCanvasOnResume() {
+    if (document.hidden) return;
+    if (rafId) {
+      try { cancelAnimationFrame(rafId); } catch (_) {}
+      rafId = 0;
+    }
+    baseDirty = true;
+    overlayDirty = true;
+    lastBaseSnap = null;
+    resize();
+    if (typeof scheduleAndroidOverviewDraw === "function") scheduleAndroidOverviewDraw();
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (!document.hidden && (baseDirty || !lastBaseSnap || width <= 0 || height <= 0)) resize();
+      });
+    }
+  }
+  window.__mtgOnAppResume = recoverCanvasOnResume;
+
+  for (const cv of [canvas, overlayCanvas]) {
+    if (!cv) continue;
+    cv.addEventListener("contextlost", (e) => {
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+      baseDirty = true;
+      overlayDirty = true;
+      lastBaseSnap = null;
+    });
+    cv.addEventListener("contextrestored", () => recoverCanvasOnResume());
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) recoverCanvasOnResume();
+  });
+  window.addEventListener("pageshow", () => recoverCanvasOnResume());
+  window.addEventListener("focus", () => {
+    if (!document.hidden) recoverCanvasOnResume();
+  });
   window.addEventListener("scroll", invalidateCanvasRect, { passive: true });
   window.addEventListener("resize", invalidateCanvasRect, { passive: true });
 

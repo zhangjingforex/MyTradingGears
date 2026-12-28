@@ -742,6 +742,7 @@
   let _indBackfillRunning = false;
   async function backfillCachedIndicators(opts = null) {
     if (_indBackfillRunning) return { updated: 0, total: 0 };
+    if (typeof syncRunning !== "undefined" && syncRunning) return { updated: 0, total: 0 };
     const cfg = opts && typeof opts === "object" ? opts : {};
     const force = Boolean(cfg.force);
     const onProgress = typeof cfg.onProgress === "function" ? cfg.onProgress : null;
@@ -811,9 +812,11 @@
       const total = toCompute.length;
       if (!total) return { updated: 0, total: 0 };
 
-      const BATCH = 20;
+      const BATCH = 12;
       for (let i = 0; i < total; i += BATCH) {
         if (signal && signal.aborted) break;
+        if (typeof syncRunning !== "undefined" && syncRunning) break;
+        if (typeof waitForServerUploadHeadroom === "function") await waitForServerUploadHeadroom(signal);
         const batchIds = toCompute.slice(i, i + BATCH);
         const wantD = batchIds.filter((id) => dailySet.has(id));
         const wantH = batchIds.filter((id) => hourlySet.has(id));
@@ -886,8 +889,9 @@
           updated += partials.length;
         }
         if (onProgress) onProgress(Math.min(total, i + batchIds.length), total, updated);
-        // Yield to UI event loop so charts stay buttery smooth during large backfills
-        await sleep(0);
+        // Yield a paint frame to UI event loop so charts stay buttery smooth during large backfills
+        if (typeof yieldSyncToUi === "function") await yieldSyncToUi(true);
+        else await sleep(16);
       }
       return { updated, total };
     } finally {

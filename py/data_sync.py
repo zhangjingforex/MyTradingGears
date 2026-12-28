@@ -320,7 +320,7 @@ class CandleCacheStore:
       self._conn.commit()
     return written
 
-  def put(
+  def _put_unlocked(
       self,
       sym_id: str,
       gran: str,
@@ -337,67 +337,130 @@ class CandleCacheStore:
       return 0
     ver = hist_ver if hist_ver is not None else (DAILY_HIST_VERSION if gran == "daily" else HOURLY_HIST_VERSION)
     now_ms = int(saved_ms if saved_ms is not None else time.time() * 1000)
-    with self._lock:
-      final_rows = rows
-      final_full = bool(fully_loaded)
-      final_exh = bool(exhausted)
-      af_map: dict[object, list] = {}
-      if not overwrite:
-        cur = self._conn.execute(
-            "SELECT rows_json, fully_loaded, exhausted, hist_ver, alt_fixes_json FROM candles WHERE sym_id=? AND gran=?",
-            (sym_id, gran),
-        )
-        prev = cur.fetchone()
-        if prev:
-          if prev[4]:
-            try:
-              for pair in json.loads(prev[4]):
-                if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
-                  af_map[pair[0]] = pair[1]
-            except Exception:
-              pass
-          if int(prev[3]) == ver:
-            try:
-              old_rows = json.loads(prev[0])
-            except Exception:
-              old_rows = []
-            if isinstance(old_rows, list) and len(old_rows) > len(rows) and not fully_loaded and not exhausted:
-              merged = {r[0]: r for r in old_rows if isinstance(r, list) and len(r) >= 5}
-              for r in rows:
-                if isinstance(r, list) and len(r) >= 5:
-                  merged[r[0]] = r
-              final_rows = [merged[k] for k in sorted(merged.keys())]
-              final_full = bool(prev[1]) or final_full
-              final_exh = bool(prev[2]) or final_exh
-      if isinstance(alt_fixes, list):
-        for pair in alt_fixes:
-          if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
-            af_map[pair[0]] = pair[1]
-      if gran == "hourly" and len(final_rows) > MAX_HOURLY_ROWS:
-        final_rows = final_rows[-MAX_HOURLY_ROWS:]
-      earliest = str(final_rows[0][0])
-      latest = str(final_rows[-1][0])
-      encoded = json.dumps(final_rows, separators=(",", ":"))
-      encoded_af = json.dumps([[k, af_map[k]] for k in sorted(af_map.keys())], separators=(",", ":")) if af_map else ""
-      self._conn.execute(
-          """
-          INSERT INTO candles (sym_id, gran, rows_json, alt_fixes_json, bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(sym_id, gran) DO UPDATE SET
-            rows_json=excluded.rows_json,
-            alt_fixes_json=excluded.alt_fixes_json,
-            bar_count=excluded.bar_count,
-            earliest=excluded.earliest,
-            latest=excluded.latest,
-            fully_loaded=excluded.fully_loaded,
-            exhausted=excluded.exhausted,
-            hist_ver=excluded.hist_ver,
-            saved_ms=excluded.saved_ms
-          """,
-          (sym_id, gran, encoded, encoded_af, len(final_rows), earliest, latest, int(final_full), int(final_exh), ver, now_ms),
+    final_rows = rows
+    final_full = bool(fully_loaded)
+    final_exh = bool(exhausted)
+    af_map: dict[object, list] = {}
+    if not overwrite:
+      cur = self._conn.execute(
+          "SELECT rows_json, fully_loaded, exhausted, hist_ver, alt_fixes_json FROM candles WHERE sym_id=? AND gran=?",
+          (sym_id, gran),
       )
-      self._conn.commit()
+      prev = cur.fetchone()
+      if prev:
+        if prev[4]:
+          try:
+            for pair in json.loads(prev[4]):
+              if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
+                af_map[pair[0]] = pair[1]
+          except Exception:
+            pass
+        if int(prev[3]) == ver:
+          try:
+            old_rows = json.loads(prev[0])
+          except Exception:
+            old_rows = []
+          if isinstance(old_rows, list) and len(old_rows) > len(rows) and not fully_loaded and not exhausted:
+            merged = {r[0]: r for r in old_rows if isinstance(r, list) and len(r) >= 5}
+            for r in rows:
+              if isinstance(r, list) and len(r) >= 5:
+                merged[r[0]] = r
+            final_rows = [merged[k] for k in sorted(merged.keys())]
+            final_full = bool(prev[1]) or final_full
+            final_exh = bool(prev[2]) or final_exh
+    if isinstance(alt_fixes, list):
+      for pair in alt_fixes:
+        if isinstance(pair, list) and len(pair) == 2 and isinstance(pair[1], list):
+          af_map[pair[0]] = pair[1]
+    if gran == "hourly" and len(final_rows) > MAX_HOURLY_ROWS:
+      final_rows = final_rows[-MAX_HOURLY_ROWS:]
+    earliest = str(final_rows[0][0])
+    latest = str(final_rows[-1][0])
+    encoded = json.dumps(final_rows, separators=(",", ":"))
+    encoded_af = json.dumps([[k, af_map[k]] for k in sorted(af_map.keys())], separators=(",", ":")) if af_map else ""
+    self._conn.execute(
+        """
+        INSERT INTO candles (sym_id, gran, rows_json, alt_fixes_json, bar_count, earliest, latest, fully_loaded, exhausted, hist_ver, saved_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(sym_id, gran) DO UPDATE SET
+          rows_json=excluded.rows_json,
+          alt_fixes_json=excluded.alt_fixes_json,
+          bar_count=excluded.bar_count,
+          earliest=excluded.earliest,
+          latest=excluded.latest,
+          fully_loaded=excluded.fully_loaded,
+          exhausted=excluded.exhausted,
+          hist_ver=excluded.hist_ver,
+          saved_ms=excluded.saved_ms
+        """,
+        (sym_id, gran, encoded, encoded_af, len(final_rows), earliest, latest, int(final_full), int(final_exh), ver, now_ms),
+    )
     return len(final_rows)
+
+  def put(
+      self,
+      sym_id: str,
+      gran: str,
+      rows: list[list],
+      *,
+      alt_fixes: list[list] | None = None,
+      fully_loaded: bool = True,
+      exhausted: bool = False,
+      hist_ver: int | None = None,
+      saved_ms: int | None = None,
+      overwrite: bool = False,
+  ) -> int:
+    if gran not in ("daily", "hourly") or not CANDLE_ID_RE.match(sym_id) or not rows:
+      return 0
+    with self._lock:
+      cnt = self._put_unlocked(
+          sym_id,
+          gran,
+          rows,
+          alt_fixes=alt_fixes,
+          fully_loaded=fully_loaded,
+          exhausted=exhausted,
+          hist_ver=hist_ver,
+          saved_ms=saved_ms,
+          overwrite=overwrite,
+      )
+      if cnt:
+        self._conn.commit()
+    return cnt
+
+  def put_many(self, items: list[dict[str, object]]) -> int:
+    """Batch-upsert multiple daily/hourly candle records in a single SQLite transaction."""
+    if not items:
+      return 0
+    wrote = 0
+    default_ms = int(time.time() * 1000)
+    with self._lock:
+      for item in items:
+        if not isinstance(item, dict):
+          continue
+        sym_id = str(item.get("id") or "").strip()
+        gran = str(item.get("gran") or "daily").strip().lower()
+        rows = item.get("rows")
+        if gran not in ("daily", "hourly") or not CANDLE_ID_RE.match(sym_id) or not isinstance(rows, list) or not rows:
+          continue
+        raw_af = item.get("altFixes")
+        alt_fixes = raw_af if isinstance(raw_af, list) else None
+        cnt = self._put_unlocked(
+            sym_id,
+            gran,
+            rows,
+            alt_fixes=alt_fixes,
+            fully_loaded=bool(item.get("fullyLoaded", True)),
+            exhausted=bool(item.get("exhausted", False)),
+            hist_ver=int(item.get("histVer") or (DAILY_HIST_VERSION if gran == "daily" else HOURLY_HIST_VERSION)),
+            saved_ms=int(item.get("savedMs") or default_ms),
+            overwrite=bool(item.get("overwrite", False)),
+        )
+        if cnt:
+          wrote += 1
+      if wrote:
+        self._conn.commit()
+    return wrote
 
   def get_indicator(self, sym_id: str) -> dict[str, object] | None:
     if not CANDLE_ID_RE.match(sym_id):
@@ -524,9 +587,18 @@ class CandleCacheStore:
 
   def stats(self, include_ids: bool = True) -> dict[str, object]:
     with self._lock:
-      daily_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='daily'")]
-      hourly_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='hourly'")]
-      ind_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM indicators")]
+      if include_ids:
+        daily_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='daily'")]
+        hourly_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM candles WHERE gran='hourly'")]
+        ind_ids = [r[0] for r in self._conn.execute("SELECT sym_id FROM indicators")]
+        cnt_daily = len(daily_ids)
+        cnt_hourly = len(hourly_ids)
+        cnt_ind = len(ind_ids)
+      else:
+        daily_ids = hourly_ids = ind_ids = None
+        cnt_daily = int(self._conn.execute("SELECT COUNT(*) FROM candles WHERE gran='daily'").fetchone()[0])
+        cnt_hourly = int(self._conn.execute("SELECT COUNT(*) FROM candles WHERE gran='hourly'").fetchone()[0])
+        cnt_ind = int(self._conn.execute("SELECT COUNT(*) FROM indicators").fetchone()[0])
       row = self._conn.execute("SELECT MAX(saved_ms) FROM candles").fetchone()
     db_size = 0
     for suffix in ("", "-wal", "-shm"):
@@ -534,9 +606,9 @@ class CandleCacheStore:
       if p.is_file():
         db_size += p.stat().st_size
     out: dict[str, object] = {
-        "countDaily": len(daily_ids),
-        "countHourly": len(hourly_ids),
-        "countIndicators": len(ind_ids),
+        "countDaily": cnt_daily,
+        "countHourly": cnt_hourly,
+        "countIndicators": cnt_ind,
         "dbSizeBytes": db_size,
         "updatedMs": int(row[0] or 0) if row else 0,
     }
