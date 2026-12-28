@@ -1837,6 +1837,93 @@ def run_all(shots_dir=None):
             # Android Back from Overview -> returns to Watchlist!
             back_from_ov = cdp.eval("({ handled: window.__mtgHandleBack(), panelVisible: !document.getElementById('side-panel')?.hidden, ovHidden: Boolean(document.getElementById('tv-ov-view')?.hidden) })")
             assert back_from_ov == {"handled": True, "panelVisible": True, "ovHidden": True}, f"Back from Overview should return to Watchlist: {back_from_ov}"
+
+            # 8) Android Watchlist Edit mode (touch drag reorder, up/down buttons, direct remove, Back exits Edit) + Long-press context menu z-index
+            orig_wl_android = cdp.eval("localStorage.getItem('tv.watchlists')")
+            orig_order = cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row .wl-sym')).map(e => e.textContent.trim())")
+            assert len(orig_order) >= 3, f"Expected >=3 watchlist symbols on Android: {orig_order}"
+
+            # Tap Edit button -> reveals delete buttons, up/down arrows, and touch drag handles
+            cdp.eval("document.getElementById('wl-tv-edit-btn')?.click()")
+            time.sleep(0.15)
+            edit_chk = cdp.eval("""(() => ({
+              btnText: document.getElementById('wl-tv-edit-btn')?.textContent?.trim(),
+              btnActive: document.getElementById('wl-tv-edit-btn')?.classList.contains('active'),
+              editClass: document.getElementById('stab-wl')?.classList.contains('wl-edit-mode'),
+              delBtns: document.querySelectorAll('#wl-list .wl-edit-del').length,
+              grips: document.querySelectorAll('#wl-list .wl-edit-grip').length,
+              gripTouchAction: getComputedStyle(document.querySelector('#wl-list .wl-edit-grip')).touchAction,
+            }))()""")
+            assert edit_chk["btnText"] == "Done" and edit_chk["btnActive"] and edit_chk["editClass"] and edit_chk["delBtns"] == len(orig_order) and edit_chk["grips"] == len(orig_order) and edit_chk["gripTouchAction"] == "none", f"Android Edit mode failed: {edit_chk}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "22b_android_wl_edit.png")
+
+            # Touch-drag row 0's drag handle down below row 1 -> row 0 moves after row 1!
+            drag_order = cdp.eval("""(() => {
+              const rows = Array.from(document.querySelectorAll('#wl-list .wl-row'));
+              const grip0 = rows[0].querySelector('.wl-edit-grip');
+              const r0 = grip0.getBoundingClientRect();
+              const r2 = rows[2].getBoundingClientRect();
+              const x = Math.round(r0.left + r0.width / 2);
+              const y0 = Math.round(r0.top + r0.height / 2);
+              const yTarget = Math.round(r2.top + 4);
+              grip0.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 91, pointerType: 'touch', isPrimary: true, button: 0, clientX: x, clientY: y0 }));
+              window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 91, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y0 + 20 }));
+              window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 91, pointerType: 'touch', isPrimary: true, clientX: x, clientY: yTarget }));
+              window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 91, pointerType: 'touch', isPrimary: true, clientX: x, clientY: yTarget }));
+              return Array.from(document.querySelectorAll('#wl-list .wl-row .wl-sym')).map(e => e.textContent.trim());
+            })()""")
+            assert drag_order[0] == orig_order[1] and drag_order[1] == orig_order[0], f"Touch drag reorder failed: orig={orig_order[:3]}, after={drag_order[:3]}"
+
+            # Tap Move-Up button on row 1 -> moves back to row 0!
+            cdp.eval("document.querySelectorAll('#wl-list .wl-row')[1].querySelector('.wl-edit-move[data-dir=\"up\"]')?.click()")
+            time.sleep(0.1)
+            after_up = cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row .wl-sym')).map(e => e.textContent.trim())")
+            assert after_up[0] == orig_order[0] and after_up[1] == orig_order[1], f"Edit-mode Move-Up failed: {after_up[:3]}"
+
+            # Tap red remove button on row 2 -> removes that symbol cleanly!
+            removed_sym = after_up[2]
+            cdp.eval("document.querySelectorAll('#wl-list .wl-row')[2].querySelector('.wl-edit-del')?.click()")
+            time.sleep(0.1)
+            after_del = cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row .wl-sym')).map(e => e.textContent.trim())")
+            assert len(after_del) == len(orig_order) - 1 and removed_sym not in after_del, f"Edit-mode delete failed: removed={removed_sym}, after={after_del}"
+
+            # Android Back key exits Edit mode without leaving Watchlist!
+            back_exit_edit = cdp.eval("({ handled: window.__mtgHandleBack(), editClass: document.getElementById('stab-wl')?.classList.contains('wl-edit-mode'), btnText: document.getElementById('wl-tv-edit-btn')?.textContent?.trim() })")
+            assert back_exit_edit == {"handled": True, "editClass": False, "btnText": "Edit"}, f"Back did not exit Watchlist Edit mode: {back_exit_edit}"
+
+            # Long-press on a watchlist row in normal mode -> opens #ctx-menu ABOVE #side-panel (zIndex >= 90) & above bottom nav!
+            cdp.eval("""(() => {
+              const row = document.querySelectorAll('#wl-list .wl-row')[0];
+              const r = row.getBoundingClientRect();
+              row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 92, pointerType: 'touch', isPrimary: true, button: 0, clientX: Math.round(r.left + 80), clientY: Math.round(r.top + 25) }));
+            })()""")
+            time.sleep(0.55)
+            cdp.eval("document.querySelectorAll('#wl-list .wl-row')[0].dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 92, pointerType: 'touch', isPrimary: true }))")
+            time.sleep(0.1)
+            ctx_and = cdp.eval("""(() => {
+              const m = document.getElementById('ctx-menu');
+              const sp = document.getElementById('side-panel');
+              const r = m.getBoundingClientRect();
+              const labels = Array.from(m.querySelectorAll('button')).map(b => b.textContent.trim());
+              return {
+                open: !m.hidden,
+                ctxZ: parseInt(getComputedStyle(m).zIndex, 10) || 0,
+                panelZ: parseInt(getComputedStyle(sp).zIndex, 10) || 0,
+                aboveBottomNav: r.bottom <= window.innerHeight - 54,
+                hasEdit: labels.some(l => l.includes('Edit / Reorder')),
+                hasMoveDown: labels.includes('Move down'),
+                hasRemove: labels.some(l => l.startsWith('Remove ')),
+              };
+            })()""")
+            assert ctx_and["open"] and ctx_and["ctxZ"] > ctx_and["panelZ"] and ctx_and["aboveBottomNav"] and ctx_and["hasEdit"] and ctx_and["hasMoveDown"] and ctx_and["hasRemove"], f"Android long-press context menu failed: {ctx_and}"
+            cdp.eval("document.getElementById('ctx-menu').hidden = true")
+
+            # Restore original watchlists cleanly
+            if orig_wl_android is not None:
+                cdp.eval(f"localStorage.setItem('tv.watchlists', {json.dumps(orig_wl_android)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.watchlists' }}));")
+            else:
+                cdp.eval("localStorage.removeItem('tv.watchlists'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.watchlists' }));")
         finally:
             cdp.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": bridge_init_id})
             cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False})

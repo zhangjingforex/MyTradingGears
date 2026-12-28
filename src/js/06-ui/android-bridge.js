@@ -79,6 +79,7 @@
   const tvSheetBodyEl = document.getElementById("tv-sheet-body");
   const tvNavNlBadge = document.getElementById("tv-nav-nl-badge");
   const tvNavThBadge = document.getElementById("tv-nav-th-badge");
+  const wlTvEditBtn = document.getElementById("wl-tv-edit-btn");
   const wlTvAddBtn = document.getElementById("wl-tv-add-btn");
   const symCloseBtn = document.getElementById("sym-close-btn");
 
@@ -141,6 +142,7 @@
     if (!isAndroidApp() || IS_EMBED) return;
     closeTvSheet();
     closeAllPopovers();
+    if (tab !== "wl" && typeof setWatchlistEditMode === "function") setWatchlistEditMode(false);
     if (tab !== "chart") androidChartFromOverview = false;
     if (tab === "wl" || tab === "nl" || tab === "th") {
       if (tvMenuViewEl) tvMenuViewEl.hidden = true;
@@ -594,6 +596,7 @@
       });
     }
     if (symCloseBtn) symCloseBtn.textContent = t("Close");
+    if (typeof syncWatchlistEditBtn === "function") syncWatchlistEditBtn();
     syncAndroidChartBar();
     if (typeof syncAndroidOverviewLangUi === "function") syncAndroidOverviewLangUi();
   }
@@ -694,6 +697,14 @@
     }, true);
     tvSheetBackdropEl.addEventListener("click", (e) => {
       if (e.target === tvSheetBackdropEl) closeTvSheet();
+    });
+  }
+  if (wlTvEditBtn) {
+    wlTvEditBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (typeof setWatchlistEditMode === "function" && typeof isWatchlistEditMode === "function") {
+        setWatchlistEditMode(!isWatchlistEditMode());
+      }
     });
   }
   if (wlTvAddBtn) wlTvAddBtn.addEventListener("click", () => openSymbolPicker());
@@ -993,6 +1004,10 @@
         }
         if (androidActiveTab !== "wl") {
           setAndroidTab("wl");
+          return true;
+        }
+        if (typeof isWatchlistEditMode === "function" && isWatchlistEditMode() && typeof setWatchlistEditMode === "function") {
+          setWatchlistEditMode(false);
           return true;
         }
         // Already on Watchlist tab -> exit/minimize Android app

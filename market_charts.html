@@ -1947,6 +1947,7 @@
     line-height: 1;
     cursor: grab;
     opacity: 0.25;
+    touch-action: none;
   }
   .wl-row:hover .wl-grip { opacity: 0.85; }
   .wl-list.is-dragging, .wl-list.is-dragging * { cursor: grabbing !important; }
@@ -3999,6 +4000,7 @@
     flex-shrink: 0;
   }
   .sym-close-btn[hidden],
+  .wl-tv-edit-btn[hidden],
   .wl-tv-add-btn[hidden],
   .tv-chart-bar[hidden],
   .tv-nav[hidden],
@@ -4191,6 +4193,8 @@
   }
   body.android-app.tv-tab-nl .side-hdr .wl-menu-wrap,
   body.android-app.tv-tab-th .side-hdr .wl-menu-wrap,
+  body.android-app.tv-tab-nl .wl-tv-edit-btn,
+  body.android-app.tv-tab-th .wl-tv-edit-btn,
   body.android-app.tv-tab-nl .wl-tv-add-btn,
   body.android-app.tv-tab-th .wl-tv-add-btn {
     display: none !important;
@@ -4219,11 +4223,36 @@
     background: transparent !important;
     color: var(--text) !important;
   }
-  body.android-app .wl-tv-add-btn {
+  body.android-app .wl-tv-edit-btn {
     display: inline-flex !important;
     align-items: center;
     justify-content: center;
     margin-left: auto;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  body.android-app .wl-tv-edit-btn:active {
+    background: var(--btn-hover);
+  }
+  body.android-app .wl-tv-edit-btn.active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+  }
+  body.android-app .wl-tv-add-btn {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
     width: 36px;
     height: 36px;
     border: 0;
@@ -4234,6 +4263,7 @@
     font-weight: 400;
     line-height: 1;
     cursor: pointer;
+    flex-shrink: 0;
   }
   body.android-app .wl-tv-add-btn:active {
     background: var(--btn-hover);
@@ -4247,6 +4277,31 @@
     max-height: 70vh !important;
     border-radius: 12px !important;
     z-index: 80 !important;
+  }
+  /* Ensure context menus and confirmation dialogs render above Android watchlist & bottom nav */
+  body.android-app .ctx-menu {
+    z-index: 90 !important;
+    min-width: 224px;
+    max-width: calc(100vw - 16px);
+    border-radius: 12px;
+    padding: 6px 0;
+    box-shadow: 0 14px 36px rgba(15, 23, 42, 0.24);
+  }
+  body.android-app .ctx-menu .pop-item {
+    padding: 11px 14px;
+    font-size: 14px;
+  }
+  body.android-app .ctx-submenu {
+    z-index: 92 !important;
+    border-radius: 12px;
+    padding: 6px 0;
+  }
+  body.android-app .ctx-sub-item {
+    padding: 10px 14px;
+    font-size: 13.5px;
+  }
+  body.android-app .nl-confirm-backdrop {
+    z-index: 96 !important;
   }
 
   /* TradingView-style clean Watchlist Rows */
@@ -4266,6 +4321,19 @@
     min-height: 60px;
     padding: 9px 14px;
     border-bottom: 1px solid var(--grid);
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  body.android-app .wl-row.dragging {
+    opacity: 0.55;
+    background: var(--surface);
+  }
+  body.android-app .wl-row.drop-before {
+    box-shadow: inset 0 3px 0 #0284c7;
+  }
+  body.android-app .wl-row.drop-after {
+    box-shadow: inset 0 -3px 0 #0284c7;
   }
   body.android-app .wl-row-left {
     display: flex;
@@ -4276,6 +4344,97 @@
   }
   body.android-app .wl-grip {
     display: none;
+  }
+  /* Android Watchlist Edit Mode (remove + move up/down + touch drag handle) */
+  body.android-app #stab-wl.wl-edit-mode .wl-row {
+    padding-left: 8px;
+    padding-right: 6px;
+    gap: 8px;
+  }
+  .wl-edit-del {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 0;
+    width: 38px;
+    height: 38px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .wl-edit-del-ico {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #ef4444;
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .wl-edit-del:active .wl-edit-del-ico {
+    background: #dc2626;
+    transform: scale(0.92);
+  }
+  .wl-edit-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+  .wl-edit-move {
+    appearance: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--text);
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .wl-edit-move:active:not(:disabled) {
+    background: var(--btn-hover);
+  }
+  .wl-edit-move:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+  body.android-app .wl-grip.wl-edit-grip {
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    width: 42px;
+    height: 42px;
+    padding: 0;
+    margin-left: 2px;
+    color: var(--muted);
+    opacity: 0.9;
+    touch-action: none !important;
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: grab;
+  }
+  body.android-app .wl-grip.wl-edit-grip svg {
+    width: 20px;
+    height: 20px;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    fill: none;
+    pointer-events: none;
   }
   .wl-avatar {
     width: 34px;
@@ -5933,6 +6092,7 @@
         <button type="button" class="side-tab" id="side-tab-th" data-stab="th" title="Trading history review (Alt+Y)">Trades<span class="nl-tab-cnt" id="th-tab-cnt" hidden></span></button>
         <button type="button" class="side-tab" id="side-tab-pt" data-stab="pt" title="Replay Paper Trading" hidden>Paper</button>
         <button type="button" class="side-tab" id="side-tab-al" data-stab="al" hidden>Alerts</button>
+        <button type="button" class="wl-tv-edit-btn" id="wl-tv-edit-btn" title="Edit watchlist" aria-label="Edit watchlist" hidden>Edit</button>
         <button type="button" class="wl-tv-add-btn" id="wl-tv-add-btn" title="Search symbols" aria-label="Search symbols" hidden>+</button>
         <button type="button" class="side-close" id="side-close" title="Close panel">&times;</button>
       </div>
@@ -32428,6 +32588,11 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Reveal hidden symbol": "揭晓隐藏标的",
     "Reset price scale (Auto)": "重置价格轴 (自动)",
     "Reset chart view": "重置图表视图",
+    "Edit": "编辑",
+    "Edit watchlist": "编辑自选列表",
+    "Edit / Reorder watchlist": "编辑 / 排序自选列表",
+    "Move up": "上移",
+    "Move down": "下移",
     "Move to top": "移至顶部",
     "Move to bottom": "移至底部",
     "Delete drawing?": "确认删除画线？",
@@ -55803,6 +55968,32 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     if (wlPop && !wlPop.hidden && !wlMenuMode) renderWatchlistMenu();
   }
+  function removeSymbolFromWatchlistDirect(symId) {
+    if (!symId) return false;
+    const wl = activeWatchlist();
+    if (!wl || !wl.items.some((x) => wlItemMatches(x, symId))) return false;
+    const sym = resolveInitialSymbol(symId);
+    const label = sym ? sym.label : symId;
+    const wlId = wl.id;
+    const wlName = wl.name;
+    let removed = false;
+    mutateWatchlists((lists) => {
+      const target = lists.find((l) => l.id === wlId);
+      if (!target) return false;
+      const next = target.items.filter((x) => !wlItemMatches(x, symId));
+      if (next.length === target.items.length) return false;
+      target.items = next;
+      removed = true;
+    });
+    if (!removed) return false;
+    const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
+    renderWatchlist();
+    if (wlListEl) wlListEl.scrollTop = prevScroll;
+    syncWatchlistWs();
+    restoreCnbcPollIfWatchdog();
+    showToast(isZh() ? `已从“${t(wlName)}”移除 ${label}` : `Removed ${label} from "${wlName}"`);
+    return true;
+  }
   function removeSymbolFromWatchlistConfirmed(symId, triggerEl = null) {
     if (!symId) return;
     const wl = activeWatchlist();
@@ -56201,7 +56392,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function patchWlRow(symId) {
     const ref = wlRowRefs.get(symId);
-    if (!ref) return false;
+    if (!ref || !ref.pxEl || !ref.chgEl) return false;
     const storedQ = wlQuotes.get(symId);
     const isAct = shouldUseActiveQuoteForWl(symId, storedQ);
     const q = isAct
@@ -56258,11 +56449,11 @@ ZYN|PTL LTD (Class A)|Q</script>
       } else {
         renderWatchlist();
       }
-    } else if (!wlDrag) {
+    } else if (!wlDrag && !wlAndroidEditMode) {
       let needsFit = false;
       for (const symId of ids) {
         const ref = wlRowRefs.get(symId);
-        if (!ref) continue;
+        if (!ref || !ref.pxEl || !ref.chgEl) continue;
         const pxLen = ref.pxEl.textContent.length;
         const chgLen = ref.chgEl.textContent.length;
         if (pxLen > (ref.maxPxLen || 0) || chgLen > (ref.maxChgLen || 0)) {
@@ -56483,6 +56674,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   function switchWatchlist(id) {
     if (!id || id === activeWlId) return;
     if (wlDrag) finishWlDrag(false);
+    if (wlAndroidEditMode) setWatchlistEditMode(false, false);
     const ok = mutateWatchlists((lists) => {
       if (!lists.some((w) => w.id === id)) return false;
       return { activeId: id };
@@ -57050,9 +57242,46 @@ ZYN|PTL LTD (Class A)|Q</script>
   let wlDrag = null;
   let wlJustDragged = false;
   let wlRenderPending = false;
+  let wlAndroidEditMode = false;
+  let wlCtxOpenedAtMs = 0;
+  let wlDragAutoScrollRaf = 0;
+  let wlDragLastClientY = 0;
+
+  function isWatchlistEditMode() {
+    return wlAndroidEditMode;
+  }
+
+  function syncWatchlistEditBtn() {
+    const btn = document.getElementById("wl-tv-edit-btn");
+    const tabEl = document.getElementById("stab-wl");
+    if (tabEl) tabEl.classList.toggle("wl-edit-mode", wlAndroidEditMode);
+    if (btn) {
+      btn.textContent = t(wlAndroidEditMode ? "Done" : "Edit");
+      btn.classList.toggle("active", wlAndroidEditMode);
+      btn.setAttribute("aria-pressed", String(wlAndroidEditMode));
+      btn.title = t(wlAndroidEditMode ? "Done" : "Edit watchlist");
+    }
+  }
+
+  function setWatchlistEditMode(on, rerender = true) {
+    const next = Boolean(on) && typeof isAndroidApp === "function" && isAndroidApp();
+    if (wlDrag) finishWlDrag(false);
+    if (wlAndroidEditMode === next) {
+      syncWatchlistEditBtn();
+      return;
+    }
+    wlAndroidEditMode = next;
+    if (ctxMenu && !ctxMenu.hidden) ctxMenu.hidden = true;
+    syncWatchlistEditBtn();
+    if (rerender) {
+      const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
+      renderWatchlist();
+      if (wlListEl) wlListEl.scrollTop = prevScroll;
+    }
+  }
 
   function moveWatchlistItem(itemId, dest) {
-    if (!itemId || (dest !== "top" && dest !== "bottom")) return;
+    if (!itemId || (dest !== "top" && dest !== "bottom" && dest !== "up" && dest !== "down")) return;
     if (wlDrag) finishWlDrag(false);
     let changed = false;
     mutateWatchlists((lists, tid) => {
@@ -57060,11 +57289,23 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (!wl || wl.items.length < 2) return false;
       const idx = wl.items.indexOf(itemId);
       if (idx < 0) return false;
-      if (dest === "top" && idx === 0) return false;
-      if (dest === "bottom" && idx === wl.items.length - 1) return false;
-      const next = wl.items.filter((x) => x !== itemId);
-      if (dest === "top") next.unshift(itemId);
-      else next.push(itemId);
+      if ((dest === "top" || dest === "up") && idx === 0) return false;
+      if ((dest === "bottom" || dest === "down") && idx === wl.items.length - 1) return false;
+      const next = wl.items.slice();
+      if (dest === "up") {
+        next[idx] = next[idx - 1];
+        next[idx - 1] = itemId;
+      } else if (dest === "down") {
+        next[idx] = next[idx + 1];
+        next[idx + 1] = itemId;
+      } else {
+        const filtered = next.filter((x) => x !== itemId);
+        if (dest === "top") filtered.unshift(itemId);
+        else filtered.push(itemId);
+        wl.items = filtered;
+        changed = true;
+        return;
+      }
       wl.items = next;
       changed = true;
     });
@@ -57231,13 +57472,22 @@ ZYN|PTL LTD (Class A)|Q</script>
     const addSep = () => { const s = document.createElement("div"); s.className = "pop-sep"; ctxMenu.appendChild(s); };
     const atTop = total < 2 || idx === 0;
     const atBot = total < 2 || idx === total - 1;
+    const isAnd = typeof isAndroidApp === "function" && isAndroidApp();
+    if (isAnd) {
+      addItem("Edit / Reorder watchlist", () => setWatchlistEditMode(true));
+      addSep();
+    }
+    addItem("Move up", () => moveWatchlistItem(it.id, "up"), { disabled: atTop });
+    addItem("Move down", () => moveWatchlistItem(it.id, "down"), { disabled: atBot });
     addItem("Move to top", () => moveWatchlistItem(it.id, "top"), { disabled: atTop });
     addItem("Move to bottom", () => moveWatchlistItem(it.id, "bottom"), { disabled: atBot });
     addSep();
-    addItem(`Open ${it.sym.label} in new tab`, () => {
-      const base = window.location.href.split("#")[0].split("?")[0];
-      window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(it.sym)).replace(/%3A/gi, ":")}`, "_blank", "noopener,noreferrer");
-    });
+    if (!isAnd) {
+      addItem(`Open ${it.sym.label} in new tab`, () => {
+        const base = window.location.href.split("#")[0].split("?")[0];
+        window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(it.sym)).replace(/%3A/gi, ":")}`, "_blank", "noopener,noreferrer");
+      });
+    }
     if (!replayBlind && activeSymbol && it.sym.id !== activeSymbol.id && typeof openCorrModal === "function") {
       addItem(`Correlate with ${activeSymbol.label}`, () => openCorrModal(activeSymbol, it.sym));
     }
@@ -57253,9 +57503,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       removeSymbolFromWatchlistConfirmed(it.sym.id, null);
     }, { danger: true });
     ctxMenu.hidden = false;
-    const mw = ctxMenu.offsetWidth || 190, mh = ctxMenu.offsetHeight || 160;
+    const mw = ctxMenu.offsetWidth || 210, mh = ctxMenu.offsetHeight || 220;
+    const bottomPad = isAnd ? 64 : 6;
     ctxMenu.style.left = `${Math.max(6, Math.min(window.innerWidth - mw - 6, e.clientX))}px`;
-    ctxMenu.style.top = `${Math.max(6, Math.min(window.innerHeight - mh - 6, e.clientY))}px`;
+    ctxMenu.style.top = `${Math.max(6, Math.min(window.innerHeight - mh - bottomPad, e.clientY))}px`;
   }
 
   function hideWlHoverPop() {
@@ -57436,7 +57687,33 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       const pxTxt = it.q ? fmtWlPrice(it.sym, it.q.px) : "\u2014";
       const isAndroidRow = typeof isAndroidApp === "function" && isAndroidApp();
-      if (isAndroidRow) {
+      const isEditRow = isAndroidRow && wlAndroidEditMode;
+      if (isEditRow) {
+        const av = typeof tvSymbolAvatar === "function" ? tvSymbolAvatar(it.sym) : { txt: it.sym.label.slice(0, 3), bg: "#0284c7" };
+        const desc = it.sym.desc && it.sym.desc !== it.sym.label ? it.sym.desc : (it.sym.exchange || "");
+        const descHtml = desc ? `<span class="wl-desc-sub">${escHtml(desc)}</span>` : "";
+        const atTop = items.length < 2 || idx === 0;
+        const atBot = items.length < 2 || idx === items.length - 1;
+        row.innerHTML =
+          `<button type="button" class="wl-edit-del" aria-label="Remove ${escHtml(it.sym.label)}" title="Remove ${escHtml(it.sym.label)}"><span class="wl-edit-del-ico" aria-hidden="true">\u2212</span></button>` +
+          `<span class="wl-row-left">` +
+            `<span class="wl-avatar" style="background:${escHtml(av.bg)}">${escHtml(av.txt)}</span>` +
+            `<span class="wl-title-stack"><span class="wl-title-line"><span class="wl-sym">${escHtml(it.sym.label)}</span></span>${descHtml}</span>` +
+          `</span>` +
+          `<span class="wl-edit-acts">` +
+            `<button type="button" class="wl-edit-move" data-dir="up" aria-label="Move ${escHtml(it.sym.label)} up" title="Move up"${atTop ? " disabled" : ""}>\u2191</button>` +
+            `<button type="button" class="wl-edit-move" data-dir="down" aria-label="Move ${escHtml(it.sym.label)} down" title="Move down"${atBot ? " disabled" : ""}>\u2193</button>` +
+            `<span class="wl-grip wl-edit-grip" role="button" aria-label="Drag to reorder ${escHtml(it.sym.label)}" title="Drag to reorder"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/></svg></span>` +
+          `</span>`;
+        const delBtn = row.querySelector(".wl-edit-del");
+        if (delBtn) delBtn.addEventListener("click", (ev) => { ev.stopPropagation(); removeSymbolFromWatchlistDirect(it.sym.id); });
+        row.querySelectorAll(".wl-edit-move").forEach((mb) => {
+          mb.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            moveWatchlistItem(it.id, mb.dataset.dir);
+          });
+        });
+      } else if (isAndroidRow) {
         const av = typeof tvSymbolAvatar === "function" ? tvSymbolAvatar(it.sym) : { txt: it.sym.label.slice(0, 3), bg: "#0284c7" };
         const desc = it.sym.desc && it.sym.desc !== it.sym.label ? it.sym.desc : (it.sym.exchange || "");
         const descHtml = desc ? `<span class="wl-desc-sub">${escHtml(desc)}</span>` : "";
@@ -57455,8 +57732,8 @@ ZYN|PTL LTD (Class A)|Q</script>
           `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
           `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>`;
       }
-      row.addEventListener("pointerenter", () => scheduleWlHoverPop(it.sym, row));
-      row.addEventListener("pointermove", () => { if (wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
+      row.addEventListener("pointerenter", () => { if (!isEditRow) scheduleWlHoverPop(it.sym, row); });
+      row.addEventListener("pointermove", () => { if (!isEditRow && wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
       let wlLpTimer = null;
       let wlLpFired = false;
       let wlLpStart = null;
@@ -57464,24 +57741,37 @@ ZYN|PTL LTD (Class A)|Q</script>
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
         wlLpFired = false;
+        const gripHit = e.target.closest(".wl-grip");
         if (e.pointerType === "touch") {
-          if (isAndroidRow) {
-            const cx = e.clientX, cy = e.clientY;
-            wlLpStart = { x: cx, y: cy };
-            wlLpTimer = setTimeout(() => {
-              wlLpTimer = null;
-              wlLpFired = true;
-              openWatchlistRowContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: cx, clientY: cy }, it, idx, items.length);
-            }, 480);
+          if (gripHit) {
+            e.preventDefault();
+            try { gripHit.setPointerCapture(e.pointerId); } catch (_) {}
+            try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+          } else {
+            if (isAndroidRow && !isEditRow) {
+              const cx = e.clientX, cy = e.clientY;
+              wlLpStart = { x: cx, y: cy };
+              wlLpTimer = setTimeout(() => {
+                wlLpTimer = null;
+                wlLpFired = true;
+                wlCtxOpenedAtMs = Date.now();
+                try { if (navigator.vibrate) navigator.vibrate(15); } catch (_) {}
+                openWatchlistRowContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: cx, clientY: cy }, it, idx, items.length);
+              }, 460);
+            }
+            return;
           }
-          if (!e.target.closest(".wl-grip")) return;
+        } else if (isEditRow && !gripHit) {
+          return;
         }
+        wlDragLastClientY = e.clientY;
         wlDrag = {
           fromIdx: idx,
           targetIdx: idx,
           startY: e.clientY,
           moved: false,
           row,
+          captureEl: gripHit || null,
           order: displayedIds.slice(),
           pointerId: e.pointerId,
         };
@@ -57493,9 +57783,15 @@ ZYN|PTL LTD (Class A)|Q</script>
         row.addEventListener("pointerup", clearWlLp);
         row.addEventListener("pointercancel", clearWlLp);
       }
-      row.addEventListener("contextmenu", (e) => { hideWlHoverPop(); openWatchlistRowContextMenu(e, it, idx, items.length); });
+      row.addEventListener("contextmenu", (e) => {
+        if (isEditRow) { e.preventDefault(); e.stopPropagation(); return; }
+        if (Date.now() - wlCtxOpenedAtMs < 650) { e.preventDefault(); e.stopPropagation(); return; }
+        hideWlHoverPop();
+        openWatchlistRowContextMenu(e, it, idx, items.length);
+      });
       row.addEventListener("click", () => {
-        if (wlJustDragged || wlLpFired) { wlLpFired = false; return; }
+        if (isEditRow) return;
+        if (wlJustDragged || wlLpFired || Date.now() - wlCtxOpenedAtMs < 650) { wlLpFired = false; return; }
         hideWlHoverPop();
         if (isAndroidRow && typeof shouldOpenAndroidOverview === "function" && shouldOpenAndroidOverview() && typeof openAndroidOverview === "function") {
           openAndroidOverview(it.sym);
@@ -57510,18 +57806,20 @@ ZYN|PTL LTD (Class A)|Q</script>
       wlListEl.appendChild(row);
       const pxSpans = row.querySelectorAll(".wl-px span");
       const chgSpans = row.querySelectorAll(".wl-chg span");
-      wlRowRefs.set(it.sym.id, {
-        sym: it.sym,
-        rowEl: row,
-        hasExt: Boolean(ext),
-        pxEl: pxSpans[0],
-        chgEl: chgSpans[0],
-        maxPxLen: pxTxt.length,
-        maxChgLen: chgTxt.length,
-        extTagEl: row.querySelector(".wl-ext-tag"),
-        extPxEl: pxSpans[1] || null,
-        extChgEl: chgSpans[1] || null,
-      });
+      if (!isEditRow) {
+        wlRowRefs.set(it.sym.id, {
+          sym: it.sym,
+          rowEl: row,
+          hasExt: Boolean(ext),
+          pxEl: pxSpans[0] || null,
+          chgEl: chgSpans[0] || null,
+          maxPxLen: pxTxt.length,
+          maxChgLen: chgTxt.length,
+          extTagEl: row.querySelector(".wl-ext-tag"),
+          extPxEl: pxSpans[1] || null,
+          extChgEl: chgSpans[1] || null,
+        });
+      }
     });
     if (items.length === 0) {
       const emp = document.createElement("div");
@@ -57607,11 +57905,61 @@ ZYN|PTL LTD (Class A)|Q</script>
     wlListEl.querySelectorAll(".drop-before, .drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after"));
   }
 
+  function stopWlDragAutoScroll() {
+    if (wlDragAutoScrollRaf) {
+      cancelAnimationFrame(wlDragAutoScrollRaf);
+      wlDragAutoScrollRaf = 0;
+    }
+  }
+
+  function updateWlDragTarget(clientY) {
+    const d = wlDrag;
+    if (!d || !wlListEl) return;
+    const rows = Array.from(wlListEl.querySelectorAll(".wl-row"));
+    clearWlDropMarks();
+    let target = rows.length;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i].getBoundingClientRect();
+      if (clientY < r.top + r.height * 0.5) {
+        target = i;
+        break;
+      }
+    }
+    d.targetIdx = target;
+    if (target !== d.fromIdx && target !== d.fromIdx + 1) {
+      if (target < rows.length) rows[target].classList.add("drop-before");
+      else if (rows.length) rows[rows.length - 1].classList.add("drop-after");
+    }
+  }
+
+  function stepWlDragAutoScroll() {
+    wlDragAutoScrollRaf = 0;
+    if (!wlDrag || !wlDrag.moved || !wlListEl) return;
+    const lr = wlListEl.getBoundingClientRect();
+    const edge = 54;
+    let delta = 0;
+    if (wlDragLastClientY < lr.top + edge) {
+      delta = -Math.ceil(((lr.top + edge - wlDragLastClientY) / edge) * 12);
+    } else if (wlDragLastClientY > lr.bottom - edge) {
+      delta = Math.ceil(((wlDragLastClientY - (lr.bottom - edge)) / edge) * 12);
+    }
+    if (delta !== 0) {
+      const prev = wlListEl.scrollTop;
+      wlListEl.scrollTop += delta;
+      if (wlListEl.scrollTop !== prev) updateWlDragTarget(wlDragLastClientY);
+      wlDragAutoScrollRaf = requestAnimationFrame(stepWlDragAutoScroll);
+    }
+  }
+
   function finishWlDrag(commit) {
     const d = wlDrag;
     if (!d) return;
     wlDrag = null;
+    stopWlDragAutoScroll();
     clearWlDropMarks();
+    if (d.captureEl && typeof d.captureEl.releasePointerCapture === "function") {
+      try { d.captureEl.releasePointerCapture(d.pointerId); } catch (_) {}
+    }
     if (wlListEl) wlListEl.classList.remove("is-dragging");
     d.row.classList.remove("dragging");
     if (d.moved) {
@@ -57622,6 +57970,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         const afterOrder = d.order.filter((_, idx) => idx !== d.fromIdx);
         const anchorIdx = d.targetIdx > d.fromIdx ? d.targetIdx - 1 : d.targetIdx;
         const anchorId = anchorIdx < afterOrder.length ? afterOrder[anchorIdx] : null;
+        const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
         mutateWatchlists((lists, tid) => {
           const wl = lists.find((l) => l.id === tid);
           if (!wl) return false;
@@ -57636,6 +57985,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           wl.items = without;
         });
         renderWatchlist();
+        if (wlListEl) wlListEl.scrollTop = prevScroll;
         return;
       }
       if (wlRenderPending) { syncWatchlistsFromStorage(); renderWatchlist(); }
@@ -57655,22 +58005,15 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (wlListEl) wlListEl.classList.add("is-dragging");
     }
     e.preventDefault();
-    const rows = Array.from(wlListEl.querySelectorAll(".wl-row"));
-    clearWlDropMarks();
-    let target = rows.length;
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i].getBoundingClientRect();
-      if (e.clientY < r.top + r.height * 0.5) {
-        target = i;
-        break;
+    wlDragLastClientY = e.clientY;
+    updateWlDragTarget(e.clientY);
+    if (!wlDragAutoScrollRaf && wlListEl) {
+      const lr = wlListEl.getBoundingClientRect();
+      if (e.clientY < lr.top + 54 || e.clientY > lr.bottom - 54) {
+        wlDragAutoScrollRaf = requestAnimationFrame(stepWlDragAutoScroll);
       }
     }
-    d.targetIdx = target;
-    if (target !== d.fromIdx && target !== d.fromIdx + 1) {
-      if (target < rows.length) rows[target].classList.add("drop-before");
-      else if (rows.length) rows[rows.length - 1].classList.add("drop-after");
-    }
-  });
+  }, { passive: false });
   window.addEventListener("pointerup", (e) => {
     if (wlDrag && e.pointerId === wlDrag.pointerId) finishWlDrag(true);
   });
@@ -71965,6 +72308,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   const tvSheetBodyEl = document.getElementById("tv-sheet-body");
   const tvNavNlBadge = document.getElementById("tv-nav-nl-badge");
   const tvNavThBadge = document.getElementById("tv-nav-th-badge");
+  const wlTvEditBtn = document.getElementById("wl-tv-edit-btn");
   const wlTvAddBtn = document.getElementById("wl-tv-add-btn");
   const symCloseBtn = document.getElementById("sym-close-btn");
 
@@ -72027,6 +72371,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (!isAndroidApp() || IS_EMBED) return;
     closeTvSheet();
     closeAllPopovers();
+    if (tab !== "wl" && typeof setWatchlistEditMode === "function") setWatchlistEditMode(false);
     if (tab !== "chart") androidChartFromOverview = false;
     if (tab === "wl" || tab === "nl" || tab === "th") {
       if (tvMenuViewEl) tvMenuViewEl.hidden = true;
@@ -72480,6 +72825,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       });
     }
     if (symCloseBtn) symCloseBtn.textContent = t("Close");
+    if (typeof syncWatchlistEditBtn === "function") syncWatchlistEditBtn();
     syncAndroidChartBar();
     if (typeof syncAndroidOverviewLangUi === "function") syncAndroidOverviewLangUi();
   }
@@ -72580,6 +72926,14 @@ ZYN|PTL LTD (Class A)|Q</script>
     }, true);
     tvSheetBackdropEl.addEventListener("click", (e) => {
       if (e.target === tvSheetBackdropEl) closeTvSheet();
+    });
+  }
+  if (wlTvEditBtn) {
+    wlTvEditBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (typeof setWatchlistEditMode === "function" && typeof isWatchlistEditMode === "function") {
+        setWatchlistEditMode(!isWatchlistEditMode());
+      }
     });
   }
   if (wlTvAddBtn) wlTvAddBtn.addEventListener("click", () => openSymbolPicker());
@@ -72879,6 +73233,10 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
         if (androidActiveTab !== "wl") {
           setAndroidTab("wl");
+          return true;
+        }
+        if (typeof isWatchlistEditMode === "function" && isWatchlistEditMode() && typeof setWatchlistEditMode === "function") {
+          setWatchlistEditMode(false);
           return true;
         }
         // Already on Watchlist tab -> exit/minimize Android app

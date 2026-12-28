@@ -166,6 +166,32 @@
     }
     if (wlPop && !wlPop.hidden && !wlMenuMode) renderWatchlistMenu();
   }
+  function removeSymbolFromWatchlistDirect(symId) {
+    if (!symId) return false;
+    const wl = activeWatchlist();
+    if (!wl || !wl.items.some((x) => wlItemMatches(x, symId))) return false;
+    const sym = resolveInitialSymbol(symId);
+    const label = sym ? sym.label : symId;
+    const wlId = wl.id;
+    const wlName = wl.name;
+    let removed = false;
+    mutateWatchlists((lists) => {
+      const target = lists.find((l) => l.id === wlId);
+      if (!target) return false;
+      const next = target.items.filter((x) => !wlItemMatches(x, symId));
+      if (next.length === target.items.length) return false;
+      target.items = next;
+      removed = true;
+    });
+    if (!removed) return false;
+    const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
+    renderWatchlist();
+    if (wlListEl) wlListEl.scrollTop = prevScroll;
+    syncWatchlistWs();
+    restoreCnbcPollIfWatchdog();
+    showToast(isZh() ? `已从“${t(wlName)}”移除 ${label}` : `Removed ${label} from "${wlName}"`);
+    return true;
+  }
   function removeSymbolFromWatchlistConfirmed(symId, triggerEl = null) {
     if (!symId) return;
     const wl = activeWatchlist();
@@ -564,7 +590,7 @@
 
   function patchWlRow(symId) {
     const ref = wlRowRefs.get(symId);
-    if (!ref) return false;
+    if (!ref || !ref.pxEl || !ref.chgEl) return false;
     const storedQ = wlQuotes.get(symId);
     const isAct = shouldUseActiveQuoteForWl(symId, storedQ);
     const q = isAct
@@ -621,11 +647,11 @@
       } else {
         renderWatchlist();
       }
-    } else if (!wlDrag) {
+    } else if (!wlDrag && !wlAndroidEditMode) {
       let needsFit = false;
       for (const symId of ids) {
         const ref = wlRowRefs.get(symId);
-        if (!ref) continue;
+        if (!ref || !ref.pxEl || !ref.chgEl) continue;
         const pxLen = ref.pxEl.textContent.length;
         const chgLen = ref.chgEl.textContent.length;
         if (pxLen > (ref.maxPxLen || 0) || chgLen > (ref.maxChgLen || 0)) {
@@ -846,6 +872,7 @@
   function switchWatchlist(id) {
     if (!id || id === activeWlId) return;
     if (wlDrag) finishWlDrag(false);
+    if (wlAndroidEditMode) setWatchlistEditMode(false, false);
     const ok = mutateWatchlists((lists) => {
       if (!lists.some((w) => w.id === id)) return false;
       return { activeId: id };
@@ -1413,9 +1440,46 @@
   let wlDrag = null;
   let wlJustDragged = false;
   let wlRenderPending = false;
+  let wlAndroidEditMode = false;
+  let wlCtxOpenedAtMs = 0;
+  let wlDragAutoScrollRaf = 0;
+  let wlDragLastClientY = 0;
+
+  function isWatchlistEditMode() {
+    return wlAndroidEditMode;
+  }
+
+  function syncWatchlistEditBtn() {
+    const btn = document.getElementById("wl-tv-edit-btn");
+    const tabEl = document.getElementById("stab-wl");
+    if (tabEl) tabEl.classList.toggle("wl-edit-mode", wlAndroidEditMode);
+    if (btn) {
+      btn.textContent = t(wlAndroidEditMode ? "Done" : "Edit");
+      btn.classList.toggle("active", wlAndroidEditMode);
+      btn.setAttribute("aria-pressed", String(wlAndroidEditMode));
+      btn.title = t(wlAndroidEditMode ? "Done" : "Edit watchlist");
+    }
+  }
+
+  function setWatchlistEditMode(on, rerender = true) {
+    const next = Boolean(on) && typeof isAndroidApp === "function" && isAndroidApp();
+    if (wlDrag) finishWlDrag(false);
+    if (wlAndroidEditMode === next) {
+      syncWatchlistEditBtn();
+      return;
+    }
+    wlAndroidEditMode = next;
+    if (ctxMenu && !ctxMenu.hidden) ctxMenu.hidden = true;
+    syncWatchlistEditBtn();
+    if (rerender) {
+      const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
+      renderWatchlist();
+      if (wlListEl) wlListEl.scrollTop = prevScroll;
+    }
+  }
 
   function moveWatchlistItem(itemId, dest) {
-    if (!itemId || (dest !== "top" && dest !== "bottom")) return;
+    if (!itemId || (dest !== "top" && dest !== "bottom" && dest !== "up" && dest !== "down")) return;
     if (wlDrag) finishWlDrag(false);
     let changed = false;
     mutateWatchlists((lists, tid) => {
@@ -1423,11 +1487,23 @@
       if (!wl || wl.items.length < 2) return false;
       const idx = wl.items.indexOf(itemId);
       if (idx < 0) return false;
-      if (dest === "top" && idx === 0) return false;
-      if (dest === "bottom" && idx === wl.items.length - 1) return false;
-      const next = wl.items.filter((x) => x !== itemId);
-      if (dest === "top") next.unshift(itemId);
-      else next.push(itemId);
+      if ((dest === "top" || dest === "up") && idx === 0) return false;
+      if ((dest === "bottom" || dest === "down") && idx === wl.items.length - 1) return false;
+      const next = wl.items.slice();
+      if (dest === "up") {
+        next[idx] = next[idx - 1];
+        next[idx - 1] = itemId;
+      } else if (dest === "down") {
+        next[idx] = next[idx + 1];
+        next[idx + 1] = itemId;
+      } else {
+        const filtered = next.filter((x) => x !== itemId);
+        if (dest === "top") filtered.unshift(itemId);
+        else filtered.push(itemId);
+        wl.items = filtered;
+        changed = true;
+        return;
+      }
       wl.items = next;
       changed = true;
     });
@@ -1594,13 +1670,22 @@
     const addSep = () => { const s = document.createElement("div"); s.className = "pop-sep"; ctxMenu.appendChild(s); };
     const atTop = total < 2 || idx === 0;
     const atBot = total < 2 || idx === total - 1;
+    const isAnd = typeof isAndroidApp === "function" && isAndroidApp();
+    if (isAnd) {
+      addItem("Edit / Reorder watchlist", () => setWatchlistEditMode(true));
+      addSep();
+    }
+    addItem("Move up", () => moveWatchlistItem(it.id, "up"), { disabled: atTop });
+    addItem("Move down", () => moveWatchlistItem(it.id, "down"), { disabled: atBot });
     addItem("Move to top", () => moveWatchlistItem(it.id, "top"), { disabled: atTop });
     addItem("Move to bottom", () => moveWatchlistItem(it.id, "bottom"), { disabled: atBot });
     addSep();
-    addItem(`Open ${it.sym.label} in new tab`, () => {
-      const base = window.location.href.split("#")[0].split("?")[0];
-      window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(it.sym)).replace(/%3A/gi, ":")}`, "_blank", "noopener,noreferrer");
-    });
+    if (!isAnd) {
+      addItem(`Open ${it.sym.label} in new tab`, () => {
+        const base = window.location.href.split("#")[0].split("?")[0];
+        window.open(`${base}#${encodeURIComponent(urlTokenForSymbol(it.sym)).replace(/%3A/gi, ":")}`, "_blank", "noopener,noreferrer");
+      });
+    }
     if (!replayBlind && activeSymbol && it.sym.id !== activeSymbol.id && typeof openCorrModal === "function") {
       addItem(`Correlate with ${activeSymbol.label}`, () => openCorrModal(activeSymbol, it.sym));
     }
@@ -1616,9 +1701,10 @@
       removeSymbolFromWatchlistConfirmed(it.sym.id, null);
     }, { danger: true });
     ctxMenu.hidden = false;
-    const mw = ctxMenu.offsetWidth || 190, mh = ctxMenu.offsetHeight || 160;
+    const mw = ctxMenu.offsetWidth || 210, mh = ctxMenu.offsetHeight || 220;
+    const bottomPad = isAnd ? 64 : 6;
     ctxMenu.style.left = `${Math.max(6, Math.min(window.innerWidth - mw - 6, e.clientX))}px`;
-    ctxMenu.style.top = `${Math.max(6, Math.min(window.innerHeight - mh - 6, e.clientY))}px`;
+    ctxMenu.style.top = `${Math.max(6, Math.min(window.innerHeight - mh - bottomPad, e.clientY))}px`;
   }
 
   function hideWlHoverPop() {
@@ -1799,7 +1885,33 @@
       }
       const pxTxt = it.q ? fmtWlPrice(it.sym, it.q.px) : "\u2014";
       const isAndroidRow = typeof isAndroidApp === "function" && isAndroidApp();
-      if (isAndroidRow) {
+      const isEditRow = isAndroidRow && wlAndroidEditMode;
+      if (isEditRow) {
+        const av = typeof tvSymbolAvatar === "function" ? tvSymbolAvatar(it.sym) : { txt: it.sym.label.slice(0, 3), bg: "#0284c7" };
+        const desc = it.sym.desc && it.sym.desc !== it.sym.label ? it.sym.desc : (it.sym.exchange || "");
+        const descHtml = desc ? `<span class="wl-desc-sub">${escHtml(desc)}</span>` : "";
+        const atTop = items.length < 2 || idx === 0;
+        const atBot = items.length < 2 || idx === items.length - 1;
+        row.innerHTML =
+          `<button type="button" class="wl-edit-del" aria-label="Remove ${escHtml(it.sym.label)}" title="Remove ${escHtml(it.sym.label)}"><span class="wl-edit-del-ico" aria-hidden="true">\u2212</span></button>` +
+          `<span class="wl-row-left">` +
+            `<span class="wl-avatar" style="background:${escHtml(av.bg)}">${escHtml(av.txt)}</span>` +
+            `<span class="wl-title-stack"><span class="wl-title-line"><span class="wl-sym">${escHtml(it.sym.label)}</span></span>${descHtml}</span>` +
+          `</span>` +
+          `<span class="wl-edit-acts">` +
+            `<button type="button" class="wl-edit-move" data-dir="up" aria-label="Move ${escHtml(it.sym.label)} up" title="Move up"${atTop ? " disabled" : ""}>\u2191</button>` +
+            `<button type="button" class="wl-edit-move" data-dir="down" aria-label="Move ${escHtml(it.sym.label)} down" title="Move down"${atBot ? " disabled" : ""}>\u2193</button>` +
+            `<span class="wl-grip wl-edit-grip" role="button" aria-label="Drag to reorder ${escHtml(it.sym.label)}" title="Drag to reorder"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 6h12M4 10h12M4 14h12"/></svg></span>` +
+          `</span>`;
+        const delBtn = row.querySelector(".wl-edit-del");
+        if (delBtn) delBtn.addEventListener("click", (ev) => { ev.stopPropagation(); removeSymbolFromWatchlistDirect(it.sym.id); });
+        row.querySelectorAll(".wl-edit-move").forEach((mb) => {
+          mb.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            moveWatchlistItem(it.id, mb.dataset.dir);
+          });
+        });
+      } else if (isAndroidRow) {
         const av = typeof tvSymbolAvatar === "function" ? tvSymbolAvatar(it.sym) : { txt: it.sym.label.slice(0, 3), bg: "#0284c7" };
         const desc = it.sym.desc && it.sym.desc !== it.sym.label ? it.sym.desc : (it.sym.exchange || "");
         const descHtml = desc ? `<span class="wl-desc-sub">${escHtml(desc)}</span>` : "";
@@ -1818,8 +1930,8 @@
           `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
           `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>`;
       }
-      row.addEventListener("pointerenter", () => scheduleWlHoverPop(it.sym, row));
-      row.addEventListener("pointermove", () => { if (wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
+      row.addEventListener("pointerenter", () => { if (!isEditRow) scheduleWlHoverPop(it.sym, row); });
+      row.addEventListener("pointermove", () => { if (!isEditRow && wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
       let wlLpTimer = null;
       let wlLpFired = false;
       let wlLpStart = null;
@@ -1827,24 +1939,37 @@
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
         wlLpFired = false;
+        const gripHit = e.target.closest(".wl-grip");
         if (e.pointerType === "touch") {
-          if (isAndroidRow) {
-            const cx = e.clientX, cy = e.clientY;
-            wlLpStart = { x: cx, y: cy };
-            wlLpTimer = setTimeout(() => {
-              wlLpTimer = null;
-              wlLpFired = true;
-              openWatchlistRowContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: cx, clientY: cy }, it, idx, items.length);
-            }, 480);
+          if (gripHit) {
+            e.preventDefault();
+            try { gripHit.setPointerCapture(e.pointerId); } catch (_) {}
+            try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {}
+          } else {
+            if (isAndroidRow && !isEditRow) {
+              const cx = e.clientX, cy = e.clientY;
+              wlLpStart = { x: cx, y: cy };
+              wlLpTimer = setTimeout(() => {
+                wlLpTimer = null;
+                wlLpFired = true;
+                wlCtxOpenedAtMs = Date.now();
+                try { if (navigator.vibrate) navigator.vibrate(15); } catch (_) {}
+                openWatchlistRowContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: cx, clientY: cy }, it, idx, items.length);
+              }, 460);
+            }
+            return;
           }
-          if (!e.target.closest(".wl-grip")) return;
+        } else if (isEditRow && !gripHit) {
+          return;
         }
+        wlDragLastClientY = e.clientY;
         wlDrag = {
           fromIdx: idx,
           targetIdx: idx,
           startY: e.clientY,
           moved: false,
           row,
+          captureEl: gripHit || null,
           order: displayedIds.slice(),
           pointerId: e.pointerId,
         };
@@ -1856,9 +1981,15 @@
         row.addEventListener("pointerup", clearWlLp);
         row.addEventListener("pointercancel", clearWlLp);
       }
-      row.addEventListener("contextmenu", (e) => { hideWlHoverPop(); openWatchlistRowContextMenu(e, it, idx, items.length); });
+      row.addEventListener("contextmenu", (e) => {
+        if (isEditRow) { e.preventDefault(); e.stopPropagation(); return; }
+        if (Date.now() - wlCtxOpenedAtMs < 650) { e.preventDefault(); e.stopPropagation(); return; }
+        hideWlHoverPop();
+        openWatchlistRowContextMenu(e, it, idx, items.length);
+      });
       row.addEventListener("click", () => {
-        if (wlJustDragged || wlLpFired) { wlLpFired = false; return; }
+        if (isEditRow) return;
+        if (wlJustDragged || wlLpFired || Date.now() - wlCtxOpenedAtMs < 650) { wlLpFired = false; return; }
         hideWlHoverPop();
         if (isAndroidRow && typeof shouldOpenAndroidOverview === "function" && shouldOpenAndroidOverview() && typeof openAndroidOverview === "function") {
           openAndroidOverview(it.sym);
@@ -1873,18 +2004,20 @@
       wlListEl.appendChild(row);
       const pxSpans = row.querySelectorAll(".wl-px span");
       const chgSpans = row.querySelectorAll(".wl-chg span");
-      wlRowRefs.set(it.sym.id, {
-        sym: it.sym,
-        rowEl: row,
-        hasExt: Boolean(ext),
-        pxEl: pxSpans[0],
-        chgEl: chgSpans[0],
-        maxPxLen: pxTxt.length,
-        maxChgLen: chgTxt.length,
-        extTagEl: row.querySelector(".wl-ext-tag"),
-        extPxEl: pxSpans[1] || null,
-        extChgEl: chgSpans[1] || null,
-      });
+      if (!isEditRow) {
+        wlRowRefs.set(it.sym.id, {
+          sym: it.sym,
+          rowEl: row,
+          hasExt: Boolean(ext),
+          pxEl: pxSpans[0] || null,
+          chgEl: chgSpans[0] || null,
+          maxPxLen: pxTxt.length,
+          maxChgLen: chgTxt.length,
+          extTagEl: row.querySelector(".wl-ext-tag"),
+          extPxEl: pxSpans[1] || null,
+          extChgEl: chgSpans[1] || null,
+        });
+      }
     });
     if (items.length === 0) {
       const emp = document.createElement("div");
@@ -1970,11 +2103,61 @@
     wlListEl.querySelectorAll(".drop-before, .drop-after").forEach((el) => el.classList.remove("drop-before", "drop-after"));
   }
 
+  function stopWlDragAutoScroll() {
+    if (wlDragAutoScrollRaf) {
+      cancelAnimationFrame(wlDragAutoScrollRaf);
+      wlDragAutoScrollRaf = 0;
+    }
+  }
+
+  function updateWlDragTarget(clientY) {
+    const d = wlDrag;
+    if (!d || !wlListEl) return;
+    const rows = Array.from(wlListEl.querySelectorAll(".wl-row"));
+    clearWlDropMarks();
+    let target = rows.length;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i].getBoundingClientRect();
+      if (clientY < r.top + r.height * 0.5) {
+        target = i;
+        break;
+      }
+    }
+    d.targetIdx = target;
+    if (target !== d.fromIdx && target !== d.fromIdx + 1) {
+      if (target < rows.length) rows[target].classList.add("drop-before");
+      else if (rows.length) rows[rows.length - 1].classList.add("drop-after");
+    }
+  }
+
+  function stepWlDragAutoScroll() {
+    wlDragAutoScrollRaf = 0;
+    if (!wlDrag || !wlDrag.moved || !wlListEl) return;
+    const lr = wlListEl.getBoundingClientRect();
+    const edge = 54;
+    let delta = 0;
+    if (wlDragLastClientY < lr.top + edge) {
+      delta = -Math.ceil(((lr.top + edge - wlDragLastClientY) / edge) * 12);
+    } else if (wlDragLastClientY > lr.bottom - edge) {
+      delta = Math.ceil(((wlDragLastClientY - (lr.bottom - edge)) / edge) * 12);
+    }
+    if (delta !== 0) {
+      const prev = wlListEl.scrollTop;
+      wlListEl.scrollTop += delta;
+      if (wlListEl.scrollTop !== prev) updateWlDragTarget(wlDragLastClientY);
+      wlDragAutoScrollRaf = requestAnimationFrame(stepWlDragAutoScroll);
+    }
+  }
+
   function finishWlDrag(commit) {
     const d = wlDrag;
     if (!d) return;
     wlDrag = null;
+    stopWlDragAutoScroll();
     clearWlDropMarks();
+    if (d.captureEl && typeof d.captureEl.releasePointerCapture === "function") {
+      try { d.captureEl.releasePointerCapture(d.pointerId); } catch (_) {}
+    }
     if (wlListEl) wlListEl.classList.remove("is-dragging");
     d.row.classList.remove("dragging");
     if (d.moved) {
@@ -1985,6 +2168,7 @@
         const afterOrder = d.order.filter((_, idx) => idx !== d.fromIdx);
         const anchorIdx = d.targetIdx > d.fromIdx ? d.targetIdx - 1 : d.targetIdx;
         const anchorId = anchorIdx < afterOrder.length ? afterOrder[anchorIdx] : null;
+        const prevScroll = wlListEl ? wlListEl.scrollTop : 0;
         mutateWatchlists((lists, tid) => {
           const wl = lists.find((l) => l.id === tid);
           if (!wl) return false;
@@ -1999,6 +2183,7 @@
           wl.items = without;
         });
         renderWatchlist();
+        if (wlListEl) wlListEl.scrollTop = prevScroll;
         return;
       }
       if (wlRenderPending) { syncWatchlistsFromStorage(); renderWatchlist(); }
@@ -2018,22 +2203,15 @@
       if (wlListEl) wlListEl.classList.add("is-dragging");
     }
     e.preventDefault();
-    const rows = Array.from(wlListEl.querySelectorAll(".wl-row"));
-    clearWlDropMarks();
-    let target = rows.length;
-    for (let i = 0; i < rows.length; i++) {
-      const r = rows[i].getBoundingClientRect();
-      if (e.clientY < r.top + r.height * 0.5) {
-        target = i;
-        break;
+    wlDragLastClientY = e.clientY;
+    updateWlDragTarget(e.clientY);
+    if (!wlDragAutoScrollRaf && wlListEl) {
+      const lr = wlListEl.getBoundingClientRect();
+      if (e.clientY < lr.top + 54 || e.clientY > lr.bottom - 54) {
+        wlDragAutoScrollRaf = requestAnimationFrame(stepWlDragAutoScroll);
       }
     }
-    d.targetIdx = target;
-    if (target !== d.fromIdx && target !== d.fromIdx + 1) {
-      if (target < rows.length) rows[target].classList.add("drop-before");
-      else if (rows.length) rows[rows.length - 1].classList.add("drop-after");
-    }
-  });
+  }, { passive: false });
   window.addEventListener("pointerup", (e) => {
     if (wlDrag && e.pointerId === wlDrag.pointerId) finishWlDrag(true);
   });

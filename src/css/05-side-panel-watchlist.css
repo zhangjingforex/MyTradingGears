@@ -233,6 +233,7 @@
     line-height: 1;
     cursor: grab;
     opacity: 0.25;
+    touch-action: none;
   }
   .wl-row:hover .wl-grip { opacity: 0.85; }
   .wl-list.is-dragging, .wl-list.is-dragging * { cursor: grabbing !important; }
