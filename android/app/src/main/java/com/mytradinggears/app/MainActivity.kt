@@ -33,6 +33,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -204,7 +205,31 @@ class MainActivity : AppCompatActivity() {
                     view: WebView,
                     request: WebResourceRequest
                 ): WebResourceResponse? {
-                    return assetLoader.shouldInterceptRequest(request.url)
+                    val uri = request.url
+                    if (uri.host == ASSET_HOST && uri.path == "/api/crypto-indices") {
+                        val symId = (uri.getQueryParameter("id") ?: uri.getQueryParameter("symbol") ?: "").trim()
+                        val gran = (uri.getQueryParameter("gran") ?: "daily").trim()
+                        val bars = uri.getQueryParameter("bars")?.toIntOrNull() ?: 5000
+                        val (status, bytes) = CryptoIndexFetcher.fetchJsonBytes(symId, gran, bars)
+                        val reason = when (status) {
+                            200 -> "OK"
+                            400 -> "Bad Request"
+                            else -> "Bad Gateway"
+                        }
+                        val hdrs = mapOf(
+                            "Cache-Control" to "no-store",
+                            "Access-Control-Allow-Origin" to "https://$ASSET_HOST"
+                        )
+                        return WebResourceResponse(
+                            "application/json",
+                            "utf-8",
+                            status,
+                            reason,
+                            hdrs,
+                            ByteArrayInputStream(bytes)
+                        )
+                    }
+                    return assetLoader.shouldInterceptRequest(uri)
                 }
 
                 override fun shouldOverrideUrlLoading(

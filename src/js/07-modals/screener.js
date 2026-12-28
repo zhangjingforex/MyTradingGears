@@ -2349,7 +2349,7 @@
           }
 
           // Background-populate indicator cache for locally cached OHLC symbols that missed Phase A
-          if (hasAnyCacheableCrit && loadedAnyOhlc && isSpotSymbol(sym) && !(activeSymbol && sym.id === activeSymbol.id)) {
+          if (hasAnyCacheableCrit && loadedAnyOhlc && supportsCandleCache(sym) && !(activeSymbol && sym.id === activeSymbol.id)) {
             if (symRawDaily !== undefined && isGranCachedForSym(sym, false)) {
               idbGetRecord("daily", sym.id).then((rawRec) => {
                 if (!rawRec || !Array.isArray(rawRec.rows) || !rawRec.rows.length) return;
@@ -2442,7 +2442,10 @@
         let needDailyFull = false;
         if (!isAct && hasAnyDailyCrit && sym.provider !== "fng") {
           if (sym.provider === "index") {
-            if (!sym.benchCol && (!cryptoIdxLastFetchMs || (vNowMs - cryptoIdxLastFetchMs) > SCAN_VERIFY_DAILY_FRESH_MS)) {
+            const idxStale = hasCryptoIndexApi() && (!dRec || !Array.isArray(dRec.rows) || hasMissingRecentDailyGap(dRec.rows) || !dRec.savedMs || (vNowMs - dRec.savedMs) > SCAN_VERIFY_DAILY_FRESH_MS);
+            if (idxStale) {
+              needDailyFull = true;
+            } else if (!sym.benchCol && (!cryptoIdxLastFetchMs || (vNowMs - cryptoIdxLastFetchMs) > SCAN_VERIFY_DAILY_FRESH_MS)) {
               needDailyQuote = true;
               wantIdxBatch = true;
             }
@@ -2631,7 +2634,7 @@
               // 4) Re-evaluate & update cached indicators whenever OHLC or dividends changed
               if (w.dailyDirty || w.divDirty || w.hourlyDirty) {
                 const rawDailyRows = sym.provider === "index"
-                  ? buildIndexRows(sym.id)
+                  ? ((w.dRec && Array.isArray(w.dRec.rows) && w.dRec.rows.length) ? mergeIndexDailySeries(sym, buildIndexRows(sym.id), w.dRec.rows) : buildIndexRows(sym.id))
                   : (w.dRec && Array.isArray(w.dRec.rows) ? w.dRec.rows : []);
                 const afMap = w.dRec && Array.isArray(w.dRec.altFixes) && w.dRec.altFixes.length ? new Map(w.dRec.altFixes) : null;
                 const cleanDailyRows = rawDailyRows.length

@@ -1034,5 +1034,115 @@ class TestChromeOsInstallerAndWebManifest(unittest.TestCase):
                 httpd.server_close()
 
 
+class TestCryptoIndexFeedsAndApi(unittest.TestCase):
+    def test_packet_parsing_and_failover_and_cache(self):
+        from unittest import mock
+        from py import crypto_index_feeds as cif
+
+        # 1. TV packet framing parser
+        pkts = cif._parse_tv_packets('~m~5~m~~h~12~m~17~m~{"m":"du","p":[]}')
+        self.assertEqual(pkts, ["~h~12", '{"m":"du","p":[]}'])
+
+        # 2. All 31 INDEX_DEFS + 3 benchmarks registered
+        self.assertIn("TOTALES", cif.INDEX_TV_SYM_MAP)
+        self.assertIn("TOTAL2ES", cif.INDEX_TV_SYM_MAP)
+        self.assertEqual(len(cif.INDEX_TV_SYM_MAP), 31)
+        self.assertEqual(cif.BENCH_IDS, frozenset({"ALTSEASON", "CMC100", "CMC20"}))
+
+        # 3. Failover: if TradingView WS raises, falls back to CoinMarketCap+DefiLlama
+        fake_fb = [[1798426800, 1.48e12, 1.49e12, 1.47e12, 1.485e12, 3e10]]
+        with mock.patch.object(cif, "fetch_tv_candles", side_effect=RuntimeError("tv down")), \
+             mock.patch.object(cif, "fetch_cmc_defillama_index_candles", return_value=fake_fb) as m_fb:
+            res = cif.fetch_crypto_index_candles("TOTALES", "hourly", bars=500)
+            self.assertEqual(res["source"], "CoinMarketCap+DefiLlama")
+            self.assertEqual(res["rows"], fake_fb)
+            m_fb.assert_called_once_with("TOTALES", "hourly")
+
+        # 4. Cache deduplication: second call hits cache without re-fetching
+        cache = cif.CryptoIndexFeedCache(ttl_sec=60.0)
+        fake_tv = ([[1798426800, 5.0e11, 5.1e11, 4.9e11, 5.05e11, 1.4e10]], False)
+        with mock.patch.object(cif, "fetch_tv_candles", return_value=fake_tv) as m_tv:
+            r1 = cache.get("TOTAL2ES", "hourly", 5000)
+            r2 = cache.get("TOTAL2ES", "hourly", 2500)
+            self.assertEqual(r1["rows"], r2["rows"])
+            self.assertEqual(m_tv.call_count, 1)
+
+    def test_server_crypto_indices_endpoint_and_data_sync_index_support(self):
+        from unittest import mock
+        from py import crypto_index_feeds as cif
+        from py import data_sync
+
+        # Verify catalog includes TOTALES & TOTAL2ES as hourly-capable index symbols
+        syms = {str(s["id"]): s for s in data_sync.load_all_symbols(ROOT, scope="crypto", include_live_coinbase=False)}
+        self.assertIn("TOTALES", syms)
+        self.assertIn("TOTAL2ES", syms)
+        self.assertEqual(syms["TOTALES"]["provider"], "index")
+        self.assertFalse(syms["TOTALES"]["no_hourly"])
+        self.assertTrue(syms["ALTSEASON"]["no_hourly"])
+
+        fake_daily = {
+            "symbol": "TOTALES",
+            "gran": "daily",
+            "source": "TradingView",
+            "rows": [
+                ["2026-12-26", 1.50e12, 1.52e12, 1.49e12, 1.51e12, 3e10],
+                ["2026-12-27", 1.51e12, 1.53e12, 1.49e12, 1.50e12, 3.1e10],
+                ["2026-12-28", 1.50e12, 1.51e12, 1.47e12, 1.48e12, 3.2e10],
+            ],
+            "exhausted": True,
+            "fetchedMs": 1798430400000,
+        }
+        fake_hourly = {
+            "symbol": "TOTALES",
+            "gran": "hourly",
+            "source": "TradingView",
+            "rows": [[1798430400 - i * 3600, 1.48e12, 1.49e12, 1.47e12, 1.485e12, 1e9] for i in range(60, -1, -1)],
+            "exhausted": False,
+            "fetchedMs": 1798430400000,
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "user_state.json"
+            html_file = Path(tmp) / "market_charts.html"
+            html_file.write_text("<!doctype html><html><head></head><body>ok</body></html>", encoding="utf-8")
+            store = server.StateStore(state_file)
+            httpd = server.MarketChartsServer(("127.0.0.1", 0), html_file, store, verbose=False)
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                base = f"http://127.0.0.1:{port}"
+                with mock.patch.object(cif, "fetch_crypto_index_candles", side_effect=lambda sid, g, bars=5000: fake_daily if g == "daily" else fake_hourly):
+                    with opener.open(f"{base}/api/crypto-indices?id=TOTALES&gran=hourly&bars=5000", timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        got = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(got["symbol"], "TOTALES")
+                    self.assertEqual(got["gran"], "hourly")
+                    self.assertEqual(len(got["rows"]), 61)
+
+                    # Invalid symbol returns 400
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        opener.open(f"{base}/api/crypto-indices?id=NOT_AN_INDEX&gran=hourly", timeout=5)
+                    self.assertEqual(ctx.exception.code, 400)
+
+                    # Data sync stores both daily + hourly + indicators for TOTALES
+                    status, detail = data_sync.sync_symbol_to_store(httpd.candles, syms["TOTALES"], tf_mode="all", force=True)
+                    self.assertEqual(status, "ok", detail)
+                    d_rec = httpd.candles.get("TOTALES", "daily")
+                    h_rec = httpd.candles.get("TOTALES", "hourly")
+                    ind_rec = httpd.candles.get_indicator("TOTALES")
+                    self.assertIsNotNone(d_rec)
+                    self.assertIsNotNone(h_rec)
+                    self.assertIsNotNone(ind_rec)
+                    self.assertEqual(d_rec["rows"][-1][0], "2026-12-28")
+                    self.assertEqual(len(h_rec["rows"]), 61)
+                    self.assertIn("1H", ind_rec["tfs"])
+                    self.assertIn("1D", ind_rec["tfs"])
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

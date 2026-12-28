@@ -894,7 +894,7 @@
     syncAdjBtn();
     if (REAL_N === 0) {
       lastReadoutHtml = "";
-      readoutEl.innerHTML = `<span class="date">${replayLoading || replayBlind ? "Loading blind replay\u2026" : (!isSpotSymbol(sym) ? "Unavailable" : `Loading ${sym.label} ${nextTf}\u2026`)}</span>`;
+      readoutEl.innerHTML = `<span class="date">${replayLoading || replayBlind ? "Loading blind replay\u2026" : (!isSpotSymbol(sym) && !(isHourly(nextTf) && hasHourlyData(sym)) ? "Unavailable" : `Loading ${sym.label} ${nextTf}\u2026`)}</span>`;
     }
     if (maPop && !maPop.hidden) syncMaPopUi(true);
     if (_onSymbolChangedTv) _onSymbolChangedTv(sym, "after");

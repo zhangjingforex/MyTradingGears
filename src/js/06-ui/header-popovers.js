@@ -893,6 +893,13 @@
     try {
       if (sym.provider === "index") {
         cmp.daily = buildIndexRows(sym.id);
+        if (typeof ensureIndexDailyBackfill === "function") {
+          const ok = await ensureIndexDailyBackfill(sym.id);
+          if (ok) {
+            const stIdx = symbolCache.get(sym.id);
+            if (stIdx && stIdx.daily && stIdx.daily.length) cmp.daily = stIdx.daily.slice();
+          }
+        }
       } else if (sym.provider === "fng") {
         cmp.daily = await fetchFngRows(sym);
       } else if (sym.provider === "cnbc") {
@@ -940,10 +947,15 @@
   }
 
   async function loadCompareHourly(cmp) {
-    if (cmp.hourly.length > 0 || cmp.sym.provider === "index" || cmp.sym.provider === "fng") return;
+    if (cmp.hourly.length > 0 || !hasHourlyData(cmp.sym)) return;
     try {
       const cur = nowHourTs();
-      if (cmp.sym.provider === "cnbc") {
+      if (cmp.sym.provider === "index") {
+        const res = await fetchCryptoIndexApi(cmp.sym.id, "hourly", 2500);
+        if (res && Array.isArray(res.rows) && res.rows.length) {
+          cmp.hourly = res.rows;
+        }
+      } else if (cmp.sym.provider === "cnbc") {
         const { bars } = await fetchCnbcBars(cmp.sym.cnbcSym || cmp.sym.ticker, "1H", formatCnbcTs(cur - CNBC_HOURLY_CHUNK_SEC, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC");
         cmp.hourly = bars.map((b) => {
           const ts = Math.round(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;

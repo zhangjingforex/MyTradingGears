@@ -76,6 +76,8 @@
       showLastBars(targetBars);
       if (isSpotSymbol() && !dailyFullyLoaded && !dailyAbort) {
         ensureDailyHistory(activeSymbol.id);
+      } else if (isIndexSymbol()) {
+        ensureIndexDailyBackfill(activeSymbol.id).catch(() => {});
       }
     }
     if (keepOnTrade && typeof focusPendingTrade === "function") {
@@ -111,7 +113,7 @@
           ? "No hourly data for this replay date"
           : replayBlind
             ? "Loading hourly blind replay\u2026"
-            : (!isSpotSymbol() ? "Unavailable" : `Loading ${activeSymbol.label} ${tf}\u2026`);
+            : (!isSpotSymbol() && !(isHourly(tf) && hasHourlyData()) ? "Unavailable" : `Loading ${activeSymbol.label} ${tf}\u2026`);
       readoutEl.innerHTML = `<span class="date">${escHtml(emptyMsg)}</span>`;
     } else {
       updateReadout(null);
@@ -731,7 +733,7 @@
       overlayRetryBtn.hidden = true;
       return;
     }
-    if (!isSpotSymbol()) {
+    if (!isSpotSymbol() && !(isHourly(timeframe) && hasHourlyData())) {
       overlayTextEl.textContent = `No embedded data for ${activeSymbol.label} \u2014 run update_crypto_data.py and build_market_charts.py.`;
       overlayRetryBtn.hidden = true;
       return;

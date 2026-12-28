@@ -480,7 +480,13 @@
 
   function _applySyncStatsDom() {
     if (syncDailyStatEl) {
-      const totalD = cachedStoreStats.dailyCount + EMBEDDED_INDEX_COUNT;
+      let extraEmb = EMBEDDED_INDEX_COUNT;
+      if (cachedStoreStats.dailyKeys && cachedStoreStats.dailyKeys.size > 0) {
+        extraEmb = 0;
+        for (const s of INDEX_DEFS) if (!cachedStoreStats.dailyKeys.has(s.id)) extraEmb++;
+        for (const s of CRYPTO_BENCH_DEFS) if (!cachedStoreStats.dailyKeys.has(s.id)) extraEmb++;
+      }
+      const totalD = cachedStoreStats.dailyCount + extraEmb;
       syncDailyStatEl.textContent = isZh()
         ? `${totalD.toLocaleString()} 个标的（含 ${EMBEDDED_INDEX_COUNT} 个内置）`
         : `${totalD.toLocaleString()} symbols (${EMBEDDED_INDEX_COUNT} embedded)`;
@@ -922,7 +928,7 @@
     let errMsg = "";
 
     if (wantDaily) {
-      if (sym.provider === "index") {
+      if (sym.provider === "index" && !hasCryptoIndexApi()) {
         const rawIdx = buildIndexRows(sym.id);
         const rows = corrApplyCleanDailyRows(sym, rawIdx, null, dailyMeta);
         dBars = rows.length;
@@ -953,9 +959,12 @@
             ]);
             if (!isCachedIndicatorTfFresh(indRec, sym, "1D", divInfo)) {
               const dRec = await idbGetRecord("daily", sym.id);
-              if (dRec && Array.isArray(dRec.rows) && dRec.rows.length) {
-                const afMap = Array.isArray(dRec.altFixes) && dRec.altFixes.length ? new Map(dRec.altFixes) : null;
-                await saveDailyIndicatorsForSymbol(sym, dRec.rows, afMap, divInfo, rows).catch(() => {});
+              const rawDailyForInd = (dRec && Array.isArray(dRec.rows) && dRec.rows.length)
+                ? dRec.rows
+                : (sym.provider === "index" ? buildIndexRows(sym.id) : null);
+              if (rawDailyForInd && rawDailyForInd.length) {
+                const afMap = dRec && Array.isArray(dRec.altFixes) && dRec.altFixes.length ? new Map(dRec.altFixes) : null;
+                await saveDailyIndicatorsForSymbol(sym, rawDailyForInd, afMap, divInfo, rows).catch(() => {});
               }
             }
           }
@@ -1409,8 +1418,8 @@
             syncFailedSyms.push(sym);
           }
           if (res.anomalies > 0) syncProgressState.anomalies += res.anomalies;
-          if (res.dBars > 0 && isSpotSymbol(sym)) cachedStoreStats.dailyKeys.add(sym.id);
-          if (res.hBars > 0 && isSpotSymbol(sym)) cachedStoreStats.hourlyKeys.add(sym.id);
+          if (res.dBars > 0 && supportsCandleCache(sym)) cachedStoreStats.dailyKeys.add(sym.id);
+          if (res.hBars > 0 && supportsCandleCache(sym)) cachedStoreStats.hourlyKeys.add(sym.id);
           pushLog(sym, res);
         } catch (e) {
           if (myGen !== syncGen || (syncAbortCtrl && syncAbortCtrl.signal.aborted)) return;

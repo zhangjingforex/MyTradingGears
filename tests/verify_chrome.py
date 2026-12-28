@@ -2864,6 +2864,94 @@ def run_all(shots_dir=None):
             "wl_submenu_in_viewport": wl_sub["inViewport"],
         }
 
+        # 8o. Crypto Index Daily Gap-Fill & Hourly OHLC (TOTALES & TOTAL2ES via local server /api/crypto-indices)
+        import threading as _th
+        sys.path.insert(0, str(ROOT))
+        from py import server as _mtg_srv
+        idx_tmp = tempfile.mkdtemp(prefix="tv_idx_srv_")
+        idx_state = Path(idx_tmp) / "user_state.json"
+        idx_httpd = _mtg_srv.MarketChartsServer(("127.0.0.1", 0), ROOT / "market_charts.html", _mtg_srv.StateStore(idx_state), verbose=False)
+        idx_port = idx_httpd.bound_port
+        idx_thread = _th.Thread(target=idx_httpd.serve_forever, daemon=True)
+        idx_thread.start()
+        try:
+            idx_base = f"http://127.0.0.1:{idx_port}"
+            cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#TOTALES"})
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'TOTALES'", 20, "TOTALES server load")
+            wait_for(cdp, "(() => { const b = document.querySelector('.tf-strip [data-tf=\"1H\"]'); return Boolean(b && !b.disabled); })()", 15, "TOTALES 1H button enabled")
+            # Wait for daily backfill to populate through today or yesterday with zero gaps in last 14 days
+            wait_for(cdp, """(() => {
+              const txt = document.getElementById('readout')?.innerText || '';
+              return /\\d{4}-\\d{2}-\\d{2}/.test(txt);
+            })()""", 15, "TOTALES daily readout")
+            time.sleep(1.5)
+            # Switch to 1H and wait for real hourly OHLC candles to render
+            cdp.eval("document.querySelector('.tf-strip [data-tf=\"1H\"]')?.click()")
+            wait_for(cdp, """(() => {
+              const txt = document.getElementById('readout')?.innerText || '';
+              const active1h = document.querySelector('.tf-strip [data-tf="1H"]')?.classList.contains('active');
+              return Boolean(active1h && /\\d{2}:\\d{2}/.test(txt) && !txt.includes('Unavailable') && !txt.includes('Loading'));
+            })()""", 25, "TOTALES 1H hourly candles")
+            totales_1h_readout = cdp.eval("document.getElementById('readout')?.innerText || ''")
+            # Switch to TOTAL2ES while on 1H — must remain on 1H and load TOTAL2ES hourly OHLC
+            cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#TOTAL2ES"})
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'TOTAL2ES'", 20, "TOTAL2ES server load")
+            wait_for(cdp, """(() => {
+              const b = document.querySelector('.tf-strip [data-tf="1H"]');
+              if (b && !b.disabled && !b.classList.contains('active')) b.click();
+              const txt = document.getElementById('readout')?.innerText || '';
+              return Boolean(b && b.classList.contains('active') && /\\d{2}:\\d{2}/.test(txt) && !txt.includes('Unavailable') && !txt.includes('Loading'));
+            })()""", 25, "TOTAL2ES 1H hourly candles")
+            total2es_1h_readout = cdp.eval("document.getElementById('readout')?.innerText || ''")
+            # Also verify /api/crypto-indices directly for both daily gap-free and hourly depth
+            idx_api_check = cdp.eval("""(async () => {
+              const [td, th, t2d, t2h] = await Promise.all([
+                fetch('/api/crypto-indices?id=TOTALES&gran=daily&bars=5000').then(r => r.json()),
+                fetch('/api/crypto-indices?id=TOTALES&gran=hourly&bars=5000').then(r => r.json()),
+                fetch('/api/crypto-indices?id=TOTAL2ES&gran=daily&bars=5000').then(r => r.json()),
+                fetch('/api/crypto-indices?id=TOTAL2ES&gran=hourly&bars=5000').then(r => r.json()),
+              ]);
+              const checkGap14 = (rows) => {
+                if (!rows || rows.length < 15) return 99;
+                const last = rows[rows.length - 1][0];
+                const dLast = new Date(last + 'T00:00:00Z');
+                const set = new Set(rows.slice(-30).map(r => r[0]));
+                let miss = 0;
+                for (let k = 0; k < 14; k++) {
+                  const d = new Date(dLast.getTime() - k * 86400000).toISOString().slice(0, 10);
+                  if (!set.has(d)) miss++;
+                }
+                return miss;
+              };
+              return {
+                totalesDaily: td.rows.length,
+                totalesDailyLast: td.rows[td.rows.length - 1][0],
+                totalesDailyMiss14: checkGap14(td.rows),
+                totalesHourly: th.rows.length,
+                totalesSource: th.source,
+                total2esDaily: t2d.rows.length,
+                total2esDailyLast: t2d.rows[t2d.rows.length - 1][0],
+                total2esDailyMiss14: checkGap14(t2d.rows),
+                total2esHourly: t2h.rows.length,
+              };
+            })()""", await_promise=True)
+            assert idx_api_check["totalesDailyMiss14"] == 0, f"TOTALES daily missing recent days: {idx_api_check}"
+            assert idx_api_check["total2esDailyMiss14"] == 0, f"TOTAL2ES daily missing recent days: {idx_api_check}"
+            assert idx_api_check["totalesHourly"] >= 1000, f"TOTALES hourly too short: {idx_api_check}"
+            assert idx_api_check["total2esHourly"] >= 1000, f"TOTAL2ES hourly too short: {idx_api_check}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "29_total2es_1h.png")
+            results["crypto_index_daily_and_hourly"] = {
+                "status": "PASS",
+                "totales_1h_readout": totales_1h_readout[:80],
+                "total2es_1h_readout": total2es_1h_readout[:80],
+                **idx_api_check,
+            }
+        finally:
+            idx_httpd.shutdown()
+            idx_httpd.server_close()
+            shutil.rmtree(idx_tmp, ignore_errors=True)
+
         # 9. Final JS error check across the entire session
         final_errs = cdp.eval("window.__ERRS || []")
         assert not final_errs, f"Session accumulated JS errors: {final_errs}"

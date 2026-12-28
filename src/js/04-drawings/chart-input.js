@@ -1144,7 +1144,7 @@
   });
   for (const b of scaleBtns) b.addEventListener("click", () => setScale(b.dataset.scale));
   overlayRetryBtn.addEventListener("click", () => {
-    if (!isSpotSymbol()) return;
+    if (!isSpotSymbol() && !(isIndexSymbol() && isHourly(timeframe) && hasHourlyData())) return;
     if (isHourly(timeframe)) {
       hourlyError = "";
       const targetBars = pendingZoomSpan || preferredBarsFor(timeframe);

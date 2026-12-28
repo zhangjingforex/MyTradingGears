@@ -26,6 +26,7 @@ import urllib.request
 import webbrowser
 
 from py.app_icon import APP_ICON_SVG, render_app_icon_png
+from py.crypto_index_feeds import ALL_SUPPORTED_INDEX_IDS, CryptoIndexFeedCache
 from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH, ServerSyncManager
 from py.io_utils import write_bytes_atomic
 from py.state_schema import (
@@ -550,6 +551,7 @@ class MarketChartsServer(ThreadingHTTPServer):
     self.sync_mgr = ServerSyncManager(self.candles, base_dir=TRADING_DIR)
     self.dividends = DividendCache()
     self.volumes = VolumeCache()
+    self.crypto_indices = CryptoIndexFeedCache()
     self.verbose = verbose
     super().__init__(addr, MarketChartsHandler)
     self.bound_port = self.server_address[1]
@@ -761,6 +763,30 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
         if self.server.verbose:
           sys.stderr.write(f"[warn] Volume fetch failed for {sym}: {exc}\n")
         self._send_json(HTTPStatus.BAD_GATEWAY, {"error": "upstream unavailable", "symbol": sym})
+        return
+      self._send_json(HTTPStatus.OK, payload)
+      return
+
+    if path == "/api/crypto-indices":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      qs = parse_qs(parsed.query)
+      sym_id = (qs.get("id", [""])[0] or qs.get("symbol", [""])[0] or "").strip().upper()
+      gran = (qs.get("gran", ["daily"])[0] or "daily").strip().lower()
+      try:
+        bars = max(10, min(10000, int(qs.get("bars", ["5000"])[0] or "5000")))
+      except ValueError:
+        bars = 5000
+      if gran not in ("daily", "hourly") or sym_id not in ALL_SUPPORTED_INDEX_IDS:
+        self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid crypto index parameters"})
+        return
+      try:
+        payload = self.server.crypto_indices.get(sym_id, gran, bars)
+      except Exception as exc:
+        if self.server.verbose:
+          sys.stderr.write(f"[warn] Crypto index fetch failed for {sym_id} ({gran}): {exc}\n")
+        self._send_json(HTTPStatus.BAD_GATEWAY, {"error": "upstream unavailable", "symbol": sym_id})
         return
       self._send_json(HTTPStatus.OK, payload)
       return

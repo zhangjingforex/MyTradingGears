@@ -166,7 +166,7 @@
       if (timeframe !== targetTf && TF_META[targetTf]) {
         setTimeframe(targetTf);
       }
-      if (isHourly(timeframe) && ts > 0 && isSpotSymbol()) {
+      if (isHourly(timeframe) && ts > 0 && hasHourlyData()) {
         const wantTs = ts - 12 * TF_META[timeframe].hours * HOUR_SEC;
         if (hourlyEarliestTs === null || wantTs < hourlyEarliestTs) {
           ensureHourlyRange(Math.max(hourlyEarliestBound(), wantTs));

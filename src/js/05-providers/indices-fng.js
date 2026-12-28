@@ -8,6 +8,221 @@
   let defillamaStableUsd = NaN;
   let defillamaStableMs = 0;
   let _onCryptoIdxBatch = null;
+  const indexDailySyncedMs = new Map();
+  const indexDailyInFlight = new Map();
+  const INDEX_DAILY_RECHECK_MS = 15 * 60 * 1000;
+
+  async function fetchCryptoIndexApi(symId, gran = "daily", bars = 5000, signal = undefined) {
+    if (!hasCryptoIndexApi() || !symId) return null;
+    const url = `/api/crypto-indices?id=${encodeURIComponent(symId)}&gran=${encodeURIComponent(gran)}&bars=${encodeURIComponent(String(bars))}`;
+    const resp = await fetchWithTimeout(url, { cache: "no-store", signal }, 18000);
+    if (!resp.ok) throw new Error(`CryptoIndex API HTTP ${resp.status}`);
+    const j = await resp.json();
+    if (!j || !Array.isArray(j.rows)) return null;
+    const rows = [];
+    if (gran === "daily") {
+      const todayIso = utcTodayIso();
+      for (let i = 0; i < j.rows.length; i++) {
+        const r = j.rows[i];
+        if (!Array.isArray(r) || r.length < 5) continue;
+        const d = String(r[0] || "");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || d > todayIso) continue;
+        const o = Number(r[1]), h = Number(r[2]), l = Number(r[3]), c = Number(r[4]), v = Number(r[5]);
+        if (!Number.isFinite(c) || (symId === "ALTSEASON" ? c < 0 : c <= 0)) continue;
+        const op = Number.isFinite(o) && (symId === "ALTSEASON" ? o >= 0 : o > 0) ? o : c;
+        const hi = Math.max(op, c, Number.isFinite(h) ? h : c);
+        const lo = Math.min(op, c, Number.isFinite(l) && (symId === "ALTSEASON" ? l >= 0 : l > 0) ? l : c);
+        rows.push([d, op, hi, lo, c, Number.isFinite(v) && v >= 0 ? v : 0]);
+      }
+    } else {
+      const maxTs = nowHourTs() + HOUR_SEC;
+      for (let i = 0; i < j.rows.length; i++) {
+        const r = j.rows[i];
+        if (!Array.isArray(r) || r.length < 5) continue;
+        const tsRaw = Number(r[0]);
+        if (!Number.isFinite(tsRaw) || tsRaw <= 0) continue;
+        const ts = Math.floor(tsRaw / HOUR_SEC) * HOUR_SEC;
+        if (ts > maxTs) continue;
+        const o = Number(r[1]), h = Number(r[2]), l = Number(r[3]), c = Number(r[4]), v = Number(r[5]);
+        if (!Number.isFinite(c) || c <= 0) continue;
+        const op = Number.isFinite(o) && o > 0 ? o : c;
+        const hi = Math.max(op, c, Number.isFinite(h) ? h : c);
+        const lo = Math.min(op, c, Number.isFinite(l) && l > 0 ? l : c);
+        rows.push([ts, op, hi, lo, c, Number.isFinite(v) && v >= 0 ? v : 0]);
+      }
+    }
+    return {
+      rows,
+      exhausted: Boolean(j.exhausted),
+      source: String(j.source || "TradingView"),
+      fetchedMs: Number(j.fetchedMs) || Date.now(),
+    };
+  }
+
+  async function fetchDefiLlamaDirectIndexDaily(symId, signal = undefined) {
+    if (symId !== "STABLES" && symId !== "USDT.M" && symId !== "USDC.M") return [];
+    const url = symId === "STABLES"
+      ? DEFILLAMA_STABLES_API
+      : `https://stablecoins.llama.fi/stablecoin/${symId === "USDT.M" ? 1 : 2}`;
+    const resp = await fetchWithTimeout(url, { cache: "no-store", signal }, 12000);
+    if (!resp.ok) return [];
+    const j = await resp.json();
+    const byDate = new Map();
+    if (symId === "STABLES" && Array.isArray(j)) {
+      for (let i = 0; i < j.length; i++) {
+        const ts = Number(j[i] && j[i].date);
+        const pegs = j[i] && j[i].totalCirculatingUSD;
+        if (!Number.isFinite(ts) || ts <= 0 || !pegs || typeof pegs !== "object") continue;
+        let sum = 0;
+        for (const v of Object.values(pegs)) if (Number.isFinite(v) && v > 0) sum += v;
+        if (sum > 0) byDate.set(isoFromTs(ts).slice(0, 10), sum);
+      }
+    } else if (j && Array.isArray(j.tokens)) {
+      for (let i = 0; i < j.tokens.length; i++) {
+        const ts = Number(j.tokens[i] && j.tokens[i].date);
+        const val = Number(j.tokens[i] && j.tokens[i].circulating && j.tokens[i].circulating.peggedUSD);
+        if (Number.isFinite(ts) && ts > 0 && Number.isFinite(val) && val > 0) {
+          byDate.set(isoFromTs(ts).slice(0, 10), val);
+        }
+      }
+    }
+    const todayIso = utcTodayIso();
+    const out = [];
+    let prevC = null;
+    for (const d of Array.from(byDate.keys()).sort()) {
+      if (d > todayIso) continue;
+      const c = byDate.get(d);
+      const o = prevC !== null ? prevC : c;
+      out.push([d, o, Math.max(o, c), Math.min(o, c), c, 0]);
+      prevC = c;
+    }
+    return out;
+  }
+
+  function mergeIndexDailySeries(sym, baseRows, fetchedRows) {
+    const isBench = Boolean(sym && sym.benchCol);
+    const embLast = isBench
+      ? (getBenchmarksRaw().length > 0 ? getBenchmarksRaw()[getBenchmarksRaw().length - 1][0] : "")
+      : EMBEDDED_INDEX_LAST_DATE;
+    const byDate = new Map();
+    if (Array.isArray(baseRows)) {
+      for (let i = 0; i < baseRows.length; i++) {
+        const r = baseRows[i];
+        if (Array.isArray(r) && r.length >= 5 && r[0]) byDate.set(r[0], r);
+      }
+    }
+    if (Array.isArray(fetchedRows)) {
+      for (let i = 0; i < fetchedRows.length; i++) {
+        const r = fetchedRows[i];
+        if (!Array.isArray(r) || r.length < 5 || !r[0]) continue;
+        // Always prefer authoritative fetched rows after embedded CSV cutoff, and fill pre-CSV or missing gaps
+        if (!byDate.has(r[0]) || !embLast || r[0] > embLast) {
+          byDate.set(r[0], r);
+        }
+      }
+    }
+    return Array.from(byDate.values()).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  }
+
+  function hasMissingRecentDailyGap(rows) {
+    if (!Array.isArray(rows) || rows.length < 2) return true;
+    const yest = addDaysIso(utcTodayIso(), -1);
+    const lastD = rows[rows.length - 1][0];
+    if (!lastD || lastD < yest) return true;
+    // Check last 14 calendar days for any missing day (crypto indices trade 7 days/week)
+    const startCheck = addDaysIso(yest, -13);
+    const seen = new Set();
+    for (let i = rows.length - 1; i >= 0 && rows[i][0] >= startCheck; i--) seen.add(rows[i][0]);
+    for (let k = 0; k < 14; k++) {
+      if (!seen.has(addDaysIso(startCheck, k))) return true;
+    }
+    return false;
+  }
+
+  async function ensureIndexDailyBackfill(symId, opts = null) {
+    const sym = SYMBOL_BY_ID.get(symId);
+    if (!sym || !isIndexSymbol(sym)) return false;
+    const cfg = opts && typeof opts === "object" ? opts : {};
+    const force = Boolean(cfg.force);
+    const signal = cfg.signal;
+
+    await hydrateDailyFromIdb(symId);
+    if (signal && signal.aborted) return false;
+
+    const st = getOrCreateSymbolState(sym);
+    const curRows = activeSymbol && activeSymbol.id === symId ? DAILY : st.daily;
+    const lastSync = indexDailySyncedMs.get(symId) || 0;
+    const hasGap = hasMissingRecentDailyGap(curRows);
+    if (!force && !hasGap && lastSync > 0 && Date.now() - lastSync < INDEX_DAILY_RECHECK_MS) {
+      return true;
+    }
+
+    const canApi = hasCryptoIndexApi();
+    const canDirectDl = !canApi && (symId === "STABLES" || symId === "USDT.M" || symId === "USDC.M");
+    if (!canApi && !canDirectDl) return false;
+
+    if (!force && indexDailyInFlight.has(symId)) return indexDailyInFlight.get(symId);
+
+    const task = (async () => {
+      try {
+        let fetchedRows = [];
+        if (canApi) {
+          const res = await fetchCryptoIndexApi(symId, "daily", 5000, signal);
+          if (res && Array.isArray(res.rows)) fetchedRows = res.rows;
+        } else if (canDirectDl) {
+          fetchedRows = await fetchDefiLlamaDirectIndexDaily(symId, signal);
+        }
+        if (signal && signal.aborted) return false;
+        if (!fetchedRows.length) return false;
+
+        indexDailySyncedMs.set(symId, Date.now());
+        const isBench = Boolean(sym.benchCol);
+        const embLast = isBench
+          ? (getBenchmarksRaw().length > 0 ? getBenchmarksRaw()[getBenchmarksRaw().length - 1][0] : "")
+          : EMBEDDED_INDEX_LAST_DATE;
+
+        const postRows = [];
+        const preOrGapRows = [];
+        for (let i = 0; i < fetchedRows.length; i++) {
+          const r = fetchedRows[i];
+          if (!embLast || r[0] > embLast) postRows.push(r);
+          else preOrGapRows.push(r);
+        }
+        // Keep recent post-CSV bars in localStorage seed for instant watchlist/boot display
+        const recentPost = postRows.length > 60 ? postRows.slice(postRows.length - 60) : postRows;
+        for (let i = 0; i < recentPost.length; i++) {
+          recordIdxBar(symId, recentPost[i], i === recentPost.length - 1);
+        }
+
+        if (activeSymbol && activeSymbol.id === symId) {
+          if (preOrGapRows.length) upsertDailyCandles(preOrGapRows, false, false, true);
+          if (postRows.length) upsertDailyCandles(postRows, true, true, false);
+          else if (preOrGapRows.length) {
+            if (!isHourly(timeframe)) rebuildTimeframe();
+            scheduleIdbSave("daily", symId, 300);
+          }
+          if (!isHourly(timeframe) && REAL_N > 0) refreshTitle(true);
+        } else {
+          const targetSt = getOrCreateSymbolState(sym);
+          targetSt.daily = mergeIndexDailySeries(sym, targetSt.daily, fetchedRows);
+          targetSt.dailyIndexDirty = true;
+          targetSt.dailyVer++;
+          targetSt.dailyFullyLoaded = true;
+          scheduleIdbSave("daily", symId, 300);
+        }
+        return true;
+      } catch (_) {
+        return false;
+      }
+    })();
+
+    indexDailyInFlight.set(symId, task);
+    try {
+      return await task;
+    } finally {
+      if (indexDailyInFlight.get(symId) === task) indexDailyInFlight.delete(symId);
+    }
+  }
 
   function lastEmbeddedStableUsd() {
     for (let i = getIndicesRaw().length - 1; i >= 0; i--) {
@@ -32,10 +247,13 @@
     if (cryptoIdxInFlight) return cryptoIdxInFlight;
     const wantHist = forceHist || !cryptoIdxHistFetched;
     const task = (async () => {
-      // 1. Primary: TradingView public global scanner (batch all 9 CRYPTOCAP tickers with real OHLCV)
+      // 1. Primary: TradingView public global scanner (batch all CRYPTOCAP tickers with real daily + 1H OHLCV)
       try {
         const tickers = INDEX_DEFS.map((s) => s.tvSym).filter(Boolean);
-        const cols = ["time", "open", "high", "low", "close", "volume", "change", "close[1]"];
+        const cols = [
+          "time", "open", "high", "low", "close", "volume", "change", "close[1]",
+          "open|60", "high|60", "low|60", "close|60", "volume|60",
+        ];
         if (wantHist) {
           cols.push("open[1]", "high[1]", "low[1]", "close[1]", "volume[1]", "open[2]", "high[2]", "low[2]", "close[2]", "volume[2]");
         }
@@ -65,9 +283,18 @@
           const pc = Number.isFinite(Number(d[7])) && Number(d[7]) > 0 ? Number(d[7]) : NaN;
           const rawChg = Number(d[6]);
           const chgPct = Number.isFinite(rawChg) ? rawChg : (Number.isFinite(pc) && pc > 0 ? ((c - pc) / pc) * 100 : NaN);
+          let h60 = null;
+          const c60 = Number(d[11]);
+          if (Number.isFinite(c60) && c60 > 0) {
+            const o60 = Number.isFinite(Number(d[8])) && Number(d[8]) > 0 ? Number(d[8]) : c60;
+            const hi60 = Math.max(o60, c60, Number.isFinite(Number(d[9])) ? Number(d[9]) : c60);
+            const lo60 = Math.min(o60, c60, Number.isFinite(Number(d[10])) && Number(d[10]) > 0 ? Number(d[10]) : c60);
+            const v60 = sym.volUnit && Number.isFinite(Number(d[12])) && Number(d[12]) >= 0 ? Number(d[12]) : 0;
+            h60 = [o60, hi60, lo60, c60, v60];
+          }
           const histBars = [];
           if (wantHist) {
-            for (const [k, off] of [[2, 13], [1, 8]]) {
+            for (const [k, off] of [[2, 18], [1, 13]]) {
               const hc = Number(d[off + 3]);
               if (!Number.isFinite(hc) || hc <= 0) continue;
               const ho = Number.isFinite(Number(d[off])) && Number(d[off]) > 0 ? Number(d[off]) : hc;
@@ -77,7 +304,7 @@
               histBars.push([addDaysIso(date, -k), ho, hh, hl, hc, hv]);
             }
           }
-          map.set(sym.id, { date, o, h, l, c, v, pc, chgPct, histBars, src: "TradingView" });
+          map.set(sym.id, { date, o, h, l, c, v, pc, chgPct, h60, histBars, src: "TradingView" });
         }
         if (map.size > 0) {
           cryptoIdxHistFetched = cryptoIdxHistFetched || wantHist;
@@ -287,6 +514,54 @@
         upsertDailyCandles([[q.date, o, Math.max(o, q.h, q.c), Math.min(o, q.l, q.c), q.c, q.v]], true, false);
       }
     }
+    // Live-update current UTC hour bar for hourly-capable crypto indices
+    if (HOURLY.length > 0 && hasHourlyData(activeSymbol)) {
+      const curHr = nowHourTs();
+      const lastH = HOURLY[HOURLY.length - 1];
+      const h60 = Array.isArray(q.h60) && q.h60.length >= 5 ? q.h60 : null;
+      const hC = h60 ? h60[3] : q.c;
+      const hO = h60 ? h60[0] : (lastH[0] === curHr ? lastH[1] : lastH[4]);
+      const hH = h60 ? h60[1] : Math.max(hO, hC);
+      const hL = h60 ? h60[2] : Math.min(hO, hC);
+      const hV = h60 ? h60[4] : 0;
+      if (Number.isFinite(hC) && hC > 0) {
+        if (lastH[0] === curHr) {
+          const prevO = lastH[1], prevH = lastH[2], prevL = lastH[3], prevC = lastH[4], prevV = lastH[5];
+          if (h60 && hO > 0) lastH[1] = hO;
+          lastH[2] = Math.max(lastH[2], hH, hC);
+          lastH[3] = Math.min(lastH[3], hL, hC);
+          lastH[4] = hC;
+          if (h60 && hV >= 0) lastH[5] = hV;
+          if (lastH[1] !== prevO || lastH[2] !== prevH || lastH[3] !== prevL || lastH[4] !== prevC || lastH[5] !== prevV) {
+            if (isHourly(timeframe)) {
+              const tfSec = TF_META[timeframe].hours * HOUR_SEC;
+              const bTs = curHr - (curHr % tfSec);
+              if (REAL_N > 0 && DATA[REAL_N - 1][8] === bTs) {
+                const bar = DATA[REAL_N - 1];
+                if (timeframe === "1H") {
+                  bar[1] = lastH[1]; bar[2] = lastH[2]; bar[3] = lastH[3]; bar[4] = lastH[4]; bar[5] = lastH[5];
+                } else {
+                  bar[2] = Math.max(bar[2], lastH[2]);
+                  bar[3] = Math.min(bar[3], lastH[3]);
+                  bar[4] = lastH[4];
+                  bar[5] = Math.max(0, bar[5] + (lastH[5] - prevV));
+                }
+                bumpGranularityVer(true, true);
+                patchTailIndicators(hC);
+              } else {
+                bumpGranularityVer(true, false);
+                rebuildTimeframe();
+              }
+            } else {
+              bumpGranularityVer(true, false);
+            }
+          }
+        } else if (curHr > lastH[0]) {
+          hourlyLatestTs = Math.max(hourlyLatestTs || 0, curHr);
+          upsertHourlyCandles([[curHr, hO, Math.max(hO, hH, hC), Math.min(hO, hL, hC), hC, hV]], true, false);
+        }
+      }
+    }
     lastSyncTime = formatLocalClock(new Date());
     const prevClose = Number.isFinite(q.pc) && q.pc > 0 ? q.pc : getActiveDailyPrevClose();
     publishActiveQuote(q.c, prevClose, { pctOverride: q.chgPct, ext: null, status: "REG_MKT", src: "api", force: true });
@@ -312,6 +587,7 @@
   const cmcBenchLastMs = new Map();
   async function syncCmcBenchQuote(sym) {
     if (!sym || !sym.benchCol || !liveEnabled || !activeSymbol || activeSymbol.id !== sym.id) return false;
+    if (hasCryptoIndexApi()) ensureIndexDailyBackfill(sym.id).catch(() => {});
     const lastTry = cmcBenchLastMs.get(sym.id) || 0;
     const url = sym.id === "ALTSEASON" ? CMC_PUB_ALTSEASON_API : sym.id === "CMC100" ? CMC_PUB_CMC100_API : CMC_PUB_CMC20_API;
     if (Date.now() - lastTry >= 30 * 60000) {
@@ -354,6 +630,8 @@
     const sym = activeSymbol;
     const symId = sym.id;
     if (sym.benchCol) return syncCmcBenchQuote(sym);
+    // Backfill any missing recent daily candles via /api/crypto-indices (or DefiLlama for stablecoins)
+    ensureIndexDailyBackfill(symId).catch(() => {});
     if (showSyncing && !cryptoIdxLastMap) {
       setLiveStatus("syncing", "Syncing", `Fetching live ${sym.label} quote...`);
     }
@@ -362,6 +640,12 @@
     const q = qMap && qMap.get(symId);
     if (q) {
       applyActiveCryptoIdxQuote(q, symId);
+      // If viewing hourly and the hourly tip has fallen behind by 2+ hours, refresh hourly series
+      if (isHourly(timeframe) && hasHourlyData(sym) && !hourlyAbort && (HOURLY.length === 0 || (hourlyLatestTs !== null && nowHourTs() - hourlyLatestTs >= 2 * HOUR_SEC))) {
+        ensureIndexHourly(hourlyEarliestTs !== null ? hourlyEarliestTs : nowHourTs() - 500 * HOUR_SEC, true).catch(() => {});
+      } else {
+        scheduleIdleHourlyPrefetch();
+      }
       scheduleCryptoIdxPoll(CRYPTO_IDX_POLL_MS);
       return true;
     }
@@ -855,8 +1139,82 @@
     hourlyProgress = "";
   }
 
+  async function ensureIndexHourly(targetStartTs, forceTip = false) {
+    if (!isIndexSymbol() || !hasHourlyData()) return false;
+    const sym = activeSymbol;
+    const symId = sym.id;
+    await hydrateHourlyFromIdb(symId);
+    if (!activeSymbol || activeSymbol.id !== symId) return false;
+
+    const curHour = nowHourTs();
+    const wantStart = Math.max(EARLIEST_TS, Math.floor(targetStartTs / HOUR_SEC) * HOUR_SEC);
+    const needTip = forceTip || hourlyLatestTs === null || (curHour - hourlyLatestTs) >= HOUR_SEC;
+    const needOlder = !hourlyExhausted && (hourlyEarliestTs === null || (wantStart < hourlyEarliestTs && hourlyEarliestTs > EARLIEST_TS));
+    if (!needTip && !needOlder) return true;
+
+    const wantBars = (hourlyEarliestTs !== null && wantStart < hourlyEarliestTs && HOURLY.length >= 4500) ? 10000 : 5000;
+    if (hourlyAbort && hourlyTargetStart !== null && hourlyTargetStart <= wantStart && !needTip) {
+      return true;
+    }
+    cancelHourlyFetch();
+
+    const controller = new AbortController();
+    hourlyAbort = controller;
+    hourlyTargetStart = wantStart;
+    hourlyError = "";
+    hourlyProgress = `Loading ${sym.label} ${timeframe} candles\u2026`;
+    scheduleDraw();
+
+    try {
+      const startedMs = Date.now();
+      const res = await fetchCryptoIndexApi(symId, "hourly", wantBars, controller.signal);
+      if (controller.signal.aborted || !activeSymbol || activeSymbol.id !== symId) return false;
+      const rows = res && Array.isArray(res.rows) ? res.rows : [];
+      if (!rows.length && HOURLY.length === 0) {
+        hourlyProgress = "";
+        pendingZoomSpan = null;
+        hourlyError = `Unable to load ${sym.label} hourly candles \u2014 check network.`;
+        scheduleDraw();
+        return false;
+      }
+      if (rows.length > 0) {
+        const minTs = rows[0][0];
+        const maxTs = rows[rows.length - 1][0];
+        const prevMin = hourlyEarliestTs;
+        hourlyEarliestTs = hourlyEarliestTs === null ? minTs : Math.min(hourlyEarliestTs, minTs);
+        hourlyLatestTs = hourlyLatestTs === null ? maxTs : Math.max(hourlyLatestTs, maxTs);
+        if (res.exhausted || (wantBars >= 10000 && prevMin !== null && minTs >= prevMin)) {
+          hourlyExhausted = true;
+          pendingZoomSpan = null;
+        }
+        lastHourlyRestSyncMs = startedMs;
+        if (!lastSyncTime) lastSyncTime = formatLocalClock(new Date());
+        upsertHourlyCandles(rows, true, true);
+        if (isHourly(timeframe) && N > 0) refreshTitle(true);
+      }
+      hourlyProgress = "";
+      scheduleDraw();
+      return true;
+    } catch (_) {
+      if (controller.signal.aborted || !activeSymbol || activeSymbol.id !== symId) return false;
+      hourlyProgress = "";
+      pendingZoomSpan = null;
+      if (HOURLY.length === 0) {
+        hourlyError = `Unable to load ${sym.label} hourly candles \u2014 check network.`;
+      }
+      scheduleDraw();
+      return false;
+    } finally {
+      if (hourlyAbort === controller) {
+        hourlyAbort = null;
+        hourlyTargetStart = null;
+      }
+    }
+  }
+
   async function ensureHourlyRange(targetStartTs) {
     if (!hasHourlyData()) return false;
+    if (isIndexSymbol()) return ensureIndexHourly(targetStartTs);
     if (isCnbcSymbol()) return ensureCnbcHourly(targetStartTs);
     if (isQqSymbol()) return ensureQqHourly(targetStartTs);
     const symId = activeSymbol.id;

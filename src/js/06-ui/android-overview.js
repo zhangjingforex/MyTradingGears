@@ -54,7 +54,8 @@
 
   function ovSupportsIntraday(sym) {
     if (!sym) return false;
-    if (sym.provider === "index" || sym.provider === "fng") return false;
+    if (sym.provider === "index") return isIndexHourlyCapable(sym);
+    if (sym.provider === "fng") return false;
     if (sym.cnbcDailyOnly || sym.noHourly) return false;
     return true;
   }
@@ -399,6 +400,24 @@
       return ovBuildStatsFromPts(pts, refPx, true, pts[pts.length - 1].dateIso);
     }
 
+    if (sym.provider === "index" && isIndexHourlyCapable(sym)) {
+      const hrRows = await fetchVolHourlyRows(sym, { signal });
+      if (signal && signal.aborted) return null;
+      if (!hrRows || !hrRows.length) return null;
+      const slice = hrRows.slice(-24);
+      const pts = slice.map((r) => ({
+        ts: r[0], o: r[1], h: r[2], l: r[3], px: r[4], vol: r[5] || 0,
+        ext: false,
+        dateIso: new Date(r[0] * 1000).toISOString().slice(0, 10),
+        timeLbl: ovFormatLocalTime(r[0], undefined, false),
+      }));
+      if (!pts.length) return null;
+      const refPx = (liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0)
+        ? liveQ.prevClose
+        : pts[0].o;
+      return ovBuildStatsFromPts(pts, refPx, true, pts[pts.length - 1].dateIso);
+    }
+
     return null;
   }
 
@@ -443,7 +462,7 @@
       return ovBuildStatsFromPts(pts, pts[0].o, true, pts[pts.length - 1].dateIso);
     }
 
-    if (sym.provider === "coinbase" || sym.provider === "qq") {
+    if (sym.provider === "coinbase" || sym.provider === "qq" || (sym.provider === "index" && isIndexHourlyCapable(sym))) {
       const hrRows = await fetchVolHourlyRows(sym, { signal });
       if (signal && signal.aborted) return null;
       if (!hrRows || !hrRows.length) return null;

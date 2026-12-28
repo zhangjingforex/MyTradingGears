@@ -242,7 +242,65 @@
     let divInfo = await loadCachedDivInfoForSymbol(sym);
 
     if (sym.provider === "index") {
-      return corrApplyCleanDailyRows(sym, buildIndexRows(sym.id), null, cfg.metaOut, divInfo);
+      const baseRows = buildIndexRows(sym.id);
+      let idxRec = null;
+      try {
+        idxRec = await idbGetRecord("daily", sym.id);
+        if ((!idxRec || !Array.isArray(idxRec.rows) || !idxRec.rows.length) && serverSyncEnabled) {
+          const srvRec = await serverGetCandleRecord("daily", sym.id, signal);
+          if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length) {
+            idxRec = srvRec;
+            if (saveToIdb) idbPutRawRecord("daily", srvRec);
+          }
+        }
+      } catch (_) {}
+      let merged = (idxRec && Array.isArray(idxRec.rows) && idxRec.rows.length)
+        ? mergeIndexDailySeries(sym, baseRows, idxRec.rows)
+        : baseRows;
+      const freshLocal = !forceRefresh && !hasMissingRecentDailyGap(merged) && idxRec && isDailyCacheRecordFresh(idxRec, maxAgeMs);
+      if (cacheOnly || freshLocal || (!hasCryptoIndexApi() && sym.id !== "STABLES" && sym.id !== "USDT.M" && sym.id !== "USDC.M")) {
+        if (cfg.metaOut) cfg.metaOut.fromCache = true;
+        return corrApplyCleanDailyRows(sym, merged, null, cfg.metaOut, divInfo);
+      }
+      try {
+        let fetched = [];
+        if (hasCryptoIndexApi()) {
+          const res = await fetchCryptoIndexApi(sym.id, "daily", 5000, signal);
+          if (res && Array.isArray(res.rows)) fetched = res.rows;
+        } else {
+          fetched = await fetchDefiLlamaDirectIndexDaily(sym.id, signal);
+        }
+        if (fetched.length > 0) {
+          merged = mergeIndexDailySeries(sym, merged, fetched);
+          const cleanIdx = corrApplyCleanDailyRows(sym, merged, null, cfg.metaOut, divInfo);
+          if (saveToIdb) {
+            const runPostIdx = async () => {
+              const rec = {
+                id: sym.id,
+                rows: merged,
+                fullyLoaded: true,
+                histVer: DAILY_HIST_VERSION,
+                savedMs: Date.now(),
+              };
+              await idbPutRawRecord("daily", rec, forceRefresh);
+              if (serverSyncEnabled) serverPutCandleRecord("daily", rec);
+              if (typeof saveDailyIndicatorsForSymbol === "function") {
+                await saveDailyIndicatorsForSymbol(sym, merged, null, null, cleanIdx).catch(() => {});
+              }
+            };
+            if (cfg.useSyncCpuLock && typeof withSyncCpuLock === "function") {
+              await withSyncCpuLock(signal, runPostIdx);
+            } else {
+              await runPostIdx();
+            }
+          }
+          return cleanIdx;
+        }
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+      }
+      if (cfg.metaOut) cfg.metaOut.fromCache = true;
+      return corrApplyCleanDailyRows(sym, merged, null, cfg.metaOut, divInfo);
     }
     if (!forceRefresh) {
       if (activeSymbol && sym.id === activeSymbol.id && DAILY.length > 0 && dailyFullyLoaded) {
@@ -531,7 +589,7 @@
       }
       const runPostDaily = async () => {
         const cleanRows = corrApplyCleanDailyRows(sym, rows, altFixesMap, cfg.metaOut, divInfo);
-        if (saveToIdb && isSpotSymbol(sym)) {
+        if (saveToIdb && supportsCandleCache(sym)) {
           const rec = {
             id: sym.id,
             rows,

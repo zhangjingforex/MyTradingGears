@@ -841,7 +841,7 @@
     const prev = idbSaveTimers.get(key);
     if (prev) { clearTimeout(prev); idbSaveTimers.delete(key); }
     const sym = SYMBOL_BY_ID.get(symId);
-    if (!sym || !isSpotSymbol(sym)) return;
+    if (!sym || !supportsCandleCache(sym)) return;
     if (activeSymbol && activeSymbol.id === symId) saveActiveState();
     const st = symbolCache.get(symId);
     if (!st) return;
@@ -933,7 +933,7 @@
 
   function hydrateDailyFromIdb(symId) {
     const sym = SYMBOL_BY_ID.get(symId);
-    if (!sym || !isSpotSymbol(sym)) return Promise.resolve(false);
+    if (!sym || !supportsCandleCache(sym)) return Promise.resolve(false);
     const st = getOrCreateSymbolState(sym);
     if (st.idbDailyPromise) return st.idbDailyPromise;
     st.idbDailyPromise = (async () => {
@@ -989,11 +989,27 @@
         if (rec.savedMs && !lastDailyRestSyncMs) lastDailyRestSyncMs = rec.savedMs;
         activeState.dailySavedMs = rec.savedMs || 0;
         if (!isHourly(timeframe) && N > 0) refreshTitle(true);
-      } else if (st.daily.length === 0) {
-        st.daily = rec.rows;
+      } else if (
+        st.daily.length === 0 ||
+        rec.rows.length > st.daily.length ||
+        rec.rows[0][0] < st.daily[0][0] ||
+        rec.rows[rec.rows.length - 1][0] > st.daily[st.daily.length - 1][0]
+      ) {
+        if (st.daily.length === 0) {
+          st.daily = rec.rows;
+        } else {
+          const byDate = new Map();
+          for (const r of rec.rows) byDate.set(r[0], r);
+          for (const r of st.daily) {
+            if (!byDate.has(r[0]) || (isIndexSymbol(sym) && EMBEDDED_INDEX_LAST_DATE && r[0] <= EMBEDDED_INDEX_LAST_DATE)) {
+              byDate.set(r[0], r);
+            }
+          }
+          st.daily = Array.from(byDate.values()).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+        }
         st.dailyIndexDirty = true;
         st.dailyVer++;
-        st.dailyFullyLoaded = recFull;
+        st.dailyFullyLoaded = st.dailyFullyLoaded || recFull;
         st.dailySavedMs = rec.savedMs || 0;
       }
       return true;
@@ -1003,7 +1019,7 @@
 
   function hydrateHourlyFromIdb(symId) {
     const sym = SYMBOL_BY_ID.get(symId);
-    if (!sym || !isSpotSymbol(sym)) return Promise.resolve(false);
+    if (!sym || !supportsCandleCache(sym)) return Promise.resolve(false);
     const st = getOrCreateSymbolState(sym);
     if (st.idbHourlyPromise) return st.idbHourlyPromise;
     st.idbHourlyPromise = (async () => {
@@ -2207,7 +2223,7 @@
     if (activeState) {
       activeState.daily = DAILY;
       activeState.dailyVer++;
-      if (persist && isSpotSymbol(activeSymbol)) scheduleIdbSave("daily", activeSymbol.id);
+      if (persist && supportsCandleCache(activeSymbol)) scheduleIdbSave("daily", activeSymbol.id);
     }
     if (!isHourly(timeframe)) {
       if (rebuild) rebuildTimeframe();
@@ -2278,7 +2294,7 @@
     if (activeState) {
       activeState.hourly = HOURLY;
       activeState.hourlyVer++;
-      if (persist && isSpotSymbol(activeSymbol)) scheduleIdbSave("hourly", activeSymbol.id);
+      if (persist && supportsCandleCache(activeSymbol)) scheduleIdbSave("hourly", activeSymbol.id);
     }
     if (isHourly(timeframe)) {
       if (rebuild) rebuildTimeframe();

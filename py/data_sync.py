@@ -26,6 +26,7 @@ import time
 from urllib.parse import quote
 
 from py import crypto_feeds
+from py import crypto_index_feeds
 from py import indicators as ind_calc
 from py.http_utils import fetch_json, fetch_text
 
@@ -717,8 +718,8 @@ def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[st
     lbl, cnbc = m.group(1).strip(), m.group(2).strip()
     add({"id": f"FUT:{lbl}", "label": lbl, "provider": "cnbc", "cnbc_sym": cnbc, "group": "comm_fut", "curated": True})
 
-  # 5. Object literals with provider: "cnbc" | "qq" | "fng"
-  for m in re.finditer(r"\{[^{}]*?\bid:\s*\"([^\"]+)\"[^{}]*?\bprovider:\s*\"(cnbc|qq|fng)\"[^{}]*?\}", text):
+  # 5. Object literals with provider: "cnbc" | "qq" | "fng" | "index"
+  for m in re.finditer(r"\{[^{}]*?\bid:\s*\"([^\"]+)\"[^{}]*?\bprovider:\s*\"(cnbc|qq|fng|index)\"[^{}]*?\}", text):
     block = m.group(0)
     sid = m.group(1)
     prov = m.group(2)
@@ -726,6 +727,8 @@ def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[st
     cnbc_m = re.search(r'\bcnbcSym:\s*"([^"]+)"', block)
     qq_m = re.search(r'\bqqSym:\s*"([^"]+)"', block)
     fng_m = re.search(r'\bfngSrc:\s*"([^"]+)"', block)
+    tv_m = re.search(r'\btvSym:\s*"([^"]+)"', block)
+    bench_m = re.search(r"\bbenchCol:\s*(\d+)\b", block)
     tag_m = re.search(r'\btag:\s*"([^"]+)"', block)
     kind_m = re.search(r'\bkind:\s*"([^"]+)"', block)
     mkt_m = re.search(r'\bmarket:\s*"([^"]+)"', block)
@@ -737,8 +740,9 @@ def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[st
     grp = "indices"
     if tag == "CMDTY IDX":
       grp = "comm_fut"
-    elif tag in ("CRYPTO IDX", "DEFI", "SENTIMENT"):
+    elif prov == "index" or tag in ("CRYPTO IDX", "DEFI", "SENTIMENT"):
       grp = "crypto"
+    is_bench = bool(bench_m)
     add({
         "id": sid,
         "label": lbl_m.group(1) if lbl_m else sid,
@@ -746,12 +750,14 @@ def _extract_js_catalog_symbols(js_path: Path = SYMBOLS_JS_PATH) -> list[dict[st
         "cnbc_sym": cnbc_m.group(1) if cnbc_m else sid,
         "qq_sym": qq_m.group(1) if qq_m else "",
         "fng_src": fng_m.group(1) if fng_m else "",
+        "tv_sym": tv_m.group(1) if tv_m else "",
+        "bench_col": int(bench_m.group(1)) if bench_m else 0,
         "kind": kind_m.group(1) if kind_m else "",
         "market": mkt_m.group(1) if mkt_m else "",
-        "no_hourly": no_hr or prov == "fng",
+        "no_hourly": no_hr or prov == "fng" or (prov == "index" and (is_bench or not tv_m)),
         "close_only": close_only,
         "cnbc_daily_only": cnbc_daily_only,
-        "crypto7d": crypto_7d,
+        "crypto7d": crypto_7d or prov == "index",
         "vol_mult": 100,
         "group": grp,
         "curated": True,
@@ -1317,6 +1323,201 @@ def _fetch_fng_daily(sym: dict[str, object]) -> list[list]:
   return rows
 
 
+_INDEX_CSV_LOCK = threading.Lock()
+_INDEX_CSV_CACHE: tuple[float, list[dict[str, str]]] = (0.0, [])
+_BENCH_CSV_CACHE: tuple[float, list[dict[str, str]]] = (0.0, [])
+
+
+def _load_embedded_index_baseline(sym_id: str, base_dir: Path = BASE_DIR) -> list[list]:
+  """Build baseline daily OHLCV rows from local crypto_indices_daily.csv / crypto_benchmarks_daily.csv."""
+  sid = sym_id.strip().upper()
+  if sid in crypto_index_feeds.BENCH_IDS:
+    path = base_dir / "crypto_benchmarks_daily.csv"
+    if not path.is_file():
+      return []
+    mtime = path.stat().st_mtime
+    with _INDEX_CSV_LOCK:
+      if _BENCH_CSV_CACHE[0] != mtime:
+        with path.open("r", encoding="utf-8", newline="") as f:
+          globals()["_BENCH_CSV_CACHE"] = (mtime, list(csv.DictReader(f)))
+      raw_rows = _BENCH_CSV_CACHE[1]
+    col = {"ALTSEASON": "altseason", "CMC100": "cmc100", "CMC20": "cmc20"}[sid]
+    allow_zero = sid == "ALTSEASON"
+    out: list[list] = []
+    prev_c: float | None = None
+    for r in raw_rows:
+      d = str(r.get("date") or "")[:10]
+      c = _parse_num(r.get(col))
+      if not ISO_DATE_RE.match(d) or not math.isfinite(c) or (allow_zero and c < 0) or (not allow_zero and c <= 0):
+        continue
+      o = prev_c if prev_c is not None else c
+      out.append([d, o, max(o, c), min(o, c), c, 0.0])
+      prev_c = c
+    return out
+
+  path = base_dir / "crypto_indices_daily.csv"
+  if not path.is_file():
+    return []
+  mtime = path.stat().st_mtime
+  with _INDEX_CSV_LOCK:
+    if _INDEX_CSV_CACHE[0] != mtime:
+      with path.open("r", encoding="utf-8", newline="") as f:
+        globals()["_INDEX_CSV_CACHE"] = (mtime, list(csv.DictReader(f)))
+    raw_rows = _INDEX_CSV_CACHE[1]
+
+  alt_dom_col = {
+      "SOL.D": "sol_dom", "BNB.D": "bnb_dom", "XRP.D": "xrp_dom", "DOGE.D": "doge_dom",
+      "TRX.D": "trx_dom", "ADA.D": "ada_dom", "LINK.D": "link_dom", "AVAX.D": "avax_dom",
+      "LTC.D": "ltc_dom", "BCH.D": "bch_dom", "SUI.D": "sui_dom", "SHIB.D": "shib_dom",
+  }
+  out = []
+  prev_c = None
+  prev_st: float | None = None
+  for r in raw_rows:
+    d = str(r.get("date") or "")[:10]
+    if not ISO_DATE_RE.match(d):
+      continue
+    tot = _parse_num(r.get("total_usd"))
+    alt = _parse_num(r.get("alt_usd"))
+    btc_d = _parse_num(r.get("btc_dom"))
+    eth_d = _parse_num(r.get("eth_dom"))
+    tvol = _parse_num(r.get("total_vol_usd"))
+    avol = _parse_num(r.get("alt_vol_usd"))
+    st = _parse_num(r.get("stable_usd"))
+    if not math.isfinite(st) or st < 0:
+      st = 0.0
+    st_o = prev_st if prev_st is not None else st
+    st_mid = 0.5 * (st_o + st)
+    prev_st = st
+    t3 = _parse_num(r.get("t3_usd"))
+    if not math.isfinite(t3) or t3 <= 0:
+      t3 = max(0.0, alt - tot * (eth_d / 100.0)) if (math.isfinite(alt) and math.isfinite(tot) and math.isfinite(eth_d)) else 0.0
+
+    def _ohlc_sub(ko: str, kh: str, kl: str, bc: float, sub_o: float, sub_mid: float, sub_c: float, vol_v: float):
+      bo, bh, bl = _parse_num(r.get(ko)), _parse_num(r.get(kh)), _parse_num(r.get(kl))
+      if not all(math.isfinite(x) and x > 0 for x in (bo, bh, bl)):
+        return None
+      cv = max(0.0, bc - sub_c)
+      ov = max(0.0, bo - sub_o)
+      hv = max(ov, cv, max(0.0, bh - sub_mid))
+      lv = min(ov, cv, max(0.0, bl - sub_mid))
+      vv = vol_v if (math.isfinite(vol_v) and vol_v >= 0) else 0.0
+      return [d, ov, hv, lv, cv, vv]
+
+    row = None
+    c_val = math.nan
+    v_val = 0.0
+    if sid == "TOTAL":
+      row = _ohlc_sub("total_o", "total_h", "total_l", tot, 0.0, 0.0, 0.0, tvol)
+      c_val, v_val = tot, tvol
+    elif sid == "TOTALES":
+      row = _ohlc_sub("total_o", "total_h", "total_l", tot, st_o, st_mid, st, tvol)
+      c_val, v_val = max(0.0, tot - st), tvol
+    elif sid == "TOTAL2":
+      row = _ohlc_sub("alt_o", "alt_h", "alt_l", alt, 0.0, 0.0, 0.0, avol)
+      c_val, v_val = alt, avol
+    elif sid == "TOTAL2ES":
+      row = _ohlc_sub("alt_o", "alt_h", "alt_l", alt, st_o, st_mid, st, avol)
+      c_val, v_val = max(0.0, alt - st), avol
+    elif sid == "TOTAL3":
+      row = _ohlc_sub("t3_o", "t3_h", "t3_l", t3, 0.0, 0.0, 0.0, avol)
+      c_val, v_val = t3, avol
+    elif sid == "TOTAL3ES":
+      row = _ohlc_sub("t3_o", "t3_h", "t3_l", t3, st_o, st_mid, st, avol)
+      c_val, v_val = max(0.0, t3 - st), avol
+    elif sid == "OTHERS":
+      c_val = _parse_num(r.get("others_usd"))
+    elif sid == "OTHERS.D":
+      ov = _parse_num(r.get("others_usd"))
+      c_val = (ov / tot * 100.0) if (math.isfinite(ov) and ov > 0 and math.isfinite(tot) and tot > 0) else math.nan
+    elif sid == "BTC.M":
+      c_val = tot * (btc_d / 100.0)
+    elif sid == "ETH.M":
+      c_val = tot * (eth_d / 100.0)
+    elif sid == "STABLES":
+      c_val = st
+    elif sid == "STABLES.D":
+      c_val = (st / tot * 100.0) if (st > 0 and math.isfinite(tot) and tot > 0) else math.nan
+    elif sid == "TOTALES.D":
+      c_val = (max(0.0, tot - st) / tot * 100.0) if (st > 0 and math.isfinite(tot) and tot > 0) else math.nan
+    elif sid == "USDT.M":
+      c_val = _parse_num(r.get("usdt_usd"))
+    elif sid == "USDC.M":
+      c_val = _parse_num(r.get("usdc_usd"))
+    elif sid == "USDT.D":
+      uv = _parse_num(r.get("usdt_usd"))
+      c_val = (uv / tot * 100.0) if (math.isfinite(uv) and uv > 0 and math.isfinite(tot) and tot > 0) else math.nan
+    elif sid == "USDC.D":
+      uv = _parse_num(r.get("usdc_usd"))
+      c_val = (uv / tot * 100.0) if (math.isfinite(uv) and uv > 0 and math.isfinite(tot) and tot > 0) else math.nan
+    elif sid == "BTC.D":
+      bo, bh, bl = _parse_num(r.get("btc_dom_o")), _parse_num(r.get("btc_dom_h")), _parse_num(r.get("btc_dom_l"))
+      c_val = btc_d
+      if all(math.isfinite(x) and x > 0 for x in (bo, bh, bl, btc_d)):
+        row = [d, bo, max(bo, btc_d, bh), min(bo, btc_d, bl), btc_d, 0.0]
+    elif sid == "ETH.D":
+      bo, bh, bl = _parse_num(r.get("eth_dom_o")), _parse_num(r.get("eth_dom_h")), _parse_num(r.get("eth_dom_l"))
+      c_val = eth_d
+      if all(math.isfinite(x) and x > 0 for x in (bo, bh, bl, eth_d)):
+        row = [d, bo, max(bo, eth_d, bh), min(bo, eth_d, bl), eth_d, 0.0]
+    elif sid in alt_dom_col:
+      c_val = _parse_num(r.get(alt_dom_col[sid]))
+
+    if row is not None and row[4] > 0:
+      out.append(row)
+      prev_c = row[4]
+    elif math.isfinite(c_val) and c_val > 0:
+      o = prev_c if prev_c is not None else c_val
+      vv = v_val if (math.isfinite(v_val) and v_val >= 0) else 0.0
+      out.append([d, o, max(o, c_val), min(o, c_val), c_val, vv])
+      prev_c = c_val
+  return out
+
+
+def _fetch_index_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  sid = str(sym["id"]).strip().upper()
+  baseline = _load_embedded_index_baseline(sid)
+  embedded_last = str(baseline[-1][0]) if baseline else ""
+  by_d: dict[str, list] = {}
+  for r in baseline:
+    by_d[str(r[0])] = r
+  if not force and existing_rows:
+    for r in existing_rows:
+      if isinstance(r, list) and len(r) >= 5 and ISO_DATE_RE.match(str(r[0])):
+        d = str(r[0])
+        if d not in by_d or (embedded_last and d > embedded_last):
+          by_d[d] = r
+  try:
+    res = crypto_index_feeds.fetch_crypto_index_candles(sid, "daily", bars=5000)
+    fetched = res.get("rows") if isinstance(res, dict) else []
+    if isinstance(fetched, list):
+      for r in fetched:
+        if isinstance(r, list) and len(r) >= 5 and ISO_DATE_RE.match(str(r[0])):
+          d = str(r[0])
+          if d not in by_d or (embedded_last and d > embedded_last) or not baseline:
+            by_d[d] = r
+  except Exception:
+    if not by_d:
+      raise
+  return [by_d[k] for k in sorted(by_d.keys())]
+
+
+def _fetch_index_hourly(sym: dict[str, object], existing_rows: list[list], force: bool) -> tuple[list[list], bool]:
+  sid = str(sym["id"]).strip().upper()
+  by_ts: dict[int, list] = {} if force else {
+      int(r[0]): r for r in existing_rows if isinstance(r, list) and len(r) >= 5
+  }
+  want_bars = 5000 if (force or len(by_ts) < 2400) else 500
+  res = crypto_index_feeds.fetch_crypto_index_candles(sid, "hourly", bars=want_bars)
+  fetched = res.get("rows") if isinstance(res, dict) else []
+  is_exh = bool(res.get("exhausted")) if isinstance(res, dict) else False
+  if isinstance(fetched, list):
+    for r in fetched:
+      if isinstance(r, list) and len(r) >= 5:
+        by_ts[int(r[0])] = r
+  return [by_ts[k] for k in sorted(by_ts.keys())], is_exh
+
+
 def sync_symbol_to_store(
     store: CandleCacheStore,
     sym: dict[str, object],
@@ -1375,6 +1576,8 @@ def sync_symbol_to_store(
           rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, force)
         elif prov == "fng":
           rows = _fetch_fng_daily(sym)
+        elif prov == "index":
+          rows = _fetch_index_daily(sym, existing, force)
         else:
           rows = []
         if rows:
@@ -1419,6 +1622,8 @@ def sync_symbol_to_store(
           is_exh = True
         elif prov == "coinbase":
           rows, is_exh = _fetch_coinbase_hourly(sym, existing, force, exhausted=was_exh)
+        elif prov == "index":
+          rows, is_exh = _fetch_index_hourly(sym, existing, force)
         else:
           rows = []
         if rows:
@@ -1968,6 +2173,8 @@ def _prepare_symbol_writes(
           rows, alt_fixes, stale_runs = _fetch_coinbase_daily(sym, existing, existing_af, force)
         elif prov == "fng":
           rows = _fetch_fng_daily(sym)
+        elif prov == "index":
+          rows = _fetch_index_daily(sym, existing, force)
         else:
           rows = []
         if rows:
@@ -2017,6 +2224,8 @@ def _prepare_symbol_writes(
           is_exh = True
         elif prov == "coinbase":
           rows, is_exh = _fetch_coinbase_hourly(sym, existing, force, exhausted=was_exh)
+        elif prov == "index":
+          rows, is_exh = _fetch_index_hourly(sym, existing, force)
         else:
           rows = []
         if rows:
@@ -2072,6 +2281,18 @@ def _infer_dynamic_symbol_entry(sid: str) -> dict[str, object] | None:
       return {"id": s, "label": f"{code}.{'SS' if mkt == 'SH' else mkt}", "provider": "qq", "qq_sym": f"{mkt.lower()}{code}", "vol_mult": 100, "group": "hk_cn", "curated": False}
   if s.endswith("-USD"):
     return {"id": s, "label": s.replace("-", "/"), "provider": "coinbase", "group": "crypto", "curated": False}
+  su = s.upper()
+  if su in crypto_index_feeds.ALL_SUPPORTED_INDEX_IDS:
+    return {
+        "id": su,
+        "label": su,
+        "provider": "index",
+        "tv_sym": crypto_index_feeds.INDEX_TV_SYM_MAP.get(su, ""),
+        "no_hourly": su in crypto_index_feeds.BENCH_IDS,
+        "crypto7d": True,
+        "group": "crypto",
+        "curated": True,
+    }
   return None
 
 

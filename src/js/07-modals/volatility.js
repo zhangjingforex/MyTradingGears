@@ -228,7 +228,19 @@
       if (existingLatest === null || ts > existingLatest) existingLatest = ts;
     }
 
-    if (sym.provider === "cnbc") {
+    if (sym.provider === "index") {
+      try {
+        const wantBars = deepHistory ? 5000 : 2500;
+        const res = await fetchCryptoIndexApi(sym.id, "hourly", wantBars, signal);
+        if (res && Array.isArray(res.rows)) {
+          for (let i = 0; i < res.rows.length; i++) byTs.set(res.rows[i][0], res.rows[i]);
+          if (res.exhausted) reachedExhausted = true;
+        }
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+      }
+      rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+    } else if (sym.provider === "cnbc") {
       const chunkSec = cnbcHourlyChunkSec(sym);
       const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2100 : 150) || reachedExhausted);
       if (isDeltaOnly) {
@@ -354,7 +366,7 @@
 
     if (rows.length > 0) {
       if (rows.length > IDB_MAX_HOURLY_ROWS) rows = rows.slice(rows.length - IDB_MAX_HOURLY_ROWS);
-      if (saveToIdb && isSpotSymbol(sym)) {
+      if (saveToIdb && supportsCandleCache(sym)) {
         const runPostHourly = async () => {
           const rec = {
             id: sym.id,

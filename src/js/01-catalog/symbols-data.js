@@ -1042,8 +1042,22 @@
     return Boolean(sym && sym.provider === "fng");
   }
 
+  function hasCryptoIndexApi() {
+    return Boolean(serverSyncEnabled || (typeof isAndroidApp === "function" && isAndroidApp()));
+  }
+
+  function isIndexHourlyCapable(sym = activeSymbol) {
+    return Boolean(sym && sym.provider === "index" && sym.tvSym && !sym.benchCol && !sym.noHourly && hasCryptoIndexApi());
+  }
+
+  function supportsCandleCache(sym = activeSymbol) {
+    return isSpotSymbol(sym) || isIndexSymbol(sym);
+  }
+
   function hasHourlyData(sym = activeSymbol) {
-    return isSpotSymbol(sym) && !isFngSymbol(sym) && !(sym && sym.noHourly);
+    if (!sym || sym.noHourly) return false;
+    if (isIndexSymbol(sym)) return isIndexHourlyCapable(sym);
+    return isSpotSymbol(sym) && !isFngSymbol(sym);
   }
 
   function hasLiveFeed(sym = activeSymbol) {

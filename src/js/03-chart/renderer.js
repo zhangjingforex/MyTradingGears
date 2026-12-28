@@ -115,7 +115,7 @@
           ? "No hourly data for this replay date"
           : replayBlind
             ? "Loading hourly blind replay\u2026"
-            : (!isSpotSymbol() || err ? "Unavailable" : `Loading ${activeSymbol.label} ${timeframe}\u2026`);
+            : ((!isSpotSymbol() && !(isHourly(timeframe) && hasHourlyData())) || err ? "Unavailable" : `Loading ${activeSymbol.label} ${timeframe}\u2026`);
       readoutEl.textContent = "";
       const sp = document.createElement("span");
       sp.className = "date";
