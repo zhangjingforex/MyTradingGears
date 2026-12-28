@@ -243,15 +243,7 @@ class MainActivity : AppCompatActivity() {
                     detail: RenderProcessGoneDetail
                 ): Boolean {
                     // Gracefully recover if Android's OS reclaims the WebView renderer while backgrounded
-                    runOnUiThread {
-                        if (isFinishing || isDestroyed) return@runOnUiThread
-                        pageLoaded = false
-                        rootView.removeView(view)
-                        try { view.destroy() } catch (_: Exception) {}
-                        webView = createConfiguredWebView()
-                        rootView.addView(webView)
-                        webView.loadUrl(START_URL)
-                    }
+                    runOnUiThread { recoverWebView(view) }
                     return true
                 }
             }
@@ -301,6 +293,16 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun recoverWebView(deadView: WebView) {
+        if (isFinishing || isDestroyed) return
+        pageLoaded = false
+        rootView.removeView(deadView)
+        try { deadView.destroy() } catch (_: Exception) {}
+        webView = createConfiguredWebView()
+        rootView.addView(webView)
+        webView.loadUrl(START_URL)
     }
 
     override fun onNewIntent(intent: Intent) {
