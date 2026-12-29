@@ -48829,6 +48829,25 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
   }
 
+  function getExtEtMins(ext) {
+    if (!ext) return NaN;
+    const tsMs = ext.tsMs !== null && ext.tsMs !== undefined ? Number(ext.tsMs) : NaN;
+    if (!Number.isFinite(tsMs)) return NaN;
+    const et = getUsEtClock(tsMs);
+    return et ? et.mins : NaN;
+  }
+
+  // True when a PM quote was printed BEFORE that date's regular-session close (e.g. 07:00-09:30 ET),
+  // as opposed to a live evening/overnight PRE_MKT print traded AFTER close (e.g. 20:00-23:59 ET).
+  function isStalePreClosePmQuote(ext, extDateIso) {
+    if (!ext || ext.tag !== "PM") return false;
+    const extMins = getExtEtMins(ext);
+    const closeMins = extDateIso ? usNyseRegCloseMins(extDateIso) : 16 * 60;
+    const effClose = closeMins > 0 ? closeMins : 16 * 60;
+    if (Number.isFinite(extMins)) return extMins < effClose;
+    return true;
+  }
+
   function effectiveUsMktStatus(sym, q, nowMs = Date.now()) {
     const raw = String((q && q.status) || "").toUpperCase();
     if (!sym || sym.market !== "us" || sym.kind !== "stock") return raw;
@@ -48846,6 +48865,11 @@ ZYN|PTL LTD (Class A)|Q</script>
       const closeMins = usNyseRegCloseMins(et.dateIso);
       const ahEndMins = closeMins > 0 ? Math.min(20 * 60, closeMins + 4 * 60) : 20 * 60;
       if (et.mins < ahEndMins) return "POST_MKT";
+      if (et.mins >= 20 * 60 && liveExt && liveExtType && !liveExtType.includes("PREV") &&
+          (liveExtType.includes("PRE_MKT") || liveExtType.includes("PREMKT")) &&
+          !isStalePreClosePmQuote(liveExt, liveExt.dateIso || et.dateIso)) {
+        return "PRE_MKT";
+      }
       return "CLOSED";
     }
     if (raw === "PRE_MKT" || raw === "POST_MKT") return raw;
@@ -48932,22 +48956,21 @@ ZYN|PTL LTD (Class A)|Q</script>
         : "";
       const postCloseToday = isUsPostClosePeriod(q, nowMs, hasValidExt ? ext : null);
       if (postCloseToday && et) {
-        // After regular close on a trading day, only show a real after-hours quote from today.
-        // Never leak a stale morning PM quote or an earlier day's extended quote; instead default
-        // the first AH quote to the regular close price with 0.00% change.
-        if (hasValidExt && ext.tag === "AH" && (!extDateIso || extDateIso >= et.dateIso)) {
+        // After regular close on a trading day, accept today's genuine AH quotes AND live evening/
+        // overnight PRE_MKT quotes traded after close (e.g. 20:00-23:59 ET). Reject stale morning
+        // PM quotes (< closeMins) and prior-day quotes, defaulting to AH at close price (0.00%).
+        if (hasValidExt && (!extDateIso || extDateIso >= et.dateIso) && !isStalePreClosePmQuote(ext, extDateIso || et.dateIso)) {
           return ext;
         }
         return makeFlatAhExt(q, et.dateIso);
       }
       // Outside today's post-close window (weekend, holiday, or pre-open next morning):
-      // discard stale PM quotes from an already-closed session (extDateIso <= regDate)
-      // and stale AH quotes from before the latest completed regular session (extDateIso < regDate).
+      // discard stale morning PM quotes from an already-closed session and prior-day extended quotes.
       const isTodayPreOpenPm = Boolean(
         et && hasValidExt && ext.tag === "PM" && extDateIso === et.dateIso && et.mins < 9 * 60 + 30
       );
       if (hasValidExt && !isTodayPreOpenPm && regDate && extDateIso) {
-        if (ext.tag === "PM" && extDateIso <= regDate) {
+        if (ext.tag === "PM" && (extDateIso < regDate || (extDateIso === regDate && isStalePreClosePmQuote(ext, extDateIso)))) {
           return makeFlatAhExt(q, regDate);
         }
         if (ext.tag === "AH" && extDateIso < regDate) {

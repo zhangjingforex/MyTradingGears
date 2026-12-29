@@ -1233,6 +1233,19 @@ def run_all(shots_dir=None):
             ExtendedMktQuote: { type: 'POST_MKT', last: '50.25', change: '+0.27', change_pct: '+0.54%', last_time: '2026-12-28T16:45:12.000-0500', last_timedate: '4:45 PM EST' },
           });
           const visEthdRealAh = window.__mtgVisibleWlExt(ethdSym, { px: 49.98, status: 'POST_MKT', regDate: '2026-12-28', ext: ethdRealAh.ext }, Date.parse('2026-12-28T16:46:00-05:00'));
+          // Post-8PM overnight session (e.g. 21:03 ET on 2026-12-28): CNBC switches active overnight tickers to type='PRE_MKT'
+          // with same-date timestamp >= 20:00 ET (must NOT be misclassified as stale morning PM and flattened to 0.00%!)
+          const tOvernight2103 = Date.parse('2026-12-28T21:03:00-05:00');
+          const tAfterMidnight = Date.parse('2026-12-29T00:05:00-05:00');
+          const aaplSym = { id: 'US:AAPL', market: 'us', kind: 'stock' };
+          const aaplOvernight = window.__mtgParseCnbcQuote({
+            code: '0', last: '343.76', previous_day_closing: '345.67', change_pct: '-0.55%',
+            curmktstatus: 'PRE_MKT', last_time: '2026-12-28',
+            ExtendedMktQuote: { type: 'PRE_MKT', last: '343.41', change: '-0.35', change_pct: '-0.10%', last_time: '2026-12-28T21:01:18.403-0500', last_timedate: '9:01 PM EST' },
+          });
+          const visAaplOvernight2103 = window.__mtgVisibleWlExt(aaplSym, { px: 343.76, status: 'PRE_MKT', regDate: '2026-12-28', ext: aaplOvernight.ext }, tOvernight2103);
+          const effAaplOvernight2103 = window.__mtgEffectiveUsMktStatus(aaplSym, { px: 343.76, status: 'PRE_MKT', regDate: '2026-12-28', ext: aaplOvernight.ext }, tOvernight2103);
+          const visAaplAfterMidnight = window.__mtgVisibleWlExt(aaplSym, { px: 343.76, status: 'PRE_MKT', regDate: '2026-12-28', ext: aaplOvernight.ext }, tAfterMidnight);
           // NYSE holiday & early-close calendar spot checks
           const calOk = (
             window.__mtgUsNyseRegCloseMins('2026-12-24') === 780 &&
@@ -1261,6 +1274,9 @@ def run_all(shots_dir=None):
             effEthdPost8pmNoAhClosed: effEthdPost8pmNoAh === 'CLOSED',
             visEthdOvernightNoAh: Boolean(visEthdOvernightNoAh && visEthdOvernightNoAh.tag === 'AH' && visEthdOvernightNoAh.px === 49.98 && visEthdOvernightNoAh.chgPct === 0),
             visEthdRealAh: Boolean(visEthdRealAh && visEthdRealAh.tag === 'AH' && visEthdRealAh.px === 50.25 && Math.abs(visEthdRealAh.chgPct - 0.54) < 0.01),
+            visAaplOvernight2103: Boolean(visAaplOvernight2103 && visAaplOvernight2103.tag === 'PM' && visAaplOvernight2103.px === 343.41 && Math.abs(visAaplOvernight2103.chgPct + 0.10) < 0.01),
+            effAaplOvernight2103: effAaplOvernight2103 === 'PRE_MKT',
+            visAaplAfterMidnight: Boolean(visAaplAfterMidnight && visAaplAfterMidnight.tag === 'PM' && visAaplAfterMidnight.px === 343.41),
             visNextDayNoAh: Boolean(visNextDayNoAh && visNextDayNoAh.tag === 'AH' && visNextDayNoAh.px === 141.50 && visNextDayNoAh.chgPct === 0),
             calOk,
             effPost8pmClosed: effPost8pm === 'CLOSED',
