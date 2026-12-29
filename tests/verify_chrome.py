@@ -1694,11 +1694,11 @@ def run_all(shots_dir=None):
                 statCells: document.querySelectorAll('#tv-ov-stats-grid .tv-ov-stat').length,
                 rangeBtns: document.querySelectorAll('#tv-ov-ranges button').length,
                 hasToChart: Boolean(document.getElementById('tv-ov-to-chart') && !document.getElementById('tv-ov-to-chart').hidden),
-                hasExpand: Boolean(document.getElementById('tv-ov-expand') && !document.getElementById('tv-ov-expand').hidden),
+                noExpand: !document.getElementById('tv-ov-expand'),
               };
             })()""")
             assert ov_ui["visible"] and ov_ui["panelHidden"] and ov_ui["cbHidden"] and ov_ui["range"] == "1D" and ov_ui["isIntraday"] and ov_ui["ptsCount"] >= 5, f"Android Intraday Overview check failed: {ov_ui}"
-            assert ov_ui["statCells"] >= 6 and ov_ui["rangeBtns"] == 8 and ov_ui["hasToChart"] and ov_ui["hasExpand"], f"Android Overview UI elements missing: {ov_ui}"
+            assert ov_ui["statCells"] >= 6 and ov_ui["rangeBtns"] == 8 and ov_ui["hasToChart"] and ov_ui["noExpand"], f"Android Overview UI elements mismatch: {ov_ui}"
             # Verify Android intraday extended-hours tail never abruptly snaps to regular close price
             ov_ext_unit = cdp.eval("""(() => {
               const ethdSym = { id: 'US:ETHD', market: 'us', kind: 'stock' };
@@ -1866,7 +1866,7 @@ def run_all(shots_dir=None):
             time.sleep(0.2)
             cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'BTC/USD')?.click()")
             wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'BTC-USD' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 20", 15, "BTC/USD Intraday Overview loaded")
-            cdp.eval("document.getElementById('tv-ov-expand')?.click()")
+            cdp.eval("document.getElementById('tv-ov-to-chart')?.click()")
             wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BTC/USD' && document.getElementById('tv-ov-view')?.hidden === true && document.getElementById('side-panel')?.hidden === true", 15, "Switch to BTC/USD bar chart keeping zoom")
             time.sleep(0.25)
             bars_btc = cdp.eval("window.__mtgVisibleBars()")

@@ -1255,33 +1255,6 @@
     font-weight: 600;
     pointer-events: none;
   }
-  .tv-ov-expand {
-    position: absolute;
-    right: 60px;
-    bottom: 28px;
-    width: 34px;
-    height: 34px;
-    border-radius: 9px;
-    border: 1px solid var(--border);
-    background: rgba(255, 255, 255, 0.92);
-    color: var(--text);
-    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    z-index: 2;
-  }
-  .tv-ov-expand svg {
-    width: 17px;
-    height: 17px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.9;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .tv-ov-expand:active { background: var(--btn-hover); }
   .tv-ov-ranges {
     display: grid;
     grid-template-columns: repeat(8, minmax(0, 1fr));
@@ -1514,11 +1487,6 @@
   }
   :root[data-theme="dark"] body.android-app .tv-ov-loading {
     background: rgba(15, 23, 42, 0.72);
-  }
-  :root[data-theme="dark"] body.android-app .tv-ov-expand {
-    background: rgba(30, 41, 59, 0.92);
-    border-color: #334155;
-    color: #f8fafc;
   }
   :root[data-theme="dark"] body.android-app .tv-ov-base-card {
     background: rgba(56, 189, 248, 0.12);

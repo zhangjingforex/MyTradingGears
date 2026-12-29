@@ -19,7 +19,6 @@
   const tvOvChartWrapEl = document.getElementById("tv-ov-chart-wrap");
   const tvOvCanvas = document.getElementById("tv-ov-canvas");
   const tvOvLoadingEl = document.getElementById("tv-ov-loading");
-  const tvOvExpandBtn = document.getElementById("tv-ov-expand");
   const tvOvRangesEl = document.getElementById("tv-ov-ranges");
   const tvOvToChartBtn = document.getElementById("tv-ov-to-chart");
   const tvOvToChartLbl = document.getElementById("tv-ov-to-chart-lbl");
@@ -1422,7 +1421,6 @@
 
   if (tvOvBackBtn) tvOvBackBtn.addEventListener("click", () => setAndroidTab("wl"));
   if (tvOvFullTopBtn) tvOvFullTopBtn.addEventListener("click", ovSwitchToBarChart);
-  if (tvOvExpandBtn) tvOvExpandBtn.addEventListener("click", ovSwitchToBarChart);
   if (tvOvToChartBtn) tvOvToChartBtn.addEventListener("click", ovSwitchToBarChart);
   if (tvOvStarBtn) {
     tvOvStarBtn.addEventListener("click", () => {
