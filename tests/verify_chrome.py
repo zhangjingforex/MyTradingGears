@@ -1683,6 +1683,80 @@ def run_all(shots_dir=None):
             })()""")
             assert ov_ui["visible"] and ov_ui["panelHidden"] and ov_ui["cbHidden"] and ov_ui["range"] == "1D" and ov_ui["isIntraday"] and ov_ui["ptsCount"] >= 5, f"Android Intraday Overview check failed: {ov_ui}"
             assert ov_ui["statCells"] >= 6 and ov_ui["rangeBtns"] == 8 and ov_ui["hasToChart"] and ov_ui["hasExpand"], f"Android Overview UI elements missing: {ov_ui}"
+            # Verify Android intraday extended-hours tail never abruptly snaps to regular close price
+            ov_ext_unit = cdp.eval("""(() => {
+              const ethdSym = { id: 'US:ETHD', market: 'us', kind: 'stock' };
+              const soxlSym = { id: 'US:SOXL', market: 'us', kind: 'stock' };
+              const tPost = Date.parse('2026-12-28T20:25:00-05:00');
+              const tAhLive = Date.parse('2026-12-28T16:18:00-05:00');
+              const tOpen = Date.parse('2026-12-28T11:30:00-05:00');
+
+              // 1) Strip CNBC V=0 flat after-hours close-price phantom bars (16:07, 18:27, 19:57) on ETHD
+              const ethdRaw = [
+                { ts: 1798491420, o: 50.11, h: 50.11, l: 49.98, px: 49.98, vol: 522, ext: false, dateIso: '2026-12-28', hm: '15:57', mins: 957 },
+                { ts: 1798492020, o: 49.98, h: 49.98, l: 49.98, px: 49.98, vol: 0, ext: true, dateIso: '2026-12-28', hm: '16:07', mins: 967 },
+                { ts: 1798500420, o: 49.98, h: 49.98, l: 49.98, px: 49.98, vol: 0, ext: true, dateIso: '2026-12-28', hm: '18:27', mins: 1107 },
+                { ts: 1798503720, o: 48.90, h: 48.90, l: 48.90, px: 48.90, vol: 100, ext: true, dateIso: '2026-12-28', hm: '19:22', mins: 1162 },
+                { ts: 1798505820, o: 49.98, h: 49.98, l: 49.98, px: 49.98, vol: 0, ext: true, dateIso: '2026-12-28', hm: '19:57', mins: 1197 },
+              ];
+              const ethdClean = window.__mtgOvCleanUsIntradayPts(ethdSym, ethdRaw, '2026-12-28', 49.98);
+              const ethdSeries = { pts: ethdClean.map(p => ({ ...p })), isIntraday: true, sessDate: '2026-12-28', highPx: 50.11, lowPx: 48.90 };
+              // Live poll with reg close 49.98 + real AH 48.90 MUST keep tail at 48.90 (never clobber to 49.98)
+              window.__mtgOvApplyLiveQuoteToSeries(ethdSym, ethdSeries, {
+                price: 49.98, status: 'POST_MKT', regDate: '2026-12-28',
+                ext: { tag: 'AH', type: 'POST_MKT', px: 48.90, chgPct: -2.16, dateIso: '2026-12-28', tsMs: Date.parse('2026-12-28T19:22:17-05:00') },
+              }, tPost);
+              const ethdAfterPollPx = ethdSeries.pts[ethdSeries.pts.length - 1].px;
+              // Even if a fallback daily/no-ext quote arrives with price=49.98 and ext=null, MUST NOT overwrite real AH bar 48.90!
+              window.__mtgOvApplyLiveQuoteToSeries(ethdSym, ethdSeries, {
+                price: 49.98, status: 'REG_MKT', regDate: '2026-12-28', ext: null,
+              }, tPost);
+              const ethdAfterNoExtPx = ethdSeries.pts[ethdSeries.pts.length - 1].px;
+
+              // 2) Repair NYSE Arca 19:57 settlement-close bar even with V > 0 (SOXL: O=39.81, C=39.64 regClose, ext=39.80)
+              const soxlRaw = [
+                { ts: 1798491420, o: 39.60, h: 39.65, l: 39.59, px: 39.64, vol: 50000, ext: false, dateIso: '2026-12-28', hm: '15:57', mins: 957 },
+                { ts: 1798505820, o: 39.81, h: 39.82, l: 39.64, px: 39.64, vol: 86509, ext: true, dateIso: '2026-12-28', hm: '19:57', mins: 1197 },
+              ];
+              const soxlClean = window.__mtgOvCleanUsIntradayPts(soxlSym, soxlRaw, '2026-12-28', 39.64);
+              const soxlCleanLastPx = soxlClean[soxlClean.length - 1].px;
+              const soxlSeries = { pts: soxlClean.map(p => ({ ...p })), isIntraday: true, sessDate: '2026-12-28', highPx: 39.82, lowPx: 39.59 };
+              window.__mtgOvApplyLiveQuoteToSeries(soxlSym, soxlSeries, {
+                price: 39.64, status: 'POST_MKT', regDate: '2026-12-28',
+                ext: { tag: 'AH', type: 'POST_MKT', px: 39.80, chgPct: 0.40, dateIso: '2026-12-28', tsMs: Date.parse('2026-12-28T19:59:50-05:00') },
+              }, tPost);
+              const soxlReconciledPx = soxlSeries.pts[soxlSeries.pts.length - 1].px;
+
+              // 3) First live AH print arrives before CNBC 5M publishes an AH bar -> appends live extended point without mutating 15:57 close
+              const firstAhSeries = {
+                pts: [{ ts: 1798491420, o: 46.88, h: 47.05, l: 46.87, px: 46.89, vol: 44195, ext: false, dateIso: '2026-12-28', hm: '15:57', mins: 957 }],
+                isIntraday: true, sessDate: '2026-12-28', highPx: 47.05, lowPx: 46.87,
+              };
+              window.__mtgOvApplyLiveQuoteToSeries({ id: 'US:MCHI', market: 'us', kind: 'stock' }, firstAhSeries, {
+                price: 46.89, status: 'POST_MKT', regDate: '2026-12-28',
+                ext: { tag: 'AH', type: 'POST_MKT', px: 45.81, chgPct: -2.30, dateIso: '2026-12-28', tsMs: Date.parse('2026-12-28T16:17:00-05:00') },
+              }, tAhLive);
+
+              // 4) During regular market open, live quote updates regular tail normally
+              const regOpenSeries = {
+                pts: [{ ts: 1798475400, o: 141.00, h: 141.50, l: 140.90, px: 141.20, vol: 10000, ext: false, dateIso: '2026-12-28', hm: '11:25', mins: 685 }],
+                isIntraday: true, sessDate: '2026-12-28', highPx: 141.50, lowPx: 140.90,
+              };
+              window.__mtgOvApplyLiveQuoteToSeries({ id: 'US:NVDA', market: 'us', kind: 'stock' }, regOpenSeries, {
+                price: 141.95, status: 'REG_MKT', regDate: '2026-12-28', ext: null,
+              }, tOpen);
+
+              return {
+                ethdStrippedPhantoms: ethdClean.length === 2 && ethdClean[1].px === 48.90,
+                ethdKeptAhOnPoll: ethdAfterPollPx === 48.90,
+                ethdKeptAhOnNoExt: ethdAfterNoExtPx === 48.90,
+                soxlRepairedSettlement: soxlCleanLastPx === 39.81,
+                soxlReconciledToExt: soxlReconciledPx === 39.80,
+                firstAhAppended: firstAhSeries.pts.length === 2 && firstAhSeries.pts[0].px === 46.89 && firstAhSeries.pts[1].ext === true && firstAhSeries.pts[1].px === 45.81,
+                regOpenUpdated: regOpenSeries.pts[0].px === 141.95,
+              };
+            })()""")
+            assert all(ov_ext_unit.values()), f"Android intraday extended-hours unit checks failed: {ov_ext_unit}"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "19b_android_tv_overview_1d.png")
 

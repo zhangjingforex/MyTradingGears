@@ -119,34 +119,214 @@
         else if (p.type === "hour") h = p.value === "24" ? "00" : p.value;
         else if (p.type === "minute") mi = p.value;
       }
-      return { dateIso: `${y}-${mo}-${d}`, hm: `${h}:${mi}` };
+      return { dateIso: `${y}-${mo}-${d}`, hm: `${h}:${mi}`, mins: Number(h) * 60 + Number(mi) };
     } catch (_) {
       const iso = new Date(tsSec * 1000).toISOString();
-      return { dateIso: iso.slice(0, 10), hm: iso.slice(11, 16) };
+      const hm = iso.slice(11, 16);
+      return { dateIso: iso.slice(0, 10), hm, mins: Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) };
     }
   }
 
-  function ovIsExtendedHm(sym, hm) {
+  function ovIsExtendedHm(sym, hm, dateIso = "") {
     if (!sym || !hm) return false;
     if (sym.kind !== "stock") return false;
-    if (sym.market === "us") return hm < "09:30" || hm >= "16:00";
+    if (sym.market === "us") {
+      const closeMins = dateIso && typeof usNyseRegCloseMins === "function" ? usNyseRegCloseMins(dateIso) : 16 * 60;
+      const effClose = closeMins > 0 ? closeMins : 16 * 60;
+      const mins = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+      if (Number.isFinite(mins)) return mins < 9 * 60 + 30 || mins >= effClose;
+      return hm < "09:30" || hm >= "16:00";
+    }
     if (sym.market === "hk") return hm < "09:30" || hm >= "16:00";
+    return false;
+  }
+
+  function ovCleanUsIntradayPts(sym, pts, sessDay, regClosePx = NaN) {
+    if (!sym || sym.market !== "us" || sym.kind !== "stock" || !Array.isArray(pts) || !pts.length) return pts;
+    const rawCloseMins = sessDay && typeof usNyseRegCloseMins === "function" ? usNyseRegCloseMins(sessDay) : 16 * 60;
+    const closeMins = rawCloseMins > 0 ? rawCloseMins : 16 * 60;
+    let closeRef = Number.isFinite(regClosePx) && regClosePx > 0 ? regClosePx : NaN;
+    if (!Number.isFinite(closeRef)) {
+      for (let i = pts.length - 1; i >= 0; i--) {
+        if (!pts[i].ext && Number.isFinite(pts[i].px) && pts[i].px > 0) {
+          closeRef = pts[i].px;
+          break;
+        }
+      }
+    }
+    // Strip CNBC's zero-volume flat after-hours phantom echoes (V=0, O=H=L=C=<regular close>)
+    // emitted at 16:07/16:12/18:27/19:57 ET that abruptly snap the intraday line back to 4:00 PM close.
+    const cleaned = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const mins = Number.isFinite(p.mins)
+        ? p.mins
+        : (p.hm ? Number(p.hm.slice(0, 2)) * 60 + Number(p.hm.slice(3, 5)) : NaN);
+      const isAfterClose = Number.isFinite(mins) ? mins >= closeMins : Boolean(p.ext && p.hm >= "16:00");
+      if (isAfterClose && p.vol === 0 && Math.abs((p.h ?? p.px) - (p.l ?? p.px)) < 1e-9) {
+        continue;
+      }
+      cleaned.push(p);
+    }
+    const out = cleaned.length ? cleaned : pts;
+    // Guard against NYSE Arca's 20:00 ET settlement-close tick contaminating the final 19:55-19:59 5M bar
+    // even when V > 0 (e.g. SOXL/GLD/BITU/UVXY where O != closeRef but C snaps straight to closeRef).
+    const last = out[out.length - 1];
+    if (last && last.ext && Number.isFinite(closeRef) && closeRef > 0) {
+      const lastMins = Number.isFinite(last.mins)
+        ? last.mins
+        : (last.hm ? Number(last.hm.slice(0, 2)) * 60 + Number(last.hm.slice(3, 5)) : NaN);
+      if (
+        Number.isFinite(lastMins) &&
+        lastMins >= closeMins + 230 &&
+        Math.abs(last.px - closeRef) < 1e-4 &&
+        Number.isFinite(last.o) &&
+        Math.abs(last.o - closeRef) / Math.max(closeRef, 1) > 0.001
+      ) {
+        last.px = last.o;
+        if (Math.abs(last.l - closeRef) < 1e-4) last.l = Math.min(last.o, last.px);
+        if (Math.abs(last.h - closeRef) < 1e-4) last.h = Math.max(last.o, last.px);
+      }
+    }
+    return out;
+  }
+
+  function ovApplyLiveQuoteToSeries(sym, series, q, nowMs = Date.now()) {
+    if (!sym || !series || !series.isIntraday || !Array.isArray(series.pts) || !series.pts.length || !q) return false;
+    const pts = series.pts;
+    const last = pts[pts.length - 1];
+    const isUsStock = typeof isUsStockSym === "function"
+      ? isUsStockSym(sym)
+      : (sym.market === "us" && sym.kind === "stock");
+
+    if (isUsStock) {
+      const regPx = Number.isFinite(q.px) ? q.px : (Number.isFinite(q.price) ? q.price : NaN);
+      const normQ = {
+        px: regPx,
+        status: q.status || "",
+        regDate: q.regDate || "",
+        ext: q.ext || null,
+      };
+      const isRegOpen = typeof isUsRegularMarketOpen === "function"
+        ? isUsRegularMarketOpen(normQ, nowMs)
+        : (String(normQ.status || "").toUpperCase() === "REG_MKT");
+
+      if (isRegOpen) {
+        if (!Number.isFinite(regPx) || regPx <= 0) return false;
+        if (normQ.regDate && series.sessDate && normQ.regDate !== series.sessDate) return false;
+        if (last.ext) return false;
+        if (Math.abs(last.px - regPx) > 1e-12) {
+          last.px = regPx;
+          if (regPx > series.highPx) series.highPx = regPx;
+          if (regPx < series.lowPx) series.lowPx = regPx;
+          return true;
+        }
+        return false;
+      }
+
+      // Outside US regular hours: NEVER clobber extended-hours bars with the regular close price (regPx).
+      const visExt = typeof visibleWlExt === "function" ? visibleWlExt(sym, normQ, nowMs) : normQ.ext;
+      if (!visExt || !Number.isFinite(visExt.px) || visExt.px <= 0) return false;
+
+      if (visExt.synthetic) {
+        // No after-hours trade yet today: only keep the regular close on a non-extended tail.
+        if (last.ext) return false;
+        if (normQ.regDate && series.sessDate && normQ.regDate !== series.sessDate) return false;
+        if (Math.abs(last.px - visExt.px) > 1e-12) {
+          last.px = visExt.px;
+          if (visExt.px > series.highPx) series.highPx = visExt.px;
+          if (visExt.px < series.lowPx) series.lowPx = visExt.px;
+          return true;
+        }
+        return false;
+      }
+
+      const extDate = visExt.dateIso || "";
+      if (extDate && series.sessDate && extDate !== series.sessDate) {
+        return false;
+      }
+      const exTz = exchangeTzFor(sym);
+      const extTsSec = Number.isFinite(visExt.tsMs) ? Math.floor(visExt.tsMs / 1000) : NaN;
+      if (last.ext) {
+        let changed = false;
+        if (last.liveExtPt && Number.isFinite(extTsSec) && extTsSec > last.ts) {
+          const info = ovExchDateAndHm(extTsSec, exTz);
+          last.ts = extTsSec;
+          last.hm = info.hm;
+          last.mins = info.mins;
+          last.timeLbl = info.hm;
+          changed = true;
+        }
+        if (Math.abs(last.px - visExt.px) > 1e-12) {
+          last.px = visExt.px;
+          if (visExt.px > series.highPx) series.highPx = visExt.px;
+          if (visExt.px < series.lowPx) series.lowPx = visExt.px;
+          changed = true;
+        }
+        return changed;
+      }
+      if (visExt.tag === "AH") {
+        const ptTs = Number.isFinite(extTsSec) && extTsSec > last.ts ? extTsSec : (last.ts + 60);
+        const info = ovExchDateAndHm(ptTs, exTz);
+        pts.push({
+          ts: ptTs,
+          o: visExt.px,
+          h: visExt.px,
+          l: visExt.px,
+          px: visExt.px,
+          vol: 0,
+          ext: true,
+          dateIso: extDate || info.dateIso,
+          hm: info.hm,
+          mins: info.mins,
+          timeLbl: info.hm,
+          liveExtPt: true,
+        });
+        if (visExt.px > series.highPx) series.highPx = visExt.px;
+        if (visExt.px < series.lowPx) series.lowPx = visExt.px;
+        return true;
+      }
+      return false;
+    }
+
+    const livePx = Number.isFinite(q.px) ? q.px : (Number.isFinite(q.price) ? q.price : NaN);
+    if (!Number.isFinite(livePx) || livePx <= 0) return false;
+    if (Math.abs(last.px - livePx) > 1e-12) {
+      last.px = livePx;
+      if (livePx > series.highPx) series.highPx = livePx;
+      if (livePx < series.lowPx) series.lowPx = livePx;
+      return true;
+    }
     return false;
   }
 
   function ovGetBestLiveQuote(sym) {
     if (!sym) return null;
-    if (activeSymbol && activeSymbol.id === sym.id && displayedActiveQuote && displayedActiveQuote.symId === sym.id) {
+    const wq = typeof wlQuotes !== "undefined" ? wlQuotes.get(sym.id) : null;
+    const hasAct = Boolean(activeSymbol && activeSymbol.id === sym.id && displayedActiveQuote && displayedActiveQuote.symId === sym.id);
+    if (hasAct) {
+      // Do not let a bar-derived daily fallback quote shadow a fresher live API quote from wlQuotes
+      const actIsDaily = displayedActiveQuote.src === "daily";
+      const wqIsLiveApi = Boolean(wq && Number.isFinite(wq.px) && wq.src !== "daily" && (wq.ext || wq.status));
+      if (actIsDaily && wqIsLiveApi) {
+        return {
+          px: wq.px,
+          prevClose: Number.isFinite(wq.prevClose) ? wq.prevClose : NaN,
+          chgPct: Number.isFinite(wq.chgPct) ? wq.chgPct : NaN,
+          ext: wq.ext || null,
+          status: wq.status || "",
+          regDate: wq.regDate || "",
+        };
+      }
       return {
         px: displayedActiveQuote.price,
         prevClose: displayedActiveQuote.prevClose,
         chgPct: displayedActiveQuote.pct,
-        ext: displayedActiveQuote.ext || null,
-        status: displayedActiveQuote.status || "",
-        regDate: displayedActiveQuote.regDate || "",
+        ext: displayedActiveQuote.ext !== undefined ? displayedActiveQuote.ext : (wq ? (wq.ext || null) : null),
+        status: displayedActiveQuote.status || (wq ? (wq.status || "") : ""),
+        regDate: displayedActiveQuote.regDate || (wq ? (wq.regDate || "") : ""),
       };
     }
-    const wq = typeof wlQuotes !== "undefined" ? wlQuotes.get(sym.id) : null;
     if (wq && Number.isFinite(wq.px)) {
       return {
         px: wq.px,
@@ -228,7 +408,8 @@
         const info = ovExchDateAndHm(p.ts, exTz);
         p.dateIso = info.dateIso;
         p.hm = info.hm;
-        p.ext = ovIsExtendedHm(sym, info.hm);
+        p.mins = info.mins;
+        p.ext = ovIsExtendedHm(sym, info.hm, info.dateIso);
         p.timeLbl = info.hm;
         let arr = byDay.get(info.dateIso);
         if (!arr) { arr = []; byDay.set(info.dateIso, arr); }
@@ -245,7 +426,11 @@
         break;
       }
       const sessDay = days[pickIdx];
-      const sessPts = byDay.get(sessDay) || [];
+      const freshLiveQ = ovGetBestLiveQuote(sym) || liveQ;
+      const regCloseHint = (freshLiveQ && Number.isFinite(freshLiveQ.px) && (!freshLiveQ.regDate || freshLiveQ.regDate === sessDay))
+        ? freshLiveQ.px
+        : NaN;
+      const sessPts = ovCleanUsIntradayPts(sym, byDay.get(sessDay) || [], sessDay, regCloseHint);
       let prevDayClose = NaN;
       if (pickIdx > 0) {
         const prevArr = byDay.get(days[pickIdx - 1]) || [];
@@ -255,10 +440,12 @@
         }
         if (!Number.isFinite(prevDayClose) && prevArr.length) prevDayClose = prevArr[prevArr.length - 1].px;
       }
-      const refPx = (liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0)
-        ? liveQ.prevClose
+      const refPx = (freshLiveQ && Number.isFinite(freshLiveQ.prevClose) && freshLiveQ.prevClose > 0)
+        ? freshLiveQ.prevClose
         : (Number.isFinite(prevDayClose) ? prevDayClose : (sessPts.length ? sessPts[0].o : NaN));
-      return ovBuildStatsFromPts(sessPts, refPx, true, sessDay);
+      const series = ovBuildStatsFromPts(sessPts, refPx, true, sessDay);
+      if (freshLiveQ) ovApplyLiveQuoteToSeries(sym, series, freshLiveQ);
+      return series;
     }
 
     if (sym.provider === "qq") {
@@ -1070,6 +1257,10 @@
     const hit = !force ? ovSeriesCache.get(ck) : null;
     if (hit && Date.now() - hit.ts < OV_CACHE_TTL_MS && hit.series && hit.series.pts.length) {
       ovSeries = hit.series;
+      if (rng === "1D") {
+        const liveQ = ovGetBestLiveQuote(sym);
+        if (liveQ) ovApplyLiveQuoteToSeries(sym, ovSeries, liveQ);
+      }
       if (tvOvLoadingEl) tvOvLoadingEl.hidden = true;
       renderAndroidOverviewHero();
       renderAndroidOverviewStats();
@@ -1135,12 +1326,9 @@
   function syncAndroidOverviewLiveQuote(q) {
     if (!isAndroidApp() || !ovSym || !tvOvViewEl || tvOvViewEl.hidden) return;
     if (!q || q.symId !== ovSym.id) return;
-    if (ovRange === "1D" && ovSeries && Array.isArray(ovSeries.pts) && ovSeries.pts.length && Number.isFinite(q.price) && q.price > 0) {
-      const last = ovSeries.pts[ovSeries.pts.length - 1];
-      if (Math.abs(last.px - q.price) > 1e-12) {
-        last.px = q.price;
-        if (q.price > ovSeries.highPx) ovSeries.highPx = q.price;
-        if (q.price < ovSeries.lowPx) ovSeries.lowPx = q.price;
+    const bestQ = ovGetBestLiveQuote(ovSym) || q;
+    if (ovRange === "1D" && ovSeries && Array.isArray(ovSeries.pts) && ovSeries.pts.length) {
+      if (ovApplyLiveQuoteToSeries(ovSym, ovSeries, bestQ)) {
         scheduleAndroidOverviewDraw();
       }
     }
@@ -1270,7 +1458,12 @@
     range: ovRange,
     ptsCount: ovSeries && Array.isArray(ovSeries.pts) ? ovSeries.pts.length : 0,
     isIntraday: Boolean(ovSeries && ovSeries.isIntraday),
+    lastPx: ovSeries && Array.isArray(ovSeries.pts) && ovSeries.pts.length ? ovSeries.pts[ovSeries.pts.length - 1].px : NaN,
+    lastExt: Boolean(ovSeries && Array.isArray(ovSeries.pts) && ovSeries.pts.length && ovSeries.pts[ovSeries.pts.length - 1].ext),
     pxTxt: tvOvPxEl ? tvOvPxEl.textContent : "",
     chgTxt: tvOvChgEl ? tvOvChgEl.textContent : "",
+    extTxt: tvOvExtEl && !tvOvExtEl.hidden ? tvOvExtEl.textContent : "",
     loading: Boolean(tvOvLoadingEl && !tvOvLoadingEl.hidden),
   });
+  window.__mtgOvCleanUsIntradayPts = ovCleanUsIntradayPts;
+  window.__mtgOvApplyLiveQuoteToSeries = ovApplyLiveQuoteToSeries;
