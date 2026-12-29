@@ -358,8 +358,21 @@
           (!requireDVer || srvRec.histVer === wantDVer) &&
           !hasFuturesDailyGhostInfection(sym, srvRec.rows)
         ) {
-          idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("daily", srvRec, forceReplaceIdb);
+          const cleanSrv = sanitizeDailyRows(sym, srvRec.rows);
+          const stripped = cleanSrv.length < srvRec.rows.length;
+          idbRec = stripped ? { ...srvRec, rows: cleanSrv } : srvRec;
+          if (saveToIdb) idbPutRawRecord("daily", idbRec, forceReplaceIdb || stripped);
+        }
+      }
+      if (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) {
+        const cleanIdb = sanitizeDailyRows(sym, idbRec.rows);
+        if (cleanIdb.length < idbRec.rows.length) {
+          idbRec = { ...idbRec, rows: cleanIdb };
+          forceReplaceIdb = true;
+          if (saveToIdb) {
+            idbPutRawRecord("daily", idbRec, true);
+            if (serverSyncEnabled) serverPutCandleRecord("daily", { ...idbRec, overwrite: true });
+          }
         }
       }
     } catch (_) {}
@@ -450,14 +463,15 @@
           parsed.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, v]);
           pc = c;
         }
+        const cleanParsed = sanitizeDailyRows(sym, parsed);
         if (isDelta) {
           const byDate = new Map();
           for (const r of idbRows) byDate.set(r[0], r);
-          for (const r of parsed) byDate.set(r[0], r);
-          rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+          for (const r of cleanParsed) byDate.set(r[0], r);
+          rows = sanitizeDailyRows(sym, Array.from(byDate.keys()).sort().map((k) => byDate.get(k)));
           didFull = true;
         } else {
-          rows = parsed;
+          rows = cleanParsed;
           didFull = rows.length > 0;
         }
       }

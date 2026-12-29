@@ -3340,11 +3340,161 @@ def run_all(shots_dir=None):
             assert es_purged["count"] > 500 and not es_purged["hasDec25"] and not es_purged["hasDec26"], f"Infected ES1! ghost bars were not purged: {es_purged}"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "30_rty1_1h.png")
+
+            # 8q. Universal ghost-bar sanitization: XAU/USD (2026-12-05, 2026-12-06, 2026-12-25) + FX/Indices/US/HK/Futures daily & hourly
+            ghost_unit = cdp.eval("""(() => {
+              const xauSym = { id: 'FX:XAUUSD', kind: 'fx' };
+              const eurSym = { id: 'FX:EURUSD', kind: 'fx' };
+              const dxySym = { id: '.DXY', kind: 'stock_idx' };
+              const spcxSym = { id: 'US:SPCX', kind: 'stock', market: 'us' };
+              const raccSym = { id: 'US:RACC', kind: 'stock', market: 'us' };
+              const lalSym = { id: 'FUT:LAL1!', kind: 'fut', volUnit: '' };
+              const llhSym = { id: 'FUT:LLH1!', kind: 'fut', volUnit: '' };
+              const btcSym = { id: 'BTC-USD', provider: 'coinbase', kind: 'crypto' };
+              const cd5Sym = { id: '.CD5', kind: 'stock_idx', crypto7d: true };
+              const aaplSym = { id: 'US:AAPL', kind: 'stock', market: 'us' };
+              const hkSym = { id: 'HK:9995', kind: 'stock', market: 'hk' };
+
+              const xauIn = [
+                ['2026-12-04', 3733.31, 3792.49, 3630.84, 3790.05, 0],
+                ['2026-12-05', 3790.05, 3790.05, 3790.05, 3790.05, 0],
+                ['2026-12-06', 3790.05, 3790.05, 3790.05, 3790.05, 0],
+                ['2026-12-07', 3791.21, 3821.72, 3755.76, 3767.23, 0],
+                ['2026-12-25', 3639.45, 3639.45, 3639.45, 3639.45, 0],
+              ];
+              const xauOut = window.__mtgSanitizeDailyRows(xauSym, xauIn);
+              const eurOut = window.__mtgSanitizeDailyRows(eurSym, [
+                ['2026-12-04', 1.0812, 1.0859, 1.0789, 1.0826, 0],
+                ['2026-12-06', 1.0815, 1.0824, 1.0817, 1.0826, 2197],
+                ['2026-12-07', 1.0815, 1.0878, 1.0814, 1.0871, 0],
+              ]);
+              const dxyOut = window.__mtgSanitizeDailyRows(dxySym, [
+                ['2026-12-04', 105.12, 105.31, 104.65, 104.90, 0],
+                ['2026-12-06', 104.95, 105.31, 104.65, 104.95, 0],
+                ['2026-12-07', 104.95, 105.06, 104.56, 104.64, 0],
+              ]);
+              const spcxOut = window.__mtgSanitizeDailyRows(spcxSym, [
+                ['2026-11-25', 118.47, 128.45, 112.93, 127.44, 146132578],
+                ['2026-11-26', 124.60, 129.20, 112.93, 128.96, 0],
+                ['2026-11-27', 131.19, 134.44, 129.10, 133.59, 51364369],
+                ['2026-11-28', 134.00, 134.44, 129.10, 132.63, 0],
+              ]);
+              const raccOut = window.__mtgSanitizeDailyRows(raccSym, [
+                ['2026-12-03', 8.30, 8.39, 8.21, 8.37, 751363],
+                ['2026-12-06', 8.37, 8.38, 8.24, 8.30, 535870],
+              ]);
+              const lalOut = window.__mtgSanitizeDailyRows(lalSym, [
+                ['2026-12-04', 2831.5, 2853.5, 2800.0, 2848.5, 0],
+                ['2026-12-05', 2847.5, 2859.5, 2846.0, 2856.0, 0],
+              ]);
+              const llhOut = window.__mtgSanitizeDailyRows(llhSym, [
+                ['2026-12-04', 11297.8, 11526.1, 11297.8, 11526.1, 0],
+                ['2026-12-05', 11526.1, 11526.1, 11526.1, 11526.1, 0],
+              ]);
+              const btcOut = window.__mtgSanitizeDailyRows(btcSym, xauIn);
+              const cd5Out = window.__mtgSanitizeDailyRows(cd5Sym, xauIn);
+              const xauHOut = window.__mtgSanitizeHourlyRows(xauSym, [
+                [Date.UTC(2026, 11, 5, 21) / 1000, 3790.05, 3790.05, 3790.05, 3790.05, 0],
+                [Date.UTC(2026, 11, 6, 13) / 1000, 3790.05, 3790.05, 3790.05, 3790.05, 0],
+                [Date.UTC(2026, 11, 6, 23) / 1000, 3791.21, 3817.29, 3784.48, 3809.49, 0],
+              ]);
+              const aaplHOut = window.__mtgSanitizeHourlyRows(aaplSym, [
+                [Date.UTC(2026, 11, 26, 8) / 1000, 345.53, 345.53, 345.53, 345.53, 5158242],
+                [Date.UTC(2026, 11, 28, 15) / 1000, 344.0, 345.0, 343.5, 344.5, 2000000],
+              ]);
+              const hkHOut = window.__mtgSanitizeHourlyRows(hkSym, [
+                [Date.UTC(2026, 11, 12, 15) / 1000, 62.4, 62.4, 62.4, 62.4, 1000],
+                [Date.UTC(2026, 11, 14, 2) / 1000, 62.4, 63.0, 62.1, 62.8, 50000],
+              ]);
+              return {
+                xauClean: xauOut.length === 2 && !xauOut.some(r => r[0] === '2026-12-05' || r[0] === '2026-12-06' || r[0] === '2026-12-25'),
+                eurClean: eurOut.length === 2 && !eurOut.some(r => r[0] === '2026-12-06'),
+                dxyClean: dxyOut.length === 2 && !dxyOut.some(r => r[0] === '2026-12-06'),
+                spcxClean: spcxOut.length === 2 && !spcxOut.some(r => r[0] === '2026-11-26' || r[0] === '2026-11-28'),
+                raccKept: raccOut.length === 2,
+                lalKept: lalOut.length === 2,
+                llhClean: llhOut.length === 1,
+                cryptoKept: btcOut.length === 5 && cd5Out.length === 5,
+                xauHClean: xauHOut.length === 1,
+                aaplHClean: aaplHOut.length === 1,
+                hkHClean: hkHOut.length === 1,
+              };
+            })()""")
+            assert all(ghost_unit.values()), f"Universal ghost-bar sanitizer unit checks failed: {ghost_unit}"
+
+            # Live XAU/USD load with pre-seeded ghost-infected IndexedDB record -> auto-purged & clean from CNBC!
+            cdp.eval("""(async () => {
+              await new Promise((resolve) => {
+                const req = indexedDB.open('tv_candles_v1');
+                req.onsuccess = () => {
+                  const tx = req.result.transaction('daily', 'readwrite');
+                  tx.objectStore('daily').put({
+                    id: 'FX:XAUUSD',
+                    rows: [
+                      ['2026-12-04', 3733.31, 3792.49, 3630.84, 3790.05, 0],
+                      ['2026-12-05', 3790.05, 3790.05, 3790.05, 3790.05, 0],
+                      ['2026-12-06', 3790.05, 3790.05, 3790.05, 3790.05, 0],
+                      ['2026-12-07', 3791.21, 3821.72, 3755.76, 3767.23, 0],
+                    ],
+                    fullyLoaded: false, histVer: 2, savedMs: Date.now() - 86400000,
+                  });
+                  tx.oncomplete = () => resolve(true);
+                };
+              });
+            })()""", await_promise=True)
+            cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#FX:XAUUSD"})
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'XAU/USD'", 20, "XAU/USD load")
+            cdp.eval("document.querySelector('.tf-strip [data-tf=\"1D\"]')?.click()")
+            t_xau = time.time() + 25
+            while time.time() < t_xau:
+                ok_xau = cdp.eval("""(async () => new Promise((resolve) => {
+                  const req = indexedDB.open('tv_candles_v1');
+                  req.onsuccess = () => {
+                    const gr = req.result.transaction('daily', 'readonly').objectStore('daily').get('FX:XAUUSD');
+                    gr.onsuccess = () => {
+                      const rows = (gr.result && gr.result.rows) || [];
+                      resolve(rows.length > 500 && !rows.some(r => r[0] === '2026-12-05' || r[0] === '2026-12-06' || r[0] === '2026-12-25'));
+                    };
+                    gr.onerror = () => resolve(false);
+                  };
+                  req.onerror = () => resolve(false);
+                }))()""", await_promise=True)
+                if ok_xau:
+                    break
+                time.sleep(0.25)
+            xau_check = cdp.eval("""(async () => new Promise((resolve) => {
+              const req = indexedDB.open('tv_candles_v1');
+              req.onsuccess = () => {
+                const gr = req.result.transaction('daily', 'readonly').objectStore('daily').get('FX:XAUUSD');
+                gr.onsuccess = () => {
+                  const rows = (gr.result && gr.result.rows) || [];
+                  let wknd = 0;
+                  for (const r of rows.slice(-180)) {
+                    const wd = new Date(r[0] + 'T12:00:00Z').getUTCDay();
+                    if (wd === 0 || wd === 6) wknd++;
+                  }
+                  resolve({
+                    count: rows.length,
+                    wkndRecent: wknd,
+                    hasDec05: rows.some(r => r[0] === '2026-12-05'),
+                    hasDec06: rows.some(r => r[0] === '2026-12-06'),
+                    hasDec25: rows.some(r => r[0] === '2026-12-25'),
+                    last: rows.length ? rows[rows.length - 1][0] : '',
+                  });
+                };
+                gr.onerror = () => resolve({ count: 0, wkndRecent: 99, hasDec05: true, hasDec06: true, hasDec25: true });
+              };
+            }))()""", await_promise=True)
+            assert xau_check["count"] > 500 and xau_check["wkndRecent"] == 0 and not xau_check["hasDec05"] and not xau_check["hasDec06"] and not xau_check["hasDec25"], f"XAU/USD ghost bars still present: {xau_check}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "31_xauusd_1d_clean.png")
+
             results["rty1_alt_bars"] = {
                 "status": "PASS",
                 "daily": rty_daily_check,
                 "hourly": rty_1h_check,
                 "es1_ghost_purge": es_purged,
+                "xauusd_ghost_purge": xau_check,
             }
         finally:
             idx_httpd.shutdown()

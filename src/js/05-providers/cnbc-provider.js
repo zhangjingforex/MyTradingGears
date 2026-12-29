@@ -40,14 +40,14 @@
     };
   }
 
-  function isFuturesGhostQuoteBar(sym, rawDate, last, qVol, lastDaily) {
-    if (!sym || sym.kind !== "fut" || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return false;
-    const y = Number(rawDate.slice(0, 4)), m = Number(rawDate.slice(5, 7)), d = Number(rawDate.slice(8, 10));
-    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-    if (wd === 6) return true; // CME/ICE futures do not trade on Saturday
-    if ((m === 12 && d === 25) || (m === 1 && d === 1)) return true; // Christmas Day / New Year's Day
-    if (lastDaily && lastDaily[5] >= 5000 && Number.isFinite(qVol) && qVol > 0 && qVol <= 50) {
-      if (lastDaily[4] > 0 && Math.abs(last - lastDaily[4]) / lastDaily[4] < 0.001) return true;
+  function isGhostDailyQuoteBar(sym, rawDate, o, h, l, last, qVol, lastDaily) {
+    if (!sym || isCrypto7dSym(sym) || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return false;
+    const v = Number.isFinite(qVol) && qVol > 0 ? qVol : 0;
+    if (isDailyGhostRow(sym, [rawDate, o, h, l, last, v])) return true;
+    if (sym.kind === "fut") {
+      if (lastDaily && lastDaily[5] >= 5000 && v > 0 && v <= 50) {
+        if (lastDaily[4] > 0 && Math.abs(last - lastDaily[4]) / lastDaily[4] < 0.001) return true;
+      }
     }
     return false;
   }
@@ -135,7 +135,7 @@
             out.push([dateIso, o, h, l, c, v]);
             prevClose = c;
           }
-          return out;
+          return sanitizeDailyRows(sym, out);
         };
         rows = parseCnbcDailyBars(bars);
 
@@ -198,6 +198,7 @@
             }
             if (byDay.size) {
               for (const k of Array.from(byDay.keys()).sort()) rows.push(byDay.get(k));
+              rows = sanitizeDailyRows(sym, rows);
             }
           } catch (_) {}
         }
@@ -253,7 +254,7 @@
     }
   }
 
-  function parseCnbcHourlyBars(bars, maxTs) {
+  function parseCnbcHourlyBars(bars, maxTs, sym = null) {
     // Floor to containing UTC hour and merge sub-hour bars (:30 regular-open bars + :00 bars)
     // instead of Math.round() which shifts :30 bars forward and overwrites :00 bars on collision.
     const byTs = new Map();
@@ -282,7 +283,8 @@
       }
       if (tsSec < minTs) minTs = tsSec;
     }
-    return { rows: Array.from(byTs.values()).sort((a, b) => a[0] - b[0]), minTs };
+    const sorted = Array.from(byTs.values()).sort((a, b) => a[0] - b[0]);
+    return { rows: sym ? sanitizeHourlyRows(sym, sorted) : sorted, minTs };
   }
 
   async function ensureCnbcHourly(targetStartTs) {
@@ -359,7 +361,7 @@
         const startedMs = Date.now();
         const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(rStart, true), formatCnbcTs(rEnd, true), "UTC", controller.signal);
         if (controller.signal.aborted || activeSymbol.id !== symId) return false;
-        const { rows } = parseCnbcHourlyBars(bars, rEnd);
+        const { rows } = parseCnbcHourlyBars(bars, rEnd, sym);
         hourlyLatestTs = Math.max(hourlyLatestTs, curHour);
         lastHourlyRestSyncMs = startedMs;
         if (rows.length) upsertHourlyCandles(rows, true, true);
@@ -388,7 +390,7 @@
           );
           if (controller.signal.aborted || activeSymbol.id !== symId) return false;
 
-          const { rows, minTs } = parseCnbcHourlyBars(bars, curHour + HOUR_SEC);
+          const { rows, minTs } = parseCnbcHourlyBars(bars, curHour + HOUR_SEC, sym);
 
           // CNBC caps 1H at ~1,100-1,200 bars; if capped, continue from minTs to avoid gaps.
           const nextFloor = rows.length >= 1000 && minTs > cStart ? minTs : cStart;
@@ -522,12 +524,14 @@
             bumpGranularityVer(false, false);
           }
         }
-      } else if (rawDate > lastDaily[0] && status === "REG_MKT" && !isFuturesGhostQuoteBar(activeSymbol, rawDate, last, qVol, lastDaily)) {
+      } else if (rawDate > lastDaily[0] && status === "REG_MKT") {
         const o = activeSymbol.closeOnly ? lastDaily[4] : (Number.isFinite(qOpen) && qOpen > 0 ? qOpen : last);
         const h = activeSymbol.closeOnly ? Math.max(o, last) : Math.max(o, last, Number.isFinite(qHigh) && qHigh > 0 ? qHigh : last);
         const l = activeSymbol.closeOnly ? Math.min(o, last) : Math.min(o, last, Number.isFinite(qLow) && qLow > 0 ? qLow : last);
         const v = Number.isFinite(qVol) && qVol > 0 ? qVol : 0;
-        upsertDailyCandles([[rawDate, o, h, l, last, v]]);
+        if (!isGhostDailyQuoteBar(activeSymbol, rawDate, o, h, l, last, v, lastDaily)) {
+          upsertDailyCandles([[rawDate, o, h, l, last, v]]);
+        }
       }
       if (!(Number.isFinite(qVol) && qVol > 0) && typeof syncAltLiveVolumeIfNeeded === "function") {
         syncAltLiveVolumeIfNeeded(symId, status === "REG_MKT");

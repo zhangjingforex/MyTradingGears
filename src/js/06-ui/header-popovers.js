@@ -924,6 +924,7 @@
             rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, Math.max(o, c), Math.min(o, c), c, 0]);
             pc = c;
           }
+          rows = sanitizeDailyRows(sym, rows);
         }
         cmp.daily = rows;
       } else if (sym.provider === "qq") {
@@ -977,11 +978,18 @@
         }
         if (!altLoaded) {
           const { bars } = await fetchCnbcBars(cmp.sym.cnbcSym || cmp.sym.ticker, "1H", formatCnbcTs(cur - CNBC_HOURLY_CHUNK_SEC, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC");
-          cmp.hourly = bars.map((b) => {
-            const ts = Math.round(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
+          const parsedCmpH = bars.map((b) => {
+            const ts = Math.floor(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
             const c = parseCnbcNum(b.close);
-            return Number.isFinite(c) && c > 0 ? [ts, c, c, c, c, 0] : null;
+            const oRaw = parseCnbcNum(b.open), hRaw = parseCnbcNum(b.high), lRaw = parseCnbcNum(b.low), vRaw = parseCnbcNum(b.volume);
+            if (!Number.isFinite(ts) || !Number.isFinite(c) || c <= 0) return null;
+            const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : c;
+            const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+            const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+            const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+            return [ts, o, h, l, c, v];
           }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+          cmp.hourly = sanitizeHourlyRows(cmp.sym, parsedCmpH);
         }
       } else if (cmp.sym.provider === "qq") {
         const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(cmp.sym.qqSym)},m60,,500`);

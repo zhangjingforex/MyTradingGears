@@ -33551,7 +33551,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   const CRYPTO_INST_INDEX_DEFS = [
     { id: ".CD20",     label: "CD20",     cnbcSym: ".CD20",     provider: "cnbc", kind: "stock_idx", crypto7d: true,                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "CoinDesk 20 Crypto Index",                             aliases: ["CD20", "COINDESK20"] },
-    { id: ".CD5",      label: "CD5",      cnbcSym: ".CD5",      provider: "cnbc", kind: "stock_idx",                                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "CoinDesk 5 Crypto Index",                              aliases: ["CD5", "COINDESK5"] },
+    { id: ".CD5",      label: "CD5",      cnbcSym: ".CD5",      provider: "cnbc", kind: "stock_idx", crypto7d: true,                                     volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "CoinDesk 5 Crypto Index",                              aliases: ["CD5", "COINDESK5"] },
     { id: ".CMBI10",   label: "CMBI10",   cnbcSym: ".CMBI10",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "Coin Metrics CMBI Top 10 Crypto Index",                aliases: ["CMBI10", "CRYPTO10", "TOP10", "COINMETRICS10"] },
     { id: ".CMBI10EX", label: "CMBI10EX", cnbcSym: ".CMBI10EX", provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "Coin Metrics CMBI Top 10 ex-Bitcoin Index",            aliases: ["CMBI10EX", "CRYPTO10EXBTC", "TOP10EXBTC"] },
     { id: ".MVDA10",   label: "MVDA10",   cnbcSym: ".MVDA10",   provider: "cnbc", kind: "stock_idx", crypto7d: true, noHourly: true, cnbcDailyOnly: true, volUnit: "", dec: 2, source: "CNBC", tag: "CRYPTO IDX", desc: "MarketVector Digital Assets 10 Index",                 aliases: ["MVDA10", "MVIS10", "MARKETVECTOR10", "CRYPTO10"] },
@@ -45905,14 +45905,19 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (overwrite) {
           store.put(rec);
         } else {
+          const sym = SYMBOL_BY_ID.get(rec.id);
           const getReq = store.get(rec.id);
           getReq.onsuccess = () => {
             const existing = getReq.result;
             let finalRec = rec;
-            if (existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
-              if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+            let existingRows = existing && Array.isArray(existing.rows) ? existing.rows : null;
+            if (existingRows && sym) {
+              existingRows = storeName === "daily" ? sanitizeDailyRows(sym, existingRows) : sanitizeHourlyRows(sym, existingRows);
+            }
+            if (existing && existingRows && existingRows.length && existing.histVer === rec.histVer) {
+              if (existingRows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
                 const merged = new Map();
-                for (const r of existing.rows) merged.set(r[0], r);
+                for (const r of existingRows) merged.set(r[0], r);
                 for (const r of rec.rows) merged.set(r[0], r);
                 const rowsOut = Array.from(merged.values()).sort(
                   storeName === "daily"
@@ -46421,6 +46426,176 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
   }
 
+  const _DOW_SAKAMOTO = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+  function dowFromIso(d) {
+    if (!d || d.length < 10) return -1;
+    const y = (d.charCodeAt(0) - 48) * 1000 + (d.charCodeAt(1) - 48) * 100 + (d.charCodeAt(2) - 48) * 10 + (d.charCodeAt(3) - 48);
+    const m = (d.charCodeAt(5) - 48) * 10 + (d.charCodeAt(6) - 48);
+    const day = (d.charCodeAt(8) - 48) * 10 + (d.charCodeAt(9) - 48);
+    if (m < 1 || m > 12 || day < 1 || day > 31) return -1;
+    const yy = m < 3 ? y - 1 : y;
+    return (yy + (yy >> 2) - Math.floor(yy / 100) + Math.floor(yy / 400) + _DOW_SAKAMOTO[m - 1] + day) % 7; // 0=Sun..6=Sat
+  }
+
+  const _US_DST_BOUNDS = new Map(); // year -> [startUtcSec, endUtcSec]
+  function _usDstBoundsForYear(y) {
+    let b = _US_DST_BOUNDS.get(y);
+    if (b) return b;
+    // US DST since 2007: 2nd Sunday of March 02:00 EST (07:00 UTC) -> 1st Sunday of November 02:00 EDT (06:00 UTC)
+    const mar1Wd = dowFromIso(`${y}-03-01`);
+    const mar2ndSun = 1 + ((7 - mar1Wd) % 7) + 7;
+    const nov1Wd = dowFromIso(`${y}-11-01`);
+    const nov1stSun = 1 + ((7 - nov1Wd) % 7);
+    const startSec = Math.floor(Date.UTC(y, 2, mar2ndSun, 7, 0, 0) / 1000);
+    const endSec = Math.floor(Date.UTC(y, 10, nov1stSun, 6, 0, 0) / 1000);
+    b = [startSec, endSec];
+    _US_DST_BOUNDS.set(y, b);
+    return b;
+  }
+
+  function usEtDowAndHour(tsSec) {
+    const approxY = 1970 + Math.floor(tsSec / 31556952);
+    let y = approxY;
+    const yrStart = Math.floor(Date.UTC(y, 0, 1) / 1000);
+    if (tsSec < yrStart) y--;
+    else if (tsSec >= Math.floor(Date.UTC(y + 1, 0, 1) / 1000)) y++;
+    const [dstStart, dstEnd] = _usDstBoundsForYear(y);
+    const offSec = (tsSec >= dstStart && tsSec < dstEnd) ? -4 * 3600 : -5 * 3600;
+    const localHr = Math.floor((tsSec + offSec) / 3600);
+    const hr = ((localHr % 24) + 24) % 24;
+    const dayNum = Math.floor(localHr / 24);
+    const wd = (((dayNum + 4) % 7) + 7) % 7; // 1970-01-01 was Thu (4); 0=Sun..6=Sat
+    return { wd, hr };
+  }
+
+  function isCrypto7dSym(sym) {
+    if (!sym) return false;
+    if (sym.crypto7d || sym.provider === "coinbase" || sym.provider === "index" || sym.id === "CRYPTO_FNG") return true;
+    const id = String(sym.id || "");
+    if (id.endsWith("-USD") || id.endsWith(".D")) return true;
+    return false;
+  }
+
+  function isDailyGhostRow(sym, row) {
+    if (!sym || isCrypto7dSym(sym) || !row) return false;
+    const d = String(row[0] || "");
+    if (d.length !== 10 || d.charCodeAt(4) !== 45 || d.charCodeAt(7) !== 45) return false;
+    const wd = dowFromIso(d);
+    if (wd < 0) return false;
+    const isWknd = wd === 0 || wd === 6;
+    const o = Number(row[1]), h = Number(row[2]), l = Number(row[3]), c = Number(row[4]);
+    const v = Number.isFinite(row[5]) ? Number(row[5]) : 0;
+    const tol = 1e-12 * Math.max(1, Math.abs(c));
+    const isFlat = Math.abs(h - l) <= tol && Math.abs(o - c) <= tol;
+    const m = (d.charCodeAt(5) - 48) * 10 + (d.charCodeAt(6) - 48);
+    const day = (d.charCodeAt(8) - 48) * 10 + (d.charCodeAt(9) - 48);
+    const isMajHol = (m === 12 && day === 25) || (m === 1 && day === 1);
+
+    // D1: Weekend flat zero-volume bars are always ghost bars on non-crypto symbols
+    if (isWknd && isFlat && v === 0) return true;
+    // D2: FX & Spot Metals (e.g. XAU/USD, EUR/USD) are strictly Mon-Fri (drop Sat/Sun duplicates & Dec 25 / Jan 1 flat V=0)
+    if (sym.kind === "fx") {
+      if (isWknd) return true;
+      if (isMajHol && isFlat && v === 0) return true;
+      return false;
+    }
+    // D3: Non-crypto Indices (e.g. .DXY, .GDM, .SPX) never trade on Sat/Sun
+    if (sym.kind === "stock_idx") {
+      if (isWknd) return true;
+      if (isMajHol && isFlat && v === 0) return true;
+      return false;
+    }
+    // D4: US Stocks/ETFs never trade on Sat/Sun or NYSE full holidays with V=0 (preserves Sun-Thu foreign collisions with real volume)
+    if (sym.kind === "stock" && sym.market === "us") {
+      if (v === 0 && (isWknd || (typeof usNyseRegCloseMins === "function" && usNyseRegCloseMins(d) === 0))) return true;
+      return false;
+    }
+    // D5: HK stocks never trade on weekends; CN stocks never traded on weekends since 1995 (1991-1993 SZ had real Sat sessions)
+    if (sym.kind === "stock" && sym.market === "hk") {
+      return isWknd;
+    }
+    if (sym.kind === "stock" && sym.market === "cn") {
+      return isWknd && (d >= "1995-01-01" || v === 0);
+    }
+    // D6: Futures — US CME/ICE (volUnit="ct") drop Sat/Sun & holiday V=0/tiny-flat; non-US (LME/ASX/OSE) keep non-flat Fri-shift Sat
+    if (sym.kind === "fut") {
+      if (sym.volUnit === "ct") {
+        if (isWknd) return true;
+        if (isMajHol && (v === 0 || (isFlat && v <= 50))) return true;
+      } else if (isMajHol && isFlat && v === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function sanitizeDailyRows(sym, rows) {
+    if (!sym || isCrypto7dSym(sym) || !Array.isArray(rows) || !rows.length) return rows;
+    let firstBad = -1;
+    for (let i = 0; i < rows.length; i++) {
+      if (isDailyGhostRow(sym, rows[i])) { firstBad = i; break; }
+    }
+    if (firstBad < 0) return rows;
+    const out = rows.slice(0, firstBad);
+    for (let i = firstBad + 1; i < rows.length; i++) {
+      if (!isDailyGhostRow(sym, rows[i])) out.push(rows[i]);
+    }
+    return out.length ? out : rows;
+  }
+
+  function isHourlyGhostRow(sym, row) {
+    if (!sym || isCrypto7dSym(sym) || !row) return false;
+    const tsSec = Number(row[0]);
+    if (!Number.isFinite(tsSec) || tsSec <= 0) return false;
+    const o = Number(row[1]), h = Number(row[2]), l = Number(row[3]), c = Number(row[4]);
+    const v = Number.isFinite(row[5]) ? Number(row[5]) : 0;
+    const tol = 1e-12 * Math.max(1, Math.abs(c));
+    const isFlat = Math.abs(h - l) <= tol && Math.abs(o - c) <= tol;
+    if (!isFlat) return false;
+
+    // H2: HK & CN stocks in Asia/Shanghai (fixed UTC+8) — never open on Saturday or Sunday
+    if (sym.kind === "stock" && (sym.market === "hk" || sym.market === "cn")) {
+      const cstDay = Math.floor((tsSec + 8 * 3600) / 86400);
+      const cstWd = (((cstDay + 4) % 7) + 7) % 7;
+      return cstWd === 0 || cstWd === 6;
+    }
+
+    const { wd: etWd, hr: etHr } = usEtDowAndHour(tsSec);
+    // H1: US stocks/ETFs closed Fri 20:00 ET -> Sun 20:00 ET (drop flat Sat & Sun < 20:00 ET)
+    if (sym.kind === "stock" && sym.market === "us") {
+      return etWd === 6 || (etWd === 0 && etHr < 20);
+    }
+    // H3: FX & Spot Metals closed Fri 17:00 ET -> Sun 17:00 ET
+    if (sym.kind === "fx") {
+      return etWd === 6 || (etWd === 0 && etHr < 17) || (etWd === 5 && etHr >= 17 && v === 0);
+    }
+    // H4: Futures closed Fri 17:00 ET -> Sun 17:00 ET (+ CME 17:00 ET daily maintenance flat tiny-vol ticks)
+    if (sym.kind === "fut") {
+      if (v <= 10 && (etWd === 6 || (etWd === 0 && etHr < 17) || (etWd === 5 && etHr >= 17))) return true;
+      if (sym.volUnit === "ct" && etHr === 17 && v <= 10) return true;
+      return false;
+    }
+    // H5: Non-crypto indices flat V=0 on Sat & Sun < 18:00 ET
+    if (sym.kind === "stock_idx") {
+      return v === 0 && (etWd === 6 || (etWd === 0 && etHr < 18));
+    }
+    return false;
+  }
+
+  function sanitizeHourlyRows(sym, rows) {
+    if (!sym || isCrypto7dSym(sym) || !Array.isArray(rows) || !rows.length) return rows;
+    let firstBad = -1;
+    for (let i = 0; i < rows.length; i++) {
+      if (isHourlyGhostRow(sym, rows[i])) { firstBad = i; break; }
+    }
+    if (firstBad < 0) return rows;
+    const out = rows.slice(0, firstBad);
+    for (let i = firstBad + 1; i < rows.length; i++) {
+      if (!isHourlyGhostRow(sym, rows[i])) out.push(rows[i]);
+    }
+    return out.length ? out : rows;
+  }
+
   function hasFuturesDailyGhostInfection(sym, rows) {
     if (!sym || sym.kind !== "fut" || sym.crypto7d || sym.volUnit !== "ct" || !Array.isArray(rows) || rows.length < 10) return false;
     const start = Math.max(0, rows.length - 120);
@@ -46428,8 +46603,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     for (let i = start; i < rows.length; i++) {
       const d = String(rows[i] && rows[i][0] || "");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-      const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)), day = Number(d.slice(8, 10));
-      const wd = new Date(Date.UTC(y, m - 1, day)).getUTCDay();
+      const wd = dowFromIso(d);
+      const m = Number(d.slice(5, 7)), day = Number(d.slice(8, 10));
       if (wd === 0 || wd === 6 || (m === 12 && day === 25) || (m === 1 && day === 1)) {
         ghostHits++;
         if (ghostHits >= 2) return true;
@@ -46437,6 +46612,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     return false;
   }
+  window.__mtgSanitizeDailyRows = sanitizeDailyRows;
+  window.__mtgSanitizeHourlyRows = sanitizeHourlyRows;
 
   function flushIdbSave(storeName, symId) {
     const key = `${storeName}:${symId}`;
@@ -46450,18 +46627,21 @@ ZYN|PTL LTD (Class A)|Q</script>
     let rec = null;
     if (storeName === "daily") {
       if (!st.daily.length) return;
+      const cleanDaily = sanitizeDailyRows(sym, st.daily);
       rec = {
         id: symId,
-        rows: st.daily,
+        rows: cleanDaily,
         altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
         fullyLoaded: st.dailyFullyLoaded,
         histVer: dailyHistVerFor(sym),
         savedMs: Date.now(),
+        overwrite: cleanDaily.length < st.daily.length || undefined,
       };
     } else {
       if (!st.hourly.length) return;
-      const rows = st.hourly.length > IDB_MAX_HOURLY_ROWS ? st.hourly.slice(st.hourly.length - IDB_MAX_HOURLY_ROWS) : st.hourly;
-      const trimmed = rows.length < st.hourly.length;
+      const cleanHourly = sanitizeHourlyRows(sym, st.hourly);
+      const rows = cleanHourly.length > IDB_MAX_HOURLY_ROWS ? cleanHourly.slice(cleanHourly.length - IDB_MAX_HOURLY_ROWS) : cleanHourly;
+      const trimmed = rows.length < cleanHourly.length;
       rec = {
         id: symId,
         rows,
@@ -46471,6 +46651,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         exhausted: trimmed ? false : st.hourlyExhausted,
         histVer: hourlyHistVerFor(sym),
         savedMs: Date.now(),
+        overwrite: cleanHourly.length < st.hourly.length || undefined,
       };
     }
     openCandleDb().then((db) => {
@@ -46484,10 +46665,14 @@ ZYN|PTL LTD (Class A)|Q</script>
           const existing = getReq.result;
           let finalRec = rec;
           const existingInfected = storeName === "daily" && existing && hasFuturesDailyGhostInfection(sym, existing.rows);
-          if (!existingInfected && existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
-            if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+          let existingRows = existing && Array.isArray(existing.rows) ? existing.rows : null;
+          if (existingRows && !existingInfected) {
+            existingRows = storeName === "daily" ? sanitizeDailyRows(sym, existingRows) : sanitizeHourlyRows(sym, existingRows);
+          }
+          if (!existingInfected && existing && existingRows && existingRows.length && existing.histVer === rec.histVer) {
+            if (existingRows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
               const merged = new Map();
-              for (const r of existing.rows) merged.set(r[0], r);
+              for (const r of existingRows) merged.set(r[0], r);
               for (const r of rec.rows) merged.set(r[0], r);
               const rowsOut = Array.from(merged.values()).sort(storeName === "daily" ? (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) : (a, b) => a[0] - b[0]);
               finalRec = {
@@ -46579,11 +46764,20 @@ ZYN|PTL LTD (Class A)|Q</script>
           (!requireVer || srvRec.histVer === wantVer) &&
           !hasFuturesDailyGhostInfection(sym, srvRec.rows)
         ) {
-          rec = srvRec;
-          idbPutRawRecord("daily", srvRec, forceReplaceIdb);
+          const cleanSrv = sanitizeDailyRows(sym, srvRec.rows);
+          const srvStripped = cleanSrv.length < srvRec.rows.length;
+          rec = srvStripped ? { ...srvRec, rows: cleanSrv } : srvRec;
+          idbPutRawRecord("daily", rec, forceReplaceIdb || srvStripped);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+      const sanitizedDaily = sanitizeDailyRows(sym, rec.rows);
+      if (sanitizedDaily.length < rec.rows.length) {
+        rec = { ...rec, rows: sanitizedDaily };
+        idbPutRawRecord("daily", rec, true);
+        if (serverSyncEnabled) serverPutCandleRecord("daily", { ...rec, overwrite: true });
+        if (typeof scheduleSymbolIndicatorSave === "function") scheduleSymbolIndicatorSave(symId, "daily", rec);
+      }
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recFull = Boolean(rec.fullyLoaded) && rec.histVer === wantVer;
       let addedAlt = 0;
@@ -46647,11 +46841,20 @@ ZYN|PTL LTD (Class A)|Q</script>
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", symId);
         if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
-          rec = srvRec;
-          idbPutRawRecord("hourly", srvRec, requireHVer);
+          const cleanSrvH = sanitizeHourlyRows(sym, srvRec.rows);
+          const srvHStripped = cleanSrvH.length < srvRec.rows.length;
+          rec = srvHStripped ? { ...srvRec, rows: cleanSrvH } : srvRec;
+          idbPutRawRecord("hourly", rec, requireHVer || srvHStripped);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+      const sanitizedHourly = sanitizeHourlyRows(sym, rec.rows);
+      if (sanitizedHourly.length < rec.rows.length) {
+        rec = { ...rec, rows: sanitizedHourly };
+        idbPutRawRecord("hourly", rec, true);
+        if (serverSyncEnabled) serverPutCandleRecord("hourly", { ...rec, overwrite: true });
+        if (typeof scheduleSymbolIndicatorSave === "function") scheduleSymbolIndicatorSave(symId, "hourly", rec);
+      }
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recEarliest = Number.isFinite(rec.earliestTs) ? rec.earliestTs : rec.rows[0][0];
       const recLatest = Number.isFinite(rec.latestTs) ? rec.latestTs : rec.rows[rec.rows.length - 1][0];
@@ -49752,14 +49955,14 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
   }
 
-  function isFuturesGhostQuoteBar(sym, rawDate, last, qVol, lastDaily) {
-    if (!sym || sym.kind !== "fut" || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return false;
-    const y = Number(rawDate.slice(0, 4)), m = Number(rawDate.slice(5, 7)), d = Number(rawDate.slice(8, 10));
-    const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-    if (wd === 6) return true; // CME/ICE futures do not trade on Saturday
-    if ((m === 12 && d === 25) || (m === 1 && d === 1)) return true; // Christmas Day / New Year's Day
-    if (lastDaily && lastDaily[5] >= 5000 && Number.isFinite(qVol) && qVol > 0 && qVol <= 50) {
-      if (lastDaily[4] > 0 && Math.abs(last - lastDaily[4]) / lastDaily[4] < 0.001) return true;
+  function isGhostDailyQuoteBar(sym, rawDate, o, h, l, last, qVol, lastDaily) {
+    if (!sym || isCrypto7dSym(sym) || !/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return false;
+    const v = Number.isFinite(qVol) && qVol > 0 ? qVol : 0;
+    if (isDailyGhostRow(sym, [rawDate, o, h, l, last, v])) return true;
+    if (sym.kind === "fut") {
+      if (lastDaily && lastDaily[5] >= 5000 && v > 0 && v <= 50) {
+        if (lastDaily[4] > 0 && Math.abs(last - lastDaily[4]) / lastDaily[4] < 0.001) return true;
+      }
     }
     return false;
   }
@@ -49847,7 +50050,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             out.push([dateIso, o, h, l, c, v]);
             prevClose = c;
           }
-          return out;
+          return sanitizeDailyRows(sym, out);
         };
         rows = parseCnbcDailyBars(bars);
 
@@ -49910,6 +50113,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             }
             if (byDay.size) {
               for (const k of Array.from(byDay.keys()).sort()) rows.push(byDay.get(k));
+              rows = sanitizeDailyRows(sym, rows);
             }
           } catch (_) {}
         }
@@ -49965,7 +50169,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
   }
 
-  function parseCnbcHourlyBars(bars, maxTs) {
+  function parseCnbcHourlyBars(bars, maxTs, sym = null) {
     // Floor to containing UTC hour and merge sub-hour bars (:30 regular-open bars + :00 bars)
     // instead of Math.round() which shifts :30 bars forward and overwrites :00 bars on collision.
     const byTs = new Map();
@@ -49994,7 +50198,8 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       if (tsSec < minTs) minTs = tsSec;
     }
-    return { rows: Array.from(byTs.values()).sort((a, b) => a[0] - b[0]), minTs };
+    const sorted = Array.from(byTs.values()).sort((a, b) => a[0] - b[0]);
+    return { rows: sym ? sanitizeHourlyRows(sym, sorted) : sorted, minTs };
   }
 
   async function ensureCnbcHourly(targetStartTs) {
@@ -50071,7 +50276,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         const startedMs = Date.now();
         const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(rStart, true), formatCnbcTs(rEnd, true), "UTC", controller.signal);
         if (controller.signal.aborted || activeSymbol.id !== symId) return false;
-        const { rows } = parseCnbcHourlyBars(bars, rEnd);
+        const { rows } = parseCnbcHourlyBars(bars, rEnd, sym);
         hourlyLatestTs = Math.max(hourlyLatestTs, curHour);
         lastHourlyRestSyncMs = startedMs;
         if (rows.length) upsertHourlyCandles(rows, true, true);
@@ -50100,7 +50305,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           );
           if (controller.signal.aborted || activeSymbol.id !== symId) return false;
 
-          const { rows, minTs } = parseCnbcHourlyBars(bars, curHour + HOUR_SEC);
+          const { rows, minTs } = parseCnbcHourlyBars(bars, curHour + HOUR_SEC, sym);
 
           // CNBC caps 1H at ~1,100-1,200 bars; if capped, continue from minTs to avoid gaps.
           const nextFloor = rows.length >= 1000 && minTs > cStart ? minTs : cStart;
@@ -50234,12 +50439,14 @@ ZYN|PTL LTD (Class A)|Q</script>
             bumpGranularityVer(false, false);
           }
         }
-      } else if (rawDate > lastDaily[0] && status === "REG_MKT" && !isFuturesGhostQuoteBar(activeSymbol, rawDate, last, qVol, lastDaily)) {
+      } else if (rawDate > lastDaily[0] && status === "REG_MKT") {
         const o = activeSymbol.closeOnly ? lastDaily[4] : (Number.isFinite(qOpen) && qOpen > 0 ? qOpen : last);
         const h = activeSymbol.closeOnly ? Math.max(o, last) : Math.max(o, last, Number.isFinite(qHigh) && qHigh > 0 ? qHigh : last);
         const l = activeSymbol.closeOnly ? Math.min(o, last) : Math.min(o, last, Number.isFinite(qLow) && qLow > 0 ? qLow : last);
         const v = Number.isFinite(qVol) && qVol > 0 ? qVol : 0;
-        upsertDailyCandles([[rawDate, o, h, l, last, v]]);
+        if (!isGhostDailyQuoteBar(activeSymbol, rawDate, o, h, l, last, v, lastDaily)) {
+          upsertDailyCandles([[rawDate, o, h, l, last, v]]);
+        }
       }
       if (!(Number.isFinite(qVol) && qVol > 0) && typeof syncAltLiveVolumeIfNeeded === "function") {
         syncAltLiveVolumeIfNeeded(symId, status === "REG_MKT");
@@ -55273,6 +55480,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             rows.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, Math.max(o, c), Math.min(o, c), c, 0]);
             pc = c;
           }
+          rows = sanitizeDailyRows(sym, rows);
         }
         cmp.daily = rows;
       } else if (sym.provider === "qq") {
@@ -55326,11 +55534,18 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
         if (!altLoaded) {
           const { bars } = await fetchCnbcBars(cmp.sym.cnbcSym || cmp.sym.ticker, "1H", formatCnbcTs(cur - CNBC_HOURLY_CHUNK_SEC, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC");
-          cmp.hourly = bars.map((b) => {
-            const ts = Math.round(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
+          const parsedCmpH = bars.map((b) => {
+            const ts = Math.floor(Number(b.tradeTimeinMills) / (HOUR_SEC * 1000)) * HOUR_SEC;
             const c = parseCnbcNum(b.close);
-            return Number.isFinite(c) && c > 0 ? [ts, c, c, c, c, 0] : null;
+            const oRaw = parseCnbcNum(b.open), hRaw = parseCnbcNum(b.high), lRaw = parseCnbcNum(b.low), vRaw = parseCnbcNum(b.volume);
+            if (!Number.isFinite(ts) || !Number.isFinite(c) || c <= 0) return null;
+            const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : c;
+            const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+            const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+            const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+            return [ts, o, h, l, c, v];
           }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+          cmp.hourly = sanitizeHourlyRows(cmp.sym, parsedCmpH);
         }
       } else if (cmp.sym.provider === "qq") {
         const resp = await fetch(`${QQ_HOURLY_API}?param=${encodeURIComponent(cmp.sym.qqSym)},m60,,500`);
@@ -61779,8 +61994,21 @@ ZYN|PTL LTD (Class A)|Q</script>
           (!requireDVer || srvRec.histVer === wantDVer) &&
           !hasFuturesDailyGhostInfection(sym, srvRec.rows)
         ) {
-          idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("daily", srvRec, forceReplaceIdb);
+          const cleanSrv = sanitizeDailyRows(sym, srvRec.rows);
+          const stripped = cleanSrv.length < srvRec.rows.length;
+          idbRec = stripped ? { ...srvRec, rows: cleanSrv } : srvRec;
+          if (saveToIdb) idbPutRawRecord("daily", idbRec, forceReplaceIdb || stripped);
+        }
+      }
+      if (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) {
+        const cleanIdb = sanitizeDailyRows(sym, idbRec.rows);
+        if (cleanIdb.length < idbRec.rows.length) {
+          idbRec = { ...idbRec, rows: cleanIdb };
+          forceReplaceIdb = true;
+          if (saveToIdb) {
+            idbPutRawRecord("daily", idbRec, true);
+            if (serverSyncEnabled) serverPutCandleRecord("daily", { ...idbRec, overwrite: true });
+          }
         }
       }
     } catch (_) {}
@@ -61871,14 +62099,15 @@ ZYN|PTL LTD (Class A)|Q</script>
           parsed.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, v]);
           pc = c;
         }
+        const cleanParsed = sanitizeDailyRows(sym, parsed);
         if (isDelta) {
           const byDate = new Map();
           for (const r of idbRows) byDate.set(r[0], r);
-          for (const r of parsed) byDate.set(r[0], r);
-          rows = Array.from(byDate.keys()).sort().map((k) => byDate.get(k));
+          for (const r of cleanParsed) byDate.set(r[0], r);
+          rows = sanitizeDailyRows(sym, Array.from(byDate.keys()).sort().map((k) => byDate.get(k)));
           didFull = true;
         } else {
-          rows = parsed;
+          rows = cleanParsed;
           didFull = rows.length > 0;
         }
       }
@@ -63269,8 +63498,20 @@ ZYN|PTL LTD (Class A)|Q</script>
       if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", sym.id, signal);
         if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
-          idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("hourly", srvRec, requireHVer);
+          const cleanSrvH = sanitizeHourlyRows(sym, srvRec.rows);
+          const strippedH = cleanSrvH.length < srvRec.rows.length;
+          idbRec = strippedH ? { ...srvRec, rows: cleanSrvH } : srvRec;
+          if (saveToIdb) idbPutRawRecord("hourly", idbRec, requireHVer || strippedH);
+        }
+      }
+      if (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) {
+        const cleanIdbH = sanitizeHourlyRows(sym, idbRec.rows);
+        if (cleanIdbH.length < idbRec.rows.length) {
+          idbRec = { ...idbRec, rows: cleanIdbH };
+          if (saveToIdb) {
+            idbPutRawRecord("hourly", idbRec, true);
+            if (serverSyncEnabled) serverPutCandleRecord("hourly", { ...idbRec, overwrite: true });
+          }
         }
       }
     } catch (_) {}
@@ -63353,7 +63594,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
           try {
             const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
-            const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+            const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC, sym);
             for (const r of parsed) byTs.set(r[0], r);
           } catch (e) {
             if (signal && signal.aborted) throw e;
@@ -63363,7 +63604,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
             try {
               const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
-              const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC, sym);
               for (const r of parsed) byTs.set(r[0], r);
             } catch (e) {
               if (signal && signal.aborted) throw e;
@@ -63378,7 +63619,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
             try {
               const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
-              const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC, sym);
               for (const r of parsed) byTs.set(r[0], r);
               if (!parsed.length) {
                 emptyStreak++;
@@ -63395,7 +63636,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             }
           }
         }
-        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        rows = sanitizeHourlyRows(sym, Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k)));
       }
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
@@ -63417,10 +63658,10 @@ ZYN|PTL LTD (Class A)|Q</script>
           const lo = Number.isFinite(l) && l > 0 ? Math.min(l, op, c) : Math.min(op, c);
           byTs.set(ts, [ts, op, hi, lo, c, Number.isFinite(v) && v >= 0 ? v * vm : 0]);
         }
-        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        rows = sanitizeHourlyRows(sym, Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k)));
         reachedExhausted = true;
       } else {
-        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        rows = sanitizeHourlyRows(sym, Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k)));
       }
     } else {
       const targetBars = deepHistory ? 2600 : 850;

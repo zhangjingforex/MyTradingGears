@@ -1332,6 +1332,94 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_universal_daily_and_hourly_ghost_bar_sanitization(self):
+        import datetime
+        # 1. FX:XAUUSD — strips Sat/Sun (2026-12-05, 2026-12-06) & Christmas flat V=0 bars, keeps Mon-Fri
+        xau_d = [
+            ["2026-12-04", 3733.31, 3792.49, 3630.84, 3790.05, 0],
+            ["2026-12-05", 3790.05, 3790.05, 3790.05, 3790.05, 0],  # Sat ghost
+            ["2026-12-06", 3790.05, 3790.05, 3790.05, 3790.05, 0],  # Sun ghost
+            ["2026-12-07", 3791.21, 3821.72, 3755.76, 3767.23, 0],
+            ["2026-12-25", 3639.45, 3639.45, 3639.45, 3639.45, 0],  # Christmas flat V=0 ghost
+        ]
+        self.assertEqual([r[0] for r in data_sync.sanitize_daily_rows("FX:XAUUSD", xau_d)], ["2026-12-04", "2026-12-07"])
+
+        # 2. FX:EURUSD & .DXY & .GDM — strip CNBC Sunday duplicate bars
+        eur_d = [
+            ["2026-12-04", 1.0812, 1.0859, 1.0789, 1.0826, 0],
+            ["2026-12-06", 1.0815, 1.0824, 1.0817, 1.0826, 2197],  # Sun duplicate
+            ["2026-12-07", 1.0815, 1.0878, 1.0814, 1.0871, 0],
+        ]
+        self.assertEqual([r[0] for r in data_sync.sanitize_daily_rows("FX:EURUSD", eur_d)], ["2026-12-04", "2026-12-07"])
+        dxy_d = [
+            ["2026-12-04", 105.12, 105.31, 104.65, 104.90, 0],
+            ["2026-12-06", 104.95, 105.31, 104.65, 104.95, 0],
+            ["2026-12-07", 104.95, 105.06, 104.56, 104.64, 0],
+        ]
+        self.assertEqual([r[0] for r in data_sync.sanitize_daily_rows(".DXY", dxy_d)], ["2026-12-04", "2026-12-07"])
+        self.assertEqual([r[0] for r in data_sync.sanitize_daily_rows(".GDM", dxy_d)], ["2026-12-04", "2026-12-07"])
+
+        # 3. US stocks: drop V=0 Sat/Sun/Thanksgiving (US:SPCX) while preserving high-volume Sun-Thu collision (US:RACC)
+        spcx_d = [
+            ["2026-11-25", 118.47, 128.45, 112.93, 127.44, 146132578],
+            ["2026-11-26", 124.60, 129.20, 112.93, 128.96, 0],  # Thanksgiving V=0 ghost
+            ["2026-11-27", 131.19, 134.44, 129.10, 133.59, 51364369],
+            ["2026-11-28", 134.00, 134.44, 129.10, 132.63, 0],  # Sat V=0 ghost
+        ]
+        self.assertEqual([r[0] for r in data_sync.sanitize_daily_rows("US:SPCX", spcx_d)], ["2026-11-25", "2026-11-27"])
+        racc_d = [
+            ["2026-12-03", 8.30, 8.39, 8.21, 8.37, 751363],
+            ["2026-12-06", 8.37, 8.38, 8.24, 8.30, 535870],  # real Sun-Thu exchange volume
+        ]
+        self.assertEqual(len(data_sync.sanitize_daily_rows("US:RACC", racc_d)), 2)
+
+        # 4. Futures: non-US LME non-flat Saturday preserved (FUT:LAL1!), flat V=0 Sat stripped (FUT:LLH1!)
+        lal_d = [["2026-12-04", 2831.5, 2853.5, 2800.0, 2848.5, 0], ["2026-12-05", 2847.5, 2859.5, 2846.0, 2856.0, 0]]
+        self.assertEqual(len(data_sync.sanitize_daily_rows("FUT:LAL1!", lal_d)), 2)
+        llh_d = [["2026-12-04", 11297.8, 11526.1, 11297.8, 11526.1, 0], ["2026-12-05", 11526.1, 11526.1, 11526.1, 11526.1, 0]]
+        self.assertEqual([r[0] for r in data_sync.sanitize_daily_rows("FUT:LLH1!", llh_d)], ["2026-12-04"])
+
+        # 5. CN historical 1993 Sat preserved; post-1995 Sat dropped; Crypto 7d (BTC-USD, .CD5, .CD20) preserved
+        sz_d = [["1993-08-21", 3.67, 3.67, 3.67, 3.67, 53344], ["2026-12-05", 5.0, 5.1, 4.9, 5.0, 100]]
+        self.assertEqual([r[0] for r in data_sync.sanitize_daily_rows("SZ:000507", sz_d)], ["1993-08-21"])
+        for c_id in ("BTC-USD", ".CD5", ".CD20", "TOTALES"):
+            self.assertEqual(len(data_sync.sanitize_daily_rows(c_id, xau_d)), len(xau_d))
+
+        # 6. Hourly weekend closed-market flat ghost bars stripped across XAU/USD, US stocks, HK stocks, Indices, Futures
+        ts_sat_21utc = int(datetime.datetime(2026, 12, 5, 21, 0, tzinfo=datetime.timezone.utc).timestamp())   # Sat 16:00 ET
+        ts_sun_13utc = int(datetime.datetime(2026, 12, 6, 13, 0, tzinfo=datetime.timezone.utc).timestamp())   # Sun 08:00 ET
+        ts_sun_23utc = int(datetime.datetime(2026, 12, 6, 23, 0, tzinfo=datetime.timezone.utc).timestamp())   # Sun 18:00 ET (FX open)
+        xau_h = [
+            [ts_sat_21utc, 3790.05, 3790.05, 3790.05, 3790.05, 0],
+            [ts_sun_13utc, 3790.05, 3790.05, 3790.05, 3790.05, 0],
+            [ts_sun_23utc, 3791.21, 3817.29, 3784.48, 3809.49, 0],
+        ]
+        self.assertEqual([r[0] for r in data_sync.sanitize_hourly_rows("FX:XAUUSD", xau_h)], [ts_sun_23utc])
+        ts_aapl_sat = int(datetime.datetime(2026, 12, 26, 8, 0, tzinfo=datetime.timezone.utc).timestamp())   # Sat 03:00 ET
+        ts_aapl_mon = int(datetime.datetime(2026, 12, 28, 15, 0, tzinfo=datetime.timezone.utc).timestamp())  # Mon 10:00 ET
+        aapl_h = [
+            [ts_aapl_sat, 345.53, 345.53, 345.53, 345.53, 5158242],
+            [ts_aapl_mon, 344.00, 345.00, 343.50, 344.50, 2000000],
+        ]
+        self.assertEqual([r[0] for r in data_sync.sanitize_hourly_rows("US:AAPL", aapl_h)], [ts_aapl_mon])
+        ts_hk_sat = int(datetime.datetime(2026, 12, 12, 15, 0, tzinfo=datetime.timezone.utc).timestamp())    # Sat 23:00 HKT
+        ts_hk_mon = int(datetime.datetime(2026, 12, 14, 2, 0, tzinfo=datetime.timezone.utc).timestamp())     # Mon 10:00 HKT
+        hk_h = [
+            [ts_hk_sat, 62.4, 62.4, 62.4, 62.4, 1000],
+            [ts_hk_mon, 62.4, 63.0, 62.1, 62.8, 50000],
+        ]
+        self.assertEqual([r[0] for r in data_sync.sanitize_hourly_rows("HK:9995", hk_h)], [ts_hk_mon])
+
+        # 7. CandleCacheStore automatically sanitizes on put & get
+        with tempfile.TemporaryDirectory() as tmp:
+            st = data_sync.CandleCacheStore(Path(tmp) / "c.sqlite")
+            try:
+                st.put("FX:XAUUSD", "daily", xau_d, fully_loaded=True, hist_ver=2)
+                rec = st.get("FX:XAUUSD", "daily")
+                self.assertEqual([r[0] for r in rec["rows"]], ["2026-12-04", "2026-12-07"])
+            finally:
+                st.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

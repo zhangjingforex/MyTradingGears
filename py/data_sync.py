@@ -102,6 +102,247 @@ def _infer_cn_market(code: str) -> str:
   return "SZ"
 
 
+_CRYPTO7D_IDS: frozenset[str] = frozenset({
+    ".CD20", ".CD5", ".CMBI10", ".CMBI10EX", ".MVDA", ".MVDA10", ".MVDA25", ".MVDALC", ".MVDAMC", ".MVDASC",
+    "TOTAL", "TOTAL2", "TOTAL3", "TOTALES", "TOTAL2ES", "TOTAL3ES", "OTHERS", "STABLES",
+    "CMC100", "CMC20", "ALTSEASON", "CRYPTO_FNG", "DEFI.TVL", "ETH.TVL", "SOL.TVL", "DEX.VOL",
+})
+_NON_US_FUT_IDS: frozenset[str] = frozenset({
+    "FUT:LAL1!", "FUT:LZN1!", "FUT:LSN1!", "FUT:LLH1!",
+    "FUT:YAP1!", "FUT:FCE1!", "FUT:N2251!", "FUT:RC1!", "FUT:SR31!",
+})
+_DOW_CACHE: dict[str, int] = {}
+_US_HOL_CACHE: dict[str, bool] = {}
+_US_DST_BOUNDS_PY: dict[int, tuple[int, int]] = {}
+
+
+def is_crypto7d_sym_id(sym_id: str) -> bool:
+  sid = str(sym_id or "").strip().upper()
+  if not sid:
+    return False
+  return sid.endswith("-USD") or sid.endswith(".D") or sid in _CRYPTO7D_IDS
+
+
+def _sym_kind_market(sym_id: str) -> tuple[str, str]:
+  sid = str(sym_id or "").strip().upper()
+  if sid.startswith("FX:"):
+    return ("fx", "")
+  if sid.startswith("FUT:"):
+    return ("fut", "non_us" if sid in _NON_US_FUT_IDS else "us_ct")
+  if sid.startswith("US:"):
+    return ("stock", "us")
+  if sid.startswith("HK:"):
+    return ("stock", "hk")
+  if sid.startswith(("SH:", "SZ:", "BJ:")):
+    return ("stock_idx" if sid.endswith(".IDX") else "stock", "cn")
+  if sid.startswith("."):
+    return ("stock_idx", "")
+  if sid == "US_FNG":
+    return ("fng", "us")
+  return ("other", "")
+
+
+def _easter_md(y: int) -> tuple[int, int]:
+  a = y % 19
+  b = y // 100
+  c = y % 100
+  d = b // 4
+  e = b % 4
+  f = (b + 8) // 25
+  g = (b - f + 1) // 3
+  h = (19 * a + b - d - g + 15) % 30
+  i = c // 4
+  k = c % 4
+  l = (32 + 2 * e + 2 * i - h - k) % 7
+  m = (a + 11 * h + 22 * l) // 451
+  return (h + l - 7 * m + 114) // 31, ((h + l - 7 * m + 114) % 31) + 1
+
+
+def _cached_iso_weekday(d: str) -> int:
+  """Return Python weekday (0=Mon..5=Sat, 6=Sun) with process-wide memoization."""
+  v = _DOW_CACHE.get(d)
+  if v is not None:
+    return v
+  try:
+    v = datetime.date(int(d[:4]), int(d[5:7]), int(d[8:10])).weekday()
+  except ValueError:
+    return -1
+  _DOW_CACHE[d] = v
+  return v
+
+
+def _is_us_nyse_holiday_iso(d: str) -> bool:
+  v = _US_HOL_CACHE.get(d)
+  if v is not None:
+    return v
+  wd = _cached_iso_weekday(d)
+  if wd < 0:
+    return False
+  y, m, day = int(d[:4]), int(d[5:7]), int(d[8:10])
+  res = False
+  if wd >= 5:
+    res = True
+  elif m == 1 and (day == 1 or (day == 2 and wd == 0)):
+    res = True
+  elif m == 1 and wd == 0 and 15 <= day <= 21:
+    res = True
+  elif m == 2 and wd == 0 and 15 <= day <= 21:
+    res = True
+  elif m in (3, 4):
+    em, ed = _easter_md(y)
+    gf = datetime.date(y, em, ed) - datetime.timedelta(days=2)
+    if gf.month == m and gf.day == day:
+      res = True
+  elif m == 5 and wd == 0 and day >= 25:
+    res = True
+  elif y >= 2022 and m == 6 and (day == 19 or (day == 18 and wd == 4) or (day == 20 and wd == 0)):
+    res = True
+  elif m == 7 and (day == 4 or (day == 3 and wd == 4) or (day == 5 and wd == 0)):
+    res = True
+  elif m == 9 and wd == 0 and day <= 7:
+    res = True
+  elif m == 11 and wd == 3 and 22 <= day <= 28:
+    res = True
+  elif m == 12 and (day == 25 or (day == 24 and wd == 4) or (day == 26 and wd == 0)):
+    res = True
+  _US_HOL_CACHE[d] = res
+  return res
+
+
+def _us_et_dow_hour(ts_sec: int) -> tuple[int, int]:
+  """Fast US Eastern (wd: 0=Sun..6=Sat, hour: 0..23) using cached post-2007 DST bounds."""
+  approx_y = 1970 + int(ts_sec // 31556952)
+  y = approx_y
+  if ts_sec < int(datetime.datetime(y, 1, 1, tzinfo=datetime.timezone.utc).timestamp()):
+    y -= 1
+  elif ts_sec >= int(datetime.datetime(y + 1, 1, 1, tzinfo=datetime.timezone.utc).timestamp()):
+    y += 1
+  bounds = _US_DST_BOUNDS_PY.get(y)
+  if bounds is None:
+    mar1_py = datetime.date(y, 3, 1).weekday()  # 0=Mon..6=Sun
+    mar2_sun = 1 + ((6 - mar1_py) % 7) + 7
+    nov1_py = datetime.date(y, 11, 1).weekday()
+    nov1_sun = 1 + ((6 - nov1_py) % 7)
+    s_ts = int(datetime.datetime(y, 3, mar2_sun, 7, 0, tzinfo=datetime.timezone.utc).timestamp())
+    e_ts = int(datetime.datetime(y, 11, nov1_sun, 6, 0, tzinfo=datetime.timezone.utc).timestamp())
+    bounds = (s_ts, e_ts)
+    _US_DST_BOUNDS_PY[y] = bounds
+  off = -4 * 3600 if (bounds[0] <= ts_sec < bounds[1]) else -5 * 3600
+  local_hr = (ts_sec + off) // 3600
+  hr = local_hr % 24
+  wd = ((local_hr // 24) + 4) % 7  # 0=Sun..6=Sat
+  return wd, hr
+
+
+def is_daily_ghost_row(sym_id: str, row: list) -> bool:
+  if is_crypto7d_sym_id(sym_id) or not isinstance(row, list) or len(row) < 5:
+    return False
+  d = str(row[0] or "")
+  if len(d) != 10 or d[4] != "-" or d[7] != "-":
+    return False
+  wd = _cached_iso_weekday(d)
+  if wd < 0:
+    return False
+  is_wknd = wd >= 5  # Sat=5, Sun=6
+  try:
+    o, h, lo, c = float(row[1]), float(row[2]), float(row[3]), float(row[4])
+    v = float(row[5]) if (len(row) > 5 and row[5] is not None) else 0.0
+  except (TypeError, ValueError):
+    return False
+  tol = 1e-12 * max(1.0, abs(c))
+  is_flat = abs(h - lo) <= tol and abs(o - c) <= tol
+  is_maj_hol = d.endswith(("-12-25", "-01-01"))
+  kind, mkt = _sym_kind_market(sym_id)
+
+  if is_wknd and is_flat and v == 0.0:
+    return True
+  if kind == "fx":
+    return is_wknd or (is_maj_hol and is_flat and v == 0.0)
+  if kind == "stock_idx":
+    if mkt == "cn":
+      return is_wknd and (d >= "1995-01-01" or v == 0.0)
+    return is_wknd or (is_maj_hol and is_flat and v == 0.0)
+  if kind == "stock" and mkt == "us":
+    return v == 0.0 and (is_wknd or _is_us_nyse_holiday_iso(d))
+  if kind == "stock" and mkt == "hk":
+    return is_wknd
+  if kind == "stock" and mkt == "cn":
+    return is_wknd and (d >= "1995-01-01" or v == 0.0)
+  if kind == "fut":
+    if mkt == "us_ct":
+      return is_wknd or (is_maj_hol and (v == 0.0 or (is_flat and v <= 50.0)))
+    return is_maj_hol and is_flat and v == 0.0
+  return False
+
+
+def sanitize_daily_rows(sym_id: str, rows: list[list]) -> list[list]:
+  if is_crypto7d_sym_id(sym_id) or not rows:
+    return rows
+  first_bad = -1
+  for i, r in enumerate(rows):
+    if is_daily_ghost_row(sym_id, r):
+      first_bad = i
+      break
+  if first_bad < 0:
+    return rows
+  out = rows[:first_bad]
+  for i in range(first_bad + 1, len(rows)):
+    if not is_daily_ghost_row(sym_id, rows[i]):
+      out.append(rows[i])
+  return out if out else rows
+
+
+def is_hourly_ghost_row(sym_id: str, row: list) -> bool:
+  if is_crypto7d_sym_id(sym_id) or not isinstance(row, list) or len(row) < 5:
+    return False
+  try:
+    ts_sec = int(row[0])
+    o, h, lo, c = float(row[1]), float(row[2]), float(row[3]), float(row[4])
+    v = float(row[5]) if (len(row) > 5 and row[5] is not None) else 0.0
+  except (TypeError, ValueError):
+    return False
+  if ts_sec <= 0:
+    return False
+  tol = 1e-12 * max(1.0, abs(c))
+  if not (abs(h - lo) <= tol and abs(o - c) <= tol):
+    return False
+  kind, mkt = _sym_kind_market(sym_id)
+  if kind == "stock" and mkt in ("hk", "cn"):
+    cst_wd = (((ts_sec + 8 * 3600) // 86400) + 4) % 7  # 0=Sun..6=Sat
+    return cst_wd == 0 or cst_wd == 6
+  et_wd, et_hr = _us_et_dow_hour(ts_sec)
+  if kind == "stock" and mkt == "us":
+    return et_wd == 6 or (et_wd == 0 and et_hr < 20)
+  if kind == "fx":
+    return et_wd == 6 or (et_wd == 0 and et_hr < 17) or (et_wd == 5 and et_hr >= 17 and v == 0.0)
+  if kind == "fut":
+    if v <= 10.0 and (et_wd == 6 or (et_wd == 0 and et_hr < 17) or (et_wd == 5 and et_hr >= 17)):
+      return True
+    if mkt == "us_ct" and et_hr == 17 and v <= 10.0:
+      return True
+    return False
+  if kind == "stock_idx":
+    return v == 0.0 and (et_wd == 6 or (et_wd == 0 and et_hr < 18))
+  return False
+
+
+def sanitize_hourly_rows(sym_id: str, rows: list[list]) -> list[list]:
+  if is_crypto7d_sym_id(sym_id) or not rows:
+    return rows
+  first_bad = -1
+  for i, r in enumerate(rows):
+    if is_hourly_ghost_row(sym_id, r):
+      first_bad = i
+      break
+  if first_bad < 0:
+    return rows
+  out = rows[:first_bad]
+  for i in range(first_bad + 1, len(rows)):
+    if not is_hourly_ghost_row(sym_id, rows[i]):
+      out.append(rows[i])
+  return out if out else rows
+
+
 class CandleCacheStore:
   """Thread-safe SQLite WAL cache for daily & hourly candles shared by CLI and local server."""
 
@@ -215,6 +456,7 @@ class CandleCacheStore:
       return None
     if not isinstance(rows, list) or not rows:
       return None
+    rows = sanitize_daily_rows(sym_id, rows) if gran == "daily" else sanitize_hourly_rows(sym_id, rows)
     rec: dict[str, object] = {
         "id": sym_id,
         "rows": rows,
@@ -307,8 +549,10 @@ class CandleCacheStore:
             continue
           if not isinstance(rows, list) or not rows:
             continue
+          sid_str = str(row[0])
+          rows = sanitize_daily_rows(sid_str, rows) if gran == "daily" else sanitize_hourly_rows(sid_str, rows)
           rec: dict[str, object] = {
-              "id": str(row[0]),
+              "id": sid_str,
               "rows": rows,
               "fullyLoaded": bool(row[4]),
               "exhausted": bool(row[5]),
@@ -346,6 +590,7 @@ class CandleCacheStore:
           continue
         if not rows:
           continue
+        rows = sanitize_daily_rows(sym_id, rows)
         earliest = str(rows[0][0])
         latest = str(rows[-1][0])
         encoded = json.dumps(rows, separators=(",", ":"))
@@ -385,7 +630,7 @@ class CandleCacheStore:
       return 0
     ver = hist_ver if hist_ver is not None else (DAILY_HIST_VERSION if gran == "daily" else HOURLY_HIST_VERSION)
     now_ms = int(saved_ms if saved_ms is not None else time.time() * 1000)
-    final_rows = rows
+    final_rows = sanitize_daily_rows(sym_id, rows) if gran == "daily" else sanitize_hourly_rows(sym_id, rows)
     final_full = bool(fully_loaded)
     final_exh = bool(exhausted)
     af_map: dict[object, list] = {}
@@ -408,9 +653,11 @@ class CandleCacheStore:
             old_rows = json.loads(prev[0])
           except Exception:
             old_rows = []
-          if isinstance(old_rows, list) and len(old_rows) > len(rows) and not fully_loaded and not exhausted:
+          if isinstance(old_rows, list) and old_rows:
+            old_rows = sanitize_daily_rows(sym_id, old_rows) if gran == "daily" else sanitize_hourly_rows(sym_id, old_rows)
+          if isinstance(old_rows, list) and len(old_rows) > len(final_rows) and not fully_loaded and not exhausted:
             merged = {r[0]: r for r in old_rows if isinstance(r, list) and len(r) >= 5}
-            for r in rows:
+            for r in final_rows:
               if isinstance(r, list) and len(r) >= 5:
                 merged[r[0]] = r
             final_rows = [merged[k] for k in sorted(merged.keys())]
@@ -903,9 +1150,10 @@ def _fetch_alt_bars_hourly(sym: dict[str, object], existing_rows: list[list], fo
 
 
 def _fetch_cnbc_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
+  sid = str(sym.get("id") or "")
   today = _utc_today_iso()
   is_delta = (not force) and bool(existing_rows)
-  start_str = (_add_days_iso(str(existing_rows[-1][0]), -3).replace("-", "") + "000000") if is_delta else CNBC_DAILY_EARLIEST
+  start_str = (_add_days_iso(str(existing_rows[-1][0]), -7).replace("-", "") + "000000") if is_delta else CNBC_DAILY_EARLIEST
   end_str = _add_days_iso(today, 2).replace("-", "") + "000000"
   cnbc_sym = quote(str(sym.get("cnbc_sym") or sym["id"]), safe="")
   url = f"{CNBC_BARS_API}/{cnbc_sym}/1D/{start_str}/{end_str}/adjusted/EST5EDT.json"
@@ -933,11 +1181,12 @@ def _fetch_cnbc_daily(sym: dict[str, object], existing_rows: list[list], force: 
     v = v_raw if (math.isfinite(v_raw) and v_raw > 0) else 0
     parsed.append([f"{tt[:4]}-{tt[4:6]}-{tt[6:8]}", o, h, lo, c, v])
     pc = c
+  parsed = sanitize_daily_rows(sid, parsed)
   if is_delta:
-    by_d = {r[0]: r for r in existing_rows}
+    by_d = {r[0]: r for r in sanitize_daily_rows(sid, existing_rows)}
     for r in parsed:
       by_d[r[0]] = r
-    return [by_d[k] for k in sorted(by_d.keys())]
+    return sanitize_daily_rows(sid, [by_d[k] for k in sorted(by_d.keys())])
   return parsed
 
 
@@ -1022,7 +1271,8 @@ def _fetch_cnbc_hourly(sym: dict[str, object], existing_rows: list[list], force:
       if next_floor >= c_end:
         break
       c_end = next_floor - HOUR_SEC
-  return [by_ts[k] for k in sorted(by_ts.keys())], reached_exh
+  sid = str(sym.get("id") or "")
+  return sanitize_hourly_rows(sid, [by_ts[k] for k in sorted(by_ts.keys())]), reached_exh
 
 
 def _fetch_qq_daily_chunk(qq_sym: str, end_date: str, vol_mult: int) -> list[list]:
@@ -1798,12 +2048,19 @@ def apply_batch_quote_to_daily_rows(
   if abs(pc - last_c) / last_c > 0.002:
     return False, existing_rows, False
 
+  sid = str(sym.get("id") or "")
   if is_close_only:
     no = last_c
-    return True, existing_rows + [[raw_date, no, max(no, c), min(no, c), c, 0]], True
+    cand_row = [raw_date, no, max(no, c), min(no, c), c, 0]
+    if is_daily_ghost_row(sid, cand_row):
+      return True, existing_rows, False
+    return True, existing_rows + [cand_row], True
   if not has_ohlc:
     return False, existing_rows, False
-  return True, existing_rows + [[raw_date, o, max(o, h, c), min(o, lo, c), c, v]], True
+  cand_row = [raw_date, o, max(o, h, c), min(o, lo, c), c, v]
+  if is_daily_ghost_row(sid, cand_row):
+    return True, existing_rows, False
+  return True, existing_rows + [cand_row], True
 
 
 def _fetch_cnbc_batch_quotes(syms: list[dict[str, object]]) -> dict[str, dict[str, object]]:

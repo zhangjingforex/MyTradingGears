@@ -180,8 +180,20 @@
       if ((!idbRec || !Array.isArray(idbRec.rows) || !idbRec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", sym.id, signal);
         if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
-          idbRec = srvRec;
-          if (saveToIdb) idbPutRawRecord("hourly", srvRec, requireHVer);
+          const cleanSrvH = sanitizeHourlyRows(sym, srvRec.rows);
+          const strippedH = cleanSrvH.length < srvRec.rows.length;
+          idbRec = strippedH ? { ...srvRec, rows: cleanSrvH } : srvRec;
+          if (saveToIdb) idbPutRawRecord("hourly", idbRec, requireHVer || strippedH);
+        }
+      }
+      if (idbRec && Array.isArray(idbRec.rows) && idbRec.rows.length) {
+        const cleanIdbH = sanitizeHourlyRows(sym, idbRec.rows);
+        if (cleanIdbH.length < idbRec.rows.length) {
+          idbRec = { ...idbRec, rows: cleanIdbH };
+          if (saveToIdb) {
+            idbPutRawRecord("hourly", idbRec, true);
+            if (serverSyncEnabled) serverPutCandleRecord("hourly", { ...idbRec, overwrite: true });
+          }
         }
       }
     } catch (_) {}
@@ -264,7 +276,7 @@
           const sTs = Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC);
           try {
             const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(sTs, true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
-            const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+            const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC, sym);
             for (const r of parsed) byTs.set(r[0], r);
           } catch (e) {
             if (signal && signal.aborted) throw e;
@@ -274,7 +286,7 @@
           if (existingLatest !== null && cur - existingLatest >= HOUR_SEC) {
             try {
               const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(Math.max(STOCK_HOURLY_EARLIEST_TS, existingLatest - 2 * HOUR_SEC), true), formatCnbcTs(cur + HOUR_SEC, true), "UTC", signal);
-              const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              const { rows: parsed } = parseCnbcHourlyBars(bars, cur + HOUR_SEC, sym);
               for (const r of parsed) byTs.set(r[0], r);
             } catch (e) {
               if (signal && signal.aborted) throw e;
@@ -289,7 +301,7 @@
             const cStart = Math.max(STOCK_HOURLY_EARLIEST_TS, cEnd - chunkSec);
             try {
               const { bars } = await fetchCnbcBars(sym.cnbcSym || sym.ticker, "1H", formatCnbcTs(cStart, true), formatCnbcTs(cEnd, true), "UTC", signal);
-              const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC);
+              const { rows: parsed, minTs } = parseCnbcHourlyBars(bars, cur + HOUR_SEC, sym);
               for (const r of parsed) byTs.set(r[0], r);
               if (!parsed.length) {
                 emptyStreak++;
@@ -306,7 +318,7 @@
             }
           }
         }
-        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        rows = sanitizeHourlyRows(sym, Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k)));
       }
     } else if (sym.provider === "qq") {
       const vm = typeof sym.volMult === "number" ? sym.volMult : 100;
@@ -328,10 +340,10 @@
           const lo = Number.isFinite(l) && l > 0 ? Math.min(l, op, c) : Math.min(op, c);
           byTs.set(ts, [ts, op, hi, lo, c, Number.isFinite(v) && v >= 0 ? v * vm : 0]);
         }
-        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        rows = sanitizeHourlyRows(sym, Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k)));
         reachedExhausted = true;
       } else {
-        rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
+        rows = sanitizeHourlyRows(sym, Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k)));
       }
     } else {
       const targetBars = deepHistory ? 2600 : 850;

@@ -321,14 +321,19 @@
         if (overwrite) {
           store.put(rec);
         } else {
+          const sym = SYMBOL_BY_ID.get(rec.id);
           const getReq = store.get(rec.id);
           getReq.onsuccess = () => {
             const existing = getReq.result;
             let finalRec = rec;
-            if (existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
-              if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+            let existingRows = existing && Array.isArray(existing.rows) ? existing.rows : null;
+            if (existingRows && sym) {
+              existingRows = storeName === "daily" ? sanitizeDailyRows(sym, existingRows) : sanitizeHourlyRows(sym, existingRows);
+            }
+            if (existing && existingRows && existingRows.length && existing.histVer === rec.histVer) {
+              if (existingRows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
                 const merged = new Map();
-                for (const r of existing.rows) merged.set(r[0], r);
+                for (const r of existingRows) merged.set(r[0], r);
                 for (const r of rec.rows) merged.set(r[0], r);
                 const rowsOut = Array.from(merged.values()).sort(
                   storeName === "daily"
@@ -837,6 +842,176 @@
     };
   }
 
+  const _DOW_SAKAMOTO = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+  function dowFromIso(d) {
+    if (!d || d.length < 10) return -1;
+    const y = (d.charCodeAt(0) - 48) * 1000 + (d.charCodeAt(1) - 48) * 100 + (d.charCodeAt(2) - 48) * 10 + (d.charCodeAt(3) - 48);
+    const m = (d.charCodeAt(5) - 48) * 10 + (d.charCodeAt(6) - 48);
+    const day = (d.charCodeAt(8) - 48) * 10 + (d.charCodeAt(9) - 48);
+    if (m < 1 || m > 12 || day < 1 || day > 31) return -1;
+    const yy = m < 3 ? y - 1 : y;
+    return (yy + (yy >> 2) - Math.floor(yy / 100) + Math.floor(yy / 400) + _DOW_SAKAMOTO[m - 1] + day) % 7; // 0=Sun..6=Sat
+  }
+
+  const _US_DST_BOUNDS = new Map(); // year -> [startUtcSec, endUtcSec]
+  function _usDstBoundsForYear(y) {
+    let b = _US_DST_BOUNDS.get(y);
+    if (b) return b;
+    // US DST since 2007: 2nd Sunday of March 02:00 EST (07:00 UTC) -> 1st Sunday of November 02:00 EDT (06:00 UTC)
+    const mar1Wd = dowFromIso(`${y}-03-01`);
+    const mar2ndSun = 1 + ((7 - mar1Wd) % 7) + 7;
+    const nov1Wd = dowFromIso(`${y}-11-01`);
+    const nov1stSun = 1 + ((7 - nov1Wd) % 7);
+    const startSec = Math.floor(Date.UTC(y, 2, mar2ndSun, 7, 0, 0) / 1000);
+    const endSec = Math.floor(Date.UTC(y, 10, nov1stSun, 6, 0, 0) / 1000);
+    b = [startSec, endSec];
+    _US_DST_BOUNDS.set(y, b);
+    return b;
+  }
+
+  function usEtDowAndHour(tsSec) {
+    const approxY = 1970 + Math.floor(tsSec / 31556952);
+    let y = approxY;
+    const yrStart = Math.floor(Date.UTC(y, 0, 1) / 1000);
+    if (tsSec < yrStart) y--;
+    else if (tsSec >= Math.floor(Date.UTC(y + 1, 0, 1) / 1000)) y++;
+    const [dstStart, dstEnd] = _usDstBoundsForYear(y);
+    const offSec = (tsSec >= dstStart && tsSec < dstEnd) ? -4 * 3600 : -5 * 3600;
+    const localHr = Math.floor((tsSec + offSec) / 3600);
+    const hr = ((localHr % 24) + 24) % 24;
+    const dayNum = Math.floor(localHr / 24);
+    const wd = (((dayNum + 4) % 7) + 7) % 7; // 1970-01-01 was Thu (4); 0=Sun..6=Sat
+    return { wd, hr };
+  }
+
+  function isCrypto7dSym(sym) {
+    if (!sym) return false;
+    if (sym.crypto7d || sym.provider === "coinbase" || sym.provider === "index" || sym.id === "CRYPTO_FNG") return true;
+    const id = String(sym.id || "");
+    if (id.endsWith("-USD") || id.endsWith(".D")) return true;
+    return false;
+  }
+
+  function isDailyGhostRow(sym, row) {
+    if (!sym || isCrypto7dSym(sym) || !row) return false;
+    const d = String(row[0] || "");
+    if (d.length !== 10 || d.charCodeAt(4) !== 45 || d.charCodeAt(7) !== 45) return false;
+    const wd = dowFromIso(d);
+    if (wd < 0) return false;
+    const isWknd = wd === 0 || wd === 6;
+    const o = Number(row[1]), h = Number(row[2]), l = Number(row[3]), c = Number(row[4]);
+    const v = Number.isFinite(row[5]) ? Number(row[5]) : 0;
+    const tol = 1e-12 * Math.max(1, Math.abs(c));
+    const isFlat = Math.abs(h - l) <= tol && Math.abs(o - c) <= tol;
+    const m = (d.charCodeAt(5) - 48) * 10 + (d.charCodeAt(6) - 48);
+    const day = (d.charCodeAt(8) - 48) * 10 + (d.charCodeAt(9) - 48);
+    const isMajHol = (m === 12 && day === 25) || (m === 1 && day === 1);
+
+    // D1: Weekend flat zero-volume bars are always ghost bars on non-crypto symbols
+    if (isWknd && isFlat && v === 0) return true;
+    // D2: FX & Spot Metals (e.g. XAU/USD, EUR/USD) are strictly Mon-Fri (drop Sat/Sun duplicates & Dec 25 / Jan 1 flat V=0)
+    if (sym.kind === "fx") {
+      if (isWknd) return true;
+      if (isMajHol && isFlat && v === 0) return true;
+      return false;
+    }
+    // D3: Non-crypto Indices (e.g. .DXY, .GDM, .SPX) never trade on Sat/Sun
+    if (sym.kind === "stock_idx") {
+      if (isWknd) return true;
+      if (isMajHol && isFlat && v === 0) return true;
+      return false;
+    }
+    // D4: US Stocks/ETFs never trade on Sat/Sun or NYSE full holidays with V=0 (preserves Sun-Thu foreign collisions with real volume)
+    if (sym.kind === "stock" && sym.market === "us") {
+      if (v === 0 && (isWknd || (typeof usNyseRegCloseMins === "function" && usNyseRegCloseMins(d) === 0))) return true;
+      return false;
+    }
+    // D5: HK stocks never trade on weekends; CN stocks never traded on weekends since 1995 (1991-1993 SZ had real Sat sessions)
+    if (sym.kind === "stock" && sym.market === "hk") {
+      return isWknd;
+    }
+    if (sym.kind === "stock" && sym.market === "cn") {
+      return isWknd && (d >= "1995-01-01" || v === 0);
+    }
+    // D6: Futures — US CME/ICE (volUnit="ct") drop Sat/Sun & holiday V=0/tiny-flat; non-US (LME/ASX/OSE) keep non-flat Fri-shift Sat
+    if (sym.kind === "fut") {
+      if (sym.volUnit === "ct") {
+        if (isWknd) return true;
+        if (isMajHol && (v === 0 || (isFlat && v <= 50))) return true;
+      } else if (isMajHol && isFlat && v === 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function sanitizeDailyRows(sym, rows) {
+    if (!sym || isCrypto7dSym(sym) || !Array.isArray(rows) || !rows.length) return rows;
+    let firstBad = -1;
+    for (let i = 0; i < rows.length; i++) {
+      if (isDailyGhostRow(sym, rows[i])) { firstBad = i; break; }
+    }
+    if (firstBad < 0) return rows;
+    const out = rows.slice(0, firstBad);
+    for (let i = firstBad + 1; i < rows.length; i++) {
+      if (!isDailyGhostRow(sym, rows[i])) out.push(rows[i]);
+    }
+    return out.length ? out : rows;
+  }
+
+  function isHourlyGhostRow(sym, row) {
+    if (!sym || isCrypto7dSym(sym) || !row) return false;
+    const tsSec = Number(row[0]);
+    if (!Number.isFinite(tsSec) || tsSec <= 0) return false;
+    const o = Number(row[1]), h = Number(row[2]), l = Number(row[3]), c = Number(row[4]);
+    const v = Number.isFinite(row[5]) ? Number(row[5]) : 0;
+    const tol = 1e-12 * Math.max(1, Math.abs(c));
+    const isFlat = Math.abs(h - l) <= tol && Math.abs(o - c) <= tol;
+    if (!isFlat) return false;
+
+    // H2: HK & CN stocks in Asia/Shanghai (fixed UTC+8) — never open on Saturday or Sunday
+    if (sym.kind === "stock" && (sym.market === "hk" || sym.market === "cn")) {
+      const cstDay = Math.floor((tsSec + 8 * 3600) / 86400);
+      const cstWd = (((cstDay + 4) % 7) + 7) % 7;
+      return cstWd === 0 || cstWd === 6;
+    }
+
+    const { wd: etWd, hr: etHr } = usEtDowAndHour(tsSec);
+    // H1: US stocks/ETFs closed Fri 20:00 ET -> Sun 20:00 ET (drop flat Sat & Sun < 20:00 ET)
+    if (sym.kind === "stock" && sym.market === "us") {
+      return etWd === 6 || (etWd === 0 && etHr < 20);
+    }
+    // H3: FX & Spot Metals closed Fri 17:00 ET -> Sun 17:00 ET
+    if (sym.kind === "fx") {
+      return etWd === 6 || (etWd === 0 && etHr < 17) || (etWd === 5 && etHr >= 17 && v === 0);
+    }
+    // H4: Futures closed Fri 17:00 ET -> Sun 17:00 ET (+ CME 17:00 ET daily maintenance flat tiny-vol ticks)
+    if (sym.kind === "fut") {
+      if (v <= 10 && (etWd === 6 || (etWd === 0 && etHr < 17) || (etWd === 5 && etHr >= 17))) return true;
+      if (sym.volUnit === "ct" && etHr === 17 && v <= 10) return true;
+      return false;
+    }
+    // H5: Non-crypto indices flat V=0 on Sat & Sun < 18:00 ET
+    if (sym.kind === "stock_idx") {
+      return v === 0 && (etWd === 6 || (etWd === 0 && etHr < 18));
+    }
+    return false;
+  }
+
+  function sanitizeHourlyRows(sym, rows) {
+    if (!sym || isCrypto7dSym(sym) || !Array.isArray(rows) || !rows.length) return rows;
+    let firstBad = -1;
+    for (let i = 0; i < rows.length; i++) {
+      if (isHourlyGhostRow(sym, rows[i])) { firstBad = i; break; }
+    }
+    if (firstBad < 0) return rows;
+    const out = rows.slice(0, firstBad);
+    for (let i = firstBad + 1; i < rows.length; i++) {
+      if (!isHourlyGhostRow(sym, rows[i])) out.push(rows[i]);
+    }
+    return out.length ? out : rows;
+  }
+
   function hasFuturesDailyGhostInfection(sym, rows) {
     if (!sym || sym.kind !== "fut" || sym.crypto7d || sym.volUnit !== "ct" || !Array.isArray(rows) || rows.length < 10) return false;
     const start = Math.max(0, rows.length - 120);
@@ -844,8 +1019,8 @@
     for (let i = start; i < rows.length; i++) {
       const d = String(rows[i] && rows[i][0] || "");
       if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-      const y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)), day = Number(d.slice(8, 10));
-      const wd = new Date(Date.UTC(y, m - 1, day)).getUTCDay();
+      const wd = dowFromIso(d);
+      const m = Number(d.slice(5, 7)), day = Number(d.slice(8, 10));
       if (wd === 0 || wd === 6 || (m === 12 && day === 25) || (m === 1 && day === 1)) {
         ghostHits++;
         if (ghostHits >= 2) return true;
@@ -853,6 +1028,8 @@
     }
     return false;
   }
+  window.__mtgSanitizeDailyRows = sanitizeDailyRows;
+  window.__mtgSanitizeHourlyRows = sanitizeHourlyRows;
 
   function flushIdbSave(storeName, symId) {
     const key = `${storeName}:${symId}`;
@@ -866,18 +1043,21 @@
     let rec = null;
     if (storeName === "daily") {
       if (!st.daily.length) return;
+      const cleanDaily = sanitizeDailyRows(sym, st.daily);
       rec = {
         id: symId,
-        rows: st.daily,
+        rows: cleanDaily,
         altFixes: st.dailyAltFixes && st.dailyAltFixes.size ? Array.from(st.dailyAltFixes.entries()) : undefined,
         fullyLoaded: st.dailyFullyLoaded,
         histVer: dailyHistVerFor(sym),
         savedMs: Date.now(),
+        overwrite: cleanDaily.length < st.daily.length || undefined,
       };
     } else {
       if (!st.hourly.length) return;
-      const rows = st.hourly.length > IDB_MAX_HOURLY_ROWS ? st.hourly.slice(st.hourly.length - IDB_MAX_HOURLY_ROWS) : st.hourly;
-      const trimmed = rows.length < st.hourly.length;
+      const cleanHourly = sanitizeHourlyRows(sym, st.hourly);
+      const rows = cleanHourly.length > IDB_MAX_HOURLY_ROWS ? cleanHourly.slice(cleanHourly.length - IDB_MAX_HOURLY_ROWS) : cleanHourly;
+      const trimmed = rows.length < cleanHourly.length;
       rec = {
         id: symId,
         rows,
@@ -887,6 +1067,7 @@
         exhausted: trimmed ? false : st.hourlyExhausted,
         histVer: hourlyHistVerFor(sym),
         savedMs: Date.now(),
+        overwrite: cleanHourly.length < st.hourly.length || undefined,
       };
     }
     openCandleDb().then((db) => {
@@ -900,10 +1081,14 @@
           const existing = getReq.result;
           let finalRec = rec;
           const existingInfected = storeName === "daily" && existing && hasFuturesDailyGhostInfection(sym, existing.rows);
-          if (!existingInfected && existing && Array.isArray(existing.rows) && existing.rows.length && existing.histVer === rec.histVer) {
-            if (existing.rows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
+          let existingRows = existing && Array.isArray(existing.rows) ? existing.rows : null;
+          if (existingRows && !existingInfected) {
+            existingRows = storeName === "daily" ? sanitizeDailyRows(sym, existingRows) : sanitizeHourlyRows(sym, existingRows);
+          }
+          if (!existingInfected && existing && existingRows && existingRows.length && existing.histVer === rec.histVer) {
+            if (existingRows.length > rec.rows.length && !rec.fullyLoaded && !rec.exhausted) {
               const merged = new Map();
-              for (const r of existing.rows) merged.set(r[0], r);
+              for (const r of existingRows) merged.set(r[0], r);
               for (const r of rec.rows) merged.set(r[0], r);
               const rowsOut = Array.from(merged.values()).sort(storeName === "daily" ? (a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0) : (a, b) => a[0] - b[0]);
               finalRec = {
@@ -995,11 +1180,20 @@
           (!requireVer || srvRec.histVer === wantVer) &&
           !hasFuturesDailyGhostInfection(sym, srvRec.rows)
         ) {
-          rec = srvRec;
-          idbPutRawRecord("daily", srvRec, forceReplaceIdb);
+          const cleanSrv = sanitizeDailyRows(sym, srvRec.rows);
+          const srvStripped = cleanSrv.length < srvRec.rows.length;
+          rec = srvStripped ? { ...srvRec, rows: cleanSrv } : srvRec;
+          idbPutRawRecord("daily", rec, forceReplaceIdb || srvStripped);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+      const sanitizedDaily = sanitizeDailyRows(sym, rec.rows);
+      if (sanitizedDaily.length < rec.rows.length) {
+        rec = { ...rec, rows: sanitizedDaily };
+        idbPutRawRecord("daily", rec, true);
+        if (serverSyncEnabled) serverPutCandleRecord("daily", { ...rec, overwrite: true });
+        if (typeof scheduleSymbolIndicatorSave === "function") scheduleSymbolIndicatorSave(symId, "daily", rec);
+      }
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recFull = Boolean(rec.fullyLoaded) && rec.histVer === wantVer;
       let addedAlt = 0;
@@ -1063,11 +1257,20 @@
       if ((!rec || !Array.isArray(rec.rows) || !rec.rows.length) && serverSyncEnabled) {
         const srvRec = await serverGetCandleRecord("hourly", symId);
         if (srvRec && Array.isArray(srvRec.rows) && srvRec.rows.length && (!requireHVer || srvRec.histVer === wantHVer)) {
-          rec = srvRec;
-          idbPutRawRecord("hourly", srvRec, requireHVer);
+          const cleanSrvH = sanitizeHourlyRows(sym, srvRec.rows);
+          const srvHStripped = cleanSrvH.length < srvRec.rows.length;
+          rec = srvHStripped ? { ...srvRec, rows: cleanSrvH } : srvRec;
+          idbPutRawRecord("hourly", rec, requireHVer || srvHStripped);
         }
       }
       if (!rec || !Array.isArray(rec.rows) || !rec.rows.length) return false;
+      const sanitizedHourly = sanitizeHourlyRows(sym, rec.rows);
+      if (sanitizedHourly.length < rec.rows.length) {
+        rec = { ...rec, rows: sanitizedHourly };
+        idbPutRawRecord("hourly", rec, true);
+        if (serverSyncEnabled) serverPutCandleRecord("hourly", { ...rec, overwrite: true });
+        if (typeof scheduleSymbolIndicatorSave === "function") scheduleSymbolIndicatorSave(symId, "hourly", rec);
+      }
       const isAct = activeSymbol && activeSymbol.id === symId;
       const recEarliest = Number.isFinite(rec.earliestTs) ? rec.earliestTs : rec.rows[0][0];
       const recLatest = Number.isFinite(rec.latestTs) ? rec.latestTs : rec.rows[rec.rows.length - 1][0];
