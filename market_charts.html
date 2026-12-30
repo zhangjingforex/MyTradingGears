@@ -1931,11 +1931,63 @@
   .wl-pop-sync.ok .wl-pop-sync-dot { background: var(--up); }
   .wl-pop-sync.warn .wl-pop-sync-dot { background: #d97706; }
   .wl-pop-sync.err .wl-pop-sync-dot { background: var(--down); }
-  .state-pop { min-width: 248px; max-width: 292px; padding-bottom: 4px; }
+  .state-pop { min-width: 262px; max-width: 316px; padding-bottom: 4px; }
   .state-pop-desc {
     padding: 0 10px 6px;
     font-size: 11px;
     line-height: 1.35;
+    color: var(--muted);
+  }
+  .state-srv-path {
+    padding: 0 10px 4px;
+    font-size: 10.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .state-srv-edit {
+    padding: 4px 10px 2px;
+  }
+  .state-srv-edit[hidden] { display: none; }
+  .state-srv-path-in {
+    width: 100%;
+    box-sizing: border-box;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 11px;
+  }
+  .state-srv-path-in:focus {
+    outline: none;
+    border-color: #0284c7;
+  }
+  .state-srv-edit .wl-pop-io {
+    padding: 5px 0 2px;
+  }
+  .tv-sync-desc {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+    padding: 2px 2px 10px;
+  }
+  .tv-sync-meta {
+    font-size: 12px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tv-sync-meta-sub {
+    font-size: 11px;
     color: var(--muted);
   }
   .state-btn-dot {
@@ -5842,6 +5894,20 @@
               <div class="pop-hdr">Data &amp; Backup (user_state.json)</div>
               <div class="state-pop-desc">Includes watchlists, notes, drawings, alerts, and chart settings.</div>
               <div class="wl-pop-sync" id="state-sync-row"><span class="wl-pop-sync-dot" aria-hidden="true"></span><span class="wl-pop-sync-txt">Saved in browser only</span></div>
+              <div id="state-srv-sec" hidden>
+                <div class="pop-sep"></div>
+                <div class="pop-hdr">Cross-device file sync (Drive / Syncthing)</div>
+                <div class="state-srv-path mono" id="state-srv-path" title=""></div>
+                <div class="wl-pop-io" id="state-srv-row"></div>
+                <div class="state-srv-edit" id="state-srv-edit" hidden>
+                  <input type="text" id="state-srv-path-in" class="state-srv-path-in mono" placeholder="/path/to/Drive/user_state.json" aria-label="Synced user_state.json path">
+                  <div class="wl-pop-io">
+                    <button type="button" class="db-btn active" id="state-srv-apply-link" title="Link and load existing synced user_state.json">Link</button>
+                    <button type="button" class="db-btn" id="state-srv-apply-new" title="Create or overwrite synced user_state.json with current state">Create</button>
+                    <button type="button" class="db-btn" id="state-srv-cancel">Cancel</button>
+                  </div>
+                </div>
+              </div>
               <div id="state-fsa-sec" hidden>
                 <div class="pop-sep"></div>
                 <div class="pop-hdr">Auto-save to local file</div>
@@ -31833,7 +31899,9 @@ ZYN|PTL LTD (Class A)|Q</script>
   const _srvInit = window.__SERVER_STATE__ && typeof window.__SERVER_STATE__ === "object" ? window.__SERVER_STATE__ : null;
   try { delete window.__SERVER_STATE__; } catch (_) {}
   const serverSyncEnabled = Boolean(_srvInit);
-  const serverStateFile = (_srvInit && typeof _srvInit.file === "string" && _srvInit.file) || "user_state.json";
+  let serverStateFile = (_srvInit && typeof _srvInit.file === "string" && _srvInit.file) || "user_state.json";
+  let serverStatePath = (_srvInit && typeof _srvInit.path === "string" && _srvInit.path) || "";
+  let serverStateIsCustom = Boolean(_srvInit && _srvInit.isCustom);
   let serverStateRev = _srvInit && Number.isFinite(Number(_srvInit.rev)) ? Number(_srvInit.rev) : 0;
   let serverSyncStatus = serverSyncEnabled ? "ok" : "local";
   let serverPendingPatch = null;
@@ -31843,19 +31911,35 @@ ZYN|PTL LTD (Class A)|Q</script>
   let serverFlushInFlight = false;
   let serverWarnedMs = 0;
 
-  // Optional pure-file:// auto-save via Chrome File System Access API (persists handle in IndexedDB)
+  // Optional auto-save & cross-device synced file via Chrome File System Access API (Desktop file://)
+  // or Android Storage Access Framework persistent URI (Google Drive / Syncthing / local folder).
   const FSA_IDB_NAME = "tv_file_sync_v1";
   const FSA_IDB_STORE = "handles";
   const FSA_IDB_KEY = "stateFile";
+  const SYNC_FILE_BASE_KEY = "tv.syncFileBase";
+  const SYNC_FILE_META_KEY = "tv.syncFileMeta";
   const hasFsaSupport = () => typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function";
+  const hasAndroidSafSync = () => {
+    try {
+      const br = window.MyTradingGearsAndroid;
+      return Boolean(br && typeof br.pickLinkedStateFile === "function" && typeof br.readLinkedStateFile === "function" && typeof br.writeLinkedStateFile === "function");
+    } catch (_) {
+      return false;
+    }
+  };
+  const hasLinkedFileSupport = () => hasAndroidSafSync() || hasFsaSupport();
+  let linkedFileMode = "none"; // "none" | "fsa" | "android"
   let linkedFileHandle = null;
   let linkedFileName = "";
   let linkedFileStatus = "none"; // "none" | "ok" | "prompt" | "err"
+  let linkedFileReadOnly = false;
   let linkedFileTimer = null;
   let linkedFileInFlight = false;
   let linkedFilePending = false;
   let linkedFileDirtyBeforeReconnect = false;
   let linkedFileLastSavedStateJson = "";
+  let linkedFileLastHash = "";
+  let linkedFileLastSyncMs = 0;
   let linkedFileWarnedMs = 0;
   let _onScheduleLinkedFileSave = null;
   let _onSyncFsaUi = null;
@@ -31925,13 +32009,23 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
   function getSyncStatusMeta() {
     if (serverSyncEnabled) {
-      if (serverSyncStatus === "ok") return { cls: "ok", text: `Auto-saved to ${serverStateFile}` };
+      if (serverSyncStatus === "ok") {
+        return {
+          cls: "ok",
+          text: serverStateIsCustom ? `Synced file: ${serverStateFile}` : `Auto-saved to ${serverStateFile}`,
+        };
+      }
       if (serverSyncStatus === "err") return { cls: "err", text: "Server disconnected (browser only)" };
       return { cls: "", text: "Saved in browser only" };
     }
-    if (linkedFileStatus === "ok" && linkedFileName) return { cls: "ok", text: `Auto-saved to ${linkedFileName}` };
+    if (linkedFileStatus === "ok" && linkedFileName) {
+      return {
+        cls: linkedFileReadOnly ? "warn" : "ok",
+        text: linkedFileReadOnly ? `Synced (read-only): ${linkedFileName}` : `Auto-synced to ${linkedFileName}`,
+      };
+    }
     if (linkedFileStatus === "prompt" && linkedFileName) return { cls: "warn", text: `Reconnect ${linkedFileName}` };
-    if (linkedFileStatus === "err") return { cls: "err", text: "Auto-save paused (browser only)" };
+    if (linkedFileStatus === "err") return { cls: "err", text: "Auto-sync paused (local only)" };
     return { cls: "", text: "Saved in browser only" };
   }
   function syncServerStatusUi() {
@@ -32380,6 +32474,23 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Includes watchlists, notes, drawings, alerts, and chart settings.": "包含自选列表、笔记、画线、预警及图表设置。",
     "Saved in browser only": "仅保存在浏览器本地",
     "Auto-save to local file": "自动保存到本地文件",
+    "Cross-device file sync (Drive / Syncthing)": "跨设备文件同步 (Drive / Syncthing)",
+    "Auto-Sync File (Drive / Syncthing)": "自动同步文件 (Drive / Syncthing)",
+    "Auto-Sync File": "自动同步文件",
+    "Link Existing File\u2026": "关联已有文件…",
+    "Create New Synced File\u2026": "新建同步文件…",
+    "Change File\u2026": "更换文件…",
+    "Sync Now": "立即同步",
+    "Unlink Synced File": "取消文件同步",
+    "Link File\u2026": "关联文件…",
+    "New File\u2026": "新建文件…",
+    "Path\u2026": "路径…",
+    "Default": "默认",
+    "Link": "关联",
+    "Create": "创建",
+    "Synced": "已同步",
+    "Read-only": "只读",
+    "Off": "未开启",
     "Manual backup": "手动备份",
     "Export\u2026": "导出…",
     "Import\u2026": "导入…",
@@ -41710,6 +41821,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     lastBaseSnap = null;
     resize();
     if (typeof scheduleAndroidOverviewDraw === "function") scheduleAndroidOverviewDraw();
+    if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
+    if (typeof pollServerStateIfChanged === "function") pollServerStateIfChanged();
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => {
         if (!document.hidden && (baseDirty || !lastBaseSnap || width <= 0 || height <= 0)) resize();
@@ -59239,6 +59352,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     } else {
       reconcileStorageKeys();
       pollServerStateIfChanged();
+      if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
       if (!IS_EMBED && adjDiv && utcTodayIso() !== divLastSweepDate) {
         triggerDailyDividendRefresh();
       }
@@ -59262,7 +59376,11 @@ ZYN|PTL LTD (Class A)|Q</script>
   window.addEventListener("offline", stopWatchlistLive);
   window.addEventListener("pagehide", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); stopWatchlistLive(); });
   window.addEventListener("beforeunload", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); stopWatchlistLive(); });
-  window.addEventListener("focus", () => { reconcileStorageKeys(); pollServerStateIfChanged(); });
+  window.addEventListener("focus", () => {
+    reconcileStorageKeys();
+    pollServerStateIfChanged();
+    if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
+  });
   window.addEventListener("storage", (e) => {
     if (!e || e.key === null) reconcileStorageKeys();
     else {
@@ -61628,6 +61746,9 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (!data || !Number.isFinite(Number(data.rev)) || Number(data.rev) === serverStateRev) return;
       if (serverFlushInFlight || hasPendingServerWork() || serverDirtyKeys.size) return;
       serverStateRev = Number(data.rev);
+      if (typeof data.file === "string" && data.file) serverStateFile = data.file;
+      if (typeof data.path === "string" && data.path) serverStatePath = data.path;
+      if (typeof data.isCustom === "boolean") serverStateIsCustom = data.isCustom;
       if (data.exists && data.state && typeof data.state === "object") {
         for (const k of SERVER_PERSISTED_KEYS) {
           try {
@@ -61638,10 +61759,301 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
         reconcileStorageKeys();
       }
+      syncServerStatusUi();
     } catch (_) {
     } finally {
       serverPollInFlight = false;
     }
+  }
+
+  // Deterministic sorted-key JSON serialization so Python (sort_keys=True) and JS produce identical hashes.
+  function stableStringify(val) {
+    if (val === null || typeof val !== "object") return JSON.stringify(val);
+    if (Array.isArray(val)) {
+      let out = "[";
+      for (let i = 0; i < val.length; i++) {
+        if (i > 0) out += ",";
+        const item = val[i];
+        out += item === undefined ? "null" : stableStringify(item);
+      }
+      return out + "]";
+    }
+    const keys = Object.keys(val).sort();
+    let out = "{";
+    let first = true;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const v = val[k];
+      if (v === undefined) continue;
+      if (!first) out += ",";
+      first = false;
+      out += JSON.stringify(k) + ":" + stableStringify(v);
+    }
+    return out + "}";
+  }
+
+  function extractPersistedStateDict(rawObj) {
+    if (!rawObj || typeof rawObj !== "object" || Array.isArray(rawObj)) return {};
+    const src = rawObj.state && typeof rawObj.state === "object" && !Array.isArray(rawObj.state) ? rawObj.state : rawObj;
+    const out = {};
+    for (const [k, rawVal] of Object.entries(src)) {
+      if (!SERVER_PERSISTED_KEYS.has(k)) continue;
+      let val = rawVal;
+      if (typeof val === "string") {
+        try { val = JSON.parse(val); } catch (_) {}
+      }
+      out[k] = val;
+    }
+    return out;
+  }
+
+  const MERGEABLE_SYNC_DICT_KEYS = new Set([
+    "tv.maPeriods", "tv.ind", "tv.paneFracs", "tv.paneMin", "tv.proj",
+  ]);
+
+  function mergeDrawingArrays3Way(baseArr, localArr, remoteArr, preferRemote) {
+    const bList = Array.isArray(baseArr) ? baseArr : [];
+    const lList = Array.isArray(localArr) ? localArr : [];
+    const rList = Array.isArray(remoteArr) ? remoteArr : [];
+    const bMap = new Map();
+    const lMap = new Map();
+    const rMap = new Map();
+    const order = [];
+    const seen = new Set();
+    const addOrd = (id) => { if (id && !seen.has(id)) { seen.add(id); order.push(id); } };
+    for (const d of bList) if (d && d.id) bMap.set(d.id, d);
+    for (const d of lList) if (d && d.id) { lMap.set(d.id, d); addOrd(d.id); }
+    for (const d of rList) if (d && d.id) { rMap.set(d.id, d); addOrd(d.id); }
+    const out = [];
+    for (const id of order) {
+      const b = bMap.get(id);
+      const l = lMap.get(id);
+      const r = rMap.get(id);
+      if (l && r) {
+        const lJ = stableStringify(l), rJ = stableStringify(r);
+        if (lJ === rJ) { out.push(l); continue; }
+        const bJ = b ? stableStringify(b) : "";
+        if (b && lJ === bJ) { out.push(r); continue; }
+        if (b && rJ === bJ) { out.push(l); continue; }
+        out.push(preferRemote ? r : l);
+      } else if (l && !r) {
+        // Keep if newly added locally or modified locally vs base; drop if deleted remotely without local edit
+        if (!b || stableStringify(l) !== stableStringify(b)) out.push(l);
+      } else if (!l && r) {
+        // Keep if newly added remotely or modified remotely vs base; drop if deleted locally without remote edit
+        if (!b || stableStringify(r) !== stableStringify(b)) out.push(r);
+      }
+    }
+    return out;
+  }
+
+  function mergeFlatDict3Way(baseObj, localObj, remoteObj, preferRemote) {
+    const b = baseObj && typeof baseObj === "object" && !Array.isArray(baseObj) ? baseObj : {};
+    const l = localObj && typeof localObj === "object" && !Array.isArray(localObj) ? localObj : {};
+    const r = remoteObj && typeof remoteObj === "object" && !Array.isArray(remoteObj) ? remoteObj : {};
+    const allKeys = new Set([...Object.keys(b), ...Object.keys(l), ...Object.keys(r)]);
+    const out = {};
+    for (const k of allKeys) {
+      const hasB = Object.prototype.hasOwnProperty.call(b, k);
+      const hasL = Object.prototype.hasOwnProperty.call(l, k);
+      const hasR = Object.prototype.hasOwnProperty.call(r, k);
+      const lEqR = hasL === hasR && (!hasL || stableStringify(l[k]) === stableStringify(r[k]));
+      if (lEqR) { if (hasL) out[k] = l[k]; continue; }
+      const lEqB = hasL === hasB && (!hasL || stableStringify(l[k]) === stableStringify(b[k]));
+      const rEqB = hasR === hasB && (!hasR || stableStringify(r[k]) === stableStringify(b[k]));
+      if (lEqB) { if (hasR) out[k] = r[k]; continue; }
+      if (rEqB) { if (hasL) out[k] = l[k]; continue; }
+      if (preferRemote) { if (hasR) out[k] = r[k]; }
+      else { if (hasL) out[k] = l[k]; }
+    }
+    return out;
+  }
+
+  function mergeWatchlistItems3Way(bItems, lItems, rItems) {
+    const bSet = new Set(Array.isArray(bItems) ? bItems : []);
+    const lArr = Array.isArray(lItems) ? lItems : [];
+    const rArr = Array.isArray(rItems) ? rItems : [];
+    const lSet = new Set(lArr);
+    const rSet = new Set(rArr);
+    const out = [];
+    const seen = new Set();
+    // Preserve local order, dropping items explicitly removed remotely (present in base, absent in remote)
+    for (const sym of lArr) {
+      if (seen.has(sym)) continue;
+      if (bSet.has(sym) && !rSet.has(sym)) continue;
+      seen.add(sym);
+      out.push(sym);
+    }
+    // Append newly added remote items (not in base and not already present locally)
+    for (const sym of rArr) {
+      if (seen.has(sym)) continue;
+      if (!bSet.has(sym) && !lSet.has(sym)) {
+        seen.add(sym);
+        out.push(sym);
+      }
+    }
+    return out;
+  }
+
+  function mergeWatchlists3Way(baseWl, localWl, remoteWl, preferRemote) {
+    const bLists = baseWl && Array.isArray(baseWl.lists) ? baseWl.lists : [];
+    const lLists = localWl && Array.isArray(localWl.lists) ? localWl.lists : [];
+    const rLists = remoteWl && Array.isArray(remoteWl.lists) ? remoteWl.lists : [];
+    const bMap = new Map(bLists.filter((x) => x && x.id).map((x) => [x.id, x]));
+    const lMap = new Map(lLists.filter((x) => x && x.id).map((x) => [x.id, x]));
+    const rMap = new Map(rLists.filter((x) => x && x.id).map((x) => [x.id, x]));
+    const order = [];
+    const seen = new Set();
+    const addOrd = (id) => { if (id && !seen.has(id)) { seen.add(id); order.push(id); } };
+    for (const x of lLists) if (x && x.id) addOrd(x.id);
+    for (const x of rLists) if (x && x.id) addOrd(x.id);
+    const mergedLists = [];
+    for (const id of order) {
+      const b = bMap.get(id), l = lMap.get(id), r = rMap.get(id);
+      if (l && r) {
+        const lJ = stableStringify(l), rJ = stableStringify(r);
+        if (lJ === rJ) { mergedLists.push(l); continue; }
+        const bJ = b ? stableStringify(b) : "";
+        if (b && lJ === bJ) { mergedLists.push(r); continue; }
+        if (b && rJ === bJ) { mergedLists.push(l); continue; }
+        const name = (b && l.name === b.name) ? r.name : (b && r.name === b.name) ? l.name : (preferRemote ? r.name : l.name);
+        const items = mergeWatchlistItems3Way(b && b.items, l.items, r.items);
+        mergedLists.push({ ...(preferRemote ? r : l), id, name, items });
+      } else if (l && !r) {
+        if (!b || stableStringify(l) !== stableStringify(b)) mergedLists.push(l);
+      } else if (!l && r) {
+        if (!b || stableStringify(r) !== stableStringify(b)) mergedLists.push(r);
+      }
+    }
+    const basePref = preferRemote ? (remoteWl || localWl || {}) : (localWl || remoteWl || {});
+    const validIds = new Set(mergedLists.map((x) => x.id));
+    const activeId = validIds.has(basePref.activeId)
+      ? basePref.activeId
+      : (mergedLists[0] ? mergedLists[0].id : "");
+    return {
+      ...basePref,
+      activeId,
+      lists: mergedLists,
+      seeded: Boolean((localWl && localWl.seeded) || (remoteWl && remoteWl.seeded)),
+    };
+  }
+
+  function mergeSyncedStates(baseState, localState, remoteState, localMs = 0, remoteMs = 0) {
+    const base = baseState && typeof baseState === "object" ? baseState : {};
+    const local = localState && typeof localState === "object" ? localState : {};
+    const remote = remoteState && typeof remoteState === "object" ? remoteState : {};
+    const preferRemote = Number(remoteMs || 0) > Number(localMs || 0);
+    const merged = {};
+    for (const k of SERVER_PERSISTED_KEYS) {
+      const hasB = Object.prototype.hasOwnProperty.call(base, k);
+      const hasL = Object.prototype.hasOwnProperty.call(local, k);
+      const hasR = Object.prototype.hasOwnProperty.call(remote, k);
+      if (!hasL && !hasR) continue;
+      const lEqR = hasL === hasR && (!hasL || stableStringify(local[k]) === stableStringify(remote[k]));
+      if (lEqR) { if (hasL) merged[k] = local[k]; continue; }
+      const lEqB = hasL === hasB && (!hasL || stableStringify(local[k]) === stableStringify(base[k]));
+      const rEqB = hasR === hasB && (!hasR || stableStringify(remote[k]) === stableStringify(base[k]));
+      if (lEqB) { if (hasR) merged[k] = remote[k]; continue; }
+      if (rEqB) { if (hasL) merged[k] = local[k]; continue; }
+      // Both local and remote modified key `k` since last sync
+      if (k === "tv.drawings" && hasL && hasR) {
+        const bObj = hasB && base[k] && typeof base[k] === "object" ? base[k] : {};
+        const lObj = local[k] && typeof local[k] === "object" ? local[k] : {};
+        const rObj = remote[k] && typeof remote[k] === "object" ? remote[k] : {};
+        const syms = new Set([...Object.keys(bObj), ...Object.keys(lObj), ...Object.keys(rObj)]);
+        const outDraw = {};
+        for (const sid of syms) {
+          const arr = mergeDrawingArrays3Way(bObj[sid], lObj[sid], rObj[sid], preferRemote);
+          if (arr.length) outDraw[sid] = arr;
+        }
+        merged[k] = outDraw;
+      } else if (k === "tv.watchlists" && hasL && hasR) {
+        merged[k] = mergeWatchlists3Way(hasB ? base[k] : null, local[k], remote[k], preferRemote);
+      } else if (MERGEABLE_SYNC_DICT_KEYS.has(k) && hasL && hasR) {
+        merged[k] = mergeFlatDict3Way(hasB ? base[k] : null, local[k], remote[k], preferRemote);
+      } else if (preferRemote) {
+        if (hasR) merged[k] = remote[k];
+      } else {
+        if (hasL) merged[k] = local[k];
+      }
+    }
+    return merged;
+  }
+  window.__mtgMergeSyncedStates = mergeSyncedStates;
+
+  function loadSyncFileBaseState() {
+    try {
+      const raw = window.localStorage.getItem(SYNC_FILE_BASE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch (_) { return null; }
+  }
+  function saveSyncFileBaseState(stateObj, metaPatch = null) {
+    try {
+      if (!stateObj) {
+        window.localStorage.removeItem(SYNC_FILE_BASE_KEY);
+        window.localStorage.removeItem(SYNC_FILE_META_KEY);
+        return;
+      }
+      window.localStorage.setItem(SYNC_FILE_BASE_KEY, stableStringify(stateObj));
+      if (metaPatch && typeof metaPatch === "object") {
+        const cur = loadSyncFileMeta();
+        window.localStorage.setItem(SYNC_FILE_META_KEY, JSON.stringify({ ...cur, ...metaPatch }));
+      }
+    } catch (_) {}
+  }
+  function loadSyncFileMeta() {
+    try {
+      const raw = window.localStorage.getItem(SYNC_FILE_META_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_) { return {}; }
+  }
+
+  // Android SAF async request bridge
+  let _androidSafReqSeq = 0;
+  const _androidSafWaiters = new Map();
+  window.__mtgOnAndroidStateFileResult = (reqId, jsonStr) => {
+    const entry = _androidSafWaiters.get(reqId);
+    if (!entry) return;
+    _androidSafWaiters.delete(reqId);
+    if (entry.timer) clearTimeout(entry.timer);
+    let parsed = { ok: false, error: "bad_response" };
+    try { parsed = JSON.parse(String(jsonStr || "{}")); } catch (_) {}
+    entry.resolve(parsed);
+  };
+  function androidSafRequest(methodName, args = [], timeoutMs = 20000) {
+    return new Promise((resolve) => {
+      const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : (window.MyTradingGearsAndroid || null);
+      if (!br || typeof br[methodName] !== "function") {
+        resolve({ ok: false, error: "bridge_unavailable" });
+        return;
+      }
+      const reqId = `sf_${Date.now()}_${++_androidSafReqSeq}`;
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            if (_androidSafWaiters.delete(reqId)) resolve({ ok: false, error: "timeout" });
+          }, timeoutMs)
+        : null;
+      _androidSafWaiters.set(reqId, { resolve, timer });
+      try {
+        br[methodName](reqId, ...args);
+      } catch (err) {
+        if (_androidSafWaiters.delete(reqId)) {
+          if (timer) clearTimeout(timer);
+          resolve({ ok: false, error: String(err && err.message || "invoke_failed") });
+        }
+      }
+    });
+  }
+  function getAndroidLinkedInfoSync() {
+    try {
+      const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : (window.MyTradingGearsAndroid || null);
+      if (!br || typeof br.getLinkedStateFileInfo !== "function") return null;
+      const parsed = JSON.parse(String(br.getLinkedStateFileInfo() || "{}"));
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) { return null; }
   }
 
   function buildPersistedStatePayload() {
@@ -61681,81 +62093,263 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function applyImportedSettingsObj(rawObj, opts = null) {
     if (!rawObj || typeof rawObj !== "object" || Array.isArray(rawObj)) return 0;
-    const src = rawObj.state && typeof rawObj.state === "object" && !Array.isArray(rawObj.state) ? rawObj.state : rawObj;
-    const imported = {};
-    for (const [k, rawVal] of Object.entries(src)) {
-      if (!SERVER_PERSISTED_KEYS.has(k)) continue;
-      let val = rawVal;
-      if (typeof val === "string") {
-        try { val = JSON.parse(val); } catch (_) {}
-      }
-      imported[k] = val;
-    }
+    const imported = extractPersistedStateDict(rawObj);
     const keys = Object.keys(imported);
     if (!keys.length) return 0;
     const skipFileSave = Boolean(opts && opts.skipFileSave);
+    const skipServer = Boolean(opts && opts.skipServer);
     const hadSidePanel = Object.prototype.hasOwnProperty.call(imported, "tv.sidePanel");
     const savedSidePanel = hadSidePanel ? imported["tv.sidePanel"] : null;
+    const isAnd = typeof isAndroidApp === "function" && isAndroidApp();
     if (Object.prototype.hasOwnProperty.call(imported, "tv.watchlists")) activeWlId = "";
     for (const k of keys) {
       lsSet(k, imported[k], { skipServer: true, skipFileSave: true });
       if (k !== "tv.sidePanel") applyExternalStorageKey(k);
-      if (serverSyncEnabled) {
+      if (serverSyncEnabled && !skipServer) {
         if (serverPendingMerge) delete serverPendingMerge[k];
         if (serverPendingUnset) delete serverPendingUnset[k];
         (serverPendingPatch ||= {})[k] = imported[k];
         serverDirtyKeys.add(k);
       }
     }
-    if (hadSidePanel && !IS_EMBED && sidePanel && savedSidePanel && typeof savedSidePanel === "object") {
+    if (hadSidePanel && !IS_EMBED && !isAnd && sidePanel && savedSidePanel && typeof savedSidePanel === "object") {
       if (savedSidePanel.open) openSidePanel(normalizeSideTab(savedSidePanel.tab), false);
       else closeSidePanel();
     }
-    if (serverSyncEnabled) flushServerQueue();
+    if (typeof syncAndroidNoteAlerts === "function") syncAndroidNoteAlerts();
+    if (serverSyncEnabled && !skipServer) flushServerQueue();
     if (!skipFileSave) scheduleLinkedFileSave(true);
     return keys.length;
   }
 
+  function hasActiveLinkedFile() {
+    return (linkedFileMode === "android" && hasAndroidSafSync()) || (linkedFileMode === "fsa" && Boolean(linkedFileHandle));
+  }
+
   function scheduleLinkedFileSave(immediate = false) {
     if (serverSyncEnabled || IS_EMBED) return;
-    if (linkedFileHandle && (linkedFileStatus === "prompt" || linkedFileStatus === "err")) {
+    if (!hasActiveLinkedFile()) return;
+    if (linkedFileStatus === "prompt" || linkedFileStatus === "err") {
       linkedFileDirtyBeforeReconnect = true;
       return;
     }
-    if (!linkedFileHandle || linkedFileStatus !== "ok") return;
+    if (linkedFileStatus !== "ok" || linkedFileReadOnly) return;
     linkedFilePending = true;
     clearTimeout(linkedFileTimer);
+    const delay = immediate ? 0 : (linkedFileMode === "android" ? 450 : 180);
     linkedFileTimer = setTimeout(() => {
       linkedFileTimer = null;
       flushLinkedFileSave(false);
-    }, immediate ? 0 : 120);
+    }, delay);
   }
 
-  async function flushLinkedFileSave(force = false) {
-    clearTimeout(linkedFileTimer);
-    linkedFileTimer = null;
-    if (serverSyncEnabled || IS_EMBED || !linkedFileHandle) return false;
-    if (!force && (linkedFileStatus !== "ok" || !linkedFilePending)) return false;
-    if (linkedFileInFlight) { linkedFilePending = true; return false; }
-    linkedFilePending = false;
+  async function readLinkedFileUnified() {
+    if (linkedFileMode === "android") {
+      return await androidSafRequest("readLinkedStateFile", [], 20000);
+    }
+    if (linkedFileMode === "fsa" && linkedFileHandle) {
+      try {
+        const file = await linkedFileHandle.getFile();
+        const content = String(await file.text() || "");
+        return {
+          ok: true,
+          name: linkedFileHandle.name || linkedFileName || "user_state.json",
+          lastModified: Number(file.lastModified || 0),
+          size: Number(file.size || content.length),
+          hash: "",
+          hasRead: true,
+          hasWrite: true,
+          content,
+        };
+      } catch (err) {
+        return { ok: false, error: err && err.name === "NotAllowedError" ? "permission_denied" : "read_error" };
+      }
+    }
+    return { ok: false, error: "not_linked" };
+  }
+
+  async function writeLinkedFileUnified(text) {
+    if (linkedFileMode === "android") {
+      return await androidSafRequest("writeLinkedStateFile", [text], 25000);
+    }
+    if (linkedFileMode === "fsa" && linkedFileHandle) {
+      try {
+        const writable = await linkedFileHandle.createWritable();
+        await writable.write(text);
+        await writable.close();
+        return { ok: true, name: linkedFileHandle.name || linkedFileName || "user_state.json", hasWrite: true };
+      } catch (err) {
+        return { ok: false, error: err && err.name === "NotAllowedError" ? "permission_denied" : "write_error" };
+      }
+    }
+    return { ok: false, error: "not_linked" };
+  }
+
+  async function syncLinkedFileBidirectional(opts = null) {
+    const reason = (opts && opts.reason) || "poll";
+    const silent = Boolean(opts && opts.silent);
+    const forceWrite = Boolean(opts && opts.forceWrite);
+    if (serverSyncEnabled || IS_EMBED || !hasActiveLinkedFile()) return { ok: false, action: "none" };
+    if (linkedFileStatus !== "ok" && reason !== "boot" && reason !== "manual") return { ok: false, action: "paused" };
+    if (linkedFileInFlight) {
+      if (reason === "save" || forceWrite) linkedFilePending = true;
+      return { ok: false, action: "busy" };
+    }
     linkedFileInFlight = true;
+    if (reason === "save" || forceWrite) linkedFilePending = false;
     try {
-      const { payload } = buildPersistedStatePayload();
-      const stateJson = JSON.stringify(payload.state);
-      if (!force && stateJson === linkedFileLastSavedStateJson) {
-        return true;
+      const readRes = await readLinkedFileUnified();
+      if (!readRes || !readRes.ok) {
+        const errCode = (readRes && readRes.error) || "read_error";
+        if (errCode === "permission_denied" || errCode === "not_found") {
+          linkedFileStatus = errCode === "permission_denied" ? "prompt" : "err";
+          if (reason === "save" || forceWrite) linkedFileDirtyBeforeReconnect = true;
+          syncServerStatusUi();
+        } else if (reason === "manual") {
+          linkedFileStatus = "err";
+          syncServerStatusUi();
+          showToast(`Could not read ${linkedFileName || "synced file"}`, "alert");
+        }
+        return { ok: false, action: "read_err", error: errCode };
       }
-      const text = JSON.stringify(payload, null, 2) + "\n";
-      const writable = await linkedFileHandle.createWritable();
-      await writable.write(text);
-      await writable.close();
-      linkedFileLastSavedStateJson = stateJson;
-      linkedFileDirtyBeforeReconnect = false;
-      if (linkedFileStatus !== "ok") {
+
+      if (readRes.name) linkedFileName = readRes.name;
+      linkedFileReadOnly = linkedFileMode === "android" && readRes.hasWrite === false;
+      const rawText = String(readRes.content || "").trim();
+      const { payload: localPayload } = buildPersistedStatePayload();
+      const localState = localPayload.state;
+      const localJson = stableStringify(localState);
+      const baseState = loadSyncFileBaseState();
+      const baseJson = baseState ? stableStringify(baseState) : linkedFileLastSavedStateJson;
+      const prevMeta = loadSyncFileMeta();
+      const localUpdatedMs = Number(prevMeta.localEditMs || Date.now());
+
+      if (!rawText) {
+        if (reason === "poll" && linkedFileLastSavedStateJson) {
+          // Transient empty file during Syncthing/Drive sync — wait for next poll.
+          return { ok: true, action: "transient_empty" };
+        }
+        if (linkedFileReadOnly) {
+          linkedFileStatus = "ok";
+          syncServerStatusUi();
+          return { ok: true, action: "readonly_empty" };
+        }
+        const writeText = JSON.stringify(localPayload, null, 2) + "\n";
+        const wRes = await writeLinkedFileUnified(writeText);
+        if (!wRes || !wRes.ok) throw new Error((wRes && wRes.error) || "write_error");
+        linkedFileLastSavedStateJson = localJson;
+        linkedFileLastHash = String(wRes.hash || "");
+        linkedFileLastSyncMs = Date.now();
+        linkedFileDirtyBeforeReconnect = false;
         linkedFileStatus = "ok";
+        saveSyncFileBaseState(localState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
         syncServerStatusUi();
+        return { ok: true, action: "pushed_init" };
       }
-      return true;
+
+      let parsed;
+      try {
+        parsed = JSON.parse(rawText);
+      } catch (_) {
+        if (reason === "poll") {
+          // Ignore partial write while external sync client is writing.
+          return { ok: true, action: "transient_partial" };
+        }
+        if (!silent) showToast(`Synced file ${linkedFileName} is not valid JSON`, "alert");
+        return { ok: false, action: "invalid_json" };
+      }
+
+      const remoteState = extractPersistedStateDict(parsed);
+      const remoteJson = stableStringify(remoteState);
+      const remoteKeys = Object.keys(remoteState);
+      const remoteUpdatedMs = Number(parsed && parsed.updatedMs) || Number(readRes.lastModified || 0);
+
+      // Fast path: local and remote are already identical
+      if (remoteJson === localJson) {
+        linkedFileLastSavedStateJson = localJson;
+        linkedFileLastHash = String(readRes.hash || "");
+        linkedFileLastSyncMs = Date.now();
+        linkedFileDirtyBeforeReconnect = false;
+        linkedFileStatus = "ok";
+        saveSyncFileBaseState(localState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast(`Already up to date with ${linkedFileName}`);
+        return { ok: true, action: "noop" };
+      }
+
+      // If remote file has zero persisted keys, seed it with local state
+      if (!remoteKeys.length) {
+        if (!linkedFileReadOnly) {
+          const writeText = JSON.stringify(localPayload, null, 2) + "\n";
+          const wRes = await writeLinkedFileUnified(writeText);
+          if (!wRes || !wRes.ok) throw new Error((wRes && wRes.error) || "write_error");
+          linkedFileLastHash = String(wRes.hash || "");
+          linkedFileLastSavedStateJson = localJson;
+          linkedFileLastSyncMs = Date.now();
+          linkedFileDirtyBeforeReconnect = false;
+          linkedFileStatus = "ok";
+          saveSyncFileBaseState(localState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+          syncServerStatusUi();
+          return { ok: true, action: "pushed_seed" };
+        }
+        return { ok: true, action: "readonly_seed_skip" };
+      }
+
+      const localUnchanged = Boolean(baseJson && localJson === baseJson);
+      const remoteUnchanged = Boolean(baseJson && remoteJson === baseJson);
+
+      if (remoteUnchanged && !linkedFileReadOnly) {
+        // Only local changed since last sync -> fast-forward push to synced file
+        const writeText = JSON.stringify(localPayload, null, 2) + "\n";
+        const wRes = await writeLinkedFileUnified(writeText);
+        if (!wRes || !wRes.ok) throw new Error((wRes && wRes.error) || "write_error");
+        linkedFileLastSavedStateJson = localJson;
+        linkedFileLastHash = String(wRes.hash || "");
+        linkedFileLastSyncMs = Date.now();
+        linkedFileDirtyBeforeReconnect = false;
+        linkedFileStatus = "ok";
+        saveSyncFileBaseState(localState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast(`Saved local changes to ${linkedFileName}`);
+        return { ok: true, action: "pushed" };
+      }
+
+      if (localUnchanged || !baseState || linkedFileReadOnly) {
+        // Remote changed (or first sync with no prior base, or read-only file) -> pull remote cleanly
+        applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+        linkedFileLastSavedStateJson = remoteJson;
+        linkedFileLastHash = String(readRes.hash || "");
+        linkedFileLastSyncMs = Date.now();
+        linkedFileDirtyBeforeReconnect = false;
+        linkedFileStatus = "ok";
+        saveSyncFileBaseState(remoteState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+        syncServerStatusUi();
+        if (!silent) showToast(`Synced updates from ${linkedFileName}`);
+        return { ok: true, action: "pulled" };
+      }
+
+      // Both local and remote changed offline since last sync -> deterministic 3-way merge!
+      const mergedState = mergeSyncedStates(baseState, localState, remoteState, localUpdatedMs, remoteUpdatedMs);
+      const mergedJson = stableStringify(mergedState);
+      if (mergedJson !== localJson) {
+        applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true });
+      }
+      if (mergedJson !== remoteJson && !linkedFileReadOnly) {
+        const mergedPayload = { version: 1, updatedMs: Date.now(), state: mergedState };
+        const wRes = await writeLinkedFileUnified(JSON.stringify(mergedPayload, null, 2) + "\n");
+        if (!wRes || !wRes.ok) throw new Error((wRes && wRes.error) || "write_error");
+        linkedFileLastHash = String(wRes.hash || "");
+      } else {
+        linkedFileLastHash = String(readRes.hash || "");
+      }
+      linkedFileLastSavedStateJson = mergedJson;
+      linkedFileLastSyncMs = Date.now();
+      linkedFileDirtyBeforeReconnect = false;
+      linkedFileStatus = "ok";
+      saveSyncFileBaseState(mergedState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+      syncServerStatusUi();
+      if (!silent) showToast(`Merged updates with ${linkedFileName}`);
+      return { ok: true, action: "merged" };
     } catch (_) {
       linkedFileDirtyBeforeReconnect = true;
       if (linkedFileStatus !== "err") {
@@ -61763,30 +62357,94 @@ ZYN|PTL LTD (Class A)|Q</script>
         syncServerStatusUi();
       }
       const now = Date.now();
-      if (now - linkedFileWarnedMs > 15000) {
+      if (!silent && now - linkedFileWarnedMs > 15000) {
         linkedFileWarnedMs = now;
-        showToast(`Could not auto-save to ${linkedFileName || "file"} \u2014 saved in browser`, "alert");
+        showToast(`Could not auto-sync with ${linkedFileName || "file"} \u2014 saved locally`, "alert");
       }
-      return false;
+      return { ok: false, action: "error" };
     } finally {
       linkedFileInFlight = false;
-      if (linkedFilePending && linkedFileStatus === "ok") flushLinkedFileSave(false);
+      if (linkedFilePending && linkedFileStatus === "ok") {
+        flushLinkedFileSave(false);
+      }
     }
+  }
+
+  async function flushLinkedFileSave(force = false) {
+    clearTimeout(linkedFileTimer);
+    linkedFileTimer = null;
+    if (serverSyncEnabled || IS_EMBED || !hasActiveLinkedFile()) return false;
+    if (linkedFileReadOnly) return false;
+    if (!force && (linkedFileStatus !== "ok" || !linkedFilePending)) return false;
+    try {
+      const curMeta = loadSyncFileMeta();
+      window.localStorage.setItem(SYNC_FILE_META_KEY, JSON.stringify({ ...curMeta, localEditMs: Date.now() }));
+    } catch (_) {}
+    // Always run 3-way check before writing so remote Drive/Syncthing updates are merged instead of overwritten.
+    const res = await syncLinkedFileBidirectional({ reason: "save", silent: true, forceWrite: force });
+    return Boolean(res && res.ok);
+  }
+  window.__mtgFlushStateFile = () => { flushLinkedFileSave(false); };
+
+  async function pollLinkedFileIfChanged() {
+    if (serverSyncEnabled || IS_EMBED || !hasActiveLinkedFile() || linkedFileStatus !== "ok") return;
+    if (linkedFileInFlight) return;
+    await syncLinkedFileBidirectional({ reason: "poll", silent: false });
   }
 
   const FSA_PICKER_TYPES = [{ description: "JSON files", accept: { "application/json": [".json"] } }];
 
-  async function loadFromLinkedFileHandle(handle) {
-    const file = await handle.getFile();
-    const rawText = String(await file.text() || "").trim();
-    if (!rawText) return { empty: true, count: 0 };
-    const parsed = JSON.parse(rawText);
-    const count = applyImportedSettingsObj(parsed, { skipFileSave: true });
-    return { empty: count === 0, count };
-  }
-
   async function linkExistingStateFile() {
-    if (serverSyncEnabled || IS_EMBED || !hasFsaSupport()) return;
+    if (serverSyncEnabled || IS_EMBED) return;
+    if (hasAndroidSafSync()) {
+      const res = await androidSafRequest("pickLinkedStateFile", [], 0);
+      if (!res || res.cancelled) return;
+      if (!res.ok) {
+        if (res.error === "invalid_json") showToast("Selected file is not valid JSON \u2014 not linked", "alert");
+        else if (res.error === "permission_denied") showToast("Permission was not granted for that file", "alert");
+        else showToast("Could not link synced file", "alert");
+        return;
+      }
+      linkedFileMode = "android";
+      linkedFileHandle = null;
+      linkedFileName = res.name || "user_state.json";
+      linkedFileReadOnly = res.hasWrite === false;
+      linkedFileStatus = "ok";
+      linkedFileDirtyBeforeReconnect = false;
+      const rawText = String(res.content || "").trim();
+      let loadedCount = 0;
+      if (rawText) {
+        try {
+          const parsed = JSON.parse(rawText);
+          const remoteState = extractPersistedStateDict(parsed);
+          loadedCount = applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+          const nextState = buildPersistedStatePayload().payload.state;
+          linkedFileLastSavedStateJson = stableStringify(loadedCount > 0 ? remoteState : nextState);
+          linkedFileLastHash = String(res.hash || "");
+          linkedFileLastSyncMs = Date.now();
+          saveSyncFileBaseState(loadedCount > 0 ? remoteState : nextState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+        } catch (_) {
+          showToast("Selected file is not valid JSON \u2014 not linked", "alert");
+          return;
+        }
+      }
+      if (loadedCount === 0 && !linkedFileReadOnly) {
+        const { payload } = buildPersistedStatePayload();
+        const wRes = await writeLinkedFileUnified(JSON.stringify(payload, null, 2) + "\n");
+        if (wRes && wRes.ok) {
+          linkedFileLastSavedStateJson = stableStringify(payload.state);
+          linkedFileLastHash = String(wRes.hash || "");
+          linkedFileLastSyncMs = Date.now();
+          saveSyncFileBaseState(payload.state, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+        }
+      }
+      syncServerStatusUi();
+      showToast(loadedCount > 0
+        ? `Loaded ${loadedCount} setting${loadedCount === 1 ? "" : "s"} & auto-syncing with ${linkedFileName}`
+        : `Auto-syncing with ${linkedFileName}`);
+      return;
+    }
+    if (!hasFsaSupport()) return;
     try {
       const picks = await window.showOpenFilePicker({ multiple: false, id: "market-charts-state", types: FSA_PICKER_TYPES });
       const handle = picks && picks[0];
@@ -61796,24 +62454,40 @@ ZYN|PTL LTD (Class A)|Q</script>
         showToast("Write permission was not granted for that file", "alert");
         return;
       }
-      let res;
+      let remoteState = null;
+      let loadedCount = 0;
       try {
-        res = await loadFromLinkedFileHandle(handle);
+        const file = await handle.getFile();
+        const rawText = String(await file.text() || "").trim();
+        if (rawText) {
+          const parsed = JSON.parse(rawText);
+          remoteState = extractPersistedStateDict(parsed);
+          loadedCount = applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+        }
       } catch (_) {
         showToast("Selected file is not valid JSON \u2014 not linked", "alert");
         return;
       }
+      linkedFileMode = "fsa";
       linkedFileHandle = handle;
       linkedFileName = handle.name || "user_state.json";
+      linkedFileReadOnly = false;
       linkedFileStatus = "ok";
       linkedFileDirtyBeforeReconnect = false;
-      linkedFileLastSavedStateJson = res.empty ? "" : JSON.stringify(buildPersistedStatePayload().payload.state);
+      linkedFileLastSyncMs = Date.now();
       await idbSaveFileHandle(handle);
-      if (res.empty) await flushLinkedFileSave(true);
+      if (loadedCount > 0 && remoteState) {
+        linkedFileLastSavedStateJson = stableStringify(remoteState);
+        saveSyncFileBaseState(remoteState, { lastSyncMs: linkedFileLastSyncMs });
+      } else {
+        linkedFileLastSavedStateJson = "";
+        saveSyncFileBaseState(null);
+        await flushLinkedFileSave(true);
+      }
       syncServerStatusUi();
-      showToast(res.empty
-        ? `Auto-saving to ${linkedFileName}`
-        : `Loaded ${res.count} setting${res.count === 1 ? "" : "s"} & auto-saving to ${linkedFileName}`);
+      showToast(loadedCount === 0
+        ? `Auto-syncing with ${linkedFileName}`
+        : `Loaded ${loadedCount} setting${loadedCount === 1 ? "" : "s"} & auto-syncing with ${linkedFileName}`);
     } catch (err) {
       if (err && err.name === "AbortError") return;
       showToast("Could not link auto-save file", "alert");
@@ -61821,26 +62495,57 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   async function linkNewStateFile() {
-    if (serverSyncEnabled || IS_EMBED || !hasFsaSupport()) return;
+    if (serverSyncEnabled || IS_EMBED) return;
+    if (hasAndroidSafSync()) {
+      const { payload } = buildPersistedStatePayload();
+      const text = JSON.stringify(payload, null, 2) + "\n";
+      const res = await androidSafRequest("createLinkedStateFile", ["user_state.json", text], 0);
+      if (!res || res.cancelled) return;
+      if (!res.ok) {
+        showToast("Could not create synced file", "alert");
+        return;
+      }
+      linkedFileMode = "android";
+      linkedFileHandle = null;
+      linkedFileName = res.name || "user_state.json";
+      linkedFileReadOnly = res.hasWrite === false;
+      linkedFileStatus = "ok";
+      linkedFileDirtyBeforeReconnect = false;
+      linkedFileLastSavedStateJson = stableStringify(payload.state);
+      linkedFileLastHash = String(res.hash || "");
+      linkedFileLastSyncMs = Date.now();
+      saveSyncFileBaseState(payload.state, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+      syncServerStatusUi();
+      showToast(`Auto-syncing with ${linkedFileName}`);
+      return;
+    }
+    if (!hasFsaSupport()) return;
     try {
       const handle = await window.showSaveFilePicker({ suggestedName: "user_state.json", id: "market-charts-state", types: FSA_PICKER_TYPES });
       if (!handle) return;
+      linkedFileMode = "fsa";
       linkedFileHandle = handle;
       linkedFileName = handle.name || "user_state.json";
+      linkedFileReadOnly = false;
       linkedFileStatus = "ok";
       linkedFileDirtyBeforeReconnect = false;
       linkedFileLastSavedStateJson = "";
-      const wrote = await flushLinkedFileSave(true);
-      if (!wrote) {
+      const { payload } = buildPersistedStatePayload();
+      const wRes = await writeLinkedFileUnified(JSON.stringify(payload, null, 2) + "\n");
+      if (!wRes || !wRes.ok) {
+        linkedFileMode = "none";
         linkedFileHandle = null;
         linkedFileName = "";
         linkedFileStatus = "none";
         syncServerStatusUi();
         return;
       }
+      linkedFileLastSavedStateJson = stableStringify(payload.state);
+      linkedFileLastSyncMs = Date.now();
+      saveSyncFileBaseState(payload.state, { lastSyncMs: linkedFileLastSyncMs });
       await idbSaveFileHandle(handle);
       syncServerStatusUi();
-      showToast(`Auto-saving to ${linkedFileName}`);
+      showToast(`Auto-syncing with ${linkedFileName}`);
     } catch (err) {
       if (err && err.name === "AbortError") return;
       showToast("Could not create auto-save file", "alert");
@@ -61848,7 +62553,12 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   async function reconnectLinkedFile() {
-    if (serverSyncEnabled || IS_EMBED || !linkedFileHandle) return;
+    if (serverSyncEnabled || IS_EMBED) return;
+    if (linkedFileMode === "android" || hasAndroidSafSync()) {
+      await linkExistingStateFile();
+      return;
+    }
+    if (!linkedFileHandle) return;
     try {
       const perm = await linkedFileHandle.requestPermission({ mode: "readwrite" });
       if (perm !== "granted") {
@@ -61856,21 +62566,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         return;
       }
       linkedFileStatus = "ok";
-      if (linkedFileDirtyBeforeReconnect) {
-        const wrote = await flushLinkedFileSave(true);
-        syncServerStatusUi();
-        if (wrote) showToast(`Reconnected & saved changes to ${linkedFileName}`);
-      } else {
-        try {
-          const res = await loadFromLinkedFileHandle(linkedFileHandle);
-          linkedFileLastSavedStateJson = res.empty ? "" : JSON.stringify(buildPersistedStatePayload().payload.state);
-          if (res.empty) await flushLinkedFileSave(true);
-        } catch (_) {
-          await flushLinkedFileSave(true);
-        }
-        syncServerStatusUi();
-        showToast(`Reconnected to ${linkedFileName}`);
-      }
+      await syncLinkedFileBidirectional({ reason: "manual", silent: false });
     } catch (err) {
       if (err && err.name === "AbortError") return;
       linkedFileStatus = "err";
@@ -61882,23 +62578,240 @@ ZYN|PTL LTD (Class A)|Q</script>
   async function unlinkStateFile() {
     clearTimeout(linkedFileTimer);
     linkedFileTimer = null;
+    if (linkedFileMode === "android" && hasAndroidSafSync()) {
+      try {
+        const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : window.MyTradingGearsAndroid;
+        if (br && typeof br.unlinkLinkedStateFile === "function") br.unlinkLinkedStateFile();
+      } catch (_) {}
+    }
+    linkedFileMode = "none";
     linkedFileHandle = null;
     linkedFileName = "";
+    linkedFileReadOnly = false;
     linkedFileStatus = "none";
     linkedFilePending = false;
     linkedFileDirtyBeforeReconnect = false;
     linkedFileLastSavedStateJson = "";
+    linkedFileLastHash = "";
+    linkedFileLastSyncMs = 0;
+    saveSyncFileBaseState(null);
     await idbClearFileHandle();
     syncServerStatusUi();
-    showToast("Unlinked auto-save file (saving in browser only)");
+    showToast("Unlinked synced file (saving locally only)");
+  }
+
+  async function syncLinkedFileNow() {
+    if (serverSyncEnabled) {
+      await serverSyncNow();
+      return;
+    }
+    if (!hasActiveLinkedFile()) return;
+    if (linkedFileStatus !== "ok") {
+      await reconnectLinkedFile();
+      return;
+    }
+    await syncLinkedFileBidirectional({ reason: "manual", silent: false });
+  }
+
+  // Desktop server-mode synced file controls (/api/state-file)
+  function applyServerRetargetResponse(res, fallbackMsg) {
+    if (!res || !res.ok) {
+      if (res && !res.cancelled) {
+        showToast((res && res.error) || fallbackMsg || "Could not update synced state file", "alert");
+      }
+      return false;
+    }
+    if (typeof res.file === "string" && res.file) serverStateFile = res.file;
+    if (typeof res.path === "string" && res.path) serverStatePath = res.path;
+    if (typeof res.isCustom === "boolean") serverStateIsCustom = res.isCustom;
+    const snap = res.snapshot;
+    if (snap && typeof snap === "object") {
+      if (Number.isFinite(Number(snap.rev))) serverStateRev = Number(snap.rev);
+      if (snap.state && typeof snap.state === "object" && Object.keys(snap.state).length) {
+        applyImportedSettingsObj({ state: snap.state }, { skipServer: true, skipFileSave: true });
+      }
+    }
+    const editBox = document.getElementById("state-srv-edit");
+    if (editBox) editBox.hidden = true;
+    serverSyncStatus = "ok";
+    syncServerStatusUi();
+    if (res.wroteInitial) {
+      showToast(`Auto-syncing state to ${serverStateFile}`);
+    } else if (Number(res.loadedCount || 0) > 0) {
+      showToast(`Loaded ${res.loadedCount} setting${res.loadedCount === 1 ? "" : "s"} & syncing with ${serverStateFile}`);
+    } else {
+      showToast(`Synced with ${serverStateFile}`);
+    }
+    return true;
+  }
+
+  async function serverPickSyncedFile(action = "pick") {
+    if (!serverSyncEnabled || IS_EMBED) return;
+    try {
+      const resp = await fetch("/api/state-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+        cache: "no-store",
+      });
+      const res = await resp.json().catch(() => null);
+      if (res && res.supported === false) {
+        const editBox = document.getElementById("state-srv-edit");
+        const inp = document.getElementById("state-srv-path-in");
+        if (editBox) editBox.hidden = false;
+        if (inp) { inp.value = serverStatePath || ""; inp.focus(); }
+        return;
+      }
+      applyServerRetargetResponse(res, "Could not select synced file");
+    } catch (_) {
+      showToast("Could not contact local server", "alert");
+    }
+  }
+
+  async function serverSetSyncedPath(rawPath, mode = "link") {
+    if (!serverSyncEnabled || IS_EMBED) return;
+    const p = String(rawPath || "").trim();
+    if (!p) { showToast("Please enter a .json file path", "alert"); return; }
+    try {
+      const resp = await fetch("/api/state-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set", path: p, mode }),
+        cache: "no-store",
+      });
+      const res = await resp.json().catch(() => null);
+      applyServerRetargetResponse(res, "Could not link synced file");
+    } catch (_) {
+      showToast("Could not contact local server", "alert");
+    }
+  }
+
+  async function serverResetSyncedFile() {
+    if (!serverSyncEnabled || IS_EMBED) return;
+    try {
+      const resp = await fetch("/api/state-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset" }),
+        cache: "no-store",
+      });
+      const res = await resp.json().catch(() => null);
+      applyServerRetargetResponse(res, "Could not reset to default state file");
+    } catch (_) {
+      showToast("Could not contact local server", "alert");
+    }
+  }
+
+  async function serverSyncNow() {
+    if (!serverSyncEnabled || IS_EMBED) return;
+    try {
+      if (serverDirtyKeys.size || hasPendingServerWork()) {
+        requeueDirtyKeysFromStorage();
+        await flushServerQueue();
+      }
+      const resp = await fetch("/api/state-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "sync_now" }),
+        cache: "no-store",
+      });
+      const res = await resp.json().catch(() => null);
+      if (!res || !res.ok || !res.snapshot) {
+        showToast("Could not sync state file", "alert");
+        return;
+      }
+      const snap = res.snapshot;
+      if (typeof snap.file === "string" && snap.file) serverStateFile = snap.file;
+      if (typeof snap.path === "string" && snap.path) serverStatePath = snap.path;
+      if (typeof snap.isCustom === "boolean") serverStateIsCustom = snap.isCustom;
+      const changed = Number(snap.rev) !== serverStateRev;
+      if (Number.isFinite(Number(snap.rev))) serverStateRev = Number(snap.rev);
+      if (changed && snap.exists && snap.state && typeof snap.state === "object") {
+        applyImportedSettingsObj({ state: snap.state }, { skipServer: true, skipFileSave: true });
+        showToast(`Synced updates from ${serverStateFile}`);
+      } else {
+        showToast(`Already up to date with ${serverStateFile}`);
+      }
+      syncServerStatusUi();
+    } catch (_) {
+      showToast("Could not contact local server", "alert");
+    }
+  }
+
+  function syncServerFileUi() {
+    const sec = document.getElementById("state-srv-sec");
+    const pathEl = document.getElementById("state-srv-path");
+    const row = document.getElementById("state-srv-row");
+    if (!sec || !row) return;
+    const show = serverSyncEnabled && !IS_EMBED;
+    sec.hidden = !show;
+    if (!show) return;
+    if (pathEl) {
+      const full = serverStatePath || serverStateFile;
+      let disp = full;
+      if (disp.length > 42) {
+        const parts = disp.split(/[\\/]/).filter(Boolean);
+        if (parts.length >= 3) disp = "\u2026/" + parts.slice(-3).join("/");
+      }
+      pathEl.textContent = disp;
+      pathEl.title = full;
+    }
+    row.textContent = "";
+    const mk = (id, text, title, onClick, extraCls = "") => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "db-btn" + (extraCls ? " " + extraCls : "");
+      if (id) b.id = id;
+      b.textContent = t(text);
+      b.title = t(title);
+      b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+      return b;
+    };
+    row.appendChild(mk("state-srv-pick-btn", "Link File\u2026", "Pick a user_state.json inside your Google Drive or Syncthing folder", () => serverPickSyncedFile("pick")));
+    row.appendChild(mk("state-srv-sync-btn", "Sync Now", "Immediately check disk for changes from another device", serverSyncNow));
+    const row2 = document.createElement("div");
+    row2.className = "wl-pop-io";
+    row2.style.paddingTop = "2px";
+    row2.appendChild(mk("state-srv-new-btn", "New File\u2026", "Create a new user_state.json in your Google Drive or Syncthing folder", () => serverPickSyncedFile("pick_new")));
+    row2.appendChild(mk("state-srv-path-btn", "Path\u2026", "Type or paste a synced user_state.json path", () => {
+      const editBox = document.getElementById("state-srv-edit");
+      const inp = document.getElementById("state-srv-path-in");
+      if (!editBox) return;
+      editBox.hidden = !editBox.hidden;
+      if (!editBox.hidden && inp) { inp.value = serverStatePath || ""; inp.focus(); inp.select(); }
+    }));
+    if (serverStateIsCustom) {
+      row2.appendChild(mk("state-srv-reset-btn", "Default", "Switch back to the default local user_state.json", serverResetSyncedFile));
+    }
+    const existingRow2 = document.getElementById("state-srv-row2");
+    if (existingRow2) existingRow2.remove();
+    row2.id = "state-srv-row2";
+    row.insertAdjacentElement("afterend", row2);
+  }
+
+  const srvApplyLinkBtn = document.getElementById("state-srv-apply-link");
+  const srvApplyNewBtn = document.getElementById("state-srv-apply-new");
+  const srvCancelBtn = document.getElementById("state-srv-cancel");
+  const srvPathIn = document.getElementById("state-srv-path-in");
+  if (srvApplyLinkBtn) srvApplyLinkBtn.addEventListener("click", (e) => { e.stopPropagation(); serverSetSyncedPath(srvPathIn ? srvPathIn.value : "", "link"); });
+  if (srvApplyNewBtn) srvApplyNewBtn.addEventListener("click", (e) => { e.stopPropagation(); serverSetSyncedPath(srvPathIn ? srvPathIn.value : "", "new"); });
+  if (srvCancelBtn) srvCancelBtn.addEventListener("click", (e) => { e.stopPropagation(); const b = document.getElementById("state-srv-edit"); if (b) b.hidden = true; });
+  if (srvPathIn) {
+    srvPathIn.addEventListener("click", (e) => e.stopPropagation());
+    srvPathIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); serverSetSyncedPath(srvPathIn.value, "link"); }
+      else if (e.key === "Escape") { const b = document.getElementById("state-srv-edit"); if (b) b.hidden = true; }
+    });
   }
 
   function syncFsaUi() {
+    syncServerFileUi();
+    if (typeof refreshAndroidSyncFileUi === "function") refreshAndroidSyncFileUi();
     const sec = document.getElementById("state-fsa-sec");
     const row = document.getElementById("state-fsa-row");
     if (!row) return;
-    row.innerHTML = "";
-    const show = !serverSyncEnabled && !IS_EMBED && hasFsaSupport();
+    row.textContent = "";
+    const show = !serverSyncEnabled && !IS_EMBED && hasLinkedFileSupport();
     if (sec) sec.hidden = !show;
     if (!show) return;
     const mk = (id, text, title, onClick, extraCls = "") => {
@@ -61906,27 +62819,52 @@ ZYN|PTL LTD (Class A)|Q</script>
       b.type = "button";
       b.className = "db-btn" + (extraCls ? " " + extraCls : "");
       if (id) b.id = id;
-      b.textContent = text;
-      b.title = title;
+      b.textContent = t(text);
+      b.title = t(title);
       b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
       return b;
     };
     if (linkedFileStatus === "ok") {
+      row.appendChild(mk("state-fsa-sync-btn", "Sync Now", "Immediately check and sync with the linked file", syncLinkedFileNow));
       row.appendChild(mk("state-fsa-open-btn", "Change file\u2026", "Switch to a different user_state.json file", linkExistingStateFile));
-      row.appendChild(mk("state-fsa-unlink-btn", "Unlink", "Stop auto-saving to this local file", unlinkStateFile));
-    } else if (linkedFileHandle && (linkedFileStatus === "prompt" || linkedFileStatus === "err")) {
-      row.appendChild(mk("state-fsa-reconn-btn", "Reconnect", `Resume auto-saving to ${linkedFileName || "user_state.json"}`, reconnectLinkedFile, "active"));
-      row.appendChild(mk("state-fsa-unlink-btn", "Unlink", "Stop linking this local file", unlinkStateFile));
+      row.appendChild(mk("state-fsa-unlink-btn", "Unlink", "Stop auto-syncing to this file", unlinkStateFile));
+    } else if (hasActiveLinkedFile() && (linkedFileStatus === "prompt" || linkedFileStatus === "err")) {
+      row.appendChild(mk("state-fsa-reconn-btn", "Reconnect", `Resume auto-syncing to ${linkedFileName || "user_state.json"}`, reconnectLinkedFile, "active"));
+      row.appendChild(mk("state-fsa-unlink-btn", "Unlink", "Stop linking this file", unlinkStateFile));
     } else {
-      row.appendChild(mk("state-fsa-open-btn", "Link file\u2026", "Open an existing user_state.json and auto-save all watchlists, notes, drawings & settings to it", linkExistingStateFile));
-      row.appendChild(mk("state-fsa-new-btn", "New file\u2026", "Create a new user_state.json to auto-save all watchlists, notes, drawings & settings", linkNewStateFile));
+      row.appendChild(mk("state-fsa-open-btn", "Link file\u2026", "Open an existing user_state.json and auto-sync all watchlists, notes, drawings & settings", linkExistingStateFile));
+      row.appendChild(mk("state-fsa-new-btn", "New file\u2026", "Create a new user_state.json to auto-sync all watchlists, notes, drawings & settings", linkNewStateFile));
     }
   }
   _onScheduleLinkedFileSave = scheduleLinkedFileSave;
   _onSyncFsaUi = syncFsaUi;
 
   async function initLinkedFileOnBoot() {
-    if (serverSyncEnabled || IS_EMBED || !hasFsaSupport()) {
+    if (serverSyncEnabled || IS_EMBED) {
+      syncServerStatusUi();
+      return;
+    }
+    if (hasAndroidSafSync()) {
+      const info = getAndroidLinkedInfoSync();
+      if (info && info.linked) {
+        linkedFileMode = "android";
+        linkedFileHandle = null;
+        linkedFileName = info.name || "user_state.json";
+        linkedFileReadOnly = info.hasWrite === false;
+        if (info.hasRead) {
+          linkedFileStatus = "ok";
+          syncServerStatusUi();
+          await syncLinkedFileBidirectional({ reason: "boot", silent: true });
+        } else {
+          linkedFileStatus = "prompt";
+          syncServerStatusUi();
+        }
+        return;
+      }
+      syncServerStatusUi();
+      return;
+    }
+    if (!hasFsaSupport()) {
       syncServerStatusUi();
       return;
     }
@@ -61935,17 +62873,15 @@ ZYN|PTL LTD (Class A)|Q</script>
       syncServerStatusUi();
       return;
     }
+    linkedFileMode = "fsa";
     linkedFileHandle = handle;
     linkedFileName = handle.name || "user_state.json";
+    linkedFileReadOnly = false;
     try {
       const perm = await handle.queryPermission({ mode: "readwrite" });
       if (perm === "granted") {
         linkedFileStatus = "ok";
-        try {
-          const res = await loadFromLinkedFileHandle(handle);
-          linkedFileLastSavedStateJson = res.empty ? "" : JSON.stringify(buildPersistedStatePayload().payload.state);
-          if (res.empty) await flushLinkedFileSave(true);
-        } catch (_) {}
+        await syncLinkedFileBidirectional({ reason: "boot", silent: true });
       } else {
         linkedFileStatus = "prompt";
       }
@@ -61954,6 +62890,26 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     syncServerStatusUi();
   }
+
+  // Lightweight background poll (every 15s while visible) so updates synced by Google Drive / Syncthing apply automatically.
+  if (!IS_EMBED) {
+    setInterval(() => {
+      if (document.hidden) return;
+      if (serverSyncEnabled) pollServerStateIfChanged();
+      else if (linkedFileStatus === "ok") pollLinkedFileIfChanged();
+    }, 15000);
+  }
+  window.__mtgLinkedFileState = () => ({
+    serverSyncEnabled,
+    serverStateFile,
+    serverStatePath,
+    serverStateIsCustom,
+    linkedFileMode,
+    linkedFileName,
+    linkedFileStatus,
+    linkedFileReadOnly,
+    linkedFileLastSyncMs,
+  });
 
   function importSettingsJsonFile() {
     const inp = document.createElement("input");
@@ -73669,6 +74625,67 @@ ZYN|PTL LTD (Class A)|Q</script>
       return;
     }
 
+    if (kind === "syncfile") {
+      tvSheetTitleEl.textContent = t("Auto-Sync File (Drive / Syncthing)");
+      const desc = document.createElement("div");
+      desc.className = "tv-sync-desc";
+      desc.textContent = isZh()
+        ? "关联 Google Drive 或 Syncthing 文件夹中的 user_state.json，自动在桌面端和手机端之间同步自选列表、画线、笔记、预警、交易记录和设置（不同步历史行情数据）。"
+        : "Link a user_state.json inside your Google Drive or Syncthing folder to auto-sync watchlists, drawings, notes, alerts, trades & settings with Desktop (market candle data is not synced).";
+      tvSheetBodyEl.appendChild(desc);
+
+      const linked = linkedFileStatus === "ok" || linkedFileStatus === "prompt" || linkedFileStatus === "err";
+      if (linked && linkedFileName) {
+        const meta = document.createElement("div");
+        meta.className = "tv-sync-meta";
+        const nameEl = document.createElement("div");
+        nameEl.className = "mono";
+        nameEl.textContent = linkedFileName;
+        const subEl = document.createElement("div");
+        subEl.className = "tv-sync-meta-sub";
+        const timeStr = linkedFileLastSyncMs
+          ? new Date(linkedFileLastSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        if (linkedFileStatus === "ok") {
+          subEl.textContent = (linkedFileReadOnly ? t("Read-only") : t("Synced")) + (timeStr ? ` \u00b7 ${timeStr}` : "");
+        } else if (linkedFileStatus === "prompt") {
+          subEl.textContent = isZh() ? "需要重新授权文件权限" : "File permission needed \u2014 re-link file";
+        } else {
+          subEl.textContent = isZh() ? "暂时无法访问同步文件，请重试" : "Sync paused \u2014 tap Sync Now or re-link file";
+        }
+        meta.append(nameEl, subEl);
+        tvSheetBodyEl.appendChild(meta);
+      }
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      if (linked) {
+        list.appendChild(makeSheetListRow("Sync Now", "\u21bb", linkedFileStatus === "ok", async () => {
+          if (typeof syncLinkedFileNow === "function") await syncLinkedFileNow();
+          renderTvSheet("syncfile");
+        }));
+        list.appendChild(makeSheetListRow("Change File\u2026", "\u203a", false, async () => {
+          if (typeof linkExistingStateFile === "function") await linkExistingStateFile();
+          renderTvSheet("syncfile");
+        }));
+        list.appendChild(makeSheetListRow("Unlink Synced File", "\u00d7", false, async () => {
+          if (typeof unlinkStateFile === "function") await unlinkStateFile();
+          renderTvSheet("syncfile");
+        }));
+      } else {
+        list.appendChild(makeSheetListRow("Link Existing File\u2026", "\u203a", true, async () => {
+          if (typeof linkExistingStateFile === "function") await linkExistingStateFile();
+          renderTvSheet("syncfile");
+        }));
+        list.appendChild(makeSheetListRow("Create New Synced File\u2026", "+", false, async () => {
+          if (typeof linkNewStateFile === "function") await linkNewStateFile();
+          renderTvSheet("syncfile");
+        }));
+      }
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
     if (kind === "more") {
       tvSheetTitleEl.textContent = t("Chart Actions");
       const secStyle = makeSheetSection("Chart Type");
@@ -73806,12 +74823,27 @@ ZYN|PTL LTD (Class A)|Q</script>
       { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
     ]);
 
-    addSection("Data & Backup", [
+    const syncVal = linkedFileStatus === "ok" && linkedFileName
+      ? `${linkedFileName}${linkedFileReadOnly ? " (RO)" : " \u2713"}`
+      : (linkedFileStatus === "prompt" || linkedFileStatus === "err")
+        ? "Reconnect"
+        : "Off";
+    const dataRows = [];
+    if (typeof hasLinkedFileSupport === "function" && hasLinkedFileSupport()) {
+      dataRows.push({
+        label: "Auto-Sync File (Drive / Syncthing)",
+        val: syncVal,
+        on: linkedFileStatus === "ok",
+        onClick: () => openTvSheet("syncfile"),
+      });
+    }
+    dataRows.push(
       { label: "Download / Sync Market Data", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openSyncModal === "function") openSyncModal(); } },
       { label: "Import Trading History CSV", val: "\u203a", onClick: () => { setAndroidTab("th"); if (thImportBtn) thImportBtn.click(); } },
       { label: "Export Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof exportSettingsJson === "function") exportSettingsJson(); } },
       { label: "Import Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof importSettingsJsonFile === "function") importSettingsJsonFile(); } },
-    ]);
+    );
+    addSection("Data & Backup", dataRows);
 
     addSection("Preferences & Help", [
       {
@@ -73833,6 +74865,14 @@ ZYN|PTL LTD (Class A)|Q</script>
       { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
       { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
     ]);
+  }
+
+  function refreshAndroidSyncFileUi() {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (androidActiveTab === "menu") renderTvMenuView();
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "syncfile") {
+      renderTvSheet("syncfile");
+    }
   }
 
   function syncAndroidLangUi() {

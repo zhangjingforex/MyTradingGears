@@ -270,6 +270,20 @@
               <div class="pop-hdr">Data &amp; Backup (user_state.json)</div>
               <div class="state-pop-desc">Includes watchlists, notes, drawings, alerts, and chart settings.</div>
               <div class="wl-pop-sync" id="state-sync-row"><span class="wl-pop-sync-dot" aria-hidden="true"></span><span class="wl-pop-sync-txt">Saved in browser only</span></div>
+              <div id="state-srv-sec" hidden>
+                <div class="pop-sep"></div>
+                <div class="pop-hdr">Cross-device file sync (Drive / Syncthing)</div>
+                <div class="state-srv-path mono" id="state-srv-path" title=""></div>
+                <div class="wl-pop-io" id="state-srv-row"></div>
+                <div class="state-srv-edit" id="state-srv-edit" hidden>
+                  <input type="text" id="state-srv-path-in" class="state-srv-path-in mono" placeholder="/path/to/Drive/user_state.json" aria-label="Synced user_state.json path">
+                  <div class="wl-pop-io">
+                    <button type="button" class="db-btn active" id="state-srv-apply-link" title="Link and load existing synced user_state.json">Link</button>
+                    <button type="button" class="db-btn" id="state-srv-apply-new" title="Create or overwrite synced user_state.json with current state">Create</button>
+                    <button type="button" class="db-btn" id="state-srv-cancel">Cancel</button>
+                  </div>
+                </div>
+              </div>
               <div id="state-fsa-sec" hidden>
                 <div class="pop-sep"></div>
                 <div class="pop-hdr">Auto-save to local file</div>

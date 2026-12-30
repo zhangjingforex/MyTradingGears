@@ -17,20 +17,51 @@ def write_bytes_atomic(
     mode: int = 0o644,
     fsync: bool = False,
 ) -> None:
-  """Atomically write bytes to path via temp file in the same directory."""
+  """Atomically write bytes to path via temp file in the same directory.
+
+  Falls back gracefully on cloud/FUSE mounts (e.g. ChromeOS Google Drive DriveFS)
+  where chmod or cross-file atomic replace may raise EPERM/ENOTSUP.
+  """
   path.parent.mkdir(parents=True, exist_ok=True)
-  fd, tmp_name = tempfile.mkstemp(
-      prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
-  )
+  tmp_name = ""
   try:
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent)
+    )
     with os.fdopen(fd, "wb") as f:
       f.write(data)
       if fsync:
         f.flush()
-        os.fsync(f.fileno())
-    os.chmod(tmp_name, mode)
+        try:
+          os.fsync(f.fileno())
+        except OSError:
+          pass
+    try:
+      os.chmod(tmp_name, mode)
+    except OSError:
+      pass
     os.replace(tmp_name, path)
     tmp_name = ""
+    return
+  except OSError:
+    if tmp_name and os.path.exists(tmp_name):
+      try:
+        os.unlink(tmp_name)
+      except OSError:
+        pass
+    # Fallback direct write for FUSE / cloud-mounted folders that reject temp-file rename
+    with open(path, "wb") as f:
+      f.write(data)
+      if fsync:
+        f.flush()
+        try:
+          os.fsync(f.fileno())
+        except OSError:
+          pass
+    try:
+      os.chmod(path, mode)
+    except OSError:
+      pass
   finally:
     if tmp_name and os.path.exists(tmp_name):
       try:

@@ -2361,6 +2361,8 @@
     lastBaseSnap = null;
     resize();
     if (typeof scheduleAndroidOverviewDraw === "function") scheduleAndroidOverviewDraw();
+    if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
+    if (typeof pollServerStateIfChanged === "function") pollServerStateIfChanged();
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => {
         if (!document.hidden && (baseDirty || !lastBaseSnap || width <= 0 || height <= 0)) resize();

@@ -1703,10 +1703,82 @@ def run_all(shots_dir=None):
         bridge_init_id = cdp.call("Page.addScriptToEvaluateOnNewDocument", {
             "source": """
               window.__ANDROID_CALLS = { alerts: [], guides: [], saves: [] };
+              window.__ANDROID_SAF = { linked: false, name: 'user_state.json', hasRead: true, hasWrite: true, content: '', writes: 0 };
+              const safReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidStateFileResult && window.__mtgOnAndroidStateFileResult(reqId, JSON.stringify(obj)), 10);
               window.MyTradingGearsAndroid = {
                 syncNoteAlerts: (j) => window.__ANDROID_CALLS.alerts.push(JSON.parse(j)),
                 openGuide: (p) => window.__ANDROID_CALLS.guides.push(p),
                 saveFile: (fn, mime, content, isB64) => window.__ANDROID_CALLS.saves.push({ fn, mime, isB64, len: (content || '').length }),
+                getLinkedStateFileInfo: () => JSON.stringify({
+                  linked: window.__ANDROID_SAF.linked,
+                  uri: window.__ANDROID_SAF.linked ? 'content://mock/drive/user_state.json' : '',
+                  name: window.__ANDROID_SAF.linked ? window.__ANDROID_SAF.name : '',
+                  hasRead: window.__ANDROID_SAF.hasRead,
+                  hasWrite: window.__ANDROID_SAF.hasWrite,
+                }),
+                pickLinkedStateFile: (reqId) => {
+                  window.__ANDROID_SAF.linked = true;
+                  safReply(reqId, {
+                    ok: true,
+                    uri: 'content://mock/drive/user_state.json',
+                    name: window.__ANDROID_SAF.name,
+                    lastModified: Date.now(),
+                    size: window.__ANDROID_SAF.content.length,
+                    hash: 'h_' + window.__ANDROID_SAF.content.length,
+                    hasRead: window.__ANDROID_SAF.hasRead,
+                    hasWrite: window.__ANDROID_SAF.hasWrite,
+                    content: window.__ANDROID_SAF.content,
+                  });
+                },
+                createLinkedStateFile: (reqId, suggestedName, initialContent) => {
+                  window.__ANDROID_SAF.linked = true;
+                  window.__ANDROID_SAF.name = suggestedName || 'user_state.json';
+                  window.__ANDROID_SAF.content = String(initialContent || '');
+                  window.__ANDROID_SAF.writes++;
+                  safReply(reqId, {
+                    ok: true,
+                    uri: 'content://mock/drive/' + window.__ANDROID_SAF.name,
+                    name: window.__ANDROID_SAF.name,
+                    lastModified: Date.now(),
+                    size: window.__ANDROID_SAF.content.length,
+                    hash: 'h_' + window.__ANDROID_SAF.content.length,
+                    hasRead: true,
+                    hasWrite: true,
+                  });
+                },
+                readLinkedStateFile: (reqId) => {
+                  if (!window.__ANDROID_SAF.linked) { safReply(reqId, { ok: false, error: 'not_linked' }); return; }
+                  safReply(reqId, {
+                    ok: true,
+                    uri: 'content://mock/drive/' + window.__ANDROID_SAF.name,
+                    name: window.__ANDROID_SAF.name,
+                    lastModified: Date.now(),
+                    size: window.__ANDROID_SAF.content.length,
+                    hash: 'h_' + window.__ANDROID_SAF.content.length,
+                    hasRead: window.__ANDROID_SAF.hasRead,
+                    hasWrite: window.__ANDROID_SAF.hasWrite,
+                    content: window.__ANDROID_SAF.content,
+                  });
+                },
+                writeLinkedStateFile: (reqId, content) => {
+                  if (!window.__ANDROID_SAF.linked) { safReply(reqId, { ok: false, error: 'not_linked' }); return; }
+                  window.__ANDROID_SAF.content = String(content || '');
+                  window.__ANDROID_SAF.writes++;
+                  safReply(reqId, {
+                    ok: true,
+                    uri: 'content://mock/drive/' + window.__ANDROID_SAF.name,
+                    name: window.__ANDROID_SAF.name,
+                    lastModified: Date.now(),
+                    size: window.__ANDROID_SAF.content.length,
+                    hash: 'h_' + window.__ANDROID_SAF.content.length,
+                    hasRead: true,
+                    hasWrite: true,
+                  });
+                },
+                unlinkLinkedStateFile: () => {
+                  window.__ANDROID_SAF.linked = false;
+                  return JSON.stringify({ ok: true });
+                },
               };
             """
         })["identifier"]
@@ -2137,6 +2209,77 @@ def run_all(shots_dir=None):
                 cdp.eval(f"localStorage.setItem('tv.watchlists', {json.dumps(orig_wl_android)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.watchlists' }}));")
             else:
                 cdp.eval("localStorage.removeItem('tv.watchlists'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.watchlists' }));")
+
+            # 9) Option C: Android SAF Auto-Sync File (Google Drive / Syncthing) + 3-way bidirectional merge E2E
+            orig_draw_android = cdp.eval("localStorage.getItem('tv.drawings')")
+            orig_scale_android = cdp.eval("localStorage.getItem('tv.scaleMode')")
+            cdp.eval("""(() => {
+              const curDraw = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+              const curWl = JSON.parse(localStorage.getItem('tv.watchlists') || '{}');
+              window.__ANDROID_SAF.content = JSON.stringify({
+                version: 1,
+                updatedMs: Date.now() - 5000,
+                state: {
+                  'tv.watchlists': curWl,
+                  'tv.drawings': { ...curDraw, 'US:AAPL': [{ id: 'desk_d1', type: 'hline', p1: { ts: 1700000000, price: 222 }, color: '#0284c7', width: 1.5, style: 'solid' }] },
+                  'tv.scaleMode': 'linear',
+                },
+              });
+            })()""")
+            # Open Menu tab -> tap Auto-Sync File (Drive / Syncthing) -> opens syncfile sheet -> tap Link Existing File…
+            cdp.eval("document.getElementById('tv-nav-menu')?.click()")
+            time.sleep(0.2)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(r => r.textContent.includes('Auto-Sync File'))?.click()")
+            time.sleep(0.2)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Link Existing File'))?.click()")
+            wait_for(cdp, "window.__mtgLinkedFileState()?.linkedFileStatus === 'ok' && window.__mtgLinkedFileState()?.linkedFileMode === 'android'", 10, "Android SAF linked file")
+            time.sleep(0.2)
+            saf_after_link = cdp.eval("""(() => ({
+              st: window.__mtgLinkedFileState(),
+              aaplDrawIds: (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:AAPL'] || []).map(d => d.id),
+              scale: JSON.parse(localStorage.getItem('tv.scaleMode') || '""'),
+            }))()""")
+            assert saf_after_link["st"]["linkedFileName"] == "user_state.json" and "desk_d1" in saf_after_link["aaplDrawIds"] and saf_after_link["scale"] == "linear", f"Android SAF link load failed: {saf_after_link}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "22c_android_saf_sync_sheet.png")
+            # Simulate BOTH devices editing offline before next sync:
+            # - Remote Desktop adds drawing desk_d2 on US:AAPL
+            # - Local Android adds drawing and_d1 on US:AAPL & triggers Sync Now -> 3-way merge preserves BOTH!
+            cdp.eval("""(() => {
+              const cur = JSON.parse(window.__ANDROID_SAF.content);
+              cur.updatedMs = Date.now() + 1000;
+              cur.state['tv.drawings']['US:AAPL'] = [
+                ...(cur.state['tv.drawings']['US:AAPL'] || []),
+                { id: 'desk_d2', type: 'hline', p1: { ts: 1700100000, price: 230 }, color: '#0284c7', width: 1.5, style: 'solid' },
+              ];
+              window.__ANDROID_SAF.content = JSON.stringify(cur);
+              const loc = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+              loc['US:AAPL'] = [
+                ...(loc['US:AAPL'] || []),
+                { id: 'and_d1', type: 'hline', p1: { ts: 1700200000, price: 240 }, color: '#d92d20', width: 1.5, style: 'solid' },
+              ];
+              localStorage.setItem('tv.drawings', JSON.stringify(loc));
+            })()""")
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Sync Now'))?.click()")
+            wait_for(cdp, "(() => { const ids = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:AAPL'] || []).map(d => d.id); return ids.includes('desk_d2') && ids.includes('and_d1') && window.__ANDROID_SAF.writes >= 1; })()", 10, "Android SAF 3-way merge")
+            saf_merged = cdp.eval("""(() => ({
+              localIds: (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:AAPL'] || []).map(d => d.id),
+              fileIds: (JSON.parse(window.__ANDROID_SAF.content).state['tv.drawings']['US:AAPL'] || []).map(d => d.id),
+              writes: window.__ANDROID_SAF.writes,
+            }))()""")
+            assert set(["desk_d1", "desk_d2", "and_d1"]).issubset(set(saf_merged["localIds"])) and set(["desk_d1", "desk_d2", "and_d1"]).issubset(set(saf_merged["fileIds"])) and saf_merged["writes"] >= 1, f"Android SAF 3-way merge mismatch: {saf_merged}"
+            # Unlink cleanly & restore original drawings/scale
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Unlink Synced File'))?.click()")
+            wait_for(cdp, "window.__mtgLinkedFileState()?.linkedFileStatus === 'none'", 8, "Android SAF unlink")
+            cdp.eval("document.getElementById('tv-sheet-close')?.click()")
+            if orig_draw_android is not None:
+                cdp.eval(f"localStorage.setItem('tv.drawings', {json.dumps(orig_draw_android)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.drawings' }}));")
+            else:
+                cdp.eval("localStorage.removeItem('tv.drawings'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.drawings' }));")
+            if orig_scale_android is not None:
+                cdp.eval(f"localStorage.setItem('tv.scaleMode', {json.dumps(orig_scale_android)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.scaleMode' }}));")
+            else:
+                cdp.eval("localStorage.removeItem('tv.scaleMode'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.scaleMode' }));")
         finally:
             cdp.call("Page.removeScriptToEvaluateOnNewDocument", {"identifier": bridge_init_id})
             cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": False})
@@ -3170,7 +3313,8 @@ def run_all(shots_dir=None):
         from py import server as _mtg_srv
         idx_tmp = tempfile.mkdtemp(prefix="tv_idx_srv_")
         idx_state = Path(idx_tmp) / "user_state.json"
-        idx_httpd = _mtg_srv.MarketChartsServer(("127.0.0.1", 0), ROOT / "market_charts.html", _mtg_srv.StateStore(idx_state), verbose=False)
+        idx_cfg = Path(idx_tmp) / "state_file_cfg.json"
+        idx_httpd = _mtg_srv.MarketChartsServer(("127.0.0.1", 0), ROOT / "market_charts.html", _mtg_srv.StateStore(idx_state, default_path=idx_state), verbose=False, state_config_path=idx_cfg)
         idx_port = idx_httpd.bound_port
         idx_thread = _th.Thread(target=idx_httpd.serve_forever, daemon=True)
         idx_thread.start()
@@ -3585,6 +3729,67 @@ def run_all(shots_dir=None):
                 "es1_ghost_purge": es_purged,
                 "xauusd_ghost_purge": xau_check,
             }
+
+            # 8r. Option C: Desktop Server synced file UI (/api/state-file) + 3-way merge unit test
+            merge_unit = cdp.eval("""(() => {
+              const base = {
+                'tv.theme': 'light',
+                'tv.ind': { vol: true, rsi: false, stoch: false },
+                'tv.watchlists': { activeId: 'w1', lists: [{ id: 'w1', name: 'Main', items: ['BTC-USD', 'US:AAPL'] }], seeded: true },
+                'tv.drawings': { 'BTC-USD': [{ id: 'd0', type: 'hline', p1: { ts: 1, price: 100 } }] },
+              };
+              const local = {
+                'tv.theme': 'dark',
+                'tv.ind': { vol: true, rsi: true, stoch: false },
+                'tv.watchlists': { activeId: 'w1', lists: [{ id: 'w1', name: 'Main', items: ['BTC-USD', 'US:AAPL', 'US:NVDA'] }], seeded: true },
+                'tv.drawings': { 'BTC-USD': [{ id: 'd0', type: 'hline', p1: { ts: 1, price: 100 } }, { id: 'd_loc', type: 'vline', p1: { ts: 2, price: 100 } }] },
+              };
+              const remote = {
+                'tv.theme': 'light',
+                'tv.ind': { vol: true, rsi: false, stoch: true },
+                'tv.watchlists': { activeId: 'w1', lists: [{ id: 'w1', name: 'Main', items: ['BTC-USD', 'US:MSFT'] }], seeded: true },
+                'tv.drawings': { 'BTC-USD': [{ id: 'd0', type: 'hline', p1: { ts: 1, price: 100 } }, { id: 'd_rem', type: 'hline', p1: { ts: 3, price: 110 } }] },
+              };
+              const m = window.__mtgMergeSyncedStates(base, local, remote, 200, 100);
+              return {
+                themeDark: m['tv.theme'] === 'dark',
+                indBoth: m['tv.ind'].rsi === true && m['tv.ind'].stoch === true,
+                wlMerged: JSON.stringify(m['tv.watchlists'].lists[0].items) === JSON.stringify(['BTC-USD', 'US:NVDA', 'US:MSFT']),
+                drawBoth: m['tv.drawings']['BTC-USD'].map(d => d.id).sort().join(',') === 'd0,d_loc,d_rem',
+              };
+            })()""")
+            assert all(merge_unit.values()), f"3-way state merge unit test failed: {merge_unit}"
+
+            ext_sync_dir = Path(idx_tmp) / "drive_sync"
+            ext_sync_dir.mkdir(exist_ok=True)
+            ext_sync_file = ext_sync_dir / "user_state.json"
+            ext_sync_file.write_text(json.dumps({
+                "version": 1,
+                "updatedMs": int(time.time() * 1000),
+                "state": {"tv.scaleMode": "linear", "tv.showMacd": False},
+            }), encoding="utf-8")
+            cdp.eval("document.getElementById('state-btn')?.click()")
+            time.sleep(0.2)
+            cdp.eval("document.getElementById('state-srv-path-btn')?.click()")
+            time.sleep(0.15)
+            cdp.eval(f"document.getElementById('state-srv-path-in').value = {json.dumps(str(ext_sync_file))}; document.getElementById('state-srv-apply-link')?.click();")
+            wait_for(cdp, "window.__mtgLinkedFileState()?.serverStateIsCustom === true && document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'linear'", 10, "Desktop server link synced file")
+            time.sleep(0.2)
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "32_desktop_synced_file_pop.png")
+            assert not (ext_sync_dir / "market_data_cache.sqlite").exists(), "market_data_cache.sqlite must NOT be created inside synced folder"
+            # Simulate Android writing an update to ext_sync_file on disk -> Desktop Sync Now pulls it cleanly!
+            ext_sync_file.write_text(json.dumps({
+                "version": 1,
+                "updatedMs": int(time.time() * 1000) + 5000,
+                "state": {"tv.scaleMode": "log", "tv.showMacd": True},
+            }), encoding="utf-8")
+            cdp.eval("document.getElementById('state-srv-sync-btn')?.click()")
+            wait_for(cdp, "document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'log' && document.getElementById('macd-btn')?.classList.contains('active')", 10, "Desktop server pull external disk update")
+            # Reset back to default
+            cdp.eval("document.getElementById('state-srv-reset-btn')?.click()")
+            wait_for(cdp, "window.__mtgLinkedFileState()?.serverStateIsCustom === false", 10, "Desktop server reset to default state file")
+            results["option_c_synced_file"] = "PASS"
         finally:
             idx_httpd.shutdown()
             idx_httpd.server_close()

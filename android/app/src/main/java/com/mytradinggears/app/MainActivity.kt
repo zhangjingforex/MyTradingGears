@@ -62,10 +62,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingSave: PendingSave? = null
+    private var pendingLinkedReqId: String? = null
+    private var pendingLinkedCreateContent: String? = null
     private var pendingNoteTarget: NoteTarget? = null
     private var pageLoaded = false
     private var notifPermissionPrompted = false
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private val stateFileExecutor = Executors.newSingleThreadExecutor()
 
     private val openFileLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -116,6 +119,87 @@ class MainActivity : AppCompatActivity() {
                 val msg = if (ok) "Saved ${item.filename}" else "Could not save ${item.filename}"
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             }
+        }
+    }
+
+    private val pickLinkedStateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val reqId = pendingLinkedReqId
+        pendingLinkedReqId = null
+        if (reqId == null) return@registerForActivityResult
+        val data = result.data
+        val uri = data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+            dispatchStateFileCallback(reqId, JSONObject().put("ok", false).put("cancelled", true))
+            return@registerForActivityResult
+        }
+        stateFileExecutor.execute {
+            val (hasRead, hasWrite) = StateFileSyncHelper.takePersistablePermissions(
+                applicationContext,
+                uri
+            )
+            val meta = StateFileSyncHelper.queryMeta(applicationContext, uri)
+            if (!hasRead) {
+                dispatchStateFileCallback(
+                    reqId,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "permission_denied")
+                        .put("name", meta.name)
+                        .put("hasRead", false)
+                        .put("hasWrite", hasWrite)
+                )
+                return@execute
+            }
+            val readRes = StateFileSyncHelper.readLinkedFile(applicationContext, uri)
+            if (readRes.optBoolean("ok", false)) {
+                val content = readRes.optString("content", "")
+                if (!StateFileSyncHelper.isEmptyOrValidJsonObject(content)) {
+                    dispatchStateFileCallback(
+                        reqId,
+                        JSONObject()
+                            .put("ok", false)
+                            .put("error", "invalid_json")
+                            .put("name", readRes.optString("name", meta.name))
+                    )
+                    return@execute
+                }
+                StateFileSyncHelper.saveLinkedUri(applicationContext, uri, readRes.optString("name", meta.name))
+                readRes.put("hasRead", hasRead)
+                readRes.put("hasWrite", hasWrite)
+            }
+            dispatchStateFileCallback(reqId, readRes)
+        }
+    }
+
+    private val createLinkedStateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val reqId = pendingLinkedReqId
+        val initialContent = pendingLinkedCreateContent
+        pendingLinkedReqId = null
+        pendingLinkedCreateContent = null
+        if (reqId == null) return@registerForActivityResult
+        val data = result.data
+        val uri = data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null || initialContent == null) {
+            dispatchStateFileCallback(reqId, JSONObject().put("ok", false).put("cancelled", true))
+            return@registerForActivityResult
+        }
+        stateFileExecutor.execute {
+            val (hasRead, hasWrite) = StateFileSyncHelper.takePersistablePermissions(
+                applicationContext,
+                uri
+            )
+            val writeRes = StateFileSyncHelper.writeLinkedFile(applicationContext, initialContent, uri)
+            if (writeRes.optBoolean("ok", false)) {
+                val name = writeRes.optString("name", "user_state.json")
+                StateFileSyncHelper.saveLinkedUri(applicationContext, uri, name)
+                writeRes.put("hasRead", hasRead)
+                writeRes.put("hasWrite", hasWrite)
+            }
+            dispatchStateFileCallback(reqId, writeRes)
         }
     }
 
@@ -377,6 +461,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        if (pageLoaded) {
+            try {
+                webView.evaluateJavascript(
+                    "window.__mtgFlushStateFile && window.__mtgFlushStateFile();",
+                    null
+                )
+            } catch (_: Exception) {
+            }
+        }
         webView.onPause()
         super.onPause()
     }
@@ -385,8 +478,19 @@ class MainActivity : AppCompatActivity() {
         filePathCallback?.onReceiveValue(null)
         filePathCallback = null
         ioExecutor.shutdown()
+        stateFileExecutor.shutdown()
         webView.destroy()
         super.onDestroy()
+    }
+
+    private fun dispatchStateFileCallback(reqId: String, payload: JSONObject) {
+        val jsonStr = payload.toString()
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            val js = "window.__mtgOnAndroidStateFileResult && window.__mtgOnAndroidStateFileResult(" +
+                "${JSONObject.quote(reqId)}, ${JSONObject.quote(jsonStr)});"
+            webView.evaluateJavascript(js, null)
+        }
     }
 
     private fun extractNoteTarget(intent: Intent?): NoteTarget? {
@@ -469,6 +573,95 @@ class MainActivity : AppCompatActivity() {
         @JavascriptInterface
         fun setSystemBarTheme(theme: String) {
             runOnUiThread { applySystemBarAppearance(theme) }
+        }
+
+        @JavascriptInterface
+        fun getLinkedStateFileInfo(): String {
+            return StateFileSyncHelper.getLinkedInfo(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun pickLinkedStateFile(reqId: String) {
+            val safeId = reqId.ifBlank { "pick" }
+            runOnUiThread {
+                pendingLinkedReqId = safeId
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(
+                        Intent.EXTRA_MIME_TYPES,
+                        arrayOf("application/json", "text/plain", "*/*")
+                    )
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    )
+                }
+                try {
+                    pickLinkedStateLauncher.launch(intent)
+                } catch (_: Exception) {
+                    pendingLinkedReqId = null
+                    dispatchStateFileCallback(
+                        safeId,
+                        JSONObject().put("ok", false).put("error", "picker_unavailable")
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun createLinkedStateFile(reqId: String, suggestedName: String, initialContent: String) {
+            val safeId = reqId.ifBlank { "create" }
+            val safeName = suggestedName.ifBlank { "user_state.json" }
+            runOnUiThread {
+                pendingLinkedReqId = safeId
+                pendingLinkedCreateContent = initialContent
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, safeName)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    )
+                }
+                try {
+                    createLinkedStateLauncher.launch(intent)
+                } catch (_: Exception) {
+                    pendingLinkedReqId = null
+                    pendingLinkedCreateContent = null
+                    dispatchStateFileCallback(
+                        safeId,
+                        JSONObject().put("ok", false).put("error", "picker_unavailable")
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun readLinkedStateFile(reqId: String) {
+            val safeId = reqId.ifBlank { "read" }
+            stateFileExecutor.execute {
+                val res = StateFileSyncHelper.readLinkedFile(applicationContext)
+                dispatchStateFileCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun writeLinkedStateFile(reqId: String, content: String) {
+            val safeId = reqId.ifBlank { "write" }
+            stateFileExecutor.execute {
+                val res = StateFileSyncHelper.writeLinkedFile(applicationContext, content)
+                dispatchStateFileCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun unlinkLinkedStateFile(): String {
+            StateFileSyncHelper.clearLinkedUri(applicationContext)
+            return JSONObject().put("ok", true).toString()
         }
     }
 

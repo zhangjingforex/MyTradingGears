@@ -144,6 +144,117 @@ class TestServerStateStore(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_synced_state_file_option_c_retarget_and_transient_safety(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            default_state = root / "user_state.json"
+            sync_dir = root / "synced_drive"
+            sync_dir.mkdir()
+            synced_file = sync_dir / "user_state.json"
+            cfg_file = root / "state_file_cfg.json"
+            html_file = root / "market_charts.html"
+            html_file.write_text(
+                "<!doctype html><html><head><!--__SERVER_STATE__--></head><body>ok</body></html>",
+                encoding="utf-8",
+            )
+
+            # Seed synced file as if created by Android (via Syncthing / Google Drive)
+            synced_file.write_text(json.dumps({
+                "version": 1,
+                "updatedMs": 1798500000000,
+                "state": {
+                    "tv.theme": "dark",
+                    "tv.scaleMode": "linear",
+                    "tv.drawings": {"BTC-USD": [{"id": "from_android", "type": "hline", "p1": {"ts": 1700000000, "price": 50000}}]},
+                },
+            }), encoding="utf-8")
+
+            store = server.StateStore(default_state, default_path=default_state)
+            httpd = server.MarketChartsServer(
+                ("127.0.0.1", 0),
+                html_file,
+                store,
+                verbose=False,
+                state_config_path=cfg_file,
+            )
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                # 1) Retarget server live to synced_file (mode=link) -> loads Android state & persists config
+                req = urllib.request.Request(
+                    f"{base}/api/state-file",
+                    data=json.dumps({"action": "set", "path": str(synced_file), "mode": "link"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(res.get("ok"))
+                self.assertTrue(res.get("isCustom"))
+                self.assertEqual(res.get("loadedCount"), 3)
+                self.assertEqual(res["snapshot"]["state"].get("tv.theme"), "dark")
+                self.assertEqual(server.load_configured_state_file(cfg_file), synced_file.resolve())
+                # Verify market_data_cache.sqlite is NEVER placed inside synced_dir!
+                self.assertFalse((sync_dir / "market_data_cache.sqlite").exists())
+
+                # 2) Simulate mid-write transient corrupt/empty file from Syncthing/Drive -> must NOT quarantine or wipe state!
+                synced_file.write_text("{truncated_json", encoding="utf-8")
+                with urllib.request.urlopen(f"{base}/api/state", timeout=5) as resp:
+                    snap_mid = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(snap_mid["state"].get("tv.theme"), "dark")
+                self.assertEqual(list(sync_dir.glob("*.corrupt.*")), [])
+
+                # 3) External sync completes with a new edit from Android -> server detects & serves updated state!
+                synced_file.write_text(json.dumps({
+                    "version": 1,
+                    "updatedMs": 1798500060000,
+                    "state": {
+                        "tv.theme": "light",
+                        "tv.scaleMode": "log",
+                        "tv.drawings": {"BTC-USD": [{"id": "from_android", "type": "hline"}, {"id": "from_android_2", "type": "vline"}]},
+                    },
+                }), encoding="utf-8")
+                with urllib.request.urlopen(f"{base}/api/state", timeout=5) as resp:
+                    snap_after = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(snap_after["state"].get("tv.theme"), "light")
+                self.assertEqual(len(snap_after["state"]["tv.drawings"]["BTC-USD"]), 2)
+
+                # 4) Reject invalid JSON file on retarget without corrupting active store.path
+                bad_file = sync_dir / "broken.json"
+                bad_file.write_text("NOT JSON", encoding="utf-8")
+                req_bad = urllib.request.Request(
+                    f"{base}/api/state-file",
+                    data=json.dumps({"action": "set", "path": str(bad_file), "mode": "link"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(req_bad, timeout=5)
+                    self.fail("Expected HTTP 400 on invalid JSON retarget")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 400)
+                with urllib.request.urlopen(f"{base}/api/state-file", timeout=5) as resp:
+                    info = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(Path(info["path"]).resolve(), synced_file.resolve())
+
+                # 5) Reset back to default clears saved config
+                req_rst = urllib.request.Request(
+                    f"{base}/api/state-file",
+                    data=json.dumps({"action": "reset"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_rst, timeout=5) as resp:
+                    rst = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(rst.get("ok"))
+                self.assertFalse(rst.get("isCustom"))
+                self.assertIsNone(server.load_configured_state_file(cfg_file))
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 class TestIndicators(unittest.TestCase):
     def test_sma_and_macd_basic(self):

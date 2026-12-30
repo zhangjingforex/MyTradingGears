@@ -138,11 +138,63 @@
   .wl-pop-sync.ok .wl-pop-sync-dot { background: var(--up); }
   .wl-pop-sync.warn .wl-pop-sync-dot { background: #d97706; }
   .wl-pop-sync.err .wl-pop-sync-dot { background: var(--down); }
-  .state-pop { min-width: 248px; max-width: 292px; padding-bottom: 4px; }
+  .state-pop { min-width: 262px; max-width: 316px; padding-bottom: 4px; }
   .state-pop-desc {
     padding: 0 10px 6px;
     font-size: 11px;
     line-height: 1.35;
+    color: var(--muted);
+  }
+  .state-srv-path {
+    padding: 0 10px 4px;
+    font-size: 10.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .state-srv-edit {
+    padding: 4px 10px 2px;
+  }
+  .state-srv-edit[hidden] { display: none; }
+  .state-srv-path-in {
+    width: 100%;
+    box-sizing: border-box;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 11px;
+  }
+  .state-srv-path-in:focus {
+    outline: none;
+    border-color: #0284c7;
+  }
+  .state-srv-edit .wl-pop-io {
+    padding: 5px 0 2px;
+  }
+  .tv-sync-desc {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--muted);
+    padding: 2px 2px 10px;
+  }
+  .tv-sync-meta {
+    font-size: 12px;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tv-sync-meta-sub {
+    font-size: 11px;
     color: var(--muted);
   }
   .state-btn-dot {

@@ -15,8 +15,11 @@ import json
 import math
 import os
 from pathlib import Path
+import platform
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -104,17 +107,203 @@ def _extract_state_dict(raw: object) -> dict[str, object]:
   return out
 
 
+def default_state_file_config_path() -> Path:
+  """Return per-user config file storing an optional custom synced user_state.json path."""
+  sys_name = platform.system()
+  if sys_name == "Darwin":
+    base = Path.home() / "Library" / "Application Support" / "MyTradingGears"
+  elif sys_name == "Windows":
+    base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming")) / "MyTradingGears"
+  else:
+    base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "mytradinggears"
+  return (base / "state_file.json").resolve()
+
+
+def load_configured_state_file(config_path: Path | None = None) -> Path | None:
+  """Load saved custom synced state-file path if configured and its parent directory exists."""
+  cfg = (config_path or default_state_file_config_path()).resolve()
+  if not cfg.is_file():
+    return None
+  try:
+    raw = json.loads(cfg.read_text(encoding="utf-8"))
+    p_str = str(raw.get("stateFile") or "").strip() if isinstance(raw, dict) else ""
+    if not p_str:
+      return None
+    p = Path(p_str).expanduser().resolve()
+    if p.suffix.lower() != ".json":
+      return None
+    if p.exists() or p.parent.is_dir():
+      return p
+  except Exception:
+    pass
+  return None
+
+
+def save_configured_state_file(state_path: Path | None, config_path: Path | None = None) -> None:
+  """Persist (or clear when None) custom synced user_state.json path."""
+  cfg = (config_path or default_state_file_config_path()).resolve()
+  if state_path is None:
+    try:
+      if cfg.is_file():
+        cfg.unlink()
+    except OSError:
+      pass
+    return
+  payload = {
+      "version": 1,
+      "stateFile": str(state_path.expanduser().resolve()),
+      "updatedMs": int(time.time() * 1000),
+  }
+  data = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+  write_bytes_atomic(cfg, data, mode=0o600, fsync=True)
+
+
+def resolve_default_state_file(explicit: Path | None = None, config_path: Path | None = None) -> Path:
+  """Resolve effective user_state.json path: explicit CLI arg > saved synced config > DEFAULT_STATE."""
+  if explicit is not None:
+    return explicit.expanduser().resolve()
+  configured = load_configured_state_file(config_path)
+  if configured is not None:
+    return configured
+  return DEFAULT_STATE.resolve()
+
+
+def _validate_state_file_target(raw_path: str) -> tuple[Path | None, str]:
+  s = str(raw_path or "").strip()
+  if not s or "\x00" in s:
+    return None, "Please enter a valid .json file path"
+  try:
+    p = Path(s).expanduser().resolve()
+  except Exception:
+    return None, "Invalid file path"
+  if p.is_dir():
+    p = p / "user_state.json"
+  if p.suffix.lower() != ".json":
+    return None, "Synced state file must end with .json"
+  if ".git" in p.parts:
+    return None, "Cannot place synced state file inside a .git directory"
+  if not p.parent.exists():
+    return None, f"Parent folder does not exist: {p.parent}"
+  return p, ""
+
+
+def has_native_file_picker() -> bool:
+  sys_name = platform.system()
+  if sys_name == "Darwin":
+    return bool(shutil.which("osascript"))
+  if sys_name != "Windows":
+    if shutil.which("zenity") or shutil.which("kdialog"):
+      return True
+  try:
+    import tkinter  # noqa: F401
+    return True
+  except Exception:
+    return False
+
+
+def open_native_state_file_dialog(mode: str = "open", initial_path: Path | None = None) -> tuple[bool, str | None]:
+  """Open a native OS file dialog to pick or create a synced user_state.json.
+
+  Returns `(supported, selected_path_or_none)`.
+  """
+  is_save = mode == "save"
+  init_dir = str((initial_path.parent if initial_path else Path.home()).resolve())
+  init_file = str((initial_path if initial_path else Path.home() / "user_state.json").resolve())
+  sys_name = platform.system()
+
+  if sys_name == "Darwin" and shutil.which("osascript"):
+    script = (
+        'POSIX path of (choose file name with prompt "Create synced user_state.json" default name "user_state.json")'
+        if is_save
+        else 'POSIX path of (choose file with prompt "Select synced user_state.json" of type {"public.json", "json"})'
+    )
+    try:
+      res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=180)
+      if res.returncode == 0 and res.stdout.strip():
+        return True, res.stdout.strip()
+      return True, None
+    except Exception:
+      return False, None
+
+  if sys_name != "Windows":
+    zenity = shutil.which("zenity")
+    if zenity:
+      cmd = [
+          zenity,
+          "--file-selection",
+          "--title=" + ("Create Synced user_state.json" if is_save else "Select Synced user_state.json"),
+          f"--filename={init_file if is_save else init_dir + '/'}",
+          "--file-filter=JSON files | *.json",
+          "--file-filter=All files | *",
+      ]
+      if is_save:
+        cmd.extend(["--save", "--confirm-overwrite"])
+      try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if res.returncode == 0 and res.stdout.strip():
+          return True, res.stdout.strip()
+        if res.returncode in (1, 5):
+          return True, None
+      except Exception:
+        pass
+    kdialog = shutil.which("kdialog")
+    if kdialog:
+      cmd = (
+          [kdialog, "--getsavefilename", init_file, "*.json|JSON files"]
+          if is_save
+          else [kdialog, "--getopenfilename", init_dir, "*.json|JSON files"]
+      )
+      try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if res.returncode == 0 and res.stdout.strip():
+          return True, res.stdout.strip()
+        if res.returncode == 1:
+          return True, None
+      except Exception:
+        pass
+
+  try:
+    import tkinter as tk
+    from tkinter import filedialog
+    root = tk.Tk()
+    root.withdraw()
+    try:
+      root.attributes("-topmost", True)
+    except Exception:
+      pass
+    if is_save:
+      picked = filedialog.asksaveasfilename(
+          title="Create Synced user_state.json",
+          initialdir=init_dir,
+          initialfile="user_state.json",
+          defaultextension=".json",
+          filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+      )
+    else:
+      picked = filedialog.askopenfilename(
+          title="Select Synced user_state.json",
+          initialdir=init_dir,
+          filetypes=[("JSON files", "*.json"), ("All files", "*.*")],
+      )
+    root.destroy()
+    return True, (picked or None)
+  except Exception:
+    return False, None
+
+
 class StateStore:
   """Thread-safe, crash-safe JSON state store backed by a single file."""
 
-  def __init__(self, path: Path) -> None:
+  def __init__(self, path: Path, default_path: Path | None = None) -> None:
     self.path = path.resolve()
+    self._default_path = (default_path or DEFAULT_STATE).resolve()
     self._lock = threading.Lock()
     self._state: dict[str, object] = {}
     self._rev = 0
     self._exists = False
     self._mtime_ns = -1
     self._size = -1
+    self._updated_ms = 0
     self._reload_locked()
 
   def _reload_locked(self) -> None:
@@ -126,38 +315,70 @@ class StateStore:
         self._exists = False
         self._mtime_ns = -1
         self._size = -1
+        self._updated_ms = 0
         self._rev += 1
       return
     if st.st_mtime_ns == self._mtime_ns and st.st_size == self._size and self._exists:
       return
-    try:
-      raw = json.loads(self.path.read_text(encoding="utf-8"))
-      parsed = _extract_state_dict(raw)
-    except Exception as exc:
+    # Retry briefly in case an external sync client (Syncthing / Google Drive) is mid-write.
+    raw = None
+    last_exc: Exception | None = None
+    raw_text = ""
+    for attempt in range(3):
+      try:
+        st = self.path.stat()
+        raw_text = self.path.read_text(encoding="utf-8")
+        if not raw_text.strip():
+          if self._exists and attempt < 2:
+            time.sleep(0.08)
+            continue
+          if self._exists:
+            # Transient empty read during external sync — keep last good in-memory state.
+            return
+          raw = {}
+          last_exc = None
+          break
+        raw = json.loads(raw_text)
+        last_exc = None
+        break
+      except Exception as exc:
+        last_exc = exc
+        if attempt < 2:
+          time.sleep(0.08)
+    if last_exc is not None or not isinstance(raw, dict):
+      if self._exists:
+        # Never quarantine or wipe an active synced file on a transient mid-sync read failure.
+        sys.stderr.write(f"[warn] Transient read error on {self.path} (keeping previous state): {last_exc}\n")
+        return
       backup = self.path.with_name(f"{self.path.stem}.corrupt.{int(time.time())}{self.path.suffix}")
       try:
         os.replace(self.path, backup)
-        sys.stderr.write(f"[warn] Corrupt state file moved to {backup}: {exc}\n")
+        sys.stderr.write(f"[warn] Corrupt state file moved to {backup}: {last_exc}\n")
       except OSError as move_exc:
-        sys.stderr.write(f"[warn] Failed to read state file {self.path}: {exc} (backup failed: {move_exc})\n")
+        sys.stderr.write(f"[warn] Failed to read state file {self.path}: {last_exc} (backup failed: {move_exc})\n")
       self._state = {}
       self._exists = False
       self._mtime_ns = -1
       self._size = -1
+      self._updated_ms = 0
       self._rev += 1
       return
+    parsed = _extract_state_dict(raw)
     changed = (not self._exists) or (parsed != self._state)
     self._state = parsed
     self._exists = True
     self._mtime_ns = st.st_mtime_ns
     self._size = st.st_size
+    up_ms = raw.get("updatedMs")
+    self._updated_ms = int(up_ms) if isinstance(up_ms, (int, float)) and up_ms > 0 else int(st.st_mtime_ns // 1_000_000)
     if changed or self._rev == 0:
       self._rev += 1
 
   def _write_locked(self) -> None:
+    now_ms = int(time.time() * 1000)
     payload = {
         "version": 1,
-        "updatedMs": int(time.time() * 1000),
+        "updatedMs": now_ms,
         "state": self._state,
     }
     data = (json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
@@ -166,7 +387,95 @@ class StateStore:
     self._exists = True
     self._mtime_ns = st.st_mtime_ns
     self._size = st.st_size
+    self._updated_ms = now_ms
     self._rev += 1
+
+  def file_info(self) -> dict[str, object]:
+    with self._lock:
+      self._reload_locked()
+      return {
+          "path": str(self.path),
+          "file": self.path.name,
+          "defaultPath": str(self._default_path),
+          "isCustom": self.path != self._default_path,
+          "exists": self._exists,
+          "rev": self._rev,
+          "updatedMs": self._updated_ms,
+          "hasNativePicker": has_native_file_picker(),
+      }
+
+  def retarget(self, new_path: Path, *, mode: str = "link") -> dict[str, object]:
+    """Switch backing state file live (used for Option C synced Drive/Syncthing folder)."""
+    target = new_path.expanduser().resolve()
+    with self._lock:
+      prev_path = self.path
+      prev_state = json.loads(json.dumps(self._state))
+      prev_exists = self._exists
+      prev_mtime = self._mtime_ns
+      prev_size = self._size
+      prev_updated = self._updated_ms
+      wrote_initial = False
+      loaded_count = 0
+      try:
+        if mode == "new" or not target.is_file():
+          self.path = target
+          self._state = prev_state
+          self._write_locked()
+          wrote_initial = True
+        else:
+          raw_text = target.read_text(encoding="utf-8")
+          if not raw_text.strip():
+            self.path = target
+            self._state = prev_state
+            self._write_locked()
+            wrote_initial = True
+          else:
+            parsed_raw = json.loads(raw_text)
+            if not isinstance(parsed_raw, dict):
+              raise ValueError("Selected file must contain a JSON object")
+            parsed = _extract_state_dict(parsed_raw)
+            st = target.stat()
+            self.path = target
+            if parsed:
+              self._state = parsed
+              loaded_count = len(parsed)
+              self._exists = True
+              self._mtime_ns = st.st_mtime_ns
+              self._size = st.st_size
+              up_ms = parsed_raw.get("updatedMs")
+              self._updated_ms = int(up_ms) if isinstance(up_ms, (int, float)) and up_ms > 0 else int(st.st_mtime_ns // 1_000_000)
+              self._rev += 1
+            else:
+              self._state = prev_state
+              self._write_locked()
+              wrote_initial = True
+      except Exception:
+        self.path = prev_path
+        self._state = prev_state
+        self._exists = prev_exists
+        self._mtime_ns = prev_mtime
+        self._size = prev_size
+        self._updated_ms = prev_updated
+        raise
+      snap = {
+          "rev": self._rev,
+          "exists": self._exists,
+          "file": self.path.name,
+          "path": str(self.path),
+          "isCustom": self.path != self._default_path,
+          "updatedMs": self._updated_ms,
+          "state": json.loads(json.dumps(self._state)),
+      }
+      return {
+          "ok": True,
+          "path": str(self.path),
+          "file": self.path.name,
+          "defaultPath": str(self._default_path),
+          "isCustom": self.path != self._default_path,
+          "loadedCount": loaded_count,
+          "wroteInitial": wrote_initial,
+          "snapshot": snap,
+      }
 
   def snapshot(self) -> dict[str, object]:
     with self._lock:
@@ -175,6 +484,9 @@ class StateStore:
           "rev": self._rev,
           "exists": self._exists,
           "file": self.path.name,
+          "path": str(self.path),
+          "isCustom": self.path != self._default_path,
+          "updatedMs": self._updated_ms,
           "state": json.loads(json.dumps(self._state)),
       }
 
@@ -543,11 +855,20 @@ class MarketChartsServer(ThreadingHTTPServer):
   allow_reuse_address = True
   daemon_threads = True
 
-  def __init__(self, addr: tuple[str, int], html_path: Path, store: StateStore, verbose: bool, candle_store: CandleCacheStore | None = None) -> None:
+  def __init__(
+      self,
+      addr: tuple[str, int],
+      html_path: Path,
+      store: StateStore,
+      verbose: bool,
+      candle_store: CandleCacheStore | None = None,
+      state_config_path: Path | None = None,
+  ) -> None:
     if ":" in addr[0]:
       self.address_family = socket.AF_INET6
     self.html_path = html_path.resolve()
     self.store = store
+    self.state_config_path = state_config_path
     self.candles = candle_store or CandleCacheStore(store.path.parent / "market_data_cache.sqlite")
     self.sync_mgr = ServerSyncManager(self.candles, base_dir=TRADING_DIR)
     self.dividends = DividendCache()
@@ -739,6 +1060,13 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.OK, snap)
       return
 
+    if path == "/api/state-file":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      self._send_json(HTTPStatus.OK, self.server.store.file_info())
+      return
+
     if path == "/api/dividends":
       if not self._check_same_origin(require_origin=False):
         self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
@@ -884,7 +1212,7 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
 
   def do_POST(self) -> None:
     parsed = urlparse(self.path)
-    if parsed.path not in ("/api/state", "/api/candles", "/api/indicators", "/api/sync/start", "/api/sync/pause", "/api/sync/stop"):
+    if parsed.path not in ("/api/state", "/api/state-file", "/api/candles", "/api/indicators", "/api/sync/start", "/api/sync/pause", "/api/sync/stop"):
       self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
       return
     if not self._check_same_origin(require_origin=True):
@@ -920,6 +1248,61 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       return
     if not isinstance(body, dict):
       self._send_json(HTTPStatus.BAD_REQUEST, {"error": "expected json object"})
+      return
+    if parsed.path == "/api/state-file":
+      action = str(body.get("action") or "").strip().lower()
+      cfg_path = self.server.state_config_path
+      if action == "sync_now":
+        self._send_json(HTTPStatus.OK, {"ok": True, "snapshot": self.server.store.snapshot()})
+        return
+      if action == "reset":
+        default_p = self.server.store._default_path
+        try:
+          res = self.server.store.retarget(default_p, mode="link")
+          save_configured_state_file(None, cfg_path)
+        except Exception as exc:
+          self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+          return
+        self._send_json(HTTPStatus.OK, res)
+        return
+      if action in ("pick", "pick_new"):
+        dlg_mode = "save" if action == "pick_new" else "open"
+        supported, picked = open_native_state_file_dialog(dlg_mode, self.server.store.path)
+        if not supported:
+          self._send_json(HTTPStatus.OK, {"ok": False, "supported": False})
+          return
+        if not picked:
+          self._send_json(HTTPStatus.OK, {"ok": False, "supported": True, "cancelled": True})
+          return
+        target, err = _validate_state_file_target(picked)
+        if target is None:
+          self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "supported": True, "error": err})
+          return
+        try:
+          res = self.server.store.retarget(target, mode="new" if action == "pick_new" else "link")
+          save_configured_state_file(None if target == self.server.store._default_path else target, cfg_path)
+        except Exception as exc:
+          self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "supported": True, "error": str(exc)})
+          return
+        res["supported"] = True
+        self._send_json(HTTPStatus.OK, res)
+        return
+      if action == "set":
+        raw_p = str(body.get("path") or "")
+        mode = "new" if str(body.get("mode") or "link").strip().lower() == "new" else "link"
+        target, err = _validate_state_file_target(raw_p)
+        if target is None:
+          self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err})
+          return
+        try:
+          res = self.server.store.retarget(target, mode=mode)
+          save_configured_state_file(None if target == self.server.store._default_path else target, cfg_path)
+        except Exception as exc:
+          self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+          return
+        self._send_json(HTTPStatus.OK, res)
+        return
+      self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid action"})
       return
     if parsed.path == "/api/sync/start":
       sym_ids_raw = body.get("symbolIds")
@@ -1012,7 +1395,7 @@ def main(argv: list[str] | None = None) -> int:
   ap.add_argument("--host", default=DEFAULT_HOST, help=f"Bind address (default: {DEFAULT_HOST})")
   ap.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Bind port (default: {DEFAULT_PORT}, 0 for ephemeral)")
   ap.add_argument("--html", type=Path, default=DEFAULT_HTML, help=f"Path to market_charts.html (default: {DEFAULT_HTML})")
-  ap.add_argument("--state-file", type=Path, default=DEFAULT_STATE, help=f"Path to JSON state file (default: {DEFAULT_STATE})")
+  ap.add_argument("--state-file", type=Path, default=None, help=f"Path to JSON state file (default: saved sync config or {DEFAULT_STATE})")
   ap.add_argument("--import-file", type=Path, default=None, help="Optional exported JSON file to merge into state on startup")
   ap.add_argument("--no-open", action="store_true", help="Do not launch a browser tab automatically")
   ap.add_argument("--verbose", action="store_true", help="Log every HTTP request")
@@ -1025,7 +1408,8 @@ def main(argv: list[str] | None = None) -> int:
     sys.stderr.write(f"[error] Missing {args.html}. Run build_market_charts.py first.\n")
     return 1
 
-  store = StateStore(args.state_file)
+  resolved_state = resolve_default_state_file(args.state_file)
+  store = StateStore(resolved_state, default_path=DEFAULT_STATE)
   if args.import_file is not None:
     try:
       imp = json.loads(args.import_file.read_text(encoding="utf-8"))
@@ -1036,8 +1420,10 @@ def main(argv: list[str] | None = None) -> int:
       sys.stderr.write(f"[error] Failed to import {args.import_file}: {exc}\n")
       return 1
 
+  # Keep market_data_cache.sqlite local to the app dir (never inside a synced state-file folder).
+  local_candle_store = CandleCacheStore(DEFAULT_DB_PATH)
   try:
-    srv = MarketChartsServer((args.host, args.port), args.html, store, verbose=args.verbose)
+    srv = MarketChartsServer((args.host, args.port), args.html, store, verbose=args.verbose, candle_store=local_candle_store)
   except OSError as exc:
     sys.stderr.write(f"[error] Could not start server on http://{args.host}:{args.port}: {exc}\n")
     sys.stderr.write("        Another instance may already be running, or pass --port <num>.\n")

@@ -3,7 +3,9 @@
   const _srvInit = window.__SERVER_STATE__ && typeof window.__SERVER_STATE__ === "object" ? window.__SERVER_STATE__ : null;
   try { delete window.__SERVER_STATE__; } catch (_) {}
   const serverSyncEnabled = Boolean(_srvInit);
-  const serverStateFile = (_srvInit && typeof _srvInit.file === "string" && _srvInit.file) || "user_state.json";
+  let serverStateFile = (_srvInit && typeof _srvInit.file === "string" && _srvInit.file) || "user_state.json";
+  let serverStatePath = (_srvInit && typeof _srvInit.path === "string" && _srvInit.path) || "";
+  let serverStateIsCustom = Boolean(_srvInit && _srvInit.isCustom);
   let serverStateRev = _srvInit && Number.isFinite(Number(_srvInit.rev)) ? Number(_srvInit.rev) : 0;
   let serverSyncStatus = serverSyncEnabled ? "ok" : "local";
   let serverPendingPatch = null;
@@ -13,19 +15,35 @@
   let serverFlushInFlight = false;
   let serverWarnedMs = 0;
 
-  // Optional pure-file:// auto-save via Chrome File System Access API (persists handle in IndexedDB)
+  // Optional auto-save & cross-device synced file via Chrome File System Access API (Desktop file://)
+  // or Android Storage Access Framework persistent URI (Google Drive / Syncthing / local folder).
   const FSA_IDB_NAME = "tv_file_sync_v1";
   const FSA_IDB_STORE = "handles";
   const FSA_IDB_KEY = "stateFile";
+  const SYNC_FILE_BASE_KEY = "tv.syncFileBase";
+  const SYNC_FILE_META_KEY = "tv.syncFileMeta";
   const hasFsaSupport = () => typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function";
+  const hasAndroidSafSync = () => {
+    try {
+      const br = window.MyTradingGearsAndroid;
+      return Boolean(br && typeof br.pickLinkedStateFile === "function" && typeof br.readLinkedStateFile === "function" && typeof br.writeLinkedStateFile === "function");
+    } catch (_) {
+      return false;
+    }
+  };
+  const hasLinkedFileSupport = () => hasAndroidSafSync() || hasFsaSupport();
+  let linkedFileMode = "none"; // "none" | "fsa" | "android"
   let linkedFileHandle = null;
   let linkedFileName = "";
   let linkedFileStatus = "none"; // "none" | "ok" | "prompt" | "err"
+  let linkedFileReadOnly = false;
   let linkedFileTimer = null;
   let linkedFileInFlight = false;
   let linkedFilePending = false;
   let linkedFileDirtyBeforeReconnect = false;
   let linkedFileLastSavedStateJson = "";
+  let linkedFileLastHash = "";
+  let linkedFileLastSyncMs = 0;
   let linkedFileWarnedMs = 0;
   let _onScheduleLinkedFileSave = null;
   let _onSyncFsaUi = null;
@@ -95,13 +113,23 @@
   }
   function getSyncStatusMeta() {
     if (serverSyncEnabled) {
-      if (serverSyncStatus === "ok") return { cls: "ok", text: `Auto-saved to ${serverStateFile}` };
+      if (serverSyncStatus === "ok") {
+        return {
+          cls: "ok",
+          text: serverStateIsCustom ? `Synced file: ${serverStateFile}` : `Auto-saved to ${serverStateFile}`,
+        };
+      }
       if (serverSyncStatus === "err") return { cls: "err", text: "Server disconnected (browser only)" };
       return { cls: "", text: "Saved in browser only" };
     }
-    if (linkedFileStatus === "ok" && linkedFileName) return { cls: "ok", text: `Auto-saved to ${linkedFileName}` };
+    if (linkedFileStatus === "ok" && linkedFileName) {
+      return {
+        cls: linkedFileReadOnly ? "warn" : "ok",
+        text: linkedFileReadOnly ? `Synced (read-only): ${linkedFileName}` : `Auto-synced to ${linkedFileName}`,
+      };
+    }
     if (linkedFileStatus === "prompt" && linkedFileName) return { cls: "warn", text: `Reconnect ${linkedFileName}` };
-    if (linkedFileStatus === "err") return { cls: "err", text: "Auto-save paused (browser only)" };
+    if (linkedFileStatus === "err") return { cls: "err", text: "Auto-sync paused (local only)" };
     return { cls: "", text: "Saved in browser only" };
   }
   function syncServerStatusUi() {

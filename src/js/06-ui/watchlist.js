@@ -2508,6 +2508,7 @@
     } else {
       reconcileStorageKeys();
       pollServerStateIfChanged();
+      if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
       if (!IS_EMBED && adjDiv && utcTodayIso() !== divLastSweepDate) {
         triggerDailyDividendRefresh();
       }
@@ -2531,7 +2532,11 @@
   window.addEventListener("offline", stopWatchlistLive);
   window.addEventListener("pagehide", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); stopWatchlistLive(); });
   window.addEventListener("beforeunload", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); stopWatchlistLive(); });
-  window.addEventListener("focus", () => { reconcileStorageKeys(); pollServerStateIfChanged(); });
+  window.addEventListener("focus", () => {
+    reconcileStorageKeys();
+    pollServerStateIfChanged();
+    if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
+  });
   window.addEventListener("storage", (e) => {
     if (!e || e.key === null) reconcileStorageKeys();
     else {

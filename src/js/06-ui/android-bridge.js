@@ -426,6 +426,67 @@
       return;
     }
 
+    if (kind === "syncfile") {
+      tvSheetTitleEl.textContent = t("Auto-Sync File (Drive / Syncthing)");
+      const desc = document.createElement("div");
+      desc.className = "tv-sync-desc";
+      desc.textContent = isZh()
+        ? "关联 Google Drive 或 Syncthing 文件夹中的 user_state.json，自动在桌面端和手机端之间同步自选列表、画线、笔记、预警、交易记录和设置（不同步历史行情数据）。"
+        : "Link a user_state.json inside your Google Drive or Syncthing folder to auto-sync watchlists, drawings, notes, alerts, trades & settings with Desktop (market candle data is not synced).";
+      tvSheetBodyEl.appendChild(desc);
+
+      const linked = linkedFileStatus === "ok" || linkedFileStatus === "prompt" || linkedFileStatus === "err";
+      if (linked && linkedFileName) {
+        const meta = document.createElement("div");
+        meta.className = "tv-sync-meta";
+        const nameEl = document.createElement("div");
+        nameEl.className = "mono";
+        nameEl.textContent = linkedFileName;
+        const subEl = document.createElement("div");
+        subEl.className = "tv-sync-meta-sub";
+        const timeStr = linkedFileLastSyncMs
+          ? new Date(linkedFileLastSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        if (linkedFileStatus === "ok") {
+          subEl.textContent = (linkedFileReadOnly ? t("Read-only") : t("Synced")) + (timeStr ? ` \u00b7 ${timeStr}` : "");
+        } else if (linkedFileStatus === "prompt") {
+          subEl.textContent = isZh() ? "需要重新授权文件权限" : "File permission needed \u2014 re-link file";
+        } else {
+          subEl.textContent = isZh() ? "暂时无法访问同步文件，请重试" : "Sync paused \u2014 tap Sync Now or re-link file";
+        }
+        meta.append(nameEl, subEl);
+        tvSheetBodyEl.appendChild(meta);
+      }
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      if (linked) {
+        list.appendChild(makeSheetListRow("Sync Now", "\u21bb", linkedFileStatus === "ok", async () => {
+          if (typeof syncLinkedFileNow === "function") await syncLinkedFileNow();
+          renderTvSheet("syncfile");
+        }));
+        list.appendChild(makeSheetListRow("Change File\u2026", "\u203a", false, async () => {
+          if (typeof linkExistingStateFile === "function") await linkExistingStateFile();
+          renderTvSheet("syncfile");
+        }));
+        list.appendChild(makeSheetListRow("Unlink Synced File", "\u00d7", false, async () => {
+          if (typeof unlinkStateFile === "function") await unlinkStateFile();
+          renderTvSheet("syncfile");
+        }));
+      } else {
+        list.appendChild(makeSheetListRow("Link Existing File\u2026", "\u203a", true, async () => {
+          if (typeof linkExistingStateFile === "function") await linkExistingStateFile();
+          renderTvSheet("syncfile");
+        }));
+        list.appendChild(makeSheetListRow("Create New Synced File\u2026", "+", false, async () => {
+          if (typeof linkNewStateFile === "function") await linkNewStateFile();
+          renderTvSheet("syncfile");
+        }));
+      }
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
     if (kind === "more") {
       tvSheetTitleEl.textContent = t("Chart Actions");
       const secStyle = makeSheetSection("Chart Type");
@@ -563,12 +624,27 @@
       { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
     ]);
 
-    addSection("Data & Backup", [
+    const syncVal = linkedFileStatus === "ok" && linkedFileName
+      ? `${linkedFileName}${linkedFileReadOnly ? " (RO)" : " \u2713"}`
+      : (linkedFileStatus === "prompt" || linkedFileStatus === "err")
+        ? "Reconnect"
+        : "Off";
+    const dataRows = [];
+    if (typeof hasLinkedFileSupport === "function" && hasLinkedFileSupport()) {
+      dataRows.push({
+        label: "Auto-Sync File (Drive / Syncthing)",
+        val: syncVal,
+        on: linkedFileStatus === "ok",
+        onClick: () => openTvSheet("syncfile"),
+      });
+    }
+    dataRows.push(
       { label: "Download / Sync Market Data", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (typeof openSyncModal === "function") openSyncModal(); } },
       { label: "Import Trading History CSV", val: "\u203a", onClick: () => { setAndroidTab("th"); if (thImportBtn) thImportBtn.click(); } },
       { label: "Export Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof exportSettingsJson === "function") exportSettingsJson(); } },
       { label: "Import Settings (user_state.json)", val: "\u203a", onClick: () => { if (typeof importSettingsJsonFile === "function") importSettingsJsonFile(); } },
-    ]);
+    );
+    addSection("Data & Backup", dataRows);
 
     addSection("Preferences & Help", [
       {
@@ -590,6 +666,14 @@
       { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
       { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
     ]);
+  }
+
+  function refreshAndroidSyncFileUi() {
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (androidActiveTab === "menu") renderTvMenuView();
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "syncfile") {
+      renderTvSheet("syncfile");
+    }
   }
 
   function syncAndroidLangUi() {

@@ -44,6 +44,7 @@ except ImportError:  # Windows
   fcntl = None  # type: ignore[assignment]
 
 from py.builder import build_html
+from py.data_sync import CandleCacheStore, DEFAULT_DB_PATH
 from py.io_utils import write_text_atomic
 from py.server import (
     DEFAULT_HOST,
@@ -53,6 +54,7 @@ from py.server import (
     MarketChartsServer,
     StateStore,
     TRADING_DIR,
+    resolve_default_state_file,
 )
 
 APP_PROFILE_NAME = "Default"
@@ -328,7 +330,7 @@ class DesktopAppSession:
       host: str = DEFAULT_HOST,
       preferred_port: int = DEFAULT_PORT,
       html_path: Path = DEFAULT_HTML,
-      state_path: Path = DEFAULT_STATE,
+      state_path: Path | None = None,
       runtime_dir: Path | None = None,
       rebuild: bool = False,
       verbose: bool = False,
@@ -336,7 +338,8 @@ class DesktopAppSession:
     self.host = host
     self.preferred_port = int(preferred_port)
     self.html_path = html_path.resolve()
-    self.state_path = state_path.resolve()
+    self._explicit_state = state_path is not None
+    self.state_path = resolve_default_state_file(state_path)
     self.runtime_dir = (runtime_dir or default_runtime_dir()).resolve()
     self.rebuild = bool(rebuild)
     self.verbose = bool(verbose)
@@ -422,8 +425,11 @@ class DesktopAppSession:
       write_text_atomic(self.html_path, html_txt)
 
     bind_port = _choose_bind_port(self.host, self.preferred_port)
-    store = StateStore(self.state_path)
-    srv = MarketChartsServer((self.host, bind_port), self.html_path, store, verbose=self.verbose)
+    store = StateStore(self.state_path, default_path=DEFAULT_STATE)
+    # Keep market_data_cache.sqlite strictly local (never inside a synced user_state.json folder).
+    candle_db = (self.state_path.parent / "market_data_cache.sqlite") if self._explicit_state else DEFAULT_DB_PATH
+    candle_store = CandleCacheStore(candle_db)
+    srv = MarketChartsServer((self.host, bind_port), self.html_path, store, verbose=self.verbose, candle_store=candle_store)
 
     thread = threading.Thread(
         target=srv.serve_forever,
@@ -542,7 +548,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
   p.add_argument("--host", default=DEFAULT_HOST, help=f"Loopback bind host (default {DEFAULT_HOST})")
   p.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"Preferred loopback port (default {DEFAULT_PORT}; auto-falls back if busy)")
   p.add_argument("--html", type=Path, default=DEFAULT_HTML, help=f"Path to market_charts.html (default {DEFAULT_HTML})")
-  p.add_argument("--state-file", type=Path, default=DEFAULT_STATE, help=f"Path to user_state.json (default {DEFAULT_STATE})")
+  p.add_argument("--state-file", type=Path, default=None, help=f"Path to user_state.json (default: saved sync config or {DEFAULT_STATE})")
   p.add_argument("--rebuild", action="store_true", help="Rebuild market_charts.html before opening")
   p.add_argument("--use-system-browser", action="store_true", help="Open in default/ChromeOS host browser tab instead of isolated app window")
   p.add_argument("--profile-dir", type=Path, default=None, help="Override persistent Chrome/Chromium app profile directory")
