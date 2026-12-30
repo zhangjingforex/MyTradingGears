@@ -24,6 +24,9 @@
   const SYNC_FILE_META_KEY = "tv.syncFileMeta";
   const LAN_SYNC_BASE_KEY = "tv.lanSyncBase";
   const LAN_SYNC_META_KEY = "tv.lanSyncMeta";
+  const GH_SYNC_BASE_KEY = "tv.ghSyncBase";
+  const GH_SYNC_META_KEY = "tv.ghSyncMeta";
+  const GH_SYNC_LOCAL_CFG_KEY = "tv.ghSyncCfg";
   const hasFsaSupport = () => typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function";
   const hasAndroidSafSync = () => {
     try {
@@ -37,6 +40,14 @@
     try {
       const br = window.MyTradingGearsAndroid;
       return Boolean(br && typeof br.getLanSyncConfig === "function" && typeof br.lanSyncPull === "function" && typeof br.lanSyncPush === "function");
+    } catch (_) {
+      return false;
+    }
+  };
+  const hasAndroidGitHubSync = () => {
+    try {
+      const br = window.MyTradingGearsAndroid;
+      return Boolean(br && typeof br.getGitHubSyncConfig === "function" && typeof br.githubSyncConnect === "function" && typeof br.githubSyncPull === "function" && typeof br.githubSyncPush === "function");
     } catch (_) {
       return false;
     }
@@ -72,6 +83,23 @@
   let lanSyncLastSavedStateJson = "";
   let desktopLanInfo = null; // { enabled, running, port, token, urls, primaryUrl, adbUrl, pairCode, lastClientSyncMs }
   let _onScheduleLanSyncSave = null;
+
+  // Option A: Private GitHub Gist Sync state (Desktop server status + Android / standalone file:// client)
+  let ghSyncEnabled = false;
+  let ghSyncGistId = "";
+  let ghSyncFilename = "mytradinggears_user_state.json";
+  let ghSyncLogin = "";
+  let ghSyncTokenMask = "";
+  let ghSyncEtag = "";
+  let ghSyncStatus = "off"; // "off" | "ok" | "offline" | "auth_err" | "err"
+  let ghSyncLastSyncMs = 0;
+  let ghSyncLastError = "";
+  let ghSyncTimer = null;
+  let ghSyncInFlight = false;
+  let ghSyncPending = false;
+  let ghSyncLastSavedStateJson = "";
+  let desktopGhInfo = null; // { enabled, status, gistId, gistUrl, filename, login, tokenMask, lastSyncMs, lastAction, lastError }
+  let _onScheduleGhSyncSave = null;
 
   function openFsaDb() {
     return new Promise((resolve) => {
@@ -155,6 +183,11 @@
     }
     if (linkedFileStatus === "prompt" && linkedFileName) return { cls: "warn", text: `Reconnect ${linkedFileName}` };
     if (linkedFileStatus === "err") return { cls: "err", text: "Auto-sync paused (local only)" };
+    if (ghSyncEnabled) {
+      if (ghSyncStatus === "ok") return { cls: "ok", text: "GitHub Gist synced" };
+      if (ghSyncStatus === "auth_err" || ghSyncStatus === "err") return { cls: "err", text: "GitHub Sync error" };
+      return { cls: "warn", text: "GitHub Sync offline" };
+    }
     return { cls: "", text: "Saved in browser only" };
   }
   function syncServerStatusUi() {
@@ -403,6 +436,7 @@
     if (ok && !(opts && opts.skipFileSave) && SERVER_PERSISTED_KEYS.has(key)) {
       if (_onScheduleLinkedFileSave) _onScheduleLinkedFileSave(false);
       if (_onScheduleLanSyncSave) _onScheduleLanSyncSave(false);
+      if (_onScheduleGhSyncSave) _onScheduleGhSyncSave(false);
     }
     return ok;
   }

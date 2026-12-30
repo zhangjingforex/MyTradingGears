@@ -32,6 +32,7 @@ from py.alt_bars_feeds import ALL_SUPPORTED_ALT_BARS_IDS, AltBarsFeedCache
 from py.app_icon import APP_ICON_SVG, render_app_icon_png
 from py.crypto_index_feeds import ALL_SUPPORTED_INDEX_IDS, CryptoIndexFeedCache
 from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH, ServerSyncManager
+from py.github_sync import GitHubSyncManager, default_github_sync_config_path
 from py.io_utils import write_bytes_atomic
 from py.lan_sync import LanSyncManager, default_lan_sync_config_path
 from py.state_schema import (
@@ -867,6 +868,9 @@ class MarketChartsServer(ThreadingHTTPServer):
       lan_sync_config_path: Path | None = None,
       lan_sync_bind_host: str = "0.0.0.0",
       lan_sync_auto_start: bool = False,
+      github_sync_config_path: Path | None = None,
+      github_sync_api_base: str | None = None,
+      github_sync_auto_start: bool = False,
   ) -> None:
     if ":" in addr[0]:
       self.address_family = socket.AF_INET6
@@ -882,6 +886,14 @@ class MarketChartsServer(ThreadingHTTPServer):
         verbose=verbose,
         auto_start=lan_sync_auto_start,
     )
+    gh_kwargs: dict[str, object] = {
+        "config_path": github_sync_config_path or default_github_sync_config_path(),
+        "auto_start": github_sync_auto_start,
+        "verbose": verbose,
+    }
+    if github_sync_api_base:
+      gh_kwargs["api_base"] = github_sync_api_base
+    self.github_sync = GitHubSyncManager(self.store, **gh_kwargs)  # type: ignore[arg-type]
     self.dividends = DividendCache()
     self.volumes = VolumeCache()
     self.crypto_indices = CryptoIndexFeedCache()
@@ -901,6 +913,10 @@ class MarketChartsServer(ThreadingHTTPServer):
     })
 
   def server_close(self) -> None:
+    try:
+      self.github_sync.stop()
+    except Exception:
+      pass
     try:
       self.lan_sync.stop()
     except Exception:
@@ -1089,6 +1105,13 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.OK, self.server.lan_sync.status())
       return
 
+    if path == "/api/github-sync":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      self._send_json(HTTPStatus.OK, self.server.github_sync.status())
+      return
+
     if path == "/api/dividends":
       if not self._check_same_origin(require_origin=False):
         self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
@@ -1234,7 +1257,7 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
 
   def do_POST(self) -> None:
     parsed = urlparse(self.path)
-    if parsed.path not in ("/api/state", "/api/state-file", "/api/lan-sync", "/api/candles", "/api/indicators", "/api/sync/start", "/api/sync/pause", "/api/sync/stop"):
+    if parsed.path not in ("/api/state", "/api/state-file", "/api/lan-sync", "/api/github-sync", "/api/candles", "/api/indicators", "/api/sync/start", "/api/sync/pause", "/api/sync/stop"):
       self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
       return
     if not self._check_same_origin(require_origin=True):
@@ -1270,6 +1293,32 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       return
     if not isinstance(body, dict):
       self._send_json(HTTPStatus.BAD_REQUEST, {"error": "expected json object"})
+      return
+    if parsed.path == "/api/github-sync":
+      action = str(body.get("action") or "").strip().lower()
+      try:
+        if action == "connect":
+          res = self.server.github_sync.connect(
+              str(body.get("token") or ""),
+              str(body.get("gistId") or ""),
+          )
+          self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST, res)
+          return
+        if action == "sync_now":
+          res = self.server.github_sync.sync_now(reason="manual")
+          self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_GATEWAY, res)
+          return
+        if action == "disconnect":
+          self._send_json(HTTPStatus.OK, self.server.github_sync.disconnect())
+          return
+        if action == "pair_code":
+          res = self.server.github_sync.get_pair_code()
+          self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST, res)
+          return
+      except Exception as exc:
+        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+        return
+      self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid action"})
       return
     if parsed.path == "/api/lan-sync":
       action = str(body.get("action") or "").strip().lower()
@@ -1432,6 +1481,8 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       sys.stderr.write(f"[error] Failed saving {self.server.store.path}: {exc}\n")
       self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "write failed"})
       return
+    if changed:
+      self.server.github_sync.notify_local_change()
     self._send_json(HTTPStatus.OK, {"ok": True, "rev": rev, "changed": changed})
 
 
@@ -1475,6 +1526,7 @@ def main(argv: list[str] | None = None) -> int:
         verbose=args.verbose,
         candle_store=local_candle_store,
         lan_sync_auto_start=True,
+        github_sync_auto_start=True,
     )
   except OSError as exc:
     sys.stderr.write(f"[error] Could not start server on http://{args.host}:{args.port}: {exc}\n")

@@ -511,6 +511,7 @@
       if (open) {
         syncServerStatusUi();
         if (typeof fetchDesktopLanSyncStatus === "function") fetchDesktopLanSyncStatus();
+        if (typeof fetchDesktopGhSyncStatus === "function") fetchDesktopGhSyncStatus();
       }
     });
     statePop.addEventListener("click", (e) => e.stopPropagation());

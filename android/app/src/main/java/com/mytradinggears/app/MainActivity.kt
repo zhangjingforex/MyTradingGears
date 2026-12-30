@@ -503,6 +503,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dispatchGitHubSyncCallback(reqId: String, payload: JSONObject) {
+        val jsonStr = payload.toString()
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            val js = "window.__mtgOnAndroidGitHubSyncResult && window.__mtgOnAndroidGitHubSyncResult(" +
+                "${JSONObject.quote(reqId)}, ${JSONObject.quote(jsonStr)});"
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
     private fun extractNoteTarget(intent: Intent?): NoteTarget? {
         if (intent == null) return null
         val symId = intent.getStringExtra(NoteAlertScheduler.EXTRA_SYM_ID).orEmpty()
@@ -713,6 +723,48 @@ class MainActivity : AppCompatActivity() {
             stateFileExecutor.execute {
                 val res = LanSyncClient.push(applicationContext, bodyJson)
                 dispatchLanSyncCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun getGitHubSyncConfig(): String {
+            return GitHubSyncClient.getConfig(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun getGitHubSyncPairCode(): String {
+            return GitHubSyncClient.getPairCode(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun clearGitHubSyncConfig(): String {
+            return GitHubSyncClient.clearConfig(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun githubSyncConnect(reqId: String, token: String, gistId: String, initialContent: String) {
+            val safeId = reqId.ifBlank { "gh_connect" }
+            stateFileExecutor.execute {
+                val res = GitHubSyncClient.connect(applicationContext, token, gistId, initialContent)
+                dispatchGitHubSyncCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun githubSyncPull(reqId: String, useEtag: Boolean) {
+            val safeId = reqId.ifBlank { "gh_pull" }
+            stateFileExecutor.execute {
+                val res = GitHubSyncClient.pull(applicationContext, useEtag)
+                dispatchGitHubSyncCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun githubSyncPush(reqId: String, content: String) {
+            val safeId = reqId.ifBlank { "gh_push" }
+            stateFileExecutor.execute {
+                val res = GitHubSyncClient.push(applicationContext, content)
+                dispatchGitHubSyncCallback(safeId, res)
             }
         }
     }

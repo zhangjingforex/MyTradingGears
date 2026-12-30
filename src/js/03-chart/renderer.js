@@ -2363,6 +2363,7 @@
     if (typeof scheduleAndroidOverviewDraw === "function") scheduleAndroidOverviewDraw();
     if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
     if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
+    if (typeof pollGhSyncIfChanged === "function") pollGhSyncIfChanged();
     if (typeof pollServerStateIfChanged === "function") pollServerStateIfChanged();
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => {

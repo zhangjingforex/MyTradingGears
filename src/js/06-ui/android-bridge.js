@@ -631,6 +631,162 @@
       return;
     }
 
+    if (kind === "ghsync") {
+      tvSheetTitleEl.textContent = t("GitHub Gist Sync");
+      const desc = document.createElement("div");
+      desc.className = "tv-sync-desc";
+      desc.textContent = isZh()
+        ? "通过私有 GitHub Gist 在桌面端与手机端之间自动双向同步自选列表、画线、笔记、预警、交易记录和设置（不同步历史行情数据）。"
+        : "Auto-sync watchlists, drawings, notes, alerts, trades & settings across Desktop and Android using a private secret GitHub Gist (market candle data is not synced).";
+      tvSheetBodyEl.appendChild(desc);
+
+      if (ghSyncEnabled && ghSyncGistId) {
+        const meta = document.createElement("div");
+        meta.className = "tv-sync-meta";
+        const uEl = document.createElement("div");
+        uEl.className = "mono";
+        const shortGid = ghSyncGistId.length > 16 ? `${ghSyncGistId.slice(0, 8)}\u2026${ghSyncGistId.slice(-6)}` : ghSyncGistId;
+        uEl.textContent = (ghSyncLogin ? `@${ghSyncLogin} \u00b7 ` : "") + `gist ${shortGid}`;
+        const subEl = document.createElement("div");
+        subEl.className = "tv-sync-meta-sub";
+        const tStr = ghSyncLastSyncMs
+          ? new Date(ghSyncLastSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        if (ghSyncStatus === "ok") subEl.textContent = t("Synced") + (tStr ? ` \u00b7 ${tStr}` : "");
+        else if (ghSyncStatus === "auth_err") subEl.textContent = t("Token Error") + (ghSyncLastError ? ` \u00b7 ${ghSyncLastError}` : "");
+        else if (ghSyncStatus === "offline") subEl.textContent = t("Offline") + (tStr ? ` \u00b7 last ${tStr}` : "");
+        else subEl.textContent = ghSyncLastError || t("GitHub Sync error");
+        meta.append(uEl, subEl);
+        tvSheetBodyEl.appendChild(meta);
+      }
+
+      const form = document.createElement("div");
+      form.className = "tv-lan-form";
+
+      const mkField = (lblTxt, id, type, placeholder, initVal, withEye = false) => {
+        const wrap = document.createElement("div");
+        wrap.className = "tv-lan-field";
+        const lbl = document.createElement("label");
+        lbl.className = "tv-lan-lbl";
+        lbl.setAttribute("for", id);
+        lbl.textContent = lblTxt;
+        const inRow = document.createElement("div");
+        inRow.className = "tv-lan-in-row";
+        const inp = document.createElement("input");
+        inp.id = id;
+        inp.type = type;
+        inp.className = "tv-lan-in mono";
+        inp.placeholder = placeholder;
+        inp.autocomplete = "off";
+        inp.spellcheck = false;
+        inp.value = initVal || "";
+        inRow.appendChild(inp);
+        if (withEye) {
+          const eye = document.createElement("button");
+          eye.type = "button";
+          eye.className = "tv-lan-eye";
+          eye.textContent = t("Show");
+          eye.addEventListener("click", () => {
+            const nextText = inp.type === "password";
+            inp.type = nextText ? "text" : "password";
+            eye.textContent = t(nextText ? "Hide" : "Show");
+          });
+          inRow.appendChild(eye);
+        }
+        wrap.append(lbl, inRow);
+        form.appendChild(wrap);
+        return inp;
+      };
+
+      const pairIn = mkField(
+        isZh() ? "粘贴桌面端配对码 (可选，一键填入)" : "Paste Pairing Code (optional 1-step setup)",
+        "tv-gh-pair-in",
+        "text",
+        "mtg-gh://pair?token=...&gist=...",
+        ""
+      );
+      const tokPlaceholder = ghSyncEnabled && ghSyncTokenMask
+        ? `Saved (${ghSyncTokenMask}) \u2014 paste to replace`
+        : "ghp_... or github_pat_...";
+      const tokIn = mkField(
+        isZh() ? "GitHub 个人访问令牌 (需 Gists 读写权限)" : "GitHub Personal Access Token (Gists read & write)",
+        "tv-gh-tok-in",
+        "password",
+        tokPlaceholder,
+        "",
+        true
+      );
+      const gistIn = mkField(
+        isZh() ? "Gist ID (可选 — 留空将自动查找或创建)" : "Gist ID (optional — auto-find or create)",
+        "tv-gh-gist-in",
+        "text",
+        "Leave blank to auto-find / create",
+        ghSyncGistId || ""
+      );
+      const errEl = document.createElement("div");
+      errEl.className = "tv-lan-err";
+      errEl.id = "tv-gh-err";
+      errEl.hidden = true;
+      form.appendChild(errEl);
+
+      pairIn.addEventListener("input", () => {
+        const parsed = typeof parseGhPairCode === "function" ? parseGhPairCode(pairIn.value) : null;
+        if (parsed) {
+          if (parsed.token) tokIn.value = parsed.token;
+          if (parsed.gistId) gistIn.value = parsed.gistId;
+          errEl.hidden = true;
+        }
+      });
+
+      tvSheetBodyEl.appendChild(form);
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      list.appendChild(makeSheetListRow(ghSyncEnabled ? "Update & Sync" : "Connect & Sync", "\u2713", true, async () => {
+        errEl.hidden = true;
+        const parsed = typeof parseGhPairCode === "function" ? parseGhPairCode(pairIn.value) : null;
+        const useTok = (parsed && parsed.token) || tokIn.value.trim();
+        const useGist = (parsed && parsed.gistId) || gistIn.value.trim();
+        if (!useTok) {
+          errEl.textContent = isZh() ? "请输入 GitHub 访问令牌或粘贴配对码" : "Enter a GitHub token or paste a pairing code";
+          errEl.hidden = false;
+          return;
+        }
+        const res = typeof connectGhSync === "function"
+          ? await connectGhSync(useTok, useGist)
+          : { ok: false, error: "Unavailable" };
+        if (!res || !res.ok) {
+          errEl.textContent = (res && res.error) || "Connection failed";
+          errEl.hidden = false;
+        } else {
+          renderTvSheet("ghsync");
+        }
+      }));
+      if (ghSyncEnabled) {
+        list.appendChild(makeSheetListRow("Sync Now", "\u21bb", ghSyncStatus === "ok", async () => {
+          errEl.hidden = true;
+          const res = typeof syncGhBidirectional === "function"
+            ? await syncGhBidirectional({ reason: "manual", silent: false })
+            : { ok: false };
+          if (!res || !res.ok) {
+            errEl.textContent = ghSyncLastError || "Sync failed";
+            errEl.hidden = false;
+          } else {
+            renderTvSheet("ghsync");
+          }
+        }));
+        list.appendChild(makeSheetListRow("Copy Pairing Code", "\u2398", false, () => {
+          if (typeof copyGhPairCode === "function") copyGhPairCode();
+        }));
+        list.appendChild(makeSheetListRow("Disconnect", "\u00d7", false, async () => {
+          if (typeof disconnectGhSync === "function") await disconnectGhSync();
+          renderTvSheet("ghsync");
+        }));
+      }
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
     if (kind === "more") {
       tvSheetTitleEl.textContent = t("Chart Actions");
       const secStyle = makeSheetSection("Chart Type");
@@ -768,6 +924,9 @@
       { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
     ]);
 
+    const ghVal = ghSyncEnabled
+      ? (ghSyncStatus === "ok" ? "Synced \u2713" : ghSyncStatus === "auth_err" ? "Token Error" : ghSyncStatus === "offline" ? "Offline" : "Error")
+      : "Off";
     const lanVal = lanSyncEnabled
       ? (lanSyncStatus === "ok" ? "Synced \u2713" : lanSyncStatus === "auth_err" ? "Token Error" : "Offline")
       : "Off";
@@ -777,6 +936,14 @@
         ? "Reconnect"
         : "Off";
     const dataRows = [];
+    if (typeof hasAndroidGitHubSync === "function" && hasAndroidGitHubSync()) {
+      dataRows.push({
+        label: "GitHub Gist Sync",
+        val: ghVal,
+        on: ghSyncEnabled && ghSyncStatus === "ok",
+        onClick: () => openTvSheet("ghsync"),
+      });
+    }
     if (typeof hasAndroidLanSync === "function" && hasAndroidLanSync()) {
       dataRows.push({
         label: "LAN / Desktop Sync",
@@ -829,10 +996,10 @@
     if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "syncfile") {
       renderTvSheet("syncfile");
     }
-    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "lansync") {
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && (tvActiveSheet === "lansync" || tvActiveSheet === "ghsync")) {
       const ae = document.activeElement;
       const typingInForm = Boolean(ae && ae.closest && ae.closest(".tv-lan-form"));
-      if (!typingInForm) renderTvSheet("lansync");
+      if (!typingInForm) renderTvSheet(tvActiveSheet);
     }
   }
 

@@ -2506,11 +2506,13 @@
       flushServerQueueBeacon();
       flushLinkedFileSave();
       if (typeof flushLanSyncSave === "function") flushLanSyncSave(false);
+      if (typeof flushGhSyncSave === "function") flushGhSyncSave(false);
     } else {
       reconcileStorageKeys();
       pollServerStateIfChanged();
       if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
       if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
+      if (typeof pollGhSyncIfChanged === "function") pollGhSyncIfChanged();
       if (!IS_EMBED && adjDiv && utcTodayIso() !== divLastSweepDate) {
         triggerDailyDividendRefresh();
       }
@@ -2530,16 +2532,18 @@
   });
   window.addEventListener("online", () => {
     if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
+    if (typeof pollGhSyncIfChanged === "function") pollGhSyncIfChanged();
     if (isWatchlistVisible()) { wlCnbcBackoff = 0; wlQqBackoff = 0; cryptoIdxBackoff = 0; cryptoIdxLastFetchMs = 0; wlWsRetry = 0; cbPrevCloseFailed.clear(); refreshWatchlistQuotes(true, true); startWatchlistLive(); }
   });
   window.addEventListener("offline", stopWatchlistLive);
-  window.addEventListener("pagehide", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); if (typeof flushLanSyncSave === "function") flushLanSyncSave(false); stopWatchlistLive(); });
-  window.addEventListener("beforeunload", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); if (typeof flushLanSyncSave === "function") flushLanSyncSave(false); stopWatchlistLive(); });
+  window.addEventListener("pagehide", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); if (typeof flushLanSyncSave === "function") flushLanSyncSave(false); if (typeof flushGhSyncSave === "function") flushGhSyncSave(false); stopWatchlistLive(); });
+  window.addEventListener("beforeunload", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); if (typeof flushLanSyncSave === "function") flushLanSyncSave(false); if (typeof flushGhSyncSave === "function") flushGhSyncSave(false); stopWatchlistLive(); });
   window.addEventListener("focus", () => {
     reconcileStorageKeys();
     pollServerStateIfChanged();
     if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
     if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
+    if (typeof pollGhSyncIfChanged === "function") pollGhSyncIfChanged();
   });
   window.addEventListener("storage", (e) => {
     if (!e || e.key === null) reconcileStorageKeys();

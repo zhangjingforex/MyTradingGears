@@ -40,8 +40,10 @@ The main artifact, `market_charts.html`, runs directly from `file://` in any des
 ### Watchlists, Notes & State Persistence
 - **Multiple Watchlists:** Create, rename, and drag-reorder watchlists; adjustable font size; collapsible details pane; periodic updates synced with the tab title (suppresses pre/after-market badges during regular US market hours).
 - **Note List Panel:** Search/filter all chart notes by symbol or timeframe, sort newest/oldest, jump straight to a note's symbol, timeframe, and bar.
-- **Portable State (`user_state.json`):** Managed from the header **Data & Backup** menu:
-  - Pure `file://` auto-save via the browser **File System Access API** (*Link file…* / *New file…* / *Reconnect* / *Unlink*) plus manual Export/Import.
+- **Portable State (`user_state.json`) & Cross-Device Sync:** Managed from the header **Data & Backup** menu (Desktop) and **Menu → Data & Backup** (Android). Syncs ONLY `user_state.json` (watchlists, drawings, notes, alerts, trades, settings) — never historical market candle data:
+  - **GitHub Gist Sync (Private):** Auto-syncs across Desktop, Android, and standalone `file://` browsers via a secret (`public: false`) GitHub Gist with conditional `ETag` polling (`304 Not Modified`), 1-paste pairing codes (`mtg-gh://pair?…`), and 3-way conflict-safe merging.
+  - **LAN / Direct Sync (Android):** Opt-in token-authenticated sync listener (`py/lan_sync.py`, port `8766`) over local Wi-Fi, Tailscale, or USB `adb reverse` with 1-paste pairing codes (`mtg-sync://pair?…`).
+  - **Cross-Device Synced File (Drive / Syncthing):** Link a shared `user_state.json` via Desktop file path / File System Access API and Android persistent Storage Access Framework URI, plus manual Export/Import.
   - Or run the optional local server (`serve_market_charts.py`) to auto-save directly to `user_state.json` on disk.
 
 ---

@@ -384,6 +384,308 @@ class TestServerStateStore(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_github_gist_sync_option_a_discover_create_3way_merge_and_etag(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from py import github_sync
+
+        VALID_TOK = "ghp_test_token_0123456789abcdef"
+        mock_state = {
+            "gists": {},
+            "order": [],
+            "next_id": 1,
+            "etag_seq": 1,
+            "force_truncated": False,
+            "not_modified_hits": 0,
+            "raw_hits": 0,
+        }
+
+        class MockGitHubHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def _auth_ok(self):
+                return (self.headers.get("Authorization") or "").strip() == f"Bearer {VALID_TOK}"
+
+            def _send_json(self, code, obj, extra_hdrs=None):
+                data = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                if extra_hdrs:
+                    for k, v in extra_hdrs.items():
+                        self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def _read_json(self):
+                n = int(self.headers.get("Content-Length") or "0")
+                return json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+
+            def _gist_payload(self, gid):
+                g = mock_state["gists"][gid]
+                base_url = f"http://127.0.0.1:{self.server.server_address[1]}"
+                files_out = {}
+                for fn, txt in g["files"].items():
+                    if mock_state["force_truncated"]:
+                        files_out[fn] = {
+                            "filename": fn,
+                            "truncated": True,
+                            "content": txt[:16],
+                            "raw_url": f"{base_url}/raw/{gid}/{fn}",
+                        }
+                    else:
+                        files_out[fn] = {"filename": fn, "truncated": False, "content": txt}
+                return {
+                    "id": gid,
+                    "description": g["description"],
+                    "public": g["public"],
+                    "files": files_out,
+                }
+
+            def do_GET(self):
+                if not self._auth_ok():
+                    self._send_json(401, {"message": "Bad credentials"})
+                    return
+                path = self.path.split("?", 1)[0]
+                if path == "/user":
+                    self._send_json(200, {"login": "octotest"})
+                    return
+                if path == "/gists":
+                    arr = [self._gist_payload(gid) for gid in mock_state["order"]]
+                    self._send_json(200, arr)
+                    return
+                if path.startswith("/gists/"):
+                    gid = path[len("/gists/"):]
+                    g = mock_state["gists"].get(gid)
+                    if not g:
+                        self._send_json(404, {"message": "Not Found"})
+                        return
+                    inm = (self.headers.get("If-None-Match") or "").strip()
+                    if inm and inm == g["etag"]:
+                        mock_state["not_modified_hits"] += 1
+                        self.send_response(304)
+                        self.send_header("ETag", g["etag"])
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    self._send_json(200, self._gist_payload(gid), {"ETag": g["etag"]})
+                    return
+                if path.startswith("/raw/"):
+                    parts = path[len("/raw/"):].split("/", 1)
+                    gid, fn = parts[0], parts[1]
+                    g = mock_state["gists"].get(gid)
+                    if not g or fn not in g["files"]:
+                        self._send_json(404, {"message": "Not Found"})
+                        return
+                    mock_state["raw_hits"] += 1
+                    raw = g["files"][fn].encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/plain; charset=utf-8")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                    return
+                self._send_json(404, {"message": "Not Found"})
+
+            def do_POST(self):
+                if not self._auth_ok():
+                    self._send_json(401, {"message": "Bad credentials"})
+                    return
+                if self.path.split("?", 1)[0] == "/gists":
+                    body = self._read_json()
+                    gid = f"a1b2c3d4e5f60718293a{mock_state['next_id']:04x}"
+                    mock_state["next_id"] += 1
+                    etag = f'"v{mock_state["etag_seq"]}"'
+                    mock_state["etag_seq"] += 1
+                    files = {fn: str((fv or {}).get("content") or "") for fn, fv in (body.get("files") or {}).items()}
+                    mock_state["gists"][gid] = {
+                        "description": str(body.get("description") or ""),
+                        "public": bool(body.get("public", True)),
+                        "files": files,
+                        "etag": etag,
+                    }
+                    mock_state["order"].append(gid)
+                    self._send_json(201, self._gist_payload(gid), {"ETag": etag})
+                    return
+                self._send_json(404, {"message": "Not Found"})
+
+            def do_PATCH(self):
+                if not self._auth_ok():
+                    self._send_json(401, {"message": "Bad credentials"})
+                    return
+                path = self.path.split("?", 1)[0]
+                if path.startswith("/gists/"):
+                    gid = path[len("/gists/"):]
+                    g = mock_state["gists"].get(gid)
+                    if not g:
+                        self._send_json(404, {"message": "Not Found"})
+                        return
+                    body = self._read_json()
+                    for fn, fv in (body.get("files") or {}).items():
+                        g["files"][fn] = str((fv or {}).get("content") or "")
+                    g["etag"] = f'"v{mock_state["etag_seq"]}"'
+                    mock_state["etag_seq"] += 1
+                    self._send_json(200, self._gist_payload(gid), {"ETag": g["etag"]})
+                    return
+                self._send_json(404, {"message": "Not Found"})
+
+        gh_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockGitHubHandler)
+        gh_port = gh_srv.server_address[1]
+        gh_base = f"http://127.0.0.1:{gh_port}"
+        gh_thread = threading.Thread(target=gh_srv.serve_forever, daemon=True)
+        gh_thread.start()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_file = root / "user_state.json"
+            gh_cfg = root / "github_sync.json"
+            lan_cfg = root / "lan_sync.json"
+            html_file = root / "market_charts.html"
+            html_file.write_text(
+                "<!doctype html><html><head><!--__SERVER_STATE__--></head><body>ok</body></html>",
+                encoding="utf-8",
+            )
+            store = server.StateStore(state_file, default_path=state_file)
+            store.apply({"patch": {"tv.theme": "dark", "tv.drawings": {"BTC-USD": [{"id": "d_init"}]}}})
+            httpd = server.MarketChartsServer(
+                ("127.0.0.1", 0),
+                html_file,
+                store,
+                verbose=False,
+                lan_sync_config_path=lan_cfg,
+                lan_sync_bind_host="127.0.0.1",
+                lan_sync_auto_start=False,
+                github_sync_config_path=gh_cfg,
+                github_sync_api_base=gh_base,
+                github_sync_auto_start=False,
+            )
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                # 1) Default OFF, zero secrets exposed
+                with urllib.request.urlopen(f"{base}/api/github-sync", timeout=5) as resp:
+                    st0 = json.loads(resp.read().decode("utf-8"))
+                self.assertFalse(st0["enabled"])
+                self.assertNotIn("token", st0)
+
+                # 2) Invalid token rejected
+                req_bad = urllib.request.Request(
+                    f"{base}/api/github-sync",
+                    data=json.dumps({"action": "connect", "token": "ghp_wrong_token_000000000"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                try:
+                    urllib.request.urlopen(req_bad, timeout=5)
+                    self.fail("Expected 400 on invalid GitHub token")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 400)
+
+                # 3) Connect with valid token & blank gistId -> creates SECRET (public=False) Gist & 0600 config
+                req_conn = urllib.request.Request(
+                    f"{base}/api/github-sync",
+                    data=json.dumps({"action": "connect", "token": VALID_TOK}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_conn, timeout=5) as resp:
+                    res1 = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(res1["ok"])
+                self.assertEqual(res1["action"], "created")
+                gid = res1["status"]["gistId"]
+                self.assertEqual(res1["status"]["login"], "octotest")
+                self.assertNotIn("token", res1["status"])
+                self.assertNotIn(VALID_TOK, json.dumps(res1))
+                self.assertFalse(mock_state["gists"][gid]["public"])
+                self.assertEqual(os.stat(gh_cfg).st_mode & 0o777, 0o600)
+
+                # 4) Pair code endpoint returns mtg-gh://pair?...
+                req_pair = urllib.request.Request(
+                    f"{base}/api/github-sync",
+                    data=json.dumps({"action": "pair_code"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_pair, timeout=5) as resp:
+                    pair_res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(pair_res["ok"])
+                self.assertTrue(pair_res["pairCode"].startswith("mtg-gh://pair?"))
+                self.assertIn(gid, pair_res["pairCode"])
+
+                # 5) Conditional ETag 304 poll when nothing changed
+                poll_res = httpd.github_sync.sync_now(reason="poll")
+                self.assertTrue(poll_res["ok"])
+                self.assertEqual(poll_res["action"], "not_modified")
+                self.assertGreaterEqual(mock_state["not_modified_hits"], 1)
+
+                # 6) Concurrent offline edits (Android edits Gist, Desktop edits Store) -> 3-way merge preserves BOTH!
+                g_cur = json.loads(mock_state["gists"][gid]["files"][github_sync.GIST_FILENAME])
+                g_cur["updatedMs"] = int(time.time() * 1000) + 2000
+                g_cur["state"]["tv.drawings"]["BTC-USD"].append({"id": "d_android"})
+                mock_state["gists"][gid]["files"][github_sync.GIST_FILENAME] = json.dumps(g_cur)
+                mock_state["gists"][gid]["etag"] = '"v_android"'
+                store.apply({"patch": {"tv.drawings": {"BTC-USD": [{"id": "d_init"}, {"id": "d_desktop"}]}}})
+
+                # Also exercise truncated=True + raw_url path (>1 MB Gist support)
+                mock_state["force_truncated"] = True
+                req_sync = urllib.request.Request(
+                    f"{base}/api/github-sync",
+                    data=json.dumps({"action": "sync_now"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_sync, timeout=5) as resp:
+                    sync_res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(sync_res["ok"])
+                self.assertEqual(sync_res["action"], "merged")
+                self.assertGreaterEqual(mock_state["raw_hits"], 1)
+                desk_ids = {d["id"] for d in store.snapshot()["state"]["tv.drawings"]["BTC-USD"]}
+                gist_ids = {
+                    d["id"]
+                    for d in json.loads(mock_state["gists"][gid]["files"][github_sync.GIST_FILENAME])["state"]["tv.drawings"]["BTC-USD"]
+                }
+                self.assertEqual(desk_ids, {"d_init", "d_desktop", "d_android"})
+                self.assertEqual(gist_ids, {"d_init", "d_desktop", "d_android"})
+
+                # 7) Second fresh device connects with ONLY token (blank gistId) -> auto-discovers existing Gist & pulls!
+                mock_state["force_truncated"] = False
+                store2 = server.StateStore(root / "device2_state.json", default_path=root / "device2_state.json")
+                mgr2 = github_sync.GitHubSyncManager(
+                    store2,
+                    config_path=root / "device2_gh.json",
+                    api_base=gh_base,
+                    auto_start=False,
+                )
+                try:
+                    c2 = mgr2.connect(VALID_TOK, "")
+                    self.assertTrue(c2["ok"])
+                    self.assertEqual(c2["status"]["gistId"], gid)
+                    self.assertEqual(len(mock_state["gists"]), 1)
+                    d2_ids = {d["id"] for d in store2.snapshot()["state"]["tv.drawings"]["BTC-USD"]}
+                    self.assertEqual(d2_ids, {"d_init", "d_desktop", "d_android"})
+                finally:
+                    mgr2.stop()
+
+                # 8) Disconnect removes config cleanly
+                req_disc = urllib.request.Request(
+                    f"{base}/api/github-sync",
+                    data=json.dumps({"action": "disconnect"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_disc, timeout=5) as resp:
+                    disc_res = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(disc_res["ok"])
+                self.assertFalse(disc_res["status"]["enabled"])
+                self.assertFalse(gh_cfg.exists())
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                gh_srv.shutdown()
+                gh_srv.server_close()
+
 
 class TestIndicators(unittest.TestCase):
     def test_sma_and_macd_basic(self):
