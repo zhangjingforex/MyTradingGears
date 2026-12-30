@@ -1459,6 +1459,19 @@
     }
   }
 
+  body.android-app .pane-win-ctrls {
+    opacity: 0.94;
+    border-radius: 6px;
+  }
+  body.android-app .pane-win-btn {
+    width: 26px;
+    height: 22px;
+  }
+  body.android-app .pane-win-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
   /* Dark mode for TradingView Android components */
   :root[data-theme="dark"] body.android-app .tv-nav-btn.active,
   :root[data-theme="dark"] body.android-app .tv-menu-val.on,

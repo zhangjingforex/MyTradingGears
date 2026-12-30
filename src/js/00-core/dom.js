@@ -16,6 +16,10 @@
   const readoutEl = document.getElementById("readout");
   const hintEl = document.getElementById("hint");
   const maLegendEl = document.getElementById("ma-legend");
+  const paneCtrlEls = {
+    macd: document.getElementById("pane-ctrl-macd"),
+    vol: document.getElementById("pane-ctrl-vol"),
+  };
   const overlayEl = document.getElementById("stage-overlay");
   const overlayTextEl = document.getElementById("overlay-text");
   const overlayRetryBtn = document.getElementById("overlay-retry");

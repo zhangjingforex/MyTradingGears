@@ -127,8 +127,9 @@
     const showMas = canMa && showMa;
     const showEye = canMa && !IS_EMBED;
     const anyExtra = REAL_N > 0 && (ind.bb || ind.vwap || ind.st || ind.ema);
-    maLegendEl.hidden = !(showMas || showEye || anyExtra);
-    if (!showMas && !showEye && !anyExtra) return;
+    const hideForMax = Boolean(lastDrawCtx && lastDrawCtx.L && lastDrawCtx.L.priceH <= 0);
+    maLegendEl.hidden = hideForMax || !(showMas || showEye || anyExtra);
+    if (maLegendEl.hidden) return;
     if (maEyeBtn) {
       const anyOn = showMa && MAS.some((m) => m.enabled);
       maEyeBtn.hidden = !showEye;

@@ -104,7 +104,7 @@
       return;
     }
 
-    if (paperPickTarget && replayActive && !replayLoading && x <= L.plotW && y >= L.priceTop && y <= L.priceBottom) {
+    if (paperPickTarget && replayActive && !replayLoading && L.priceH > 0 && x <= L.plotW && y >= L.priceTop && y <= L.priceBottom) {
       const picked = dc.yToPrice(y);
       if (Number.isFinite(picked) && picked > 0) applyPaperPickedPrice(picked);
       return;
@@ -122,7 +122,7 @@
     }
 
     // Right price axis vertical zoom (primary axis or secondary compare axis)
-    if (L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && dc.axisCompare) {
+    if (L.priceH > 0 && L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && dc.axisCompare) {
       const ac = dc.axisCompare;
       const cmp = ac.cmp;
       dragMode = "cmp_yaxis";
@@ -137,7 +137,7 @@
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
-    if (x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
+    if (L.priceH > 0 && x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
       dragMode = "yaxis";
       isDragging = true;
       dragStartY = e.clientY;
@@ -155,7 +155,7 @@
     }
 
     // Shift+drag or Measure tool
-    if (x <= L.plotW && y >= L.priceTop && y <= L.priceBottom && (e.shiftKey || activeTool === "measure")) {
+    if (L.priceH > 0 && x <= L.plotW && y >= L.priceTop && y <= L.priceBottom && (e.shiftKey || activeTool === "measure")) {
       const pt = snapPoint(x, y);
       measureState = { a: pt, b: pt, dragging: true };
       dragMode = "measure";
@@ -166,7 +166,9 @@
     }
 
     // Active drawing creation
-    if (activeTool !== "select" && x <= L.plotW && y >= L.priceTop && y <= L.axisY) {
+    const drawTopY = L.topY !== undefined ? L.topY : L.priceTop;
+    if (activeTool !== "select" && x <= L.plotW && y >= drawTopY && y <= L.axisY) {
+      if (L.priceH <= 0 && activeTool !== "note" && activeTool !== "vline") return;
       const pt = snapPoint(x, y);
       if (activeTool === "hline" || activeTool === "hray" || activeTool === "vline") {
         pushUndo();
@@ -411,7 +413,7 @@
       hideAnomTip();
     }
     if (hitDivider(mouseY, L)) setCanvasCursor("ns-resize");
-    else if (mouseX >= L.axisX && mouseY >= L.priceTop && mouseY <= L.priceBottom) setCanvasCursor("ns-resize");
+    else if (L.priceH > 0 && mouseX >= L.axisX && mouseY >= L.priceTop && mouseY <= L.priceBottom) setCanvasCursor("ns-resize");
     else if (replayPicking) setCanvasCursor("col-resize");
     else if (paperPickTarget) setCanvasCursor("crosshair");
     else if (aHit) setCanvasCursor("pointer");
@@ -908,12 +910,12 @@
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     const L = lastDrawCtx ? lastDrawCtx.L : layout();
     if (hitDivider(y, L)) {
-      paneFracs = { ...DEFAULT_PANE_FRACS }; lsSet("tv.paneFracs", paneFracs); scheduleDraw(); return;
+      paneFracs = { ...DEFAULT_PANE_FRACS }; lsSet("tv.paneFracs", paneFracs); resetPaneWindowStates(); scheduleDraw(); return;
     }
-    if (L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && lastDrawCtx && lastDrawCtx.axisCompare) {
+    if (L.priceH > 0 && L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && lastDrawCtx && lastDrawCtx.axisCompare) {
       lastDrawCtx.axisCompare.cmp.autoScale = true; scheduleDraw(); return;
     }
-    if (x >= L.axisX && y >= L.priceTop && y <= L.priceBottom) {
+    if (L.priceH > 0 && x >= L.axisX && y >= L.priceTop && y <= L.priceBottom) {
       autoScale = true; syncButtons(); scheduleDraw(); return;
     }
     if (!drawHidden && lastDrawCtx) {
@@ -1082,6 +1084,7 @@
       if (measureState) { measureState = null; scheduleDraw(); return; }
       if (activeTool !== "select") { setActiveTool("select"); return; }
       if (selectedDrawId) { selectedDrawId = null; syncDrawBar(); scheduleDraw(); return; }
+      if (maximizedPane) { maximizedPane = null; scheduleDraw(true); return; }
       if (replayActive || replayPicking) { exitReplay(); return; }
       return;
     }

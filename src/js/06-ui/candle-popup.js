@@ -22,7 +22,7 @@
   function hitTestCandleBar(x, y, dc) {
     if (!dc || N === 0) return null;
     const { L, priceToY, idxToX, xToFracIdx, barW } = dc;
-    if (x < 0 || x > L.plotW || y < L.priceTop || y > L.priceBottom) return null;
+    if (L.priceH <= 0 || x < 0 || x > L.plotW || y < L.priceTop || y > L.priceBottom) return null;
     const centerIdx = Math.round(xToFracIdx(x));
     const isLine = chartType === "line" || chartType === "area" || chartType === "baseline";
     let bodyW = Math.max(1, Math.min(56, Math.round(barW * 0.72)));

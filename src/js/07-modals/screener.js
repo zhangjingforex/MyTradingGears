@@ -1526,7 +1526,11 @@
     closeScanModal();
     if (replayActive || replayPicking) exitReplay();
     const list = Array.isArray(m.critHits) && m.critHits.length ? m.critHits : [m];
-    if (list.some((x) => x.kind === "macd") && !showMacd) toggleMacd();
+    if (maximizedPane) maximizedPane = null;
+    if (list.some((x) => x.kind === "macd")) {
+      if (!showMacd) toggleMacd();
+      else if (paneMinimized.macd) { paneMinimized.macd = false; savePaneMinimized({ macd: false }); }
+    }
     if (list.some((x) => x.kind === "ma") && !showMa) toggleMa();
     if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
       setAndroidTab("chart");

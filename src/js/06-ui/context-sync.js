@@ -6,7 +6,7 @@
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     const p = lastDrawCtx.yToPrice(y);
-    const inPrice = y >= lastDrawCtx.L.priceTop && y <= lastDrawCtx.L.priceBottom;
+    const inPrice = lastDrawCtx.L.priceH > 0 && y >= lastDrawCtx.L.priceTop && y <= lastDrawCtx.L.priceBottom;
     let hitDraw = null;
     if (!drawHidden && x <= lastDrawCtx.L.plotW) {
       for (const d of drawingsInHitOrder()) {
@@ -199,7 +199,7 @@
   const SYNCED_LS_KEYS = [
     "tv.watchlists", "tv.drawings", "tv.alerts", "tv.alertMuted",
     "tv.maPeriods", "tv.showMa", "tv.maEnabled", "tv.showMacd",
-    "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs",
+    "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs", "tv.paneMin",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
     "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang", "tv.theme",
   ];
@@ -284,6 +284,10 @@
           paneFracs = Object.assign({}, DEFAULT_PANE_FRACS, lsGet("tv.paneFracs", {}));
           scheduleDraw();
         }
+        break;
+      case "tv.paneMin":
+        paneMinimized = normalizePaneMin(lsGet("tv.paneMin", DEFAULT_PANE_MIN));
+        scheduleDraw();
         break;
       case "tv.drawPrefs":
         loadDrawPrefsFromStorage();

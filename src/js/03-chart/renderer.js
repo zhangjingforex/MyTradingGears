@@ -122,10 +122,12 @@
       sp.textContent = emptyMsg;
       readoutEl.appendChild(sp);
       updateMaLegend(null);
+      syncPaneWinCtrls(null);
       return;
     }
 
     const L = layout();
+    const hasPrice = L.priceH > 0;
     const span = viewEnd - viewStart;
     const barW = L.plotW / span;
     const i0 = Math.max(0, Math.floor(viewStart) - 1);
@@ -274,11 +276,12 @@
       return bounds.lo + frac * (bounds.hi - bounds.lo);
     };
 
-    const volLegendH = 14;
+    const volLegendH = 18;
     const volPlotTop = L.volTop + volLegendH;
     const volPlotH = Math.max(18, L.volBottom - volPlotTop);
+    const hasVolPlot = L.volH > 0 && !L.volMin;
     let maxVol = 0;
-    if (L.volH > 0) {
+    if (hasVolPlot) {
       for (let i = i0; i <= i1; i++) {
         if (DATA[i][5] > maxVol) maxVol = DATA[i][5];
         if (volMa[i] !== null && volMa[i] > maxVol) maxVol = volMa[i];
@@ -289,17 +292,26 @@
     const yToVol = (y) => ((L.volBottom - y) / volPlotH) * maxVol;
     const idxToX = (idx) => (idx + 0.5 - viewStart) * barW;
     const xToFracIdx = (x) => viewStart + (x / L.plotW) * span - 0.5;
-    const panes = {
-      price: { id: "price", top: L.priceTop, bottom: L.priceBottom, h: L.priceH, toY: priceToY, fromY: yToPrice },
-    };
-    if (L.volH > 0) {
+    const panes = {};
+    if (hasPrice) {
+      panes.price = { id: "price", top: L.priceTop, bottom: L.priceBottom, h: L.priceH, toY: priceToY, fromY: yToPrice };
+    }
+    if (hasVolPlot) {
       panes.vol = { id: "vol", top: L.volTop, bottom: L.volBottom, h: L.volH, plotTop: volPlotTop, toY: volToY, fromY: yToVol };
     }
     lastDrawCtx = { L, bounds, pctBase, logLo, logSpan, priceToY, yToPrice, idxToX, xToFracIdx, barW, span, panes, axisCompare };
+    syncPaneWinCtrls(L);
 
     // Clear canvas
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, width, height);
+
+    // Subtle header tint for minimized sub-panes
+    for (const sp of L.subPanes) {
+      if (!sp.minimized) continue;
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(0, sp.top - PANE_GAP / 2 + 1, width, sp.h + PANE_GAP / 2 - 1);
+    }
 
     // Subtle shaded region & dashed divider for estimated future candles
     if (REAL_N > 0 && N > REAL_N) {
@@ -308,8 +320,8 @@
       const fx1 = Math.min(L.plotW, (N - viewStart) * barW);
       if (fx1 > fx0) {
         ctx.fillStyle = COLORS.estBg;
-        ctx.fillRect(fx0, L.priceTop, fx1 - fx0, L.priceH);
-        for (const sp of L.subPanes) ctx.fillRect(fx0, sp.top, fx1 - fx0, sp.h);
+        if (hasPrice) ctx.fillRect(fx0, L.priceTop, fx1 - fx0, L.priceH);
+        for (const sp of L.subPanes) if (!sp.minimized) ctx.fillRect(fx0, sp.top, fx1 - fx0, sp.h);
       }
       if (fx >= 0 && fx <= L.plotW) {
         const px = Math.floor(fx) + 0.5;
@@ -318,9 +330,12 @@
         ctx.strokeStyle = COLORS.estDivider;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(px, L.priceTop);
-        ctx.lineTo(px, L.priceBottom);
+        if (hasPrice) {
+          ctx.moveTo(px, L.priceTop);
+          ctx.lineTo(px, L.priceBottom);
+        }
         for (const sp of L.subPanes) {
+          if (sp.minimized) continue;
           ctx.moveTo(px, sp.top);
           ctx.lineTo(px, sp.bottom);
         }
@@ -361,16 +376,18 @@
       const abs = Math.abs(clean);
       return `${sign}${clean.toFixed(abs >= 100 ? 0 : abs >= 10 ? 1 : 2)}%`;
     };
-    const priceTicks = isPct
-      ? niceLinearTicks((bounds.lo / pctBase - 1) * 100, (bounds.hi / pctBase - 1) * 100, Math.floor(L.priceH / 56))
-      : scaleMode === "log"
-        ? niceLogTicks(bounds.lo, bounds.hi, L.priceH)
-        : (!replayBlind && activeSymbol.kind === "fng" && bounds.lo <= 0.1 && bounds.hi >= 99.9)
-          ? [0, 25, 50, 75, 100]
-          : niceLinearTicks(bounds.lo, bounds.hi, Math.floor(L.priceH / 56));
+    const priceTicks = !hasPrice
+      ? []
+      : isPct
+        ? niceLinearTicks((bounds.lo / pctBase - 1) * 100, (bounds.hi / pctBase - 1) * 100, Math.floor(L.priceH / 56))
+        : scaleMode === "log"
+          ? niceLogTicks(bounds.lo, bounds.hi, L.priceH)
+          : (!replayBlind && activeSymbol.kind === "fng" && bounds.lo <= 0.1 && bounds.hi >= 99.9)
+            ? [0, 25, 50, 75, 100]
+            : niceLinearTicks(bounds.lo, bounds.hi, Math.floor(L.priceH / 56));
 
     // Sentiment zone bands & reference levels (Extreme Greed >=75, Neutral 50, Extreme Fear <=25)
-    if (!replayBlind && !isPct && activeSymbol.kind === "fng") {
+    if (hasPrice && !replayBlind && !isPct && activeSymbol.kind === "fng") {
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, L.priceTop, L.plotW, L.priceH);
@@ -428,50 +445,75 @@
     const last = DATA[REAL_N - 1];
     const lastUp = last[4] >= last[1];
     const lastY = priceToY(last[4]);
-    const showLastBadge = lastY >= L.priceTop && lastY <= L.priceBottom;
+    const showLastBadge = hasPrice && lastY >= L.priceTop && lastY <= L.priceBottom;
 
     const primaryAxisRight = L.axisX + RIGHT_AXIS_W - (compactAxis ? 3 : 8);
-    // Batch all regular horizontal price grid lines into 1 stroke call
-    ctx.strokeStyle = COLORS.grid;
-    ctx.beginPath();
-    let zeroGridY = null;
-    for (const t of priceTicks) {
-      const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
-      if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
-      const py = Math.floor(y) + 0.5;
-      if (isPct && Math.abs(t) < 1e-6) zeroGridY = py;
-      else { ctx.moveTo(0, py); ctx.lineTo(L.plotW, py); }
-    }
-    ctx.stroke();
-    if (zeroGridY !== null) {
-      ctx.strokeStyle = COLORS.zero;
-      ctx.beginPath(); ctx.moveTo(0, zeroGridY); ctx.lineTo(L.plotW, zeroGridY); ctx.stroke();
-    }
-    ctx.fillStyle = COLORS.muted;
-    for (const t of priceTicks) {
-      const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
-      if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
-      const py = Math.floor(y) + 0.5;
-      if (showLastBadge && Math.abs(py - lastY) < 15) continue;
-      const lbl = isPct ? fmtPctTick(t) : fmtCompactAxisLbl(fmtPriceAxis(t, priceSpan));
-      ctx.fillText(lbl, primaryAxisRight, py, axisLabelMaxW);
-    }
-
-    // Volume axis label & midpoint line
-    const showVol = L.volH > 0 && hasVolume();
-    const volMid = maxVol / 1.1;
-    if (L.volH > 0) {
-      const volMidY = Math.floor(volToY(volMid)) + 0.5;
-      if (showVol) {
-        ctx.strokeStyle = COLORS.grid;
-        ctx.beginPath();
-        ctx.moveTo(0, volMidY);
-        ctx.lineTo(L.plotW, volMidY);
-        ctx.stroke();
+    if (hasPrice) {
+      // Batch all regular horizontal price grid lines into 1 stroke call
+      ctx.strokeStyle = COLORS.grid;
+      ctx.beginPath();
+      let zeroGridY = null;
+      for (const t of priceTicks) {
+        const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
+        if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
+        const py = Math.floor(y) + 0.5;
+        if (isPct && Math.abs(t) < 1e-6) zeroGridY = py;
+        else { ctx.moveTo(0, py); ctx.lineTo(L.plotW, py); }
+      }
+      ctx.stroke();
+      if (zeroGridY !== null) {
+        ctx.strokeStyle = COLORS.zero;
+        ctx.beginPath(); ctx.moveTo(0, zeroGridY); ctx.lineTo(L.plotW, zeroGridY); ctx.stroke();
       }
       ctx.fillStyle = COLORS.muted;
+      for (const t of priceTicks) {
+        const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
+        if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
+        const py = Math.floor(y) + 0.5;
+        if (showLastBadge && Math.abs(py - lastY) < 15) continue;
+        const lbl = isPct ? fmtPctTick(t) : fmtCompactAxisLbl(fmtPriceAxis(t, priceSpan));
+        ctx.fillText(lbl, primaryAxisRight, py, axisLabelMaxW);
+      }
+    }
+
+    // Volume axis label & grid lines
+    const showVol = hasVolPlot && hasVolume();
+    const volMid = maxVol / 1.1;
+    if (hasVolPlot) {
+      ctx.fillStyle = COLORS.muted;
       ctx.textAlign = "right";
-      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY, axisLabelMaxW);
+      if (showVol && volPlotH >= 140) {
+        const vTicks = niceLinearTicks(0, maxVol, Math.max(3, Math.floor(volPlotH / 52)));
+        ctx.strokeStyle = COLORS.grid;
+        ctx.beginPath();
+        const drawnYs = [];
+        for (const t of vTicks) {
+          if (t <= 0) continue;
+          const y = volToY(t);
+          if (y < volPlotTop + 4 || y > L.volBottom - 16) continue;
+          const py = Math.floor(y) + 0.5;
+          ctx.moveTo(0, py);
+          ctx.lineTo(L.plotW, py);
+          drawnYs.push([t, py]);
+        }
+        ctx.stroke();
+        let lastVY = Infinity;
+        for (const [t, py] of drawnYs) {
+          if (lastVY - py < 16) continue;
+          ctx.fillText(fmtVolAxis(t), primaryAxisRight, py, axisLabelMaxW);
+          lastVY = py;
+        }
+      } else {
+        const volMidY = Math.floor(volToY(volMid)) + 0.5;
+        if (showVol) {
+          ctx.strokeStyle = COLORS.grid;
+          ctx.beginPath();
+          ctx.moveTo(0, volMidY);
+          ctx.lineTo(L.plotW, volMidY);
+          ctx.stroke();
+        }
+        ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY, axisLabelMaxW);
+      }
       ctx.fillText("Vol", primaryAxisRight, L.volBottom - 8, axisLabelMaxW);
     }
 
@@ -642,12 +684,12 @@
     ctx.beginPath();
     for (let k = 0; k < keptTimeTicks.length; k++) {
       const px = keptTimeTicks[k][0];
-      ctx.moveTo(px, L.priceTop); ctx.lineTo(px, L.priceBottom);
-      for (const sp of L.subPanes) { ctx.moveTo(px, sp.top); ctx.lineTo(px, sp.bottom); }
+      if (hasPrice) { ctx.moveTo(px, L.priceTop); ctx.lineTo(px, L.priceBottom); }
+      for (const sp of L.subPanes) { if (!sp.minimized) { ctx.moveTo(px, sp.top); ctx.lineTo(px, sp.bottom); } }
     }
     if (blindLastPill && blindLastPill.gridX >= 0 && blindLastPill.gridX <= L.plotW) {
-      ctx.moveTo(blindLastPill.gridX, L.priceTop); ctx.lineTo(blindLastPill.gridX, L.priceBottom);
-      for (const sp of L.subPanes) { ctx.moveTo(blindLastPill.gridX, sp.top); ctx.lineTo(blindLastPill.gridX, sp.bottom); }
+      if (hasPrice) { ctx.moveTo(blindLastPill.gridX, L.priceTop); ctx.lineTo(blindLastPill.gridX, L.priceBottom); }
+      for (const sp of L.subPanes) { if (!sp.minimized) { ctx.moveTo(blindLastPill.gridX, sp.top); ctx.lineTo(blindLastPill.gridX, sp.bottom); } }
     }
     ctx.stroke();
     ctx.fillStyle = COLORS.muted;
@@ -663,7 +705,7 @@
 
     // Volume bars & 3-period MA (batched into 2 fills; inline legend rendered on overlay canvas)
     const realEnd = Math.min(i1, REAL_N - 1);
-    if (L.volH > 0) {
+    if (hasVolPlot) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, volPlotTop, L.plotW, volPlotH);
@@ -743,9 +785,23 @@
       ctx.stroke();
     }
     ctx.restore();
-    } // end if (L.volH > 0)
+    } // end if (hasVolPlot)
+
+    const crossR = barW >= 2.5 ? 4.2 : barW >= 1.0 ? 3.2 : 2.5;
+    const crossHalo = barW >= 2.5 ? 3.8 : barW >= 1.0 ? 3.0 : 2.4;
+    const crossStroke = barW >= 2.5 ? 1.75 : barW >= 1.0 ? 1.5 : 1.25;
+    const crossCurR = crossR + 1.3;
+    const crossCurStroke = barW >= 2.5 ? 3.2 : barW >= 1.0 ? 2.6 : 2.1;
+    const crossCurHalo = crossCurStroke + 2.4;
+    const curCrossIdx = REAL_N - 1;
+    const crossAlpha = barW < 1.0 ? 0.85 : 1.0;
+    const sR = barW >= 14 ? 6.2 : barW >= 6 ? 5.2 : barW >= 2.2 ? 4.2 : 3.2;
+    const visibleCrosses = [];
+    const visibleSigs = [];
+    let pwGeom = null;
 
     // Price candlesticks / chart styles (clipped to price pane so outlier wicks never spill)
+    if (hasPrice) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, L.priceTop, L.plotW, L.priceH);
@@ -1160,17 +1216,7 @@
       }
     }
 
-    const crossR = barW >= 2.5 ? 4.2 : barW >= 1.0 ? 3.2 : 2.5;
-    const crossHalo = barW >= 2.5 ? 3.8 : barW >= 1.0 ? 3.0 : 2.4;
-    const crossStroke = barW >= 2.5 ? 1.75 : barW >= 1.0 ? 1.5 : 1.25;
-    const crossCurR = crossR + 1.3;
-    const crossCurStroke = barW >= 2.5 ? 3.2 : barW >= 1.0 ? 2.6 : 2.1;
-    const crossCurHalo = crossCurStroke + 2.4;
-    const curCrossIdx = REAL_N - 1;
-    const crossAlpha = barW < 1.0 ? 0.85 : 1.0;
-
     // Moving averages & batched crossing symbols (hover highlight rendered on overlay canvas)
-    const visibleCrosses = [];
     if (supportsMa() && showMa) {
       ctx.lineWidth = 1.35;
       ctx.lineJoin = "round";
@@ -1248,8 +1294,6 @@
     }
 
     // Strategy buy/sell/exit/dip-watch markers (1D only; hover highlight on overlay canvas)
-    const visibleSigs = [];
-    const sR = barW >= 14 ? 6.2 : barW >= 6 ? 5.2 : barW >= 2.2 ? 4.2 : 3.2;
     if (timeframe === "1D" && !replayBlind && strategySignals.length) {
       const gap = sR + 5;
       for (let k = 0; k < strategySignals.length; k++) {
@@ -1315,7 +1359,7 @@
     }
 
     // Elliott wave guide line, draggable interior turning-point handles & pivot labels
-    const pwGeom = i1 >= REAL_N ? getProjWavePivotGeom(lastDrawCtx) : null;
+    pwGeom = i1 >= REAL_N ? getProjWavePivotGeom(lastDrawCtx) : null;
     if (pwGeom && pwGeom.pts.length) {
       const visPts = pwGeom.pts.filter((pt) => pt.inData);
       if (visPts.length) {
@@ -1468,11 +1512,15 @@
         drawPill(L.axisX + 2, py, RIGHT_AXIS_W - 4, 16, fmtPctTick((ac.lastRatio - 1) * 100), ac.cmp.color, "#ffffff");
       }
     }
+    } else {
+      // Price pane hidden (sub-pane maximized): still render cross-pane vertical line drawings
+      if (_drawUnderCross) _drawUnderCross(L, priceToY, idxToX);
+    } // end if (hasPrice)
 
     // MACD (12, 26, 9) pane (batched histogram & crosses; inline legend on overlay canvas)
     let macdState = null;
     const visibleMc = [];
-    if (L.macdH > 0) {
+    if (L.macdH > 0 && !L.macdMin) {
       const legendH = 18;
       const mPlotTop = L.macdTop + legendH;
       const mPlotH = Math.max(20, L.macdBottom - mPlotTop);
@@ -1840,26 +1888,37 @@
     oc.font = `11px ${COLORS.mono}`;
     oc.textAlign = "left";
     oc.textBaseline = "middle";
+    const paneCtrlReserveW = (typeof isAndroidApp === "function" && isAndroidApp()) ? 68 : 58;
     if (L.volH > 0) {
       const isEst = lIdx >= REAL_N;
       const lBar = DATA[lIdx];
       const vVal = lBar[5], vUp = lBar[4] >= lBar[1], vm = volMa[lIdx];
-      const vy = L.volTop + 8;
+      const volHasData = hasVolume();
+      const vy = L.volMin ? Math.round(L.volTop + L.volH / 2) + 0.5 : L.volTop + 9.5;
       let vx = 12;
+      oc.save();
+      oc.beginPath();
+      oc.rect(0, L.volTop - 2, Math.max(20, L.plotW - paneCtrlReserveW), L.volH + 4);
+      oc.clip();
       const putV = (text, color) => { oc.fillStyle = color; oc.fillText(text, vx, vy); vx += oc.measureText(text).width; };
       putV("Vol ", COLORS.muted);
-      putV(isEst || !showVol ? "\u2014" : fmtVol(vVal, true), isEst || !showVol ? COLORS.muted : vUp ? COLORS.up : COLORS.down);
-      const vAnom = !isEst && showVol ? activeAnomMap.get(lIdx) : null;
+      putV(isEst || !volHasData ? "\u2014" : fmtVol(vVal, true), isEst || !volHasData ? COLORS.muted : vUp ? COLORS.up : COLORS.down);
+      const vAnom = !isEst && volHasData ? activeAnomMap.get(lIdx) : null;
       if (vAnom && vAnom.hasVol) {
         putV(vAnom.allFixed ? " [fixed]" : " [raw anomaly]", vAnom.allFixed ? "#0284c7" : "#d97706");
       }
       putV(`   MA(${VOL_MA_PERIOD}) `, COLORS.muted);
-      putV(isEst || !showVol || vm === null || vm === undefined ? "\u2014" : fmtVol(vm, false), isEst || !showVol || vm === null || vm === undefined ? COLORS.muted : COLORS.volMa);
+      putV(isEst || !volHasData || vm === null || vm === undefined ? "\u2014" : fmtVol(vm, false), isEst || !volHasData || vm === null || vm === undefined ? COLORS.muted : COLORS.volMa);
+      oc.restore();
     }
     if (L.macdH > 0) {
       const mv = macd.line[lIdx], sv = macd.signal[lIdx], hv = macd.hist[lIdx];
-      const ly = L.macdTop + 9.5;
+      const ly = L.macdMin ? Math.round(L.macdTop + L.macdH / 2) + 0.5 : L.macdTop + 9.5;
       let lx = 12;
+      oc.save();
+      oc.beginPath();
+      oc.rect(0, L.macdTop - 2, Math.max(20, L.plotW - paneCtrlReserveW), L.macdH + 4);
+      oc.clip();
       const putM = (text, color) => { oc.fillStyle = color; oc.fillText(text, lx, ly); lx += oc.measureText(text).width; };
       const mRef = Math.max(Math.abs(mv || 0), Math.abs(sv || 0), Math.abs(hv || 0));
       putM(`MACD (${MACD_FAST}, ${MACD_SLOW}, ${MACD_SIGNAL})`, COLORS.muted);
@@ -1868,6 +1927,7 @@
       putM("   Hist ", COLORS.muted); putM(fmtMacd(hv, 0, mRef), hv === null ? COLORS.muted : hv >= 0 ? COLORS.up : COLORS.down);
       if (lIdx >= REAL_N) putM("   (Est.)", COLORS.muted);
       if (N >= MACD_SLOW && N < MACD_SLOW + MACD_SIGNAL - 1) putM(`   \u00b7 Signal starts at ${MACD_SLOW + MACD_SIGNAL - 1} bars`, COLORS.muted);
+      oc.restore();
     }
     if (L.rsiH > 0) {
       let lx = 12; const ly = L.rsiTop + 8.5;
@@ -1902,7 +1962,7 @@
         const ki = cIdx - ac.i0;
         const inRange = ki >= 0 && ki < (ac.dual ? ac.rawPts.length : ac.pts.length);
         const rawV = inRange ? (ac.dual ? ac.rawPts[ki] : ac.pts[ki]) : null;
-        if (isHovering && hoverIdx < REAL_N && rawV !== null && rawV !== undefined) {
+        if (L.priceH > 0 && isHovering && hoverIdx < REAL_N && rawV !== null && rawV !== undefined) {
           const hx = idxToX(hoverIdx);
           const hy = ac.dual ? ac.toY(rawV) : priceToY(pctBase * rawV);
           if (hx >= 0 && hx <= L.plotW && hy >= L.priceTop && hy <= L.priceBottom) {
@@ -1994,9 +2054,9 @@
     // 7. Crosshair + axis pills
     if (hoverIdx !== null && mouseX !== null && mouseY !== null && !isDragging) {
       const cx = Math.floor(idxToX(hoverIdx)) + 0.5;
-      const inPrice = mouseY >= L.priceTop && mouseY <= L.priceBottom;
-      const inVol = L.volH > 0 && mouseY >= volPlotTop && mouseY <= L.volBottom;
-      const inMacd = macdState !== null && mouseY >= macdState.mPlotTop && mouseY <= L.macdBottom;
+      const inPrice = L.priceH > 0 && mouseY >= L.priceTop && mouseY <= L.priceBottom;
+      const inVol = L.volH > 0 && !L.volMin && mouseY >= volPlotTop && mouseY <= L.volBottom;
+      const inMacd = macdState !== null && !L.macdMin && mouseY >= macdState.mPlotTop && mouseY <= L.macdBottom;
       const inRsi = rsiState !== null && mouseY >= rsiState.top && mouseY <= rsiState.bottom;
       const inStoch = stochState !== null && mouseY >= stochState.top && mouseY <= stochState.bottom;
       const inAtr = atrState !== null && mouseY >= atrState.top && mouseY <= atrState.bottom;
@@ -2007,7 +2067,7 @@
       oc.lineWidth = 1;
       oc.beginPath();
       if (cx >= 0 && cx <= L.plotW) {
-        oc.moveTo(cx, L.priceTop); oc.lineTo(cx, L.axisY);
+        oc.moveTo(cx, L.topY); oc.lineTo(cx, L.axisY);
       }
       if (inPrice || inVol || inMacd || inRsi || inStoch || inAtr) {
         const cy = Math.floor(mouseY) + 0.5;

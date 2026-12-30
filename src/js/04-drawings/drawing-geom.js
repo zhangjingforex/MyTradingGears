@@ -559,7 +559,11 @@
     const py = (p) => dc.priceToY(p);
     if (d.type === "hline") return [{ x: dc.L.plotW * 0.5, y: py(d.p1.price) }];
     if (d.type === "hray" || d.type === "text") return [{ x: tx(d.p1.ts), y: py(d.p1.price) }];
-    if (d.type === "vline") return [{ x: tx(d.p1.ts), y: (dc.L.priceTop + dc.L.priceBottom) * 0.5 }];
+    if (d.type === "vline") {
+      const topY = dc.L.topY !== undefined ? dc.L.topY : dc.L.priceTop;
+      const midY = dc.L.priceH > 0 ? (dc.L.priceTop + dc.L.priceBottom) * 0.5 : (topY + dc.L.axisY) * 0.5;
+      return [{ x: tx(d.p1.ts), y: midY }];
+    }
     if (d.type === "trend" || d.type === "ray" || d.type === "prange") {
       return [{ x: tx(d.p1.ts), y: py(d.p1.price) }, { x: tx(d.p2.ts), y: py(d.p2.price) }];
     }
@@ -623,8 +627,9 @@
       return null;
     }
     if (d.type === "vline") {
-      if (my < L.priceTop || my > L.axisY) return null;
-    } else if (my < L.priceTop || my > L.priceTop + L.priceH) {
+      const topY = L.topY !== undefined ? L.topY : L.priceTop;
+      if (my < topY || my > L.axisY) return null;
+    } else if (L.priceH <= 0 || my < L.priceTop || my > L.priceTop + L.priceH) {
       return null;
     }
     if (!isDrawingLocked(d)) {
@@ -749,7 +754,7 @@
     const py = (p) => priceToY(p);
     if (d.type === "hline") return { x: Math.max(18, L.plotW - 22), y: py(d.p1.price) };
     if (d.type === "hray") return { x: Math.max(14, Math.min(L.plotW - 18, tx(d.p1.ts) + 14)), y: py(d.p1.price) };
-    if (d.type === "vline") return { x: tx(d.p1.ts), y: L.priceTop + 16 };
+    if (d.type === "vline") return { x: tx(d.p1.ts), y: (L.topY !== undefined ? L.topY : L.priceTop) + 16 };
     if (d.type === "trend" || d.type === "ray") {
       return { x: (tx(d.p1.ts) + tx(d.p2.ts)) * 0.5, y: (py(d.p1.price) + py(d.p2.price)) * 0.5 };
     }
@@ -788,12 +793,14 @@
     applyDash(d.style || "solid", lw);
 
     if (d.type === "vline") {
+      const topY = L.topY !== undefined ? L.topY : L.priceTop;
       const x = Math.floor(tx(d.p1.ts)) + 0.5;
       if (x >= 0 && x <= L.plotW) {
-        ctx.beginPath(); ctx.moveTo(x, L.priceTop); ctx.lineTo(x, L.axisY); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x, L.axisY); ctx.stroke();
       }
       ctx.restore();
     } else {
+      if (L.priceH <= 0) { ctx.restore(); return; }
       ctx.beginPath(); ctx.rect(0, L.priceTop, L.plotW, L.priceH); ctx.clip();
       if (d.type === "hline" || d.type === "hray") {
         const y = Math.floor(py(d.p1.price)) + 0.5;
@@ -1199,6 +1206,7 @@
         }
         continue;
       }
+      if (L.priceH <= 0 && d.type !== "vline") continue;
       renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, false);
     }
   };
@@ -1216,14 +1224,15 @@
     if (drawHidden) return;
     for (const d of curDrawings()) {
       if (d.type === "note" || !isDrawingVisibleOn(d)) continue;
+      if (L.priceH <= 0 && d.type !== "vline") continue;
       if (drawingLayer(d) === "behind") {
         if (d.id === selectedDrawId) renderDrawingSelectionChrome(d, L, priceToY, idxToX);
         continue;
       }
       renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, true);
     }
-    if (draftDraw && draftDraw.type !== "note") renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
-    if (activeTool === "ptarget") {
+    if (draftDraw && draftDraw.type !== "note" && (L.priceH > 0 || draftDraw.type === "vline")) renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
+    if (activeTool === "ptarget" && L.priceH > 0) {
       const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
       const hint = t(`Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`);
       ctx.save();

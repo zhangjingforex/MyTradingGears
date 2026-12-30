@@ -60,7 +60,7 @@
 
   function syncAnomPillUi() {
     if (!anomPillEl) return;
-    if (!activeAnomIndices.length || replayLoading || N === 0) {
+    if (!activeAnomIndices.length || replayLoading || N === 0 || (lastDrawCtx && lastDrawCtx.L && lastDrawCtx.L.priceH <= 0)) {
       anomPillEl.hidden = true;
       hideAnomTip();
       return;
@@ -212,6 +212,7 @@
     let lastVolX = -1e9;
     for (const ev of events) {
       if (ev.isRange) {
+        if (L.priceH <= 0) continue;
         if (ev.endIdx < i0 || ev.startIdx > i1 || ev.startIdx >= REAL_N) continue;
         const halfW = Math.max(2, barW * 0.45);
         const x1 = Math.max(0, idxToX(Math.max(i0, ev.startIdx)) - halfW);
@@ -241,13 +242,13 @@
       if (x < 8 || x > L.plotW - 8) continue;
       const isHovPrice = Boolean(hoverAnomHit && hoverAnomHit.barIdx === bi && hoverAnomHit.kind === "price");
       const isHovVol = Boolean(hoverAnomHit && hoverAnomHit.barIdx === bi && hoverAnomHit.kind === "vol");
-      if (info.hasPrice && (isHovPrice || x - lastPriceX >= 13)) {
+      if (info.hasPrice && L.priceH > 0 && (isHovPrice || x - lastPriceX >= 13)) {
         const yHigh = priceToY(DATA[bi][2]);
         const cy = Math.max(L.priceTop + 12, Math.min(L.priceBottom - 12, yHigh - 14));
         drawBadge(x, cy, info.allFixed, isHovPrice, bi, "price", info);
         lastPriceX = x;
       }
-      if (info.hasVol && L.volH > 0 && showVol && (isHovVol || x - lastVolX >= 13)) {
+      if (info.hasVol && L.volH > 0 && !L.volMin && showVol && (isHovVol || x - lastVolX >= 13)) {
         const yV = volToY(DATA[bi][5]);
         const cy = Math.max(volPlotTop + 10, Math.min(L.volBottom - 10, yV - 11));
         drawBadge(x, cy, info.allFixed, isHovVol, bi, "vol", info);

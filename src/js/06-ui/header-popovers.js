@@ -246,6 +246,13 @@
     const key = cb.dataset.ind;
     const val = cb.checked;
     Object.assign(ind, lsMergeObj("tv.ind", { [key]: val }, DEFAULT_IND));
+    if (key === "vol") {
+      if (!val && maximizedPane === "vol") maximizedPane = null;
+      else if (val && paneMinimized.vol) {
+        paneMinimized.vol = false;
+        savePaneMinimized({ vol: false });
+      }
+    }
     recomputeExtraIndicators();
     syncFxUi();
     scheduleDraw();
@@ -253,6 +260,7 @@
   document.getElementById("reset-panes-btn").addEventListener("click", () => {
     paneFracs = { ...DEFAULT_PANE_FRACS };
     lsSet("tv.paneFracs", paneFracs);
+    resetPaneWindowStates();
     closeAllPopovers();
     scheduleDraw();
   });

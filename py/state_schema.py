@@ -22,6 +22,7 @@ PERSISTED_STATE_KEYS: tuple[str, ...] = (
     "tv.chartType",
     "tv.proj",
     "tv.paneFracs",
+    "tv.paneMin",
     "tv.drawPrefs",
     "tv.scaleMode",
     "tv.signalMode",
@@ -45,6 +46,7 @@ MERGEABLE_STATE_KEYS: frozenset[str] = frozenset({
     "tv.maPeriods",
     "tv.ind",
     "tv.paneFracs",
+    "tv.paneMin",
     "tv.proj",
 })
 

@@ -912,6 +912,7 @@
 
   function hitDivider(y, L) {
     for (const d of L.dividers) {
+      if (d.resizable === false) continue;
       if (Math.abs(y - d.y) <= 5) return d;
     }
     return null;

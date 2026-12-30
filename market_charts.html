@@ -738,6 +738,85 @@
     flex-shrink: 0;
   }
 
+  .pane-win-ctrls {
+    position: absolute;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.90);
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+    user-select: none;
+    opacity: 0.82;
+    transition: opacity 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  }
+  .pane-win-ctrls[hidden] {
+    display: none;
+  }
+  .pane-win-ctrls:hover,
+  .pane-win-ctrls.is-min,
+  .pane-win-ctrls.is-max {
+    opacity: 1;
+    border-color: #94a3b8;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.10);
+  }
+  .pane-win-btn {
+    appearance: none;
+    border: 0;
+    border-right: 1px solid #e2e8f0;
+    background: transparent;
+    color: #475569;
+    width: 22px;
+    height: 18px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.1s ease, color 0.1s ease;
+  }
+  .pane-win-btn:last-child {
+    border-right: 0;
+  }
+  .pane-win-btn:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+  .pane-win-btn:active {
+    background: #e2e8f0;
+  }
+  .pane-win-btn.is-active {
+    background: #e0f2fe;
+    color: #0369a1;
+  }
+  .pane-win-btn.is-active:hover {
+    background: #bae6fd;
+    color: #0c4a6e;
+  }
+  .pane-win-btn svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .pane-win-btn .ico-unmin,
+  .pane-win-btn .ico-unmax {
+    display: none;
+  }
+  .pane-win-ctrls.is-min .pane-win-btn[data-pane-act="min"] .ico-min,
+  .pane-win-ctrls.is-max .pane-win-btn[data-pane-act="max"] .ico-max {
+    display: none;
+  }
+  .pane-win-ctrls.is-min .pane-win-btn[data-pane-act="min"] .ico-unmin,
+  .pane-win-ctrls.is-max .pane-win-btn[data-pane-act="max"] .ico-unmax {
+    display: inline;
+  }
+
   .stage-overlay {
     position: absolute;
     inset: 0;
@@ -5439,6 +5518,19 @@
     }
   }
 
+  body.android-app .pane-win-ctrls {
+    opacity: 0.94;
+    border-radius: 6px;
+  }
+  body.android-app .pane-win-btn {
+    width: 26px;
+    height: 22px;
+  }
+  body.android-app .pane-win-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
   /* Dark mode for TradingView Android components */
   :root[data-theme="dark"] body.android-app .tv-nav-btn.active,
   :root[data-theme="dark"] body.android-app .tv-menu-val.on,
@@ -5895,6 +5987,22 @@
         <canvas id="chart"></canvas>
         <canvas id="chart-overlay" class="chart-overlay" aria-hidden="true"></canvas>
         <div class="ma-legend" id="ma-legend" aria-label="Moving averages" hidden></div>
+        <div class="pane-win-ctrls" id="pane-ctrl-macd" data-pane="macd" role="group" aria-label="MACD panel controls" hidden>
+          <button type="button" class="pane-win-btn" data-pane-act="min" title="Minimize MACD panel" aria-label="Minimize MACD panel" aria-pressed="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path class="ico-min" d="M3.5 10.8h9"/><path class="ico-unmin" d="M4.2 9.8L8 6l3.8 3.8"/></svg>
+          </button>
+          <button type="button" class="pane-win-btn" data-pane-act="max" title="Maximize MACD panel" aria-label="Maximize MACD panel" aria-pressed="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect class="ico-max" x="3.4" y="3.4" width="9.2" height="9.2" rx="1.3"/><g class="ico-unmax"><rect x="3.1" y="5.7" width="7.2" height="7.2" rx="1.1"/><path d="M5.7 5.7V4.1c0-.55.45-1 1-1h5.2c.55 0 1 .45 1 1v5.2c0 .55-.45 1-1 1h-1.6"/></g></svg>
+          </button>
+        </div>
+        <div class="pane-win-ctrls" id="pane-ctrl-vol" data-pane="vol" role="group" aria-label="Volume panel controls" hidden>
+          <button type="button" class="pane-win-btn" data-pane-act="min" title="Minimize Volume panel" aria-label="Minimize Volume panel" aria-pressed="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path class="ico-min" d="M3.5 10.8h9"/><path class="ico-unmin" d="M4.2 9.8L8 6l3.8 3.8"/></svg>
+          </button>
+          <button type="button" class="pane-win-btn" data-pane-act="max" title="Maximize Volume panel" aria-label="Maximize Volume panel" aria-pressed="false">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><rect class="ico-max" x="3.4" y="3.4" width="9.2" height="9.2" rx="1.3"/><g class="ico-unmax"><rect x="3.1" y="5.7" width="7.2" height="7.2" rx="1.1"/><path d="M5.7 5.7V4.1c0-.55.45-1 1-1h5.2c.55 0 1 .45 1 1v5.2c0 .55-.45 1-1 1h-1.6"/></g></svg>
+          </button>
+        </div>
         <input type="text" id="text-editor" class="text-editor" placeholder="Enter label…" hidden>
         <div class="draw-lbl-pop" id="draw-lbl-pop" aria-hidden="true" hidden></div>
         <div class="anom-pill" id="anom-pill" hidden>
@@ -31466,6 +31574,10 @@ ZYN|PTL LTD (Class A)|Q</script>
   const readoutEl = document.getElementById("readout");
   const hintEl = document.getElementById("hint");
   const maLegendEl = document.getElementById("ma-legend");
+  const paneCtrlEls = {
+    macd: document.getElementById("pane-ctrl-macd"),
+    vol: document.getElementById("pane-ctrl-vol"),
+  };
   const overlayEl = document.getElementById("stage-overlay");
   const overlayTextEl = document.getElementById("overlay-text");
   const overlayRetryBtn = document.getElementById("overlay-retry");
@@ -31717,7 +31829,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
 // === 00-core/storage.js ===
 
-  const SERVER_PERSISTED_KEYS = new Set(["tv.watchlists","tv.drawings","tv.alerts","tv.alertMuted","tv.maPeriods","tv.showMa","tv.maEnabled","tv.showMacd","tv.ind","tv.chartType","tv.proj","tv.paneFracs","tv.drawPrefs","tv.scaleMode","tv.signalMode","tv.wlFontSize","tv.wlDetails","tv.showAlerts","tv.sidePanel","tv.splitPanes","tv.adjDiv","tv.noteList","tv.fixAnomalies","tv.tradeHistory","tv.lang","tv.theme"]);
+  const SERVER_PERSISTED_KEYS = new Set(["tv.watchlists","tv.drawings","tv.alerts","tv.alertMuted","tv.maPeriods","tv.showMa","tv.maEnabled","tv.showMacd","tv.ind","tv.chartType","tv.proj","tv.paneFracs","tv.paneMin","tv.drawPrefs","tv.scaleMode","tv.signalMode","tv.wlFontSize","tv.wlDetails","tv.showAlerts","tv.sidePanel","tv.splitPanes","tv.adjDiv","tv.noteList","tv.fixAnomalies","tv.tradeHistory","tv.lang","tv.theme"]);
   const _srvInit = window.__SERVER_STATE__ && typeof window.__SERVER_STATE__ === "object" ? window.__SERVER_STATE__ : null;
   try { delete window.__SERVER_STATE__; } catch (_) {}
   const serverSyncEnabled = Boolean(_srvInit);
@@ -32093,6 +32205,15 @@ ZYN|PTL LTD (Class A)|Q</script>
   const ind = Object.assign({}, DEFAULT_IND, lsGet("tv.ind", {}));
   const DEFAULT_PANE_FRACS = { vol: 0.14, macd: 0.22, rsi: 0.16, stoch: 0.16, atr: 0.14 };
   let paneFracs = Object.assign({}, DEFAULT_PANE_FRACS, lsGet("tv.paneFracs", {}));
+  const DEFAULT_PANE_MIN = { macd: false, vol: false };
+  function normalizePaneMin(raw) {
+    return {
+      macd: Boolean(raw && typeof raw === "object" && raw.macd),
+      vol: Boolean(raw && typeof raw === "object" && raw.vol),
+    };
+  }
+  let paneMinimized = normalizePaneMin(lsGet("tv.paneMin", DEFAULT_PANE_MIN));
+  let maximizedPane = null; // null | "macd" | "vol" (session-only)
   function parseProjEntry(obj) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
     const has = (k) => Object.prototype.hasOwnProperty.call(obj, k);
@@ -32232,6 +32353,12 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Stochastic": "随机指标 (KDJ/Stoch)",
     "ATR": "真实波幅 (ATR)",
     "Reset pane heights": "重置面板高度",
+    "Minimize MACD panel": "最小化 MACD 面板",
+    "Restore MACD panel": "还原 MACD 面板",
+    "Maximize MACD panel": "最大化 MACD 面板",
+    "Minimize Volume panel": "最小化成交量面板",
+    "Restore Volume panel": "还原成交量面板",
+    "Maximize Volume panel": "最大化成交量面板",
     "Watchlist": "自选列表",
     "Notes": "笔记",
     "Trades": "交易",
@@ -36615,8 +36742,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     const showMas = canMa && showMa;
     const showEye = canMa && !IS_EMBED;
     const anyExtra = REAL_N > 0 && (ind.bb || ind.vwap || ind.st || ind.ema);
-    maLegendEl.hidden = !(showMas || showEye || anyExtra);
-    if (!showMas && !showEye && !anyExtra) return;
+    const hideForMax = Boolean(lastDrawCtx && lastDrawCtx.L && lastDrawCtx.L.priceH <= 0);
+    maLegendEl.hidden = hideForMax || !(showMas || showEye || anyExtra);
+    if (maLegendEl.hidden) return;
     if (maEyeBtn) {
       const anyOn = showMa && MAS.some((m) => m.enabled);
       maEyeBtn.hidden = !showEye;
@@ -38383,9 +38511,136 @@ ZYN|PTL LTD (Class A)|Q</script>
     scheduleDraw();
   }
 
+  function savePaneMinimized(patch) {
+    paneMinimized = normalizePaneMin(lsMergeObj("tv.paneMin", patch, DEFAULT_PANE_MIN));
+  }
+
+  function togglePaneMinimized(paneId) {
+    if (paneId !== "macd" && paneId !== "vol") return;
+    if (maximizedPane === paneId) {
+      maximizedPane = null;
+      paneMinimized[paneId] = true;
+    } else {
+      paneMinimized[paneId] = !paneMinimized[paneId];
+    }
+    savePaneMinimized({ [paneId]: paneMinimized[paneId] });
+    if (typeof hideCandlePop === "function") hideCandlePop();
+    scheduleDraw(true);
+  }
+
+  function togglePaneMaximized(paneId) {
+    if (paneId !== "macd" && paneId !== "vol") return;
+    if (maximizedPane === paneId) {
+      maximizedPane = null;
+    } else {
+      maximizedPane = paneId;
+      if (paneMinimized[paneId]) {
+        paneMinimized[paneId] = false;
+        savePaneMinimized({ [paneId]: false });
+      }
+      if (typeof hideCandlePop === "function") hideCandlePop();
+    }
+    scheduleDraw(true);
+  }
+
+  function resetPaneWindowStates() {
+    maximizedPane = null;
+    paneMinimized = { ...DEFAULT_PANE_MIN };
+    lsSet("tv.paneMin", paneMinimized);
+  }
+
+  let _lastPricePaneHidden = false;
+  function syncPaneWinCtrls(L) {
+    const priceHidden = Boolean(L && L.priceH <= 0);
+    if (priceHidden !== _lastPricePaneHidden) {
+      _lastPricePaneHidden = priceHidden;
+      if (typeof syncAnomPillUi === "function") syncAnomPillUi();
+    }
+    const isMob = typeof isAndroidApp === "function" && isAndroidApp();
+    const ctrlH = isMob ? 24 : 20;
+    const langTag = typeof uiLang === "string" ? uiLang : "en";
+    for (const paneId of ["macd", "vol"]) {
+      const el = paneCtrlEls[paneId];
+      if (!el) continue;
+      const h = L ? (paneId === "macd" ? L.macdH : L.volH) : 0;
+      const top = L ? (paneId === "macd" ? L.macdTop : L.volTop) : 0;
+      if (!L || N === 0 || !(h > 0)) {
+        el.hidden = true;
+        el._paneCtrlKey = "";
+        continue;
+      }
+      const isMin = paneId === "macd" ? Boolean(L.macdMin) : Boolean(L.volMin);
+      const isMax = paneId === "macd" ? Boolean(L.macdMax) : Boolean(L.volMax);
+      const rightPx = Math.max(4, Math.round(width - L.plotW) + 6);
+      const topPx = isMin ? Math.max(0, Math.round(top + (h - ctrlH) / 2)) : Math.max(2, Math.round(top + 2));
+      const key = `${topPx}|${rightPx}|${isMin ? 1 : 0}|${isMax ? 1 : 0}|${langTag}`;
+      el.hidden = false;
+      if (el._paneCtrlKey === key) continue;
+      el._paneCtrlKey = key;
+      el.style.top = `${topPx}px`;
+      el.style.right = `${rightPx}px`;
+      el.classList.toggle("is-min", isMin);
+      el.classList.toggle("is-max", isMax);
+      const name = paneId === "macd" ? "MACD" : "Volume";
+      const minBtn = el.querySelector('button[data-pane-act="min"]');
+      const maxBtn = el.querySelector('button[data-pane-act="max"]');
+      if (minBtn) {
+        const lbl = t(isMin ? `Restore ${name} panel` : `Minimize ${name} panel`);
+        minBtn.classList.toggle("is-active", isMin);
+        minBtn.setAttribute("aria-pressed", String(isMin));
+        minBtn.title = lbl;
+        minBtn.setAttribute("aria-label", lbl);
+      }
+      if (maxBtn) {
+        const lbl = t(isMax ? `Restore ${name} panel` : `Maximize ${name} panel`);
+        maxBtn.classList.toggle("is-active", isMax);
+        maxBtn.setAttribute("aria-pressed", String(isMax));
+        maxBtn.title = lbl;
+        maxBtn.setAttribute("aria-label", lbl);
+      }
+    }
+  }
+
+  for (const paneId of ["macd", "vol"]) {
+    const el = paneCtrlEls[paneId];
+    if (!el) continue;
+    el.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
+    el.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-pane-act]");
+      if (!btn) return;
+      e.stopPropagation();
+      if (_closeAllPopovers) _closeAllPopovers();
+      if (btn.dataset.paneAct === "min") togglePaneMinimized(paneId);
+      else if (btn.dataset.paneAct === "max") togglePaneMaximized(paneId);
+    });
+  }
+  window.__mtgPaneLayout = () => {
+    const L = lastDrawCtx ? lastDrawCtx.L : null;
+    if (!L) return null;
+    return {
+      priceH: L.priceH,
+      macdH: L.macdH,
+      macdTop: L.macdTop,
+      macdMin: Boolean(L.macdMin),
+      macdMax: Boolean(L.macdMax),
+      volH: L.volH,
+      volTop: L.volTop,
+      volMin: Boolean(L.volMin),
+      volMax: Boolean(L.volMax),
+      maximizedPane: L.maximizedPane || null,
+      paneMinimized: { ...paneMinimized },
+      plotW: L.plotW,
+    };
+  };
+
   function toggleMacd() {
     showMacd = !showMacd;
     lsSet("tv.showMacd", showMacd);
+    if (!showMacd && maximizedPane === "macd") maximizedPane = null;
+    else if (showMacd && paneMinimized.macd) {
+      paneMinimized.macd = false;
+      savePaneMinimized({ macd: false });
+    }
     if (_closeAllPopovers && maPop && !maPop.hidden) _closeAllPopovers();
     syncButtons();
     scheduleDraw();
@@ -38741,30 +38996,90 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
 
   function layout() {
-    const hasDualAxis = !replayBlind && compareList.length > 0 && scaleMode !== "pct";
+    const showVolPane = canShowVolumePane();
+    const showMacdPane = Boolean(showMacd);
+    let activeMax = null;
+    if (maximizedPane === "macd" && showMacdPane) activeMax = "macd";
+    else if (maximizedPane === "vol" && showVolPane) activeMax = "vol";
+
+    const hasDualAxis = !activeMax && !replayBlind && compareList.length > 0 && scaleMode !== "pct";
     const cmpAxisW = hasDualAxis ? CMP_AXIS_W : 0;
     const plotW = Math.max(40, width - RIGHT_AXIS_W - cmpAxisW);
+
+    if (activeMax) {
+      const topY = 4;
+      const maxH = Math.max(100, height - topY - BOTTOM_AXIS_H);
+      const maxBottom = topY + maxH;
+      const zeroBox = { top: topY, h: 0, bottom: topY };
+      const box = {
+        vol: { ...zeroBox },
+        macd: { ...zeroBox },
+        rsi: { ...zeroBox },
+        stoch: { ...zeroBox },
+        atr: { ...zeroBox },
+      };
+      box[activeMax] = { top: topY, h: maxH, bottom: maxBottom };
+      return {
+        plotX: 0,
+        plotW,
+        avail: maxH,
+        topY,
+        priceTop: topY,
+        priceH: 0,
+        priceBottom: topY,
+        volTop: box.vol.top,
+        volH: box.vol.h,
+        volBottom: box.vol.bottom,
+        macdTop: box.macd.top,
+        macdH: box.macd.h,
+        macdBottom: box.macd.bottom,
+        rsiTop: box.rsi.top,
+        rsiH: box.rsi.h,
+        rsiBottom: box.rsi.bottom,
+        stochTop: box.stoch.top,
+        stochH: box.stoch.h,
+        stochBottom: box.stoch.bottom,
+        atrTop: box.atr.top,
+        atrH: box.atr.h,
+        atrBottom: box.atr.bottom,
+        dividers: [],
+        subPanes: [{ id: activeMax, top: topY, h: maxH, bottom: maxBottom, minimized: false, maximized: true }],
+        axisX: plotW,
+        cmpAxisX: width,
+        cmpAxisW: 0,
+        axisY: maxBottom,
+        maximizedPane: activeMax,
+        macdMin: false,
+        volMin: false,
+        macdMax: activeMax === "macd",
+        volMax: activeMax === "vol",
+      };
+    }
+
     const totalH = Math.max(140, height - TOP_PAD - BOTTOM_AXIS_H);
+    const minStripH = (typeof isAndroidApp === "function" && isAndroidApp()) ? 28 : 24;
     const defs = [];
-    const showVolPane = canShowVolumePane();
-    const onlyVol = showVolPane && !showMacd && !ind.rsi && !ind.stoch && !ind.atr;
-    if (showMacd) defs.push({ id: "macd", frac: paneFracs.macd, min: 48 });
-    if (showVolPane) defs.push({ id: "vol", frac: onlyVol ? Math.max(paneFracs.vol, VOL_FRAC) : paneFracs.vol, min: 32 });
-    if (ind.rsi) defs.push({ id: "rsi", frac: paneFracs.rsi, min: 44 });
-    if (ind.stoch) defs.push({ id: "stoch", frac: paneFracs.stoch, min: 44 });
-    if (ind.atr) defs.push({ id: "atr", frac: paneFracs.atr, min: 44 });
+    const onlyVol = showVolPane && !showMacdPane && !ind.rsi && !ind.stoch && !ind.atr;
+    if (showMacdPane) defs.push({ id: "macd", frac: paneFracs.macd, min: 48, minimized: Boolean(paneMinimized.macd) });
+    if (showVolPane) defs.push({ id: "vol", frac: onlyVol ? Math.max(paneFracs.vol, VOL_FRAC) : paneFracs.vol, min: 32, minimized: Boolean(paneMinimized.vol) });
+    if (ind.rsi) defs.push({ id: "rsi", frac: paneFracs.rsi, min: 44, minimized: false });
+    if (ind.stoch) defs.push({ id: "stoch", frac: paneFracs.stoch, min: 44, minimized: false });
+    if (ind.atr) defs.push({ id: "atr", frac: paneFracs.atr, min: 44, minimized: false });
 
     const gaps = defs.length * PANE_GAP;
     const avail = Math.max(80, totalH - gaps);
-    const minPriceH = Math.max(70, Math.round(avail * 0.30));
-    let subSum = defs.reduce((a, d) => a + d.frac, 0);
-    const maxSubFrac = 1 - minPriceH / avail;
+    let fixedMinH = 0;
+    for (const d of defs) if (d.minimized) fixedMinH += minStripH;
+    const flexAvail = Math.max(60, avail - fixedMinH);
+    const minPriceH = Math.max(70, Math.round(flexAvail * 0.30));
+    const subSum = defs.reduce((a, d) => a + (d.minimized ? 0 : d.frac), 0);
+    const maxSubFrac = Math.max(0, 1 - minPriceH / flexAvail);
     const scale = subSum > maxSubFrac && subSum > 0 ? maxSubFrac / subSum : 1;
 
     let usedSub = 0;
     const subHeights = {};
     for (const d of defs) {
-      const h = Math.max(d.min, Math.round(avail * d.frac * scale));
+      const h = d.minimized ? minStripH : Math.max(d.min, Math.round(flexAvail * d.frac * scale));
       subHeights[d.id] = h;
       usedSub += h;
     }
@@ -38773,7 +39088,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const priceBottom = priceTop + priceH;
 
     let curY = priceBottom;
-    let prevId = "price";
+    let prevFlexId = "price";
     const dividers = [];
     const subPanes = [];
     const box = {
@@ -38785,18 +39100,19 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
     for (const d of defs) {
       const h = subHeights[d.id];
-      dividers.push({ y: curY + PANE_GAP / 2, above: prevId, below: d.id });
+      dividers.push({ y: curY + PANE_GAP / 2, above: prevFlexId, below: d.id, resizable: !d.minimized });
       const top = curY + PANE_GAP;
       const bottom = top + h;
       box[d.id] = { top, h, bottom };
-      subPanes.push({ id: d.id, top, h, bottom });
+      subPanes.push({ id: d.id, top, h, bottom, minimized: d.minimized, maximized: false });
       curY = bottom;
-      prevId = d.id;
+      if (!d.minimized) prevFlexId = d.id;
     }
     return {
       plotX: 0,
       plotW,
-      avail,
+      avail: flexAvail,
+      topY: priceTop,
       priceTop,
       priceH,
       priceBottom,
@@ -38821,6 +39137,11 @@ ZYN|PTL LTD (Class A)|Q</script>
       cmpAxisX: hasDualAxis ? plotW + RIGHT_AXIS_W : width,
       cmpAxisW,
       axisY: curY,
+      maximizedPane: null,
+      macdMin: Boolean(showMacdPane && paneMinimized.macd),
+      volMin: Boolean(showVolPane && paneMinimized.vol),
+      macdMax: false,
+      volMax: false,
     };
   }
 
@@ -39006,7 +39327,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   function hitTestProjWavePivot(x, y, dc) {
     if (!dc || activeTool !== "select") return -1;
     const L = dc.L;
-    if (x < 0 || x > L.plotW || y < L.priceTop - 8 || y > L.priceBottom + 8) return -1;
+    if (L.priceH <= 0 || x < 0 || x > L.plotW || y < L.priceTop - 8 || y > L.priceBottom + 8) return -1;
     const g = getProjWavePivotGeom(dc);
     if (!g) return -1;
     let bestPi = -1;
@@ -39150,10 +39471,12 @@ ZYN|PTL LTD (Class A)|Q</script>
       sp.textContent = emptyMsg;
       readoutEl.appendChild(sp);
       updateMaLegend(null);
+      syncPaneWinCtrls(null);
       return;
     }
 
     const L = layout();
+    const hasPrice = L.priceH > 0;
     const span = viewEnd - viewStart;
     const barW = L.plotW / span;
     const i0 = Math.max(0, Math.floor(viewStart) - 1);
@@ -39302,11 +39625,12 @@ ZYN|PTL LTD (Class A)|Q</script>
       return bounds.lo + frac * (bounds.hi - bounds.lo);
     };
 
-    const volLegendH = 14;
+    const volLegendH = 18;
     const volPlotTop = L.volTop + volLegendH;
     const volPlotH = Math.max(18, L.volBottom - volPlotTop);
+    const hasVolPlot = L.volH > 0 && !L.volMin;
     let maxVol = 0;
-    if (L.volH > 0) {
+    if (hasVolPlot) {
       for (let i = i0; i <= i1; i++) {
         if (DATA[i][5] > maxVol) maxVol = DATA[i][5];
         if (volMa[i] !== null && volMa[i] > maxVol) maxVol = volMa[i];
@@ -39317,17 +39641,26 @@ ZYN|PTL LTD (Class A)|Q</script>
     const yToVol = (y) => ((L.volBottom - y) / volPlotH) * maxVol;
     const idxToX = (idx) => (idx + 0.5 - viewStart) * barW;
     const xToFracIdx = (x) => viewStart + (x / L.plotW) * span - 0.5;
-    const panes = {
-      price: { id: "price", top: L.priceTop, bottom: L.priceBottom, h: L.priceH, toY: priceToY, fromY: yToPrice },
-    };
-    if (L.volH > 0) {
+    const panes = {};
+    if (hasPrice) {
+      panes.price = { id: "price", top: L.priceTop, bottom: L.priceBottom, h: L.priceH, toY: priceToY, fromY: yToPrice };
+    }
+    if (hasVolPlot) {
       panes.vol = { id: "vol", top: L.volTop, bottom: L.volBottom, h: L.volH, plotTop: volPlotTop, toY: volToY, fromY: yToVol };
     }
     lastDrawCtx = { L, bounds, pctBase, logLo, logSpan, priceToY, yToPrice, idxToX, xToFracIdx, barW, span, panes, axisCompare };
+    syncPaneWinCtrls(L);
 
     // Clear canvas
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, width, height);
+
+    // Subtle header tint for minimized sub-panes
+    for (const sp of L.subPanes) {
+      if (!sp.minimized) continue;
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillRect(0, sp.top - PANE_GAP / 2 + 1, width, sp.h + PANE_GAP / 2 - 1);
+    }
 
     // Subtle shaded region & dashed divider for estimated future candles
     if (REAL_N > 0 && N > REAL_N) {
@@ -39336,8 +39669,8 @@ ZYN|PTL LTD (Class A)|Q</script>
       const fx1 = Math.min(L.plotW, (N - viewStart) * barW);
       if (fx1 > fx0) {
         ctx.fillStyle = COLORS.estBg;
-        ctx.fillRect(fx0, L.priceTop, fx1 - fx0, L.priceH);
-        for (const sp of L.subPanes) ctx.fillRect(fx0, sp.top, fx1 - fx0, sp.h);
+        if (hasPrice) ctx.fillRect(fx0, L.priceTop, fx1 - fx0, L.priceH);
+        for (const sp of L.subPanes) if (!sp.minimized) ctx.fillRect(fx0, sp.top, fx1 - fx0, sp.h);
       }
       if (fx >= 0 && fx <= L.plotW) {
         const px = Math.floor(fx) + 0.5;
@@ -39346,9 +39679,12 @@ ZYN|PTL LTD (Class A)|Q</script>
         ctx.strokeStyle = COLORS.estDivider;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(px, L.priceTop);
-        ctx.lineTo(px, L.priceBottom);
+        if (hasPrice) {
+          ctx.moveTo(px, L.priceTop);
+          ctx.lineTo(px, L.priceBottom);
+        }
         for (const sp of L.subPanes) {
+          if (sp.minimized) continue;
           ctx.moveTo(px, sp.top);
           ctx.lineTo(px, sp.bottom);
         }
@@ -39389,16 +39725,18 @@ ZYN|PTL LTD (Class A)|Q</script>
       const abs = Math.abs(clean);
       return `${sign}${clean.toFixed(abs >= 100 ? 0 : abs >= 10 ? 1 : 2)}%`;
     };
-    const priceTicks = isPct
-      ? niceLinearTicks((bounds.lo / pctBase - 1) * 100, (bounds.hi / pctBase - 1) * 100, Math.floor(L.priceH / 56))
-      : scaleMode === "log"
-        ? niceLogTicks(bounds.lo, bounds.hi, L.priceH)
-        : (!replayBlind && activeSymbol.kind === "fng" && bounds.lo <= 0.1 && bounds.hi >= 99.9)
-          ? [0, 25, 50, 75, 100]
-          : niceLinearTicks(bounds.lo, bounds.hi, Math.floor(L.priceH / 56));
+    const priceTicks = !hasPrice
+      ? []
+      : isPct
+        ? niceLinearTicks((bounds.lo / pctBase - 1) * 100, (bounds.hi / pctBase - 1) * 100, Math.floor(L.priceH / 56))
+        : scaleMode === "log"
+          ? niceLogTicks(bounds.lo, bounds.hi, L.priceH)
+          : (!replayBlind && activeSymbol.kind === "fng" && bounds.lo <= 0.1 && bounds.hi >= 99.9)
+            ? [0, 25, 50, 75, 100]
+            : niceLinearTicks(bounds.lo, bounds.hi, Math.floor(L.priceH / 56));
 
     // Sentiment zone bands & reference levels (Extreme Greed >=75, Neutral 50, Extreme Fear <=25)
-    if (!replayBlind && !isPct && activeSymbol.kind === "fng") {
+    if (hasPrice && !replayBlind && !isPct && activeSymbol.kind === "fng") {
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, L.priceTop, L.plotW, L.priceH);
@@ -39456,50 +39794,75 @@ ZYN|PTL LTD (Class A)|Q</script>
     const last = DATA[REAL_N - 1];
     const lastUp = last[4] >= last[1];
     const lastY = priceToY(last[4]);
-    const showLastBadge = lastY >= L.priceTop && lastY <= L.priceBottom;
+    const showLastBadge = hasPrice && lastY >= L.priceTop && lastY <= L.priceBottom;
 
     const primaryAxisRight = L.axisX + RIGHT_AXIS_W - (compactAxis ? 3 : 8);
-    // Batch all regular horizontal price grid lines into 1 stroke call
-    ctx.strokeStyle = COLORS.grid;
-    ctx.beginPath();
-    let zeroGridY = null;
-    for (const t of priceTicks) {
-      const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
-      if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
-      const py = Math.floor(y) + 0.5;
-      if (isPct && Math.abs(t) < 1e-6) zeroGridY = py;
-      else { ctx.moveTo(0, py); ctx.lineTo(L.plotW, py); }
-    }
-    ctx.stroke();
-    if (zeroGridY !== null) {
-      ctx.strokeStyle = COLORS.zero;
-      ctx.beginPath(); ctx.moveTo(0, zeroGridY); ctx.lineTo(L.plotW, zeroGridY); ctx.stroke();
-    }
-    ctx.fillStyle = COLORS.muted;
-    for (const t of priceTicks) {
-      const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
-      if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
-      const py = Math.floor(y) + 0.5;
-      if (showLastBadge && Math.abs(py - lastY) < 15) continue;
-      const lbl = isPct ? fmtPctTick(t) : fmtCompactAxisLbl(fmtPriceAxis(t, priceSpan));
-      ctx.fillText(lbl, primaryAxisRight, py, axisLabelMaxW);
-    }
-
-    // Volume axis label & midpoint line
-    const showVol = L.volH > 0 && hasVolume();
-    const volMid = maxVol / 1.1;
-    if (L.volH > 0) {
-      const volMidY = Math.floor(volToY(volMid)) + 0.5;
-      if (showVol) {
-        ctx.strokeStyle = COLORS.grid;
-        ctx.beginPath();
-        ctx.moveTo(0, volMidY);
-        ctx.lineTo(L.plotW, volMidY);
-        ctx.stroke();
+    if (hasPrice) {
+      // Batch all regular horizontal price grid lines into 1 stroke call
+      ctx.strokeStyle = COLORS.grid;
+      ctx.beginPath();
+      let zeroGridY = null;
+      for (const t of priceTicks) {
+        const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
+        if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
+        const py = Math.floor(y) + 0.5;
+        if (isPct && Math.abs(t) < 1e-6) zeroGridY = py;
+        else { ctx.moveTo(0, py); ctx.lineTo(L.plotW, py); }
+      }
+      ctx.stroke();
+      if (zeroGridY !== null) {
+        ctx.strokeStyle = COLORS.zero;
+        ctx.beginPath(); ctx.moveTo(0, zeroGridY); ctx.lineTo(L.plotW, zeroGridY); ctx.stroke();
       }
       ctx.fillStyle = COLORS.muted;
+      for (const t of priceTicks) {
+        const y = priceToY(isPct ? pctBase * (1 + t / 100) : t);
+        if (y < L.priceTop + 2 || y > L.priceBottom - 2) continue;
+        const py = Math.floor(y) + 0.5;
+        if (showLastBadge && Math.abs(py - lastY) < 15) continue;
+        const lbl = isPct ? fmtPctTick(t) : fmtCompactAxisLbl(fmtPriceAxis(t, priceSpan));
+        ctx.fillText(lbl, primaryAxisRight, py, axisLabelMaxW);
+      }
+    }
+
+    // Volume axis label & grid lines
+    const showVol = hasVolPlot && hasVolume();
+    const volMid = maxVol / 1.1;
+    if (hasVolPlot) {
+      ctx.fillStyle = COLORS.muted;
       ctx.textAlign = "right";
-      ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY, axisLabelMaxW);
+      if (showVol && volPlotH >= 140) {
+        const vTicks = niceLinearTicks(0, maxVol, Math.max(3, Math.floor(volPlotH / 52)));
+        ctx.strokeStyle = COLORS.grid;
+        ctx.beginPath();
+        const drawnYs = [];
+        for (const t of vTicks) {
+          if (t <= 0) continue;
+          const y = volToY(t);
+          if (y < volPlotTop + 4 || y > L.volBottom - 16) continue;
+          const py = Math.floor(y) + 0.5;
+          ctx.moveTo(0, py);
+          ctx.lineTo(L.plotW, py);
+          drawnYs.push([t, py]);
+        }
+        ctx.stroke();
+        let lastVY = Infinity;
+        for (const [t, py] of drawnYs) {
+          if (lastVY - py < 16) continue;
+          ctx.fillText(fmtVolAxis(t), primaryAxisRight, py, axisLabelMaxW);
+          lastVY = py;
+        }
+      } else {
+        const volMidY = Math.floor(volToY(volMid)) + 0.5;
+        if (showVol) {
+          ctx.strokeStyle = COLORS.grid;
+          ctx.beginPath();
+          ctx.moveTo(0, volMidY);
+          ctx.lineTo(L.plotW, volMidY);
+          ctx.stroke();
+        }
+        ctx.fillText(showVol ? fmtVolAxis(volMid) : "\u2014", primaryAxisRight, volMidY, axisLabelMaxW);
+      }
       ctx.fillText("Vol", primaryAxisRight, L.volBottom - 8, axisLabelMaxW);
     }
 
@@ -39670,12 +40033,12 @@ ZYN|PTL LTD (Class A)|Q</script>
     ctx.beginPath();
     for (let k = 0; k < keptTimeTicks.length; k++) {
       const px = keptTimeTicks[k][0];
-      ctx.moveTo(px, L.priceTop); ctx.lineTo(px, L.priceBottom);
-      for (const sp of L.subPanes) { ctx.moveTo(px, sp.top); ctx.lineTo(px, sp.bottom); }
+      if (hasPrice) { ctx.moveTo(px, L.priceTop); ctx.lineTo(px, L.priceBottom); }
+      for (const sp of L.subPanes) { if (!sp.minimized) { ctx.moveTo(px, sp.top); ctx.lineTo(px, sp.bottom); } }
     }
     if (blindLastPill && blindLastPill.gridX >= 0 && blindLastPill.gridX <= L.plotW) {
-      ctx.moveTo(blindLastPill.gridX, L.priceTop); ctx.lineTo(blindLastPill.gridX, L.priceBottom);
-      for (const sp of L.subPanes) { ctx.moveTo(blindLastPill.gridX, sp.top); ctx.lineTo(blindLastPill.gridX, sp.bottom); }
+      if (hasPrice) { ctx.moveTo(blindLastPill.gridX, L.priceTop); ctx.lineTo(blindLastPill.gridX, L.priceBottom); }
+      for (const sp of L.subPanes) { if (!sp.minimized) { ctx.moveTo(blindLastPill.gridX, sp.top); ctx.lineTo(blindLastPill.gridX, sp.bottom); } }
     }
     ctx.stroke();
     ctx.fillStyle = COLORS.muted;
@@ -39691,7 +40054,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
     // Volume bars & 3-period MA (batched into 2 fills; inline legend rendered on overlay canvas)
     const realEnd = Math.min(i1, REAL_N - 1);
-    if (L.volH > 0) {
+    if (hasVolPlot) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, volPlotTop, L.plotW, volPlotH);
@@ -39771,9 +40134,23 @@ ZYN|PTL LTD (Class A)|Q</script>
       ctx.stroke();
     }
     ctx.restore();
-    } // end if (L.volH > 0)
+    } // end if (hasVolPlot)
+
+    const crossR = barW >= 2.5 ? 4.2 : barW >= 1.0 ? 3.2 : 2.5;
+    const crossHalo = barW >= 2.5 ? 3.8 : barW >= 1.0 ? 3.0 : 2.4;
+    const crossStroke = barW >= 2.5 ? 1.75 : barW >= 1.0 ? 1.5 : 1.25;
+    const crossCurR = crossR + 1.3;
+    const crossCurStroke = barW >= 2.5 ? 3.2 : barW >= 1.0 ? 2.6 : 2.1;
+    const crossCurHalo = crossCurStroke + 2.4;
+    const curCrossIdx = REAL_N - 1;
+    const crossAlpha = barW < 1.0 ? 0.85 : 1.0;
+    const sR = barW >= 14 ? 6.2 : barW >= 6 ? 5.2 : barW >= 2.2 ? 4.2 : 3.2;
+    const visibleCrosses = [];
+    const visibleSigs = [];
+    let pwGeom = null;
 
     // Price candlesticks / chart styles (clipped to price pane so outlier wicks never spill)
+    if (hasPrice) {
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, L.priceTop, L.plotW, L.priceH);
@@ -40188,17 +40565,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     }
 
-    const crossR = barW >= 2.5 ? 4.2 : barW >= 1.0 ? 3.2 : 2.5;
-    const crossHalo = barW >= 2.5 ? 3.8 : barW >= 1.0 ? 3.0 : 2.4;
-    const crossStroke = barW >= 2.5 ? 1.75 : barW >= 1.0 ? 1.5 : 1.25;
-    const crossCurR = crossR + 1.3;
-    const crossCurStroke = barW >= 2.5 ? 3.2 : barW >= 1.0 ? 2.6 : 2.1;
-    const crossCurHalo = crossCurStroke + 2.4;
-    const curCrossIdx = REAL_N - 1;
-    const crossAlpha = barW < 1.0 ? 0.85 : 1.0;
-
     // Moving averages & batched crossing symbols (hover highlight rendered on overlay canvas)
-    const visibleCrosses = [];
     if (supportsMa() && showMa) {
       ctx.lineWidth = 1.35;
       ctx.lineJoin = "round";
@@ -40276,8 +40643,6 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     // Strategy buy/sell/exit/dip-watch markers (1D only; hover highlight on overlay canvas)
-    const visibleSigs = [];
-    const sR = barW >= 14 ? 6.2 : barW >= 6 ? 5.2 : barW >= 2.2 ? 4.2 : 3.2;
     if (timeframe === "1D" && !replayBlind && strategySignals.length) {
       const gap = sR + 5;
       for (let k = 0; k < strategySignals.length; k++) {
@@ -40343,7 +40708,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     // Elliott wave guide line, draggable interior turning-point handles & pivot labels
-    const pwGeom = i1 >= REAL_N ? getProjWavePivotGeom(lastDrawCtx) : null;
+    pwGeom = i1 >= REAL_N ? getProjWavePivotGeom(lastDrawCtx) : null;
     if (pwGeom && pwGeom.pts.length) {
       const visPts = pwGeom.pts.filter((pt) => pt.inData);
       if (visPts.length) {
@@ -40496,11 +40861,15 @@ ZYN|PTL LTD (Class A)|Q</script>
         drawPill(L.axisX + 2, py, RIGHT_AXIS_W - 4, 16, fmtPctTick((ac.lastRatio - 1) * 100), ac.cmp.color, "#ffffff");
       }
     }
+    } else {
+      // Price pane hidden (sub-pane maximized): still render cross-pane vertical line drawings
+      if (_drawUnderCross) _drawUnderCross(L, priceToY, idxToX);
+    } // end if (hasPrice)
 
     // MACD (12, 26, 9) pane (batched histogram & crosses; inline legend on overlay canvas)
     let macdState = null;
     const visibleMc = [];
-    if (L.macdH > 0) {
+    if (L.macdH > 0 && !L.macdMin) {
       const legendH = 18;
       const mPlotTop = L.macdTop + legendH;
       const mPlotH = Math.max(20, L.macdBottom - mPlotTop);
@@ -40868,26 +41237,37 @@ ZYN|PTL LTD (Class A)|Q</script>
     oc.font = `11px ${COLORS.mono}`;
     oc.textAlign = "left";
     oc.textBaseline = "middle";
+    const paneCtrlReserveW = (typeof isAndroidApp === "function" && isAndroidApp()) ? 68 : 58;
     if (L.volH > 0) {
       const isEst = lIdx >= REAL_N;
       const lBar = DATA[lIdx];
       const vVal = lBar[5], vUp = lBar[4] >= lBar[1], vm = volMa[lIdx];
-      const vy = L.volTop + 8;
+      const volHasData = hasVolume();
+      const vy = L.volMin ? Math.round(L.volTop + L.volH / 2) + 0.5 : L.volTop + 9.5;
       let vx = 12;
+      oc.save();
+      oc.beginPath();
+      oc.rect(0, L.volTop - 2, Math.max(20, L.plotW - paneCtrlReserveW), L.volH + 4);
+      oc.clip();
       const putV = (text, color) => { oc.fillStyle = color; oc.fillText(text, vx, vy); vx += oc.measureText(text).width; };
       putV("Vol ", COLORS.muted);
-      putV(isEst || !showVol ? "\u2014" : fmtVol(vVal, true), isEst || !showVol ? COLORS.muted : vUp ? COLORS.up : COLORS.down);
-      const vAnom = !isEst && showVol ? activeAnomMap.get(lIdx) : null;
+      putV(isEst || !volHasData ? "\u2014" : fmtVol(vVal, true), isEst || !volHasData ? COLORS.muted : vUp ? COLORS.up : COLORS.down);
+      const vAnom = !isEst && volHasData ? activeAnomMap.get(lIdx) : null;
       if (vAnom && vAnom.hasVol) {
         putV(vAnom.allFixed ? " [fixed]" : " [raw anomaly]", vAnom.allFixed ? "#0284c7" : "#d97706");
       }
       putV(`   MA(${VOL_MA_PERIOD}) `, COLORS.muted);
-      putV(isEst || !showVol || vm === null || vm === undefined ? "\u2014" : fmtVol(vm, false), isEst || !showVol || vm === null || vm === undefined ? COLORS.muted : COLORS.volMa);
+      putV(isEst || !volHasData || vm === null || vm === undefined ? "\u2014" : fmtVol(vm, false), isEst || !volHasData || vm === null || vm === undefined ? COLORS.muted : COLORS.volMa);
+      oc.restore();
     }
     if (L.macdH > 0) {
       const mv = macd.line[lIdx], sv = macd.signal[lIdx], hv = macd.hist[lIdx];
-      const ly = L.macdTop + 9.5;
+      const ly = L.macdMin ? Math.round(L.macdTop + L.macdH / 2) + 0.5 : L.macdTop + 9.5;
       let lx = 12;
+      oc.save();
+      oc.beginPath();
+      oc.rect(0, L.macdTop - 2, Math.max(20, L.plotW - paneCtrlReserveW), L.macdH + 4);
+      oc.clip();
       const putM = (text, color) => { oc.fillStyle = color; oc.fillText(text, lx, ly); lx += oc.measureText(text).width; };
       const mRef = Math.max(Math.abs(mv || 0), Math.abs(sv || 0), Math.abs(hv || 0));
       putM(`MACD (${MACD_FAST}, ${MACD_SLOW}, ${MACD_SIGNAL})`, COLORS.muted);
@@ -40896,6 +41276,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       putM("   Hist ", COLORS.muted); putM(fmtMacd(hv, 0, mRef), hv === null ? COLORS.muted : hv >= 0 ? COLORS.up : COLORS.down);
       if (lIdx >= REAL_N) putM("   (Est.)", COLORS.muted);
       if (N >= MACD_SLOW && N < MACD_SLOW + MACD_SIGNAL - 1) putM(`   \u00b7 Signal starts at ${MACD_SLOW + MACD_SIGNAL - 1} bars`, COLORS.muted);
+      oc.restore();
     }
     if (L.rsiH > 0) {
       let lx = 12; const ly = L.rsiTop + 8.5;
@@ -40930,7 +41311,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         const ki = cIdx - ac.i0;
         const inRange = ki >= 0 && ki < (ac.dual ? ac.rawPts.length : ac.pts.length);
         const rawV = inRange ? (ac.dual ? ac.rawPts[ki] : ac.pts[ki]) : null;
-        if (isHovering && hoverIdx < REAL_N && rawV !== null && rawV !== undefined) {
+        if (L.priceH > 0 && isHovering && hoverIdx < REAL_N && rawV !== null && rawV !== undefined) {
           const hx = idxToX(hoverIdx);
           const hy = ac.dual ? ac.toY(rawV) : priceToY(pctBase * rawV);
           if (hx >= 0 && hx <= L.plotW && hy >= L.priceTop && hy <= L.priceBottom) {
@@ -41022,9 +41403,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     // 7. Crosshair + axis pills
     if (hoverIdx !== null && mouseX !== null && mouseY !== null && !isDragging) {
       const cx = Math.floor(idxToX(hoverIdx)) + 0.5;
-      const inPrice = mouseY >= L.priceTop && mouseY <= L.priceBottom;
-      const inVol = L.volH > 0 && mouseY >= volPlotTop && mouseY <= L.volBottom;
-      const inMacd = macdState !== null && mouseY >= macdState.mPlotTop && mouseY <= L.macdBottom;
+      const inPrice = L.priceH > 0 && mouseY >= L.priceTop && mouseY <= L.priceBottom;
+      const inVol = L.volH > 0 && !L.volMin && mouseY >= volPlotTop && mouseY <= L.volBottom;
+      const inMacd = macdState !== null && !L.macdMin && mouseY >= macdState.mPlotTop && mouseY <= L.macdBottom;
       const inRsi = rsiState !== null && mouseY >= rsiState.top && mouseY <= rsiState.bottom;
       const inStoch = stochState !== null && mouseY >= stochState.top && mouseY <= stochState.bottom;
       const inAtr = atrState !== null && mouseY >= atrState.top && mouseY <= atrState.bottom;
@@ -41035,7 +41416,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       oc.lineWidth = 1;
       oc.beginPath();
       if (cx >= 0 && cx <= L.plotW) {
-        oc.moveTo(cx, L.priceTop); oc.lineTo(cx, L.axisY);
+        oc.moveTo(cx, L.topY); oc.lineTo(cx, L.axisY);
       }
       if (inPrice || inVol || inMacd || inRsi || inStoch || inAtr) {
         const cy = Math.floor(mouseY) + 0.5;
@@ -42194,7 +42575,11 @@ ZYN|PTL LTD (Class A)|Q</script>
     const py = (p) => dc.priceToY(p);
     if (d.type === "hline") return [{ x: dc.L.plotW * 0.5, y: py(d.p1.price) }];
     if (d.type === "hray" || d.type === "text") return [{ x: tx(d.p1.ts), y: py(d.p1.price) }];
-    if (d.type === "vline") return [{ x: tx(d.p1.ts), y: (dc.L.priceTop + dc.L.priceBottom) * 0.5 }];
+    if (d.type === "vline") {
+      const topY = dc.L.topY !== undefined ? dc.L.topY : dc.L.priceTop;
+      const midY = dc.L.priceH > 0 ? (dc.L.priceTop + dc.L.priceBottom) * 0.5 : (topY + dc.L.axisY) * 0.5;
+      return [{ x: tx(d.p1.ts), y: midY }];
+    }
     if (d.type === "trend" || d.type === "ray" || d.type === "prange") {
       return [{ x: tx(d.p1.ts), y: py(d.p1.price) }, { x: tx(d.p2.ts), y: py(d.p2.price) }];
     }
@@ -42258,8 +42643,9 @@ ZYN|PTL LTD (Class A)|Q</script>
       return null;
     }
     if (d.type === "vline") {
-      if (my < L.priceTop || my > L.axisY) return null;
-    } else if (my < L.priceTop || my > L.priceTop + L.priceH) {
+      const topY = L.topY !== undefined ? L.topY : L.priceTop;
+      if (my < topY || my > L.axisY) return null;
+    } else if (L.priceH <= 0 || my < L.priceTop || my > L.priceTop + L.priceH) {
       return null;
     }
     if (!isDrawingLocked(d)) {
@@ -42384,7 +42770,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const py = (p) => priceToY(p);
     if (d.type === "hline") return { x: Math.max(18, L.plotW - 22), y: py(d.p1.price) };
     if (d.type === "hray") return { x: Math.max(14, Math.min(L.plotW - 18, tx(d.p1.ts) + 14)), y: py(d.p1.price) };
-    if (d.type === "vline") return { x: tx(d.p1.ts), y: L.priceTop + 16 };
+    if (d.type === "vline") return { x: tx(d.p1.ts), y: (L.topY !== undefined ? L.topY : L.priceTop) + 16 };
     if (d.type === "trend" || d.type === "ray") {
       return { x: (tx(d.p1.ts) + tx(d.p2.ts)) * 0.5, y: (py(d.p1.price) + py(d.p2.price)) * 0.5 };
     }
@@ -42423,12 +42809,14 @@ ZYN|PTL LTD (Class A)|Q</script>
     applyDash(d.style || "solid", lw);
 
     if (d.type === "vline") {
+      const topY = L.topY !== undefined ? L.topY : L.priceTop;
       const x = Math.floor(tx(d.p1.ts)) + 0.5;
       if (x >= 0 && x <= L.plotW) {
-        ctx.beginPath(); ctx.moveTo(x, L.priceTop); ctx.lineTo(x, L.axisY); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, topY); ctx.lineTo(x, L.axisY); ctx.stroke();
       }
       ctx.restore();
     } else {
+      if (L.priceH <= 0) { ctx.restore(); return; }
       ctx.beginPath(); ctx.rect(0, L.priceTop, L.plotW, L.priceH); ctx.clip();
       if (d.type === "hline" || d.type === "hray") {
         const y = Math.floor(py(d.p1.price)) + 0.5;
@@ -42834,6 +43222,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
         continue;
       }
+      if (L.priceH <= 0 && d.type !== "vline") continue;
       renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, false);
     }
   };
@@ -42851,14 +43240,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (drawHidden) return;
     for (const d of curDrawings()) {
       if (d.type === "note" || !isDrawingVisibleOn(d)) continue;
+      if (L.priceH <= 0 && d.type !== "vline") continue;
       if (drawingLayer(d) === "behind") {
         if (d.id === selectedDrawId) renderDrawingSelectionChrome(d, L, priceToY, idxToX);
         continue;
       }
       renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, true);
     }
-    if (draftDraw && draftDraw.type !== "note") renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
-    if (activeTool === "ptarget") {
+    if (draftDraw && draftDraw.type !== "note" && (L.priceH > 0 || draftDraw.type === "vline")) renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
+    if (activeTool === "ptarget" && L.priceH > 0) {
       const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
       const hint = t(`Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`);
       ctx.save();
@@ -43993,6 +44383,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function hitDivider(y, L) {
     for (const d of L.dividers) {
+      if (d.resizable === false) continue;
       if (Math.abs(y - d.y) <= 5) return d;
     }
     return null;
@@ -44064,7 +44455,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function syncAnomPillUi() {
     if (!anomPillEl) return;
-    if (!activeAnomIndices.length || replayLoading || N === 0) {
+    if (!activeAnomIndices.length || replayLoading || N === 0 || (lastDrawCtx && lastDrawCtx.L && lastDrawCtx.L.priceH <= 0)) {
       anomPillEl.hidden = true;
       hideAnomTip();
       return;
@@ -44216,6 +44607,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     let lastVolX = -1e9;
     for (const ev of events) {
       if (ev.isRange) {
+        if (L.priceH <= 0) continue;
         if (ev.endIdx < i0 || ev.startIdx > i1 || ev.startIdx >= REAL_N) continue;
         const halfW = Math.max(2, barW * 0.45);
         const x1 = Math.max(0, idxToX(Math.max(i0, ev.startIdx)) - halfW);
@@ -44245,13 +44637,13 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (x < 8 || x > L.plotW - 8) continue;
       const isHovPrice = Boolean(hoverAnomHit && hoverAnomHit.barIdx === bi && hoverAnomHit.kind === "price");
       const isHovVol = Boolean(hoverAnomHit && hoverAnomHit.barIdx === bi && hoverAnomHit.kind === "vol");
-      if (info.hasPrice && (isHovPrice || x - lastPriceX >= 13)) {
+      if (info.hasPrice && L.priceH > 0 && (isHovPrice || x - lastPriceX >= 13)) {
         const yHigh = priceToY(DATA[bi][2]);
         const cy = Math.max(L.priceTop + 12, Math.min(L.priceBottom - 12, yHigh - 14));
         drawBadge(x, cy, info.allFixed, isHovPrice, bi, "price", info);
         lastPriceX = x;
       }
-      if (info.hasVol && L.volH > 0 && showVol && (isHovVol || x - lastVolX >= 13)) {
+      if (info.hasVol && L.volH > 0 && !L.volMin && showVol && (isHovVol || x - lastVolX >= 13)) {
         const yV = volToY(DATA[bi][5]);
         const cy = Math.max(volPlotTop + 10, Math.min(L.volBottom - 10, yV - 11));
         drawBadge(x, cy, info.allFixed, isHovVol, bi, "vol", info);
@@ -44495,7 +44887,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       return;
     }
 
-    if (paperPickTarget && replayActive && !replayLoading && x <= L.plotW && y >= L.priceTop && y <= L.priceBottom) {
+    if (paperPickTarget && replayActive && !replayLoading && L.priceH > 0 && x <= L.plotW && y >= L.priceTop && y <= L.priceBottom) {
       const picked = dc.yToPrice(y);
       if (Number.isFinite(picked) && picked > 0) applyPaperPickedPrice(picked);
       return;
@@ -44513,7 +44905,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     // Right price axis vertical zoom (primary axis or secondary compare axis)
-    if (L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && dc.axisCompare) {
+    if (L.priceH > 0 && L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && dc.axisCompare) {
       const ac = dc.axisCompare;
       const cmp = ac.cmp;
       dragMode = "cmp_yaxis";
@@ -44528,7 +44920,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
-    if (x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
+    if (L.priceH > 0 && x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
       dragMode = "yaxis";
       isDragging = true;
       dragStartY = e.clientY;
@@ -44546,7 +44938,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     // Shift+drag or Measure tool
-    if (x <= L.plotW && y >= L.priceTop && y <= L.priceBottom && (e.shiftKey || activeTool === "measure")) {
+    if (L.priceH > 0 && x <= L.plotW && y >= L.priceTop && y <= L.priceBottom && (e.shiftKey || activeTool === "measure")) {
       const pt = snapPoint(x, y);
       measureState = { a: pt, b: pt, dragging: true };
       dragMode = "measure";
@@ -44557,7 +44949,9 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
 
     // Active drawing creation
-    if (activeTool !== "select" && x <= L.plotW && y >= L.priceTop && y <= L.axisY) {
+    const drawTopY = L.topY !== undefined ? L.topY : L.priceTop;
+    if (activeTool !== "select" && x <= L.plotW && y >= drawTopY && y <= L.axisY) {
+      if (L.priceH <= 0 && activeTool !== "note" && activeTool !== "vline") return;
       const pt = snapPoint(x, y);
       if (activeTool === "hline" || activeTool === "hray" || activeTool === "vline") {
         pushUndo();
@@ -44802,7 +45196,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       hideAnomTip();
     }
     if (hitDivider(mouseY, L)) setCanvasCursor("ns-resize");
-    else if (mouseX >= L.axisX && mouseY >= L.priceTop && mouseY <= L.priceBottom) setCanvasCursor("ns-resize");
+    else if (L.priceH > 0 && mouseX >= L.axisX && mouseY >= L.priceTop && mouseY <= L.priceBottom) setCanvasCursor("ns-resize");
     else if (replayPicking) setCanvasCursor("col-resize");
     else if (paperPickTarget) setCanvasCursor("crosshair");
     else if (aHit) setCanvasCursor("pointer");
@@ -45299,12 +45693,12 @@ ZYN|PTL LTD (Class A)|Q</script>
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     const L = lastDrawCtx ? lastDrawCtx.L : layout();
     if (hitDivider(y, L)) {
-      paneFracs = { ...DEFAULT_PANE_FRACS }; lsSet("tv.paneFracs", paneFracs); scheduleDraw(); return;
+      paneFracs = { ...DEFAULT_PANE_FRACS }; lsSet("tv.paneFracs", paneFracs); resetPaneWindowStates(); scheduleDraw(); return;
     }
-    if (L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && lastDrawCtx && lastDrawCtx.axisCompare) {
+    if (L.priceH > 0 && L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && lastDrawCtx && lastDrawCtx.axisCompare) {
       lastDrawCtx.axisCompare.cmp.autoScale = true; scheduleDraw(); return;
     }
-    if (x >= L.axisX && y >= L.priceTop && y <= L.priceBottom) {
+    if (L.priceH > 0 && x >= L.axisX && y >= L.priceTop && y <= L.priceBottom) {
       autoScale = true; syncButtons(); scheduleDraw(); return;
     }
     if (!drawHidden && lastDrawCtx) {
@@ -45473,6 +45867,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (measureState) { measureState = null; scheduleDraw(); return; }
       if (activeTool !== "select") { setActiveTool("select"); return; }
       if (selectedDrawId) { selectedDrawId = null; syncDrawBar(); scheduleDraw(); return; }
+      if (maximizedPane) { maximizedPane = null; scheduleDraw(true); return; }
       if (replayActive || replayPicking) { exitReplay(); return; }
       return;
     }
@@ -54767,6 +55162,13 @@ ZYN|PTL LTD (Class A)|Q</script>
     const key = cb.dataset.ind;
     const val = cb.checked;
     Object.assign(ind, lsMergeObj("tv.ind", { [key]: val }, DEFAULT_IND));
+    if (key === "vol") {
+      if (!val && maximizedPane === "vol") maximizedPane = null;
+      else if (val && paneMinimized.vol) {
+        paneMinimized.vol = false;
+        savePaneMinimized({ vol: false });
+      }
+    }
     recomputeExtraIndicators();
     syncFxUi();
     scheduleDraw();
@@ -54774,6 +55176,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   document.getElementById("reset-panes-btn").addEventListener("click", () => {
     paneFracs = { ...DEFAULT_PANE_FRACS };
     lsSet("tv.paneFracs", paneFracs);
+    resetPaneWindowStates();
     closeAllPopovers();
     scheduleDraw();
   });
@@ -59109,7 +59512,12 @@ ZYN|PTL LTD (Class A)|Q</script>
     const targetTf = item.tf;
     const pane = item.pane || "price";
     const ts = item.d.p1 && Number.isFinite(item.d.p1.ts) ? item.d.p1.ts : 0;
-    // Ensure the note's indicator pane is visible if it was toggled off.
+    // Ensure the note's indicator pane is visible if it was toggled off, minimized, or hidden by another maximized pane.
+    if (maximizedPane && maximizedPane !== pane) maximizedPane = null;
+    if ((pane === "macd" || pane === "vol") && paneMinimized[pane]) {
+      paneMinimized[pane] = false;
+      savePaneMinimized({ [pane]: false });
+    }
     if (pane === "macd" && !showMacd) toggleMacd();
     else if (pane === "vol" && !ind.vol) { ind.vol = true; lsMergeObj("tv.ind", { vol: true }, DEFAULT_IND); syncFxUi(); }
     else if (pane === "rsi" && !ind.rsi) { ind.rsi = true; lsMergeObj("tv.ind", { rsi: true }, DEFAULT_IND); recomputeExtraIndicators(); syncFxUi(); }
@@ -60836,7 +61244,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left, y = e.clientY - rect.top;
     const p = lastDrawCtx.yToPrice(y);
-    const inPrice = y >= lastDrawCtx.L.priceTop && y <= lastDrawCtx.L.priceBottom;
+    const inPrice = lastDrawCtx.L.priceH > 0 && y >= lastDrawCtx.L.priceTop && y <= lastDrawCtx.L.priceBottom;
     let hitDraw = null;
     if (!drawHidden && x <= lastDrawCtx.L.plotW) {
       for (const d of drawingsInHitOrder()) {
@@ -61029,7 +61437,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   const SYNCED_LS_KEYS = [
     "tv.watchlists", "tv.drawings", "tv.alerts", "tv.alertMuted",
     "tv.maPeriods", "tv.showMa", "tv.maEnabled", "tv.showMacd",
-    "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs",
+    "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs", "tv.paneMin",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
     "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang", "tv.theme",
   ];
@@ -61114,6 +61522,10 @@ ZYN|PTL LTD (Class A)|Q</script>
           paneFracs = Object.assign({}, DEFAULT_PANE_FRACS, lsGet("tv.paneFracs", {}));
           scheduleDraw();
         }
+        break;
+      case "tv.paneMin":
+        paneMinimized = normalizePaneMin(lsGet("tv.paneMin", DEFAULT_PANE_MIN));
+        scheduleDraw();
         break;
       case "tv.drawPrefs":
         loadDrawPrefsFromStorage();
@@ -68458,7 +68870,11 @@ ZYN|PTL LTD (Class A)|Q</script>
     closeScanModal();
     if (replayActive || replayPicking) exitReplay();
     const list = Array.isArray(m.critHits) && m.critHits.length ? m.critHits : [m];
-    if (list.some((x) => x.kind === "macd") && !showMacd) toggleMacd();
+    if (maximizedPane) maximizedPane = null;
+    if (list.some((x) => x.kind === "macd")) {
+      if (!showMacd) toggleMacd();
+      else if (paneMinimized.macd) { paneMinimized.macd = false; savePaneMinimized({ macd: false }); }
+    }
     if (list.some((x) => x.kind === "ma") && !showMa) toggleMa();
     if (typeof isAndroidApp === "function" && isAndroidApp() && typeof setAndroidTab === "function") {
       setAndroidTab("chart");
@@ -69972,7 +70388,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   function hitTestCandleBar(x, y, dc) {
     if (!dc || N === 0) return null;
     const { L, priceToY, idxToX, xToFracIdx, barW } = dc;
-    if (x < 0 || x > L.plotW || y < L.priceTop || y > L.priceBottom) return null;
+    if (L.priceH <= 0 || x < 0 || x > L.plotW || y < L.priceTop || y > L.priceBottom) return null;
     const centerIdx = Math.round(xToFracIdx(x));
     const isLine = chartType === "line" || chartType === "area" || chartType === "baseline";
     let bodyW = Math.max(1, Math.min(56, Math.round(barW * 0.72)));
@@ -73220,6 +73636,13 @@ ZYN|PTL LTD (Class A)|Q</script>
         list.appendChild(makeSheetListRow(lbl, on ? "ON" : "OFF", on, () => {
           ind[key] = !ind[key];
           lsMergeObj("tv.ind", { [key]: ind[key] }, DEFAULT_IND);
+          if (key === "vol") {
+            if (!ind[key] && maximizedPane === "vol") maximizedPane = null;
+            else if (ind[key] && paneMinimized.vol) {
+              paneMinimized.vol = false;
+              savePaneMinimized({ vol: false });
+            }
+          }
           recomputeExtraIndicators();
           syncFxUi();
           scheduleDraw(true);

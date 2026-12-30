@@ -151,7 +151,12 @@
     const targetTf = item.tf;
     const pane = item.pane || "price";
     const ts = item.d.p1 && Number.isFinite(item.d.p1.ts) ? item.d.p1.ts : 0;
-    // Ensure the note's indicator pane is visible if it was toggled off.
+    // Ensure the note's indicator pane is visible if it was toggled off, minimized, or hidden by another maximized pane.
+    if (maximizedPane && maximizedPane !== pane) maximizedPane = null;
+    if ((pane === "macd" || pane === "vol") && paneMinimized[pane]) {
+      paneMinimized[pane] = false;
+      savePaneMinimized({ [pane]: false });
+    }
     if (pane === "macd" && !showMacd) toggleMacd();
     else if (pane === "vol" && !ind.vol) { ind.vol = true; lsMergeObj("tv.ind", { vol: true }, DEFAULT_IND); syncFxUi(); }
     else if (pane === "rsi" && !ind.rsi) { ind.rsi = true; lsMergeObj("tv.ind", { rsi: true }, DEFAULT_IND); recomputeExtraIndicators(); syncFxUi(); }

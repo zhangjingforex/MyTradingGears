@@ -417,6 +417,85 @@
     flex-shrink: 0;
   }
 
+  .pane-win-ctrls {
+    position: absolute;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    background: rgba(255, 255, 255, 0.90);
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+    user-select: none;
+    opacity: 0.82;
+    transition: opacity 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+  }
+  .pane-win-ctrls[hidden] {
+    display: none;
+  }
+  .pane-win-ctrls:hover,
+  .pane-win-ctrls.is-min,
+  .pane-win-ctrls.is-max {
+    opacity: 1;
+    border-color: #94a3b8;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.10);
+  }
+  .pane-win-btn {
+    appearance: none;
+    border: 0;
+    border-right: 1px solid #e2e8f0;
+    background: transparent;
+    color: #475569;
+    width: 22px;
+    height: 18px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.1s ease, color 0.1s ease;
+  }
+  .pane-win-btn:last-child {
+    border-right: 0;
+  }
+  .pane-win-btn:hover {
+    background: #f1f5f9;
+    color: #0f172a;
+  }
+  .pane-win-btn:active {
+    background: #e2e8f0;
+  }
+  .pane-win-btn.is-active {
+    background: #e0f2fe;
+    color: #0369a1;
+  }
+  .pane-win-btn.is-active:hover {
+    background: #bae6fd;
+    color: #0c4a6e;
+  }
+  .pane-win-btn svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .pane-win-btn .ico-unmin,
+  .pane-win-btn .ico-unmax {
+    display: none;
+  }
+  .pane-win-ctrls.is-min .pane-win-btn[data-pane-act="min"] .ico-min,
+  .pane-win-ctrls.is-max .pane-win-btn[data-pane-act="max"] .ico-max {
+    display: none;
+  }
+  .pane-win-ctrls.is-min .pane-win-btn[data-pane-act="min"] .ico-unmin,
+  .pane-win-ctrls.is-max .pane-win-btn[data-pane-act="max"] .ico-unmax {
+    display: inline;
+  }
+
   .stage-overlay {
     position: absolute;
     inset: 0;

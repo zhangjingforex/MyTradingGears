@@ -946,6 +946,72 @@ def run_all(shots_dir=None):
         time.sleep(0.15)
         results["ptarget_extend_target_level"] = "PASS"
 
+        # 8e2. MACD & Volume pane upper-right maximize / minimize window controls (Desktop)
+        pane_base = cdp.eval("""(() => {
+          const L = window.__mtgPaneLayout();
+          const sr = document.getElementById('stage').getBoundingClientRect();
+          const mr = document.getElementById('pane-ctrl-macd').getBoundingClientRect();
+          const vr = document.getElementById('pane-ctrl-vol').getBoundingClientRect();
+          return {
+            L,
+            macdVis: !document.getElementById('pane-ctrl-macd').hidden,
+            volVis: !document.getElementById('pane-ctrl-vol').hidden,
+            macdInUpperRight: mr.top >= sr.top + L.macdTop && mr.top <= sr.top + L.macdTop + 12 && mr.right <= sr.left + L.plotW && mr.right >= sr.left + L.plotW - 20,
+            volInUpperRight: vr.top >= sr.top + L.volTop && vr.top <= sr.top + L.volTop + 12 && vr.right <= sr.left + L.plotW && vr.right >= sr.left + L.plotW - 20,
+          };
+        })()""")
+        assert pane_base["macdVis"] and pane_base["volVis"] and pane_base["macdInUpperRight"] and pane_base["volInUpperRight"], f"Desktop pane window controls placement failed: {pane_base}"
+        # Minimize MACD -> shrinks to compact strip (~24px), Price grows, persisted in tv.paneMin
+        cdp.eval("document.querySelector('#pane-ctrl-macd button[data-pane-act=\"min\"]')?.click()")
+        time.sleep(0.2)
+        pane_macd_min = cdp.eval("""(() => ({
+          L: window.__mtgPaneLayout(),
+          minCls: document.getElementById('pane-ctrl-macd').classList.contains('is-min'),
+          stored: JSON.parse(localStorage.getItem('tv.paneMin') || '{}'),
+        }))()""")
+        assert pane_macd_min["L"]["macdMin"] and pane_macd_min["L"]["macdH"] <= 28 and pane_macd_min["L"]["priceH"] > pane_base["L"]["priceH"] and pane_macd_min["minCls"] and pane_macd_min["stored"].get("macd") is True, f"Minimize MACD failed: {pane_macd_min}"
+        # Also minimize Volume simultaneously
+        cdp.eval("document.querySelector('#pane-ctrl-vol button[data-pane-act=\"min\"]')?.click()")
+        time.sleep(0.2)
+        pane_both_min = cdp.eval("window.__mtgPaneLayout()")
+        assert pane_both_min["macdMin"] and pane_both_min["volMin"] and pane_both_min["volH"] <= 28 and pane_both_min["priceH"] > pane_macd_min["L"]["priceH"], f"Minimize both MACD+Vol failed: {pane_both_min}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13c_panes_minimized.png")
+        # Maximize MACD directly from minimized state -> fills full chart, hides price/vol/ma-legend
+        cdp.eval("document.querySelector('#pane-ctrl-macd button[data-pane-act=\"max\"]')?.click()")
+        time.sleep(0.2)
+        pane_macd_max = cdp.eval("""(() => ({
+          L: window.__mtgPaneLayout(),
+          maxCls: document.getElementById('pane-ctrl-macd').classList.contains('is-max'),
+          volCtrlHidden: document.getElementById('pane-ctrl-vol').hidden,
+          maLegHidden: document.getElementById('ma-legend').hidden,
+        }))()""")
+        assert pane_macd_max["L"]["macdMax"] and pane_macd_max["L"]["priceH"] == 0 and pane_macd_max["L"]["volH"] == 0 and pane_macd_max["L"]["macdH"] > pane_base["L"]["priceH"] and pane_macd_max["maxCls"] and pane_macd_max["volCtrlHidden"] and pane_macd_max["maLegHidden"], f"Maximize MACD failed: {pane_macd_max}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13d_macd_maximized.png")
+        # Restore MACD via Escape key -> Price returns, MACD restored normal (un-minimized), Vol still minimized
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        time.sleep(0.2)
+        pane_after_esc = cdp.eval("window.__mtgPaneLayout()")
+        assert pane_after_esc["maximizedPane"] is None and pane_after_esc["priceH"] > 100 and not pane_after_esc["macdMin"] and pane_after_esc["volMin"], f"Escape restore from maximized MACD failed: {pane_after_esc}"
+        # Maximize Volume -> fills full chart, hides MACD ctrl
+        cdp.eval("document.querySelector('#pane-ctrl-vol button[data-pane-act=\"max\"]')?.click()")
+        time.sleep(0.2)
+        pane_vol_max = cdp.eval("""(() => ({
+          L: window.__mtgPaneLayout(),
+          macdCtrlHidden: document.getElementById('pane-ctrl-macd').hidden,
+          volMaxCls: document.getElementById('pane-ctrl-vol').classList.contains('is-max'),
+        }))()""")
+        assert pane_vol_max["L"]["volMax"] and pane_vol_max["L"]["priceH"] == 0 and pane_vol_max["L"]["macdH"] == 0 and pane_vol_max["macdCtrlHidden"] and pane_vol_max["volMaxCls"], f"Maximize Volume failed: {pane_vol_max}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13e_vol_maximized.png")
+        # Restore Volume via its Maximize/Restore button -> both MACD & Volume back to normal heights
+        cdp.eval("document.querySelector('#pane-ctrl-vol button[data-pane-act=\"max\"]')?.click()")
+        time.sleep(0.2)
+        pane_restored = cdp.eval("window.__mtgPaneLayout()")
+        assert pane_restored["maximizedPane"] is None and not pane_restored["macdMin"] and not pane_restored["volMin"] and abs(pane_restored["priceH"] - pane_base["L"]["priceH"]) <= 2, f"Restore Volume failed: {pane_restored}"
+        results["pane_win_resize"] = "PASS"
+
         # 8f. User Guide icon, right-click menu item, and docs/user_guide.html verification
         guide_ui = cdp.eval("""(() => {
           const btn = document.getElementById('guide-btn');
@@ -1819,6 +1885,29 @@ def run_all(shots_dir=None):
             assert 44 <= axis_w_chk <= 52, f"Expected Android right price scale ~48px (half of 96px), detected {axis_w_chk}px"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "20_android_tv_chart.png")
+
+            # Verify Android upper-right maximize/minimize controls on MACD & Volume panes
+            and_pane_chk = cdp.eval("""(() => {
+              const L = window.__mtgPaneLayout();
+              const sr = document.getElementById('stage').getBoundingClientRect();
+              const mr = document.getElementById('pane-ctrl-macd').getBoundingClientRect();
+              const vr = document.getElementById('pane-ctrl-vol').getBoundingClientRect();
+              return {
+                macdVis: !document.getElementById('pane-ctrl-macd').hidden,
+                volVis: !document.getElementById('pane-ctrl-vol').hidden,
+                macdOk: mr.right <= sr.left + L.plotW && mr.top >= sr.top + L.macdTop,
+                volOk: vr.right <= sr.left + L.plotW && vr.top >= sr.top + L.volTop,
+              };
+            })()""")
+            assert all(and_pane_chk.values()), f"Android pane window controls check failed: {and_pane_chk}"
+            cdp.eval("document.querySelector('#pane-ctrl-macd button[data-pane-act=\"max\"]')?.click()")
+            time.sleep(0.2)
+            assert cdp.eval("window.__mtgPaneLayout()?.macdMax === true && window.__mtgPaneLayout()?.priceH === 0"), "Android MACD maximize failed"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "20b_android_tv_macd_max.png")
+            cdp.eval("document.querySelector('#pane-ctrl-macd button[data-pane-act=\"max\"]')?.click()")
+            time.sleep(0.2)
+            assert cdp.eval("window.__mtgPaneLayout()?.maximizedPane === null && window.__mtgPaneLayout()?.priceH > 100"), "Android MACD restore failed"
 
             # 3) Test two-finger pinch-to-zoom persists ACTUAL visible bar count across timeframes (1D -> 1W) and symbols (AAPL -> BTC/USD -> NVDA)
             bars_before_pinch = cdp.eval("window.__mtgVisibleBars()")

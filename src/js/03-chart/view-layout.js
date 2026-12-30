@@ -156,9 +156,136 @@
     scheduleDraw();
   }
 
+  function savePaneMinimized(patch) {
+    paneMinimized = normalizePaneMin(lsMergeObj("tv.paneMin", patch, DEFAULT_PANE_MIN));
+  }
+
+  function togglePaneMinimized(paneId) {
+    if (paneId !== "macd" && paneId !== "vol") return;
+    if (maximizedPane === paneId) {
+      maximizedPane = null;
+      paneMinimized[paneId] = true;
+    } else {
+      paneMinimized[paneId] = !paneMinimized[paneId];
+    }
+    savePaneMinimized({ [paneId]: paneMinimized[paneId] });
+    if (typeof hideCandlePop === "function") hideCandlePop();
+    scheduleDraw(true);
+  }
+
+  function togglePaneMaximized(paneId) {
+    if (paneId !== "macd" && paneId !== "vol") return;
+    if (maximizedPane === paneId) {
+      maximizedPane = null;
+    } else {
+      maximizedPane = paneId;
+      if (paneMinimized[paneId]) {
+        paneMinimized[paneId] = false;
+        savePaneMinimized({ [paneId]: false });
+      }
+      if (typeof hideCandlePop === "function") hideCandlePop();
+    }
+    scheduleDraw(true);
+  }
+
+  function resetPaneWindowStates() {
+    maximizedPane = null;
+    paneMinimized = { ...DEFAULT_PANE_MIN };
+    lsSet("tv.paneMin", paneMinimized);
+  }
+
+  let _lastPricePaneHidden = false;
+  function syncPaneWinCtrls(L) {
+    const priceHidden = Boolean(L && L.priceH <= 0);
+    if (priceHidden !== _lastPricePaneHidden) {
+      _lastPricePaneHidden = priceHidden;
+      if (typeof syncAnomPillUi === "function") syncAnomPillUi();
+    }
+    const isMob = typeof isAndroidApp === "function" && isAndroidApp();
+    const ctrlH = isMob ? 24 : 20;
+    const langTag = typeof uiLang === "string" ? uiLang : "en";
+    for (const paneId of ["macd", "vol"]) {
+      const el = paneCtrlEls[paneId];
+      if (!el) continue;
+      const h = L ? (paneId === "macd" ? L.macdH : L.volH) : 0;
+      const top = L ? (paneId === "macd" ? L.macdTop : L.volTop) : 0;
+      if (!L || N === 0 || !(h > 0)) {
+        el.hidden = true;
+        el._paneCtrlKey = "";
+        continue;
+      }
+      const isMin = paneId === "macd" ? Boolean(L.macdMin) : Boolean(L.volMin);
+      const isMax = paneId === "macd" ? Boolean(L.macdMax) : Boolean(L.volMax);
+      const rightPx = Math.max(4, Math.round(width - L.plotW) + 6);
+      const topPx = isMin ? Math.max(0, Math.round(top + (h - ctrlH) / 2)) : Math.max(2, Math.round(top + 2));
+      const key = `${topPx}|${rightPx}|${isMin ? 1 : 0}|${isMax ? 1 : 0}|${langTag}`;
+      el.hidden = false;
+      if (el._paneCtrlKey === key) continue;
+      el._paneCtrlKey = key;
+      el.style.top = `${topPx}px`;
+      el.style.right = `${rightPx}px`;
+      el.classList.toggle("is-min", isMin);
+      el.classList.toggle("is-max", isMax);
+      const name = paneId === "macd" ? "MACD" : "Volume";
+      const minBtn = el.querySelector('button[data-pane-act="min"]');
+      const maxBtn = el.querySelector('button[data-pane-act="max"]');
+      if (minBtn) {
+        const lbl = t(isMin ? `Restore ${name} panel` : `Minimize ${name} panel`);
+        minBtn.classList.toggle("is-active", isMin);
+        minBtn.setAttribute("aria-pressed", String(isMin));
+        minBtn.title = lbl;
+        minBtn.setAttribute("aria-label", lbl);
+      }
+      if (maxBtn) {
+        const lbl = t(isMax ? `Restore ${name} panel` : `Maximize ${name} panel`);
+        maxBtn.classList.toggle("is-active", isMax);
+        maxBtn.setAttribute("aria-pressed", String(isMax));
+        maxBtn.title = lbl;
+        maxBtn.setAttribute("aria-label", lbl);
+      }
+    }
+  }
+
+  for (const paneId of ["macd", "vol"]) {
+    const el = paneCtrlEls[paneId];
+    if (!el) continue;
+    el.addEventListener("pointerdown", (e) => { e.stopPropagation(); });
+    el.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-pane-act]");
+      if (!btn) return;
+      e.stopPropagation();
+      if (_closeAllPopovers) _closeAllPopovers();
+      if (btn.dataset.paneAct === "min") togglePaneMinimized(paneId);
+      else if (btn.dataset.paneAct === "max") togglePaneMaximized(paneId);
+    });
+  }
+  window.__mtgPaneLayout = () => {
+    const L = lastDrawCtx ? lastDrawCtx.L : null;
+    if (!L) return null;
+    return {
+      priceH: L.priceH,
+      macdH: L.macdH,
+      macdTop: L.macdTop,
+      macdMin: Boolean(L.macdMin),
+      macdMax: Boolean(L.macdMax),
+      volH: L.volH,
+      volTop: L.volTop,
+      volMin: Boolean(L.volMin),
+      volMax: Boolean(L.volMax),
+      maximizedPane: L.maximizedPane || null,
+      paneMinimized: { ...paneMinimized },
+      plotW: L.plotW,
+    };
+  };
+
   function toggleMacd() {
     showMacd = !showMacd;
     lsSet("tv.showMacd", showMacd);
+    if (!showMacd && maximizedPane === "macd") maximizedPane = null;
+    else if (showMacd && paneMinimized.macd) {
+      paneMinimized.macd = false;
+      savePaneMinimized({ macd: false });
+    }
     if (_closeAllPopovers && maPop && !maPop.hidden) _closeAllPopovers();
     syncButtons();
     scheduleDraw();
@@ -514,30 +641,90 @@
   }
 
   function layout() {
-    const hasDualAxis = !replayBlind && compareList.length > 0 && scaleMode !== "pct";
+    const showVolPane = canShowVolumePane();
+    const showMacdPane = Boolean(showMacd);
+    let activeMax = null;
+    if (maximizedPane === "macd" && showMacdPane) activeMax = "macd";
+    else if (maximizedPane === "vol" && showVolPane) activeMax = "vol";
+
+    const hasDualAxis = !activeMax && !replayBlind && compareList.length > 0 && scaleMode !== "pct";
     const cmpAxisW = hasDualAxis ? CMP_AXIS_W : 0;
     const plotW = Math.max(40, width - RIGHT_AXIS_W - cmpAxisW);
+
+    if (activeMax) {
+      const topY = 4;
+      const maxH = Math.max(100, height - topY - BOTTOM_AXIS_H);
+      const maxBottom = topY + maxH;
+      const zeroBox = { top: topY, h: 0, bottom: topY };
+      const box = {
+        vol: { ...zeroBox },
+        macd: { ...zeroBox },
+        rsi: { ...zeroBox },
+        stoch: { ...zeroBox },
+        atr: { ...zeroBox },
+      };
+      box[activeMax] = { top: topY, h: maxH, bottom: maxBottom };
+      return {
+        plotX: 0,
+        plotW,
+        avail: maxH,
+        topY,
+        priceTop: topY,
+        priceH: 0,
+        priceBottom: topY,
+        volTop: box.vol.top,
+        volH: box.vol.h,
+        volBottom: box.vol.bottom,
+        macdTop: box.macd.top,
+        macdH: box.macd.h,
+        macdBottom: box.macd.bottom,
+        rsiTop: box.rsi.top,
+        rsiH: box.rsi.h,
+        rsiBottom: box.rsi.bottom,
+        stochTop: box.stoch.top,
+        stochH: box.stoch.h,
+        stochBottom: box.stoch.bottom,
+        atrTop: box.atr.top,
+        atrH: box.atr.h,
+        atrBottom: box.atr.bottom,
+        dividers: [],
+        subPanes: [{ id: activeMax, top: topY, h: maxH, bottom: maxBottom, minimized: false, maximized: true }],
+        axisX: plotW,
+        cmpAxisX: width,
+        cmpAxisW: 0,
+        axisY: maxBottom,
+        maximizedPane: activeMax,
+        macdMin: false,
+        volMin: false,
+        macdMax: activeMax === "macd",
+        volMax: activeMax === "vol",
+      };
+    }
+
     const totalH = Math.max(140, height - TOP_PAD - BOTTOM_AXIS_H);
+    const minStripH = (typeof isAndroidApp === "function" && isAndroidApp()) ? 28 : 24;
     const defs = [];
-    const showVolPane = canShowVolumePane();
-    const onlyVol = showVolPane && !showMacd && !ind.rsi && !ind.stoch && !ind.atr;
-    if (showMacd) defs.push({ id: "macd", frac: paneFracs.macd, min: 48 });
-    if (showVolPane) defs.push({ id: "vol", frac: onlyVol ? Math.max(paneFracs.vol, VOL_FRAC) : paneFracs.vol, min: 32 });
-    if (ind.rsi) defs.push({ id: "rsi", frac: paneFracs.rsi, min: 44 });
-    if (ind.stoch) defs.push({ id: "stoch", frac: paneFracs.stoch, min: 44 });
-    if (ind.atr) defs.push({ id: "atr", frac: paneFracs.atr, min: 44 });
+    const onlyVol = showVolPane && !showMacdPane && !ind.rsi && !ind.stoch && !ind.atr;
+    if (showMacdPane) defs.push({ id: "macd", frac: paneFracs.macd, min: 48, minimized: Boolean(paneMinimized.macd) });
+    if (showVolPane) defs.push({ id: "vol", frac: onlyVol ? Math.max(paneFracs.vol, VOL_FRAC) : paneFracs.vol, min: 32, minimized: Boolean(paneMinimized.vol) });
+    if (ind.rsi) defs.push({ id: "rsi", frac: paneFracs.rsi, min: 44, minimized: false });
+    if (ind.stoch) defs.push({ id: "stoch", frac: paneFracs.stoch, min: 44, minimized: false });
+    if (ind.atr) defs.push({ id: "atr", frac: paneFracs.atr, min: 44, minimized: false });
 
     const gaps = defs.length * PANE_GAP;
     const avail = Math.max(80, totalH - gaps);
-    const minPriceH = Math.max(70, Math.round(avail * 0.30));
-    let subSum = defs.reduce((a, d) => a + d.frac, 0);
-    const maxSubFrac = 1 - minPriceH / avail;
+    let fixedMinH = 0;
+    for (const d of defs) if (d.minimized) fixedMinH += minStripH;
+    const flexAvail = Math.max(60, avail - fixedMinH);
+    const minPriceH = Math.max(70, Math.round(flexAvail * 0.30));
+    const subSum = defs.reduce((a, d) => a + (d.minimized ? 0 : d.frac), 0);
+    const maxSubFrac = Math.max(0, 1 - minPriceH / flexAvail);
     const scale = subSum > maxSubFrac && subSum > 0 ? maxSubFrac / subSum : 1;
 
     let usedSub = 0;
     const subHeights = {};
     for (const d of defs) {
-      const h = Math.max(d.min, Math.round(avail * d.frac * scale));
+      const h = d.minimized ? minStripH : Math.max(d.min, Math.round(flexAvail * d.frac * scale));
       subHeights[d.id] = h;
       usedSub += h;
     }
@@ -546,7 +733,7 @@
     const priceBottom = priceTop + priceH;
 
     let curY = priceBottom;
-    let prevId = "price";
+    let prevFlexId = "price";
     const dividers = [];
     const subPanes = [];
     const box = {
@@ -558,18 +745,19 @@
     };
     for (const d of defs) {
       const h = subHeights[d.id];
-      dividers.push({ y: curY + PANE_GAP / 2, above: prevId, below: d.id });
+      dividers.push({ y: curY + PANE_GAP / 2, above: prevFlexId, below: d.id, resizable: !d.minimized });
       const top = curY + PANE_GAP;
       const bottom = top + h;
       box[d.id] = { top, h, bottom };
-      subPanes.push({ id: d.id, top, h, bottom });
+      subPanes.push({ id: d.id, top, h, bottom, minimized: d.minimized, maximized: false });
       curY = bottom;
-      prevId = d.id;
+      if (!d.minimized) prevFlexId = d.id;
     }
     return {
       plotX: 0,
       plotW,
-      avail,
+      avail: flexAvail,
+      topY: priceTop,
       priceTop,
       priceH,
       priceBottom,
@@ -594,6 +782,11 @@
       cmpAxisX: hasDualAxis ? plotW + RIGHT_AXIS_W : width,
       cmpAxisW,
       axisY: curY,
+      maximizedPane: null,
+      macdMin: Boolean(showMacdPane && paneMinimized.macd),
+      volMin: Boolean(showVolPane && paneMinimized.vol),
+      macdMax: false,
+      volMax: false,
     };
   }
 
@@ -779,7 +972,7 @@
   function hitTestProjWavePivot(x, y, dc) {
     if (!dc || activeTool !== "select") return -1;
     const L = dc.L;
-    if (x < 0 || x > L.plotW || y < L.priceTop - 8 || y > L.priceBottom + 8) return -1;
+    if (L.priceH <= 0 || x < 0 || x > L.plotW || y < L.priceTop - 8 || y > L.priceBottom + 8) return -1;
     const g = getProjWavePivotGeom(dc);
     if (!g) return -1;
     let bestPi = -1;

@@ -393,6 +393,13 @@
         list.appendChild(makeSheetListRow(lbl, on ? "ON" : "OFF", on, () => {
           ind[key] = !ind[key];
           lsMergeObj("tv.ind", { [key]: ind[key] }, DEFAULT_IND);
+          if (key === "vol") {
+            if (!ind[key] && maximizedPane === "vol") maximizedPane = null;
+            else if (ind[key] && paneMinimized.vol) {
+              paneMinimized.vol = false;
+              savePaneMinimized({ vol: false });
+            }
+          }
           recomputeExtraIndicators();
           syncFxUi();
           scheduleDraw(true);

@@ -375,6 +375,15 @@
   const ind = Object.assign({}, DEFAULT_IND, lsGet("tv.ind", {}));
   const DEFAULT_PANE_FRACS = { vol: 0.14, macd: 0.22, rsi: 0.16, stoch: 0.16, atr: 0.14 };
   let paneFracs = Object.assign({}, DEFAULT_PANE_FRACS, lsGet("tv.paneFracs", {}));
+  const DEFAULT_PANE_MIN = { macd: false, vol: false };
+  function normalizePaneMin(raw) {
+    return {
+      macd: Boolean(raw && typeof raw === "object" && raw.macd),
+      vol: Boolean(raw && typeof raw === "object" && raw.vol),
+    };
+  }
+  let paneMinimized = normalizePaneMin(lsGet("tv.paneMin", DEFAULT_PANE_MIN));
+  let maximizedPane = null; // null | "macd" | "vol" (session-only)
   function parseProjEntry(obj) {
     if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
     const has = (k) => Object.prototype.hasOwnProperty.call(obj, k);
