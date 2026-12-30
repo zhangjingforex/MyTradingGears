@@ -493,6 +493,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dispatchLanSyncCallback(reqId: String, payload: JSONObject) {
+        val jsonStr = payload.toString()
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            val js = "window.__mtgOnAndroidLanSyncResult && window.__mtgOnAndroidLanSyncResult(" +
+                "${JSONObject.quote(reqId)}, ${JSONObject.quote(jsonStr)});"
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
     private fun extractNoteTarget(intent: Intent?): NoteTarget? {
         if (intent == null) return null
         val symId = intent.getStringExtra(NoteAlertScheduler.EXTRA_SYM_ID).orEmpty()
@@ -662,6 +672,48 @@ class MainActivity : AppCompatActivity() {
         fun unlinkLinkedStateFile(): String {
             StateFileSyncHelper.clearLinkedUri(applicationContext)
             return JSONObject().put("ok", true).toString()
+        }
+
+        @JavascriptInterface
+        fun getLanSyncConfig(): String {
+            return LanSyncClient.getConfig(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun saveLanSyncConfig(enabled: Boolean, url: String, token: String): String {
+            return LanSyncClient.saveConfig(applicationContext, enabled, url, token).toString()
+        }
+
+        @JavascriptInterface
+        fun clearLanSyncConfig(): String {
+            return LanSyncClient.clearConfig(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun lanSyncPing(reqId: String, url: String, token: String) {
+            val safeId = reqId.ifBlank { "lan_ping" }
+            stateFileExecutor.execute {
+                val res = LanSyncClient.ping(applicationContext, url, token)
+                dispatchLanSyncCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun lanSyncPull(reqId: String, sinceRev: Long) {
+            val safeId = reqId.ifBlank { "lan_pull" }
+            stateFileExecutor.execute {
+                val res = LanSyncClient.pull(applicationContext, sinceRev)
+                dispatchLanSyncCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun lanSyncPush(reqId: String, bodyJson: String) {
+            val safeId = reqId.ifBlank { "lan_push" }
+            stateFileExecutor.execute {
+                val res = LanSyncClient.push(applicationContext, bodyJson)
+                dispatchLanSyncCallback(safeId, res)
+            }
         }
     }
 

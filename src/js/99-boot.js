@@ -81,5 +81,6 @@
   }
   syncServerStatusUi();
   initLinkedFileOnBoot();
+  if (typeof initLanSyncOnBoot === "function") initLanSyncOnBoot();
   snapshotLsKeys();
   resize();

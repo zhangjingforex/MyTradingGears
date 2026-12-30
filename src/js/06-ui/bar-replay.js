@@ -508,7 +508,10 @@
       closeAllPopovers(open ? statePop : null);
       statePop.hidden = !open;
       stateBtn.setAttribute("aria-expanded", String(open));
-      if (open) syncServerStatusUi();
+      if (open) {
+        syncServerStatusUi();
+        if (typeof fetchDesktopLanSyncStatus === "function") fetchDesktopLanSyncStatus();
+      }
     });
     statePop.addEventListener("click", (e) => e.stopPropagation());
     if (stateExportBtn) stateExportBtn.addEventListener("click", () => exportSettingsJson());

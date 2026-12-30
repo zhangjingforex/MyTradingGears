@@ -255,6 +255,135 @@ class TestServerStateStore(unittest.TestCase):
                 httpd.shutdown()
                 httpd.server_close()
 
+    def test_lan_sync_option_b_auth_state_roundtrip_and_isolation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            state_file = root / "user_state.json"
+            lan_cfg = root / "lan_sync.json"
+            html_file = root / "market_charts.html"
+            html_file.write_text(
+                "<!doctype html><html><head><!--__SERVER_STATE__--></head><body>ok</body></html>",
+                encoding="utf-8",
+            )
+            store = server.StateStore(state_file, default_path=state_file)
+            store.apply({"patch": {"tv.theme": "dark", "tv.scaleMode": "log"}})
+            httpd = server.MarketChartsServer(
+                ("127.0.0.1", 0),
+                html_file,
+                store,
+                verbose=False,
+                lan_sync_config_path=lan_cfg,
+                lan_sync_bind_host="127.0.0.1",
+                lan_sync_auto_start=False,
+            )
+            port = httpd.bound_port
+            t = threading.Thread(target=httpd.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                # 1) OFF by default
+                with urllib.request.urlopen(f"{base}/api/lan-sync", timeout=5) as resp:
+                    st0 = json.loads(resp.read().decode("utf-8"))
+                self.assertFalse(st0["enabled"])
+                self.assertFalse(st0["running"])
+
+                # 2) Enable LAN sync via loopback API (ephemeral port=0) -> starts listener & creates token
+                req_en = urllib.request.Request(
+                    f"{base}/api/lan-sync",
+                    data=json.dumps({"action": "enable", "port": 0}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_en, timeout=5) as resp:
+                    st1 = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(st1["enabled"] and st1["running"])
+                self.assertGreater(st1["port"], 0)
+                token = st1["token"]
+                self.assertGreaterEqual(len(token), 24)
+                self.assertTrue(st1["pairCode"].startswith("mtg-sync://pair?"))
+                self.assertEqual(os.stat(lan_cfg).st_mode & 0o777, 0o600)
+                lan_base = f"http://127.0.0.1:{st1['port']}"
+
+                # 3) Unauthenticated / wrong-token requests must be rejected with 401
+                for hdrs in ({}, {"Authorization": "Bearer wrong-token-123"}):
+                    try:
+                        urllib.request.urlopen(urllib.request.Request(f"{lan_base}/sync/state", headers=hdrs), timeout=5)
+                        self.fail("Expected 401 Unauthorized on LAN sync without valid token")
+                    except urllib.error.HTTPError as exc:
+                        self.assertEqual(exc.code, 401)
+
+                # 4) Non-sync paths (HTML / market candles) must NEVER be exposed on LAN listener
+                auth_hdr = {"Authorization": f"Bearer {token}"}
+                for blocked_path in ("/market_charts.html", "/api/candles", "/api/state-file"):
+                    try:
+                        urllib.request.urlopen(urllib.request.Request(f"{lan_base}{blocked_path}", headers=auth_hdr), timeout=5)
+                        self.fail(f"Expected 404 on {blocked_path} over LAN sync listener")
+                    except urllib.error.HTTPError as exc:
+                        self.assertEqual(exc.code, 404)
+
+                # 5) Authenticated ping, pull, 304 conditional pull, and push -> visible on Desktop loopback /api/state!
+                with urllib.request.urlopen(urllib.request.Request(f"{lan_base}/sync/ping", headers=auth_hdr), timeout=5) as resp:
+                    ping = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(ping["ok"])
+                with urllib.request.urlopen(urllib.request.Request(f"{lan_base}/sync/state", headers=auth_hdr), timeout=5) as resp:
+                    pulled = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(pulled["state"].get("tv.theme"), "dark")
+                rev1 = pulled["rev"]
+                try:
+                    urllib.request.urlopen(urllib.request.Request(f"{lan_base}/sync/state?since={rev1}", headers=auth_hdr), timeout=5)
+                    self.fail("Expected 304 Not Modified")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 304)
+
+                # Push edit from Android over LAN -> Desktop loopback /api/state sees it immediately
+                req_push = urllib.request.Request(
+                    f"{lan_base}/sync/state",
+                    data=json.dumps({"patch": {"tv.theme": "light", "tv.drawings": {"US:AAPL": [{"id": "lan_d1"}]}}}).encode("utf-8"),
+                    headers={**auth_hdr, "Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_push, timeout=5) as resp:
+                    pushed = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(pushed["ok"] and pushed["changed"])
+                with urllib.request.urlopen(f"{base}/api/state", timeout=5) as resp:
+                    desk_snap = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(desk_snap["state"].get("tv.theme"), "light")
+                self.assertEqual(desk_snap["state"]["tv.drawings"]["US:AAPL"][0]["id"], "lan_d1")
+
+                # 6) Rotate token -> old token fails (401), new token succeeds (200)
+                req_rot = urllib.request.Request(
+                    f"{base}/api/lan-sync",
+                    data=json.dumps({"action": "rotate_token"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_rot, timeout=5) as resp:
+                    st2 = json.loads(resp.read().decode("utf-8"))
+                new_tok = st2["token"]
+                self.assertNotEqual(new_tok, token)
+                try:
+                    urllib.request.urlopen(urllib.request.Request(f"{lan_base}/sync/ping", headers=auth_hdr), timeout=5)
+                    self.fail("Old token should fail after rotate_token")
+                except urllib.error.HTTPError as exc:
+                    self.assertEqual(exc.code, 401)
+                with urllib.request.urlopen(urllib.request.Request(f"{lan_base}/sync/ping", headers={"Authorization": f"Bearer {new_tok}"}), timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                # 7) Disable LAN sync -> stops listener cleanly
+                req_dis = urllib.request.Request(
+                    f"{base}/api/lan-sync",
+                    data=json.dumps({"action": "disable"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json", "Origin": base},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req_dis, timeout=5) as resp:
+                    st3 = json.loads(resp.read().decode("utf-8"))
+                self.assertFalse(st3["enabled"])
+                self.assertFalse(st3["running"])
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+
 
 class TestIndicators(unittest.TestCase):
     def test_sma_and_macd_basic(self):

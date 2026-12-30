@@ -429,7 +429,16 @@ class DesktopAppSession:
     # Keep market_data_cache.sqlite strictly local (never inside a synced user_state.json folder).
     candle_db = (self.state_path.parent / "market_data_cache.sqlite") if self._explicit_state else DEFAULT_DB_PATH
     candle_store = CandleCacheStore(candle_db)
-    srv = MarketChartsServer((self.host, bind_port), self.html_path, store, verbose=self.verbose, candle_store=candle_store)
+    lan_cfg = (self.runtime_dir / "lan_sync.json") if self._explicit_state else None
+    srv = MarketChartsServer(
+        (self.host, bind_port),
+        self.html_path,
+        store,
+        verbose=self.verbose,
+        candle_store=candle_store,
+        lan_sync_config_path=lan_cfg,
+        lan_sync_auto_start=not self._explicit_state,
+    )
 
     thread = threading.Thread(
         target=srv.serve_forever,

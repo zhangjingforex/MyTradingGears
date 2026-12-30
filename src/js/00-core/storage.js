@@ -22,11 +22,21 @@
   const FSA_IDB_KEY = "stateFile";
   const SYNC_FILE_BASE_KEY = "tv.syncFileBase";
   const SYNC_FILE_META_KEY = "tv.syncFileMeta";
+  const LAN_SYNC_BASE_KEY = "tv.lanSyncBase";
+  const LAN_SYNC_META_KEY = "tv.lanSyncMeta";
   const hasFsaSupport = () => typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function";
   const hasAndroidSafSync = () => {
     try {
       const br = window.MyTradingGearsAndroid;
       return Boolean(br && typeof br.pickLinkedStateFile === "function" && typeof br.readLinkedStateFile === "function" && typeof br.writeLinkedStateFile === "function");
+    } catch (_) {
+      return false;
+    }
+  };
+  const hasAndroidLanSync = () => {
+    try {
+      const br = window.MyTradingGearsAndroid;
+      return Boolean(br && typeof br.getLanSyncConfig === "function" && typeof br.lanSyncPull === "function" && typeof br.lanSyncPush === "function");
     } catch (_) {
       return false;
     }
@@ -47,6 +57,21 @@
   let linkedFileWarnedMs = 0;
   let _onScheduleLinkedFileSave = null;
   let _onSyncFsaUi = null;
+
+  // Option B: Direct LAN / Tailscale Desktop Sync state (Android client + Desktop listener status)
+  let lanSyncEnabled = false;
+  let lanSyncUrl = "";
+  let lanSyncToken = "";
+  let lanSyncStatus = "none"; // "none" | "ok" | "offline" | "auth_err" | "err"
+  let lanSyncLastRev = -1;
+  let lanSyncLastSyncMs = 0;
+  let lanSyncLastError = "";
+  let lanSyncTimer = null;
+  let lanSyncInFlight = false;
+  let lanSyncPending = false;
+  let lanSyncLastSavedStateJson = "";
+  let desktopLanInfo = null; // { enabled, running, port, token, urls, primaryUrl, adbUrl, pairCode, lastClientSyncMs }
+  let _onScheduleLanSyncSave = null;
 
   function openFsaDb() {
     return new Promise((resolve) => {
@@ -375,8 +400,9 @@
       }
     }
     if (ok && !(opts && opts.skipServer)) queueServerPatch(key, val);
-    if (ok && !(opts && opts.skipFileSave) && SERVER_PERSISTED_KEYS.has(key) && _onScheduleLinkedFileSave) {
-      _onScheduleLinkedFileSave(false);
+    if (ok && !(opts && opts.skipFileSave) && SERVER_PERSISTED_KEYS.has(key)) {
+      if (_onScheduleLinkedFileSave) _onScheduleLinkedFileSave(false);
+      if (_onScheduleLanSyncSave) _onScheduleLanSyncSave(false);
     }
     return ok;
   }

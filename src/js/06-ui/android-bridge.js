@@ -487,6 +487,150 @@
       return;
     }
 
+    if (kind === "lansync") {
+      tvSheetTitleEl.textContent = t("LAN / Desktop Sync");
+      const desc = document.createElement("div");
+      desc.className = "tv-sync-desc";
+      desc.textContent = isZh()
+        ? "通过同一 Wi-Fi、Tailscale 或 USB 直连桌面端，自动双向同步自选列表、画线、笔记、预警、交易记录和设置（不同步历史行情数据）。"
+        : "Auto-sync watchlists, drawings, notes, alerts, trades & settings directly with your Desktop app over Wi-Fi, Tailscale, or USB (market candle data is not synced).";
+      tvSheetBodyEl.appendChild(desc);
+
+      if (lanSyncEnabled && lanSyncUrl) {
+        const meta = document.createElement("div");
+        meta.className = "tv-sync-meta";
+        const uEl = document.createElement("div");
+        uEl.className = "mono";
+        uEl.textContent = lanSyncUrl;
+        const subEl = document.createElement("div");
+        subEl.className = "tv-sync-meta-sub";
+        const tStr = lanSyncLastSyncMs
+          ? new Date(lanSyncLastSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        if (lanSyncStatus === "ok") subEl.textContent = t("Synced") + (tStr ? ` \u00b7 ${tStr}` : "");
+        else if (lanSyncStatus === "auth_err") subEl.textContent = t("Token Error") + (lanSyncLastError ? ` \u00b7 ${lanSyncLastError}` : "");
+        else if (lanSyncStatus === "offline") subEl.textContent = t("Offline") + (tStr ? ` \u00b7 last ${tStr}` : "");
+        else subEl.textContent = lanSyncLastError || t("Offline");
+        meta.append(uEl, subEl);
+        tvSheetBodyEl.appendChild(meta);
+      }
+
+      const form = document.createElement("div");
+      form.className = "tv-lan-form";
+
+      const mkField = (lblTxt, id, type, placeholder, initVal, withEye = false) => {
+        const wrap = document.createElement("div");
+        wrap.className = "tv-lan-field";
+        const lbl = document.createElement("label");
+        lbl.className = "tv-lan-lbl";
+        lbl.setAttribute("for", id);
+        lbl.textContent = lblTxt;
+        const inRow = document.createElement("div");
+        inRow.className = "tv-lan-in-row";
+        const inp = document.createElement("input");
+        inp.id = id;
+        inp.type = type;
+        inp.className = "tv-lan-in mono";
+        inp.placeholder = placeholder;
+        inp.autocomplete = "off";
+        inp.spellcheck = false;
+        inp.value = initVal || "";
+        inRow.appendChild(inp);
+        if (withEye) {
+          const eye = document.createElement("button");
+          eye.type = "button";
+          eye.className = "tv-lan-eye";
+          eye.textContent = t("Show");
+          eye.addEventListener("click", () => {
+            const nextText = inp.type === "password";
+            inp.type = nextText ? "text" : "password";
+            eye.textContent = t(nextText ? "Hide" : "Show");
+          });
+          inRow.appendChild(eye);
+        }
+        wrap.append(lbl, inRow);
+        form.appendChild(wrap);
+        return inp;
+      };
+
+      const pairIn = mkField(
+        isZh() ? "粘贴桌面端配对码 (可选，一键填入)" : "Paste Pairing Code (optional 1-step setup)",
+        "tv-lan-pair-in",
+        "text",
+        "mtg-sync://pair?url=...&token=...",
+        ""
+      );
+      const urlIn = mkField(
+        isZh() ? "桌面端同步地址 (URL)" : "Desktop Sync URL",
+        "tv-lan-url-in",
+        "url",
+        "http://192.168.1.x:8766",
+        lanSyncUrl || ""
+      );
+      const tokIn = mkField(
+        isZh() ? "配对密钥 (Token)" : "Pairing Token",
+        "tv-lan-tok-in",
+        "password",
+        "Paste token from Desktop",
+        lanSyncToken || "",
+        true
+      );
+      const errEl = document.createElement("div");
+      errEl.className = "tv-lan-err";
+      errEl.id = "tv-lan-err";
+      errEl.hidden = true;
+      form.appendChild(errEl);
+
+      pairIn.addEventListener("input", () => {
+        const parsed = typeof parseLanPairCode === "function" ? parseLanPairCode(pairIn.value) : null;
+        if (parsed) {
+          if (parsed.url) urlIn.value = parsed.url;
+          if (parsed.token) tokIn.value = parsed.token;
+          errEl.hidden = true;
+        }
+      });
+
+      tvSheetBodyEl.appendChild(form);
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      list.appendChild(makeSheetListRow(lanSyncEnabled ? "Update & Sync" : "Connect & Sync", "\u2713", true, async () => {
+        errEl.hidden = true;
+        const parsed = typeof parseLanPairCode === "function" ? parseLanPairCode(pairIn.value) : null;
+        const useUrl = (parsed && parsed.url) || urlIn.value.trim();
+        const useTok = (parsed && parsed.token) || tokIn.value.trim();
+        const res = typeof connectAndroidLanSync === "function"
+          ? await connectAndroidLanSync(useUrl, useTok)
+          : { ok: false, error: "Unavailable" };
+        if (!res || !res.ok) {
+          errEl.textContent = (res && res.error) || "Connection failed";
+          errEl.hidden = false;
+        } else {
+          renderTvSheet("lansync");
+        }
+      }));
+      if (lanSyncEnabled) {
+        list.appendChild(makeSheetListRow("Sync Now", "\u21bb", lanSyncStatus === "ok", async () => {
+          errEl.hidden = true;
+          const res = typeof syncLanBidirectional === "function"
+            ? await syncLanBidirectional({ reason: "manual", silent: false })
+            : { ok: false };
+          if (!res || !res.ok) {
+            errEl.textContent = lanSyncLastError || "Sync failed";
+            errEl.hidden = false;
+          } else {
+            renderTvSheet("lansync");
+          }
+        }));
+        list.appendChild(makeSheetListRow("Disconnect", "\u00d7", false, () => {
+          if (typeof disconnectAndroidLanSync === "function") disconnectAndroidLanSync();
+          renderTvSheet("lansync");
+        }));
+      }
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
     if (kind === "more") {
       tvSheetTitleEl.textContent = t("Chart Actions");
       const secStyle = makeSheetSection("Chart Type");
@@ -624,12 +768,23 @@
       { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
     ]);
 
+    const lanVal = lanSyncEnabled
+      ? (lanSyncStatus === "ok" ? "Synced \u2713" : lanSyncStatus === "auth_err" ? "Token Error" : "Offline")
+      : "Off";
     const syncVal = linkedFileStatus === "ok" && linkedFileName
       ? `${linkedFileName}${linkedFileReadOnly ? " (RO)" : " \u2713"}`
       : (linkedFileStatus === "prompt" || linkedFileStatus === "err")
         ? "Reconnect"
         : "Off";
     const dataRows = [];
+    if (typeof hasAndroidLanSync === "function" && hasAndroidLanSync()) {
+      dataRows.push({
+        label: "LAN / Desktop Sync",
+        val: lanVal,
+        on: lanSyncEnabled && lanSyncStatus === "ok",
+        onClick: () => openTvSheet("lansync"),
+      });
+    }
     if (typeof hasLinkedFileSupport === "function" && hasLinkedFileSupport()) {
       dataRows.push({
         label: "Auto-Sync File (Drive / Syncthing)",
@@ -673,6 +828,11 @@
     if (androidActiveTab === "menu") renderTvMenuView();
     if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "syncfile") {
       renderTvSheet("syncfile");
+    }
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "lansync") {
+      const ae = document.activeElement;
+      const typingInForm = Boolean(ae && ae.closest && ae.closest(".tv-lan-form"));
+      if (!typingInForm) renderTvSheet("lansync");
     }
   }
 

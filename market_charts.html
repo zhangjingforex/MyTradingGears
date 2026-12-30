@@ -1990,6 +1990,108 @@
     font-size: 11px;
     color: var(--muted);
   }
+  .state-lan-box {
+    margin: 2px 10px 4px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+  .state-lan-box[hidden] { display: none; }
+  .state-lan-kv {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .state-lan-k {
+    color: var(--muted);
+    flex-shrink: 0;
+  }
+  .state-lan-v {
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1 1 auto;
+    text-align: right;
+    user-select: all;
+  }
+  .state-lan-copy {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    border-radius: 4px;
+    padding: 1px 5px;
+    font-size: 10px;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .state-lan-copy:hover { color: var(--text); background: var(--btn-hover); }
+  .state-lan-note {
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.3;
+  }
+  .tv-lan-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .tv-lan-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .tv-lan-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .tv-lan-in-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tv-lan-in {
+    width: 100%;
+    box-sizing: border-box;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .tv-lan-in:focus {
+    outline: none;
+    border-color: #0284c7;
+  }
+  .tv-lan-eye {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 8px;
+    height: 36px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    flex-shrink: 0;
+    cursor: pointer;
+  }
+  .tv-lan-err {
+    font-size: 12px;
+    color: var(--down);
+    padding: 4px 2px;
+  }
   .state-btn-dot {
     position: absolute;
     top: 4px;
@@ -5907,6 +6009,13 @@
                     <button type="button" class="db-btn" id="state-srv-cancel">Cancel</button>
                   </div>
                 </div>
+              </div>
+              <div id="state-lan-sec" hidden>
+                <div class="pop-sep"></div>
+                <div class="pop-hdr">LAN / Direct Sync (Android)</div>
+                <div class="wl-pop-sync" id="state-lan-status"><span class="wl-pop-sync-dot" aria-hidden="true"></span><span class="wl-pop-sync-txt">LAN Sync: Off</span></div>
+                <div class="state-lan-box" id="state-lan-box" hidden></div>
+                <div class="wl-pop-io" id="state-lan-row"></div>
               </div>
               <div id="state-fsa-sec" hidden>
                 <div class="pop-sep"></div>
@@ -31918,11 +32027,21 @@ ZYN|PTL LTD (Class A)|Q</script>
   const FSA_IDB_KEY = "stateFile";
   const SYNC_FILE_BASE_KEY = "tv.syncFileBase";
   const SYNC_FILE_META_KEY = "tv.syncFileMeta";
+  const LAN_SYNC_BASE_KEY = "tv.lanSyncBase";
+  const LAN_SYNC_META_KEY = "tv.lanSyncMeta";
   const hasFsaSupport = () => typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function";
   const hasAndroidSafSync = () => {
     try {
       const br = window.MyTradingGearsAndroid;
       return Boolean(br && typeof br.pickLinkedStateFile === "function" && typeof br.readLinkedStateFile === "function" && typeof br.writeLinkedStateFile === "function");
+    } catch (_) {
+      return false;
+    }
+  };
+  const hasAndroidLanSync = () => {
+    try {
+      const br = window.MyTradingGearsAndroid;
+      return Boolean(br && typeof br.getLanSyncConfig === "function" && typeof br.lanSyncPull === "function" && typeof br.lanSyncPush === "function");
     } catch (_) {
       return false;
     }
@@ -31943,6 +32062,21 @@ ZYN|PTL LTD (Class A)|Q</script>
   let linkedFileWarnedMs = 0;
   let _onScheduleLinkedFileSave = null;
   let _onSyncFsaUi = null;
+
+  // Option B: Direct LAN / Tailscale Desktop Sync state (Android client + Desktop listener status)
+  let lanSyncEnabled = false;
+  let lanSyncUrl = "";
+  let lanSyncToken = "";
+  let lanSyncStatus = "none"; // "none" | "ok" | "offline" | "auth_err" | "err"
+  let lanSyncLastRev = -1;
+  let lanSyncLastSyncMs = 0;
+  let lanSyncLastError = "";
+  let lanSyncTimer = null;
+  let lanSyncInFlight = false;
+  let lanSyncPending = false;
+  let lanSyncLastSavedStateJson = "";
+  let desktopLanInfo = null; // { enabled, running, port, token, urls, primaryUrl, adbUrl, pairCode, lastClientSyncMs }
+  let _onScheduleLanSyncSave = null;
 
   function openFsaDb() {
     return new Promise((resolve) => {
@@ -32271,8 +32405,9 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     }
     if (ok && !(opts && opts.skipServer)) queueServerPatch(key, val);
-    if (ok && !(opts && opts.skipFileSave) && SERVER_PERSISTED_KEYS.has(key) && _onScheduleLinkedFileSave) {
-      _onScheduleLinkedFileSave(false);
+    if (ok && !(opts && opts.skipFileSave) && SERVER_PERSISTED_KEYS.has(key)) {
+      if (_onScheduleLinkedFileSave) _onScheduleLinkedFileSave(false);
+      if (_onScheduleLanSyncSave) _onScheduleLanSyncSave(false);
     }
     return ok;
   }
@@ -32491,6 +32626,20 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Synced": "已同步",
     "Read-only": "只读",
     "Off": "未开启",
+    "LAN / Direct Sync (Android)": "局域网直连同步 (Android)",
+    "LAN / Desktop Sync": "局域网 / 桌面端直连同步",
+    "Enable LAN Sync": "开启局域网同步",
+    "Disable": "关闭",
+    "Copy Pairing Code": "复制配对码",
+    "Rotate Token": "更换密钥",
+    "Connect & Sync": "连接并同步",
+    "Update & Sync": "更新并同步",
+    "Disconnect": "断开连接",
+    "Offline": "离线",
+    "Token Error": "密钥错误",
+    "Show": "显示",
+    "Hide": "隐藏",
+    "Copy": "复制",
     "Manual backup": "手动备份",
     "Export\u2026": "导出…",
     "Import\u2026": "导入…",
@@ -41822,6 +41971,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     resize();
     if (typeof scheduleAndroidOverviewDraw === "function") scheduleAndroidOverviewDraw();
     if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
+    if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
     if (typeof pollServerStateIfChanged === "function") pollServerStateIfChanged();
     if (typeof requestAnimationFrame === "function") {
       requestAnimationFrame(() => {
@@ -56732,7 +56882,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       closeAllPopovers(open ? statePop : null);
       statePop.hidden = !open;
       stateBtn.setAttribute("aria-expanded", String(open));
-      if (open) syncServerStatusUi();
+      if (open) {
+        syncServerStatusUi();
+        if (typeof fetchDesktopLanSyncStatus === "function") fetchDesktopLanSyncStatus();
+      }
     });
     statePop.addEventListener("click", (e) => e.stopPropagation());
     if (stateExportBtn) stateExportBtn.addEventListener("click", () => exportSettingsJson());
@@ -59349,10 +59502,12 @@ ZYN|PTL LTD (Class A)|Q</script>
       flushPendingEdits();
       flushServerQueueBeacon();
       flushLinkedFileSave();
+      if (typeof flushLanSyncSave === "function") flushLanSyncSave(false);
     } else {
       reconcileStorageKeys();
       pollServerStateIfChanged();
       if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
+      if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
       if (!IS_EMBED && adjDiv && utcTodayIso() !== divLastSweepDate) {
         triggerDailyDividendRefresh();
       }
@@ -59371,15 +59526,17 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
   });
   window.addEventListener("online", () => {
+    if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
     if (isWatchlistVisible()) { wlCnbcBackoff = 0; wlQqBackoff = 0; cryptoIdxBackoff = 0; cryptoIdxLastFetchMs = 0; wlWsRetry = 0; cbPrevCloseFailed.clear(); refreshWatchlistQuotes(true, true); startWatchlistLive(); }
   });
   window.addEventListener("offline", stopWatchlistLive);
-  window.addEventListener("pagehide", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); stopWatchlistLive(); });
-  window.addEventListener("beforeunload", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); stopWatchlistLive(); });
+  window.addEventListener("pagehide", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); if (typeof flushLanSyncSave === "function") flushLanSyncSave(false); stopWatchlistLive(); });
+  window.addEventListener("beforeunload", () => { flushPendingEdits(); flushServerQueueBeacon(); flushLinkedFileSave(); if (typeof flushLanSyncSave === "function") flushLanSyncSave(false); stopWatchlistLive(); });
   window.addEventListener("focus", () => {
     reconcileStorageKeys();
     pollServerStateIfChanged();
     if (typeof pollLinkedFileIfChanged === "function") pollLinkedFileIfChanged();
+    if (typeof pollLanSyncIfChanged === "function") pollLanSyncIfChanged();
   });
   window.addEventListener("storage", (e) => {
     if (!e || e.key === null) reconcileStorageKeys();
@@ -62118,7 +62275,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     if (typeof syncAndroidNoteAlerts === "function") syncAndroidNoteAlerts();
     if (serverSyncEnabled && !skipServer) flushServerQueue();
-    if (!skipFileSave) scheduleLinkedFileSave(true);
+    if (!skipFileSave) {
+      scheduleLinkedFileSave(true);
+      if (typeof scheduleLanSyncSave === "function") scheduleLanSyncSave(true);
+    }
     return keys.length;
   }
 
@@ -62384,7 +62544,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     const res = await syncLinkedFileBidirectional({ reason: "save", silent: true, forceWrite: force });
     return Boolean(res && res.ok);
   }
-  window.__mtgFlushStateFile = () => { flushLinkedFileSave(false); };
+  window.__mtgFlushStateFile = () => {
+    flushLinkedFileSave(false);
+    if (typeof flushLanSyncSave === "function") flushLanSyncSave(false);
+  };
 
   async function pollLinkedFileIfChanged() {
     if (serverSyncEnabled || IS_EMBED || !hasActiveLinkedFile() || linkedFileStatus !== "ok") return;
@@ -62804,8 +62967,533 @@ ZYN|PTL LTD (Class A)|Q</script>
     });
   }
 
+  // --- Option B: Desktop LAN Sync listener UI (/api/lan-sync) & Android 3-way LAN Sync client ---
+  let desktopLanTokenVisible = false;
+  let desktopLanFetchInFlight = false;
+
+  async function copyTextWithToast(text, okMsg) {
+    if (!text) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        showToast(okMsg || "Copied");
+        return;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast(okMsg || "Copied");
+    } catch (_) {
+      showToast("Copy failed", "alert");
+    }
+  }
+
+  async function fetchDesktopLanSyncStatus() {
+    if (!serverSyncEnabled || IS_EMBED || desktopLanFetchInFlight) return desktopLanInfo;
+    desktopLanFetchInFlight = true;
+    try {
+      const resp = await fetch("/api/lan-sync", { cache: "no-store" });
+      if (resp.ok) {
+        desktopLanInfo = await resp.json();
+        syncDesktopLanUi();
+      }
+    } catch (_) {
+    } finally {
+      desktopLanFetchInFlight = false;
+    }
+    return desktopLanInfo;
+  }
+
+  async function desktopLanSyncAction(action, extra = null) {
+    if (!serverSyncEnabled || IS_EMBED) return null;
+    try {
+      const body = Object.assign({ action }, extra || {});
+      const resp = await fetch("/api/lan-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        cache: "no-store",
+      });
+      const res = await resp.json().catch(() => null);
+      if (!resp.ok || !res || !res.ok) {
+        showToast((res && res.error) || "LAN Sync action failed", "alert");
+        return null;
+      }
+      desktopLanInfo = res;
+      syncDesktopLanUi();
+      if (action === "enable") showToast(`LAN Sync enabled on port ${res.port}`);
+      else if (action === "disable") showToast("LAN Sync disabled");
+      else if (action === "rotate_token") showToast("Generated new LAN Sync token \u2014 re-pair Android");
+      return res;
+    } catch (_) {
+      showToast("Could not contact local server", "alert");
+      return null;
+    }
+  }
+
+  function syncDesktopLanUi() {
+    const sec = document.getElementById("state-lan-sec");
+    const statusRow = document.getElementById("state-lan-status");
+    const box = document.getElementById("state-lan-box");
+    const row = document.getElementById("state-lan-row");
+    if (!sec || !row) return;
+    const show = serverSyncEnabled && !IS_EMBED;
+    sec.hidden = !show;
+    if (!show) return;
+
+    const info = desktopLanInfo;
+    const running = Boolean(info && info.running);
+    const enabled = Boolean(info && info.enabled);
+
+    if (statusRow) {
+      statusRow.className = "wl-pop-sync" + (running ? " ok" : enabled ? " warn" : "");
+      const txt = statusRow.querySelector(".wl-pop-sync-txt");
+      if (txt) {
+        if (running) {
+          const syncTime = info.lastClientSyncMs
+            ? ` \u00b7 Android ${new Date(info.lastClientSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+            : "";
+          txt.textContent = `LAN Sync: ON (port ${info.port})${syncTime}`;
+        } else if (enabled) {
+          txt.textContent = "LAN Sync: Starting\u2026";
+        } else {
+          txt.textContent = "LAN Sync: Off (loopback only)";
+        }
+      }
+    }
+
+    if (box) {
+      box.textContent = "";
+      box.hidden = !running;
+      if (running && info) {
+        const addKv = (label, valText, copyVal, copyMsg, extraBtn = null) => {
+          const kv = document.createElement("div");
+          kv.className = "state-lan-kv";
+          const kEl = document.createElement("span");
+          kEl.className = "state-lan-k";
+          kEl.textContent = label;
+          const vEl = document.createElement("span");
+          vEl.className = "state-lan-v mono";
+          vEl.textContent = valText;
+          vEl.title = copyVal || valText;
+          kv.append(kEl, vEl);
+          if (extraBtn) kv.appendChild(extraBtn);
+          if (copyVal) {
+            const cb = document.createElement("button");
+            cb.type = "button";
+            cb.className = "state-lan-copy";
+            cb.textContent = t("Copy");
+            cb.addEventListener("click", (e) => { e.stopPropagation(); copyTextWithToast(copyVal, copyMsg); });
+            kv.appendChild(cb);
+          }
+          box.appendChild(kv);
+        };
+        const primUrl = info.primaryUrl || info.adbUrl || "";
+        addKv("URL", primUrl, primUrl, "Copied Desktop Sync URL");
+        if (Array.isArray(info.urls) && info.urls.length > 1) {
+          for (let i = 1; i < Math.min(info.urls.length, 3); i++) {
+            addKv(`Alt ${i}`, info.urls[i], info.urls[i], "Copied alternate URL");
+          }
+        }
+        const tok = String(info.token || "");
+        const maskedTok = tok.length > 8 ? `${tok.slice(0, 4)}\u2022\u2022\u2022\u2022${tok.slice(-4)}` : "\u2022\u2022\u2022\u2022\u2022\u2022";
+        const eyeBtn = document.createElement("button");
+        eyeBtn.type = "button";
+        eyeBtn.className = "state-lan-copy";
+        eyeBtn.textContent = t(desktopLanTokenVisible ? "Hide" : "Show");
+        eyeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          desktopLanTokenVisible = !desktopLanTokenVisible;
+          syncDesktopLanUi();
+        });
+        addKv("Token", desktopLanTokenVisible ? tok : maskedTok, tok, "Copied LAN Sync token", eyeBtn);
+        const note = document.createElement("div");
+        note.className = "state-lan-note";
+        note.textContent = "Syncs user_state.json only (no market candle data). Same Wi-Fi, Tailscale, or USB adb reverse.";
+        box.appendChild(note);
+      }
+    }
+
+    row.textContent = "";
+    const mk = (id, text, title, onClick, extraCls = "") => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "db-btn" + (extraCls ? " " + extraCls : "");
+      if (id) b.id = id;
+      b.textContent = t(text);
+      b.title = t(title);
+      b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+      return b;
+    };
+    const existingLanRow2 = document.getElementById("state-lan-row2");
+    if (existingLanRow2) existingLanRow2.remove();
+    if (running && info) {
+      row.appendChild(mk("state-lan-copy-pair", "Copy Pairing Code", "Copy 1-paste pairing code for Android app", () => copyTextWithToast(info.pairCode || "", "Copied Pairing Code \u2014 paste in Android Menu \u2192 LAN Sync"), "active"));
+      const row2 = document.createElement("div");
+      row2.id = "state-lan-row2";
+      row2.className = "wl-pop-io";
+      row2.style.paddingTop = "2px";
+      row2.appendChild(mk("state-lan-rotate", "Rotate Token", "Generate a new pairing secret token", () => desktopLanSyncAction("rotate_token")));
+      row2.appendChild(mk("state-lan-disable", "Disable", "Stop listening for Android LAN Sync connections", () => desktopLanSyncAction("disable")));
+      row.insertAdjacentElement("afterend", row2);
+    } else {
+      row.appendChild(mk("state-lan-enable", "Enable LAN Sync", "Start token-authenticated sync listener for your Android app (port 8766)", () => desktopLanSyncAction("enable"), "active"));
+    }
+  }
+
+  // Android LAN Sync async bridge
+  let _androidLanReqSeq = 0;
+  const _androidLanWaiters = new Map();
+  window.__mtgOnAndroidLanSyncResult = (reqId, jsonStr) => {
+    const entry = _androidLanWaiters.get(reqId);
+    if (!entry) return;
+    _androidLanWaiters.delete(reqId);
+    if (entry.timer) clearTimeout(entry.timer);
+    let parsed = { ok: false, error: "bad_response" };
+    try { parsed = JSON.parse(String(jsonStr || "{}")); } catch (_) {}
+    entry.resolve(parsed);
+  };
+
+  function androidLanRequest(methodName, args = [], timeoutMs = 18000) {
+    return new Promise((resolve) => {
+      const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : (window.MyTradingGearsAndroid || null);
+      if (!br || typeof br[methodName] !== "function") {
+        resolve({ ok: false, error: "bridge_unavailable" });
+        return;
+      }
+      const reqId = `ls_${Date.now()}_${++_androidLanReqSeq}`;
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            if (_androidLanWaiters.delete(reqId)) resolve({ ok: false, error: "timeout" });
+          }, timeoutMs)
+        : null;
+      _androidLanWaiters.set(reqId, { resolve, timer });
+      try {
+        br[methodName](reqId, ...args);
+      } catch (err) {
+        if (_androidLanWaiters.delete(reqId)) {
+          if (timer) clearTimeout(timer);
+          resolve({ ok: false, error: String(err && err.message || "invoke_failed") });
+        }
+      }
+    });
+  }
+
+  function getAndroidLanConfigSync() {
+    try {
+      const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : (window.MyTradingGearsAndroid || null);
+      if (!br || typeof br.getLanSyncConfig !== "function") return null;
+      const parsed = JSON.parse(String(br.getLanSyncConfig() || "{}"));
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) { return null; }
+  }
+
+  function parseLanPairCode(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+    try {
+      if (s.startsWith("mtg-sync://")) {
+        const u = new URL(s.replace(/^mtg-sync:\/\//, "https://"));
+        const url = (u.searchParams.get("url") || "").trim();
+        const token = (u.searchParams.get("token") || "").trim();
+        if (url || token) return { url, token };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function loadLanSyncBaseState() {
+    try {
+      const raw = window.localStorage.getItem(LAN_SYNC_BASE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch (_) { return null; }
+  }
+  function saveLanSyncBaseState(stateObj, metaPatch = null) {
+    try {
+      if (!stateObj) {
+        window.localStorage.removeItem(LAN_SYNC_BASE_KEY);
+        window.localStorage.removeItem(LAN_SYNC_META_KEY);
+        return;
+      }
+      window.localStorage.setItem(LAN_SYNC_BASE_KEY, stableStringify(stateObj));
+      if (metaPatch && typeof metaPatch === "object") {
+        const cur = loadLanSyncMeta();
+        window.localStorage.setItem(LAN_SYNC_META_KEY, JSON.stringify({ ...cur, ...metaPatch }));
+      }
+    } catch (_) {}
+  }
+  function loadLanSyncMeta() {
+    try {
+      const raw = window.localStorage.getItem(LAN_SYNC_META_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_) { return {}; }
+  }
+
+  function scheduleLanSyncSave(immediate = false) {
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled) return;
+    lanSyncPending = true;
+    try {
+      const curMeta = loadLanSyncMeta();
+      window.localStorage.setItem(LAN_SYNC_META_KEY, JSON.stringify({ ...curMeta, localEditMs: Date.now() }));
+    } catch (_) {}
+    clearTimeout(lanSyncTimer);
+    lanSyncTimer = setTimeout(() => {
+      lanSyncTimer = null;
+      flushLanSyncSave(false);
+    }, immediate ? 0 : 500);
+  }
+
+  async function syncLanBidirectional(opts = null) {
+    const reason = (opts && opts.reason) || "poll";
+    const silent = Boolean(opts && opts.silent);
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled) {
+      return { ok: false, action: "disabled" };
+    }
+    if (lanSyncInFlight) {
+      if (reason === "save") lanSyncPending = true;
+      return { ok: false, action: "busy" };
+    }
+    lanSyncInFlight = true;
+    if (reason === "save") lanSyncPending = false;
+    try {
+      const { payload: localPayload } = buildPersistedStatePayload();
+      const localState = localPayload.state;
+      const localJson = stableStringify(localState);
+      const baseState = loadLanSyncBaseState();
+      const baseJson = baseState ? stableStringify(baseState) : lanSyncLastSavedStateJson;
+      const localHasChanges = !baseJson || localJson !== baseJson;
+      const prevMeta = loadLanSyncMeta();
+      const localUpdatedMs = Number(prevMeta.localEditMs || Date.now());
+
+      // Use conditional `?since=rev` on idle polls; fetch full remote state when local has edits or on manual/boot.
+      const sinceArg = (reason === "poll" && !localHasChanges && lanSyncLastRev >= 0) ? lanSyncLastRev : -1;
+      const pullRes = await androidLanRequest("lanSyncPull", [sinceArg], 15000);
+      if (!pullRes || !pullRes.ok) {
+        const status = Number(pullRes && pullRes.status || 0);
+        lanSyncLastError = (pullRes && pullRes.error) || "Desktop unreachable";
+        lanSyncStatus = status === 401 ? "auth_err" : status === 0 ? "offline" : "err";
+        syncServerStatusUi();
+        if (!silent) showToast(lanSyncLastError, "alert");
+        return { ok: false, action: "pull_err", error: lanSyncLastError };
+      }
+
+      lanSyncLastError = "";
+      if (pullRes.notModified) {
+        lanSyncStatus = "ok";
+        lanSyncLastSyncMs = Date.now();
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast("Already up to date with Desktop");
+        return { ok: true, action: "not_modified" };
+      }
+
+      const remoteRev = Number.isFinite(Number(pullRes.rev)) ? Number(pullRes.rev) : lanSyncLastRev;
+      const remoteState = extractPersistedStateDict({ state: pullRes.state || {} });
+      const remoteJson = stableStringify(remoteState);
+      const remoteKeys = Object.keys(remoteState);
+      const remoteUpdatedMs = Number(pullRes.updatedMs || 0);
+
+      // Identical state -> update baseline & rev
+      if (remoteJson === localJson) {
+        lanSyncLastRev = remoteRev;
+        lanSyncLastSavedStateJson = localJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(localState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast("Already up to date with Desktop");
+        return { ok: true, action: "noop" };
+      }
+
+      // Desktop has no state yet -> seed Desktop with Android's local state
+      if (!remoteKeys.length) {
+        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: localState })], 18000);
+        if (!pushRes || !pushRes.ok) {
+          lanSyncLastError = (pushRes && pushRes.error) || "Push failed";
+          lanSyncStatus = Number(pushRes && pushRes.status) === 401 ? "auth_err" : "offline";
+          syncServerStatusUi();
+          if (!silent) showToast(lanSyncLastError, "alert");
+          return { ok: false, action: "push_err" };
+        }
+        lanSyncLastRev = Number.isFinite(Number(pushRes.rev)) ? Number(pushRes.rev) : remoteRev;
+        lanSyncLastSavedStateJson = localJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(localState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (!silent) showToast("Synced local data to Desktop");
+        return { ok: true, action: "pushed_seed" };
+      }
+
+      const localUnchanged = Boolean(baseJson && localJson === baseJson);
+      const remoteUnchanged = Boolean(baseJson && remoteJson === baseJson);
+
+      if (remoteUnchanged) {
+        // Only Android changed since last sync -> push to Desktop
+        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: localState })], 18000);
+        if (!pushRes || !pushRes.ok) {
+          lanSyncLastError = (pushRes && pushRes.error) || "Push failed";
+          lanSyncStatus = Number(pushRes && pushRes.status) === 401 ? "auth_err" : "offline";
+          syncServerStatusUi();
+          if (!silent) showToast(lanSyncLastError, "alert");
+          return { ok: false, action: "push_err" };
+        }
+        lanSyncLastRev = Number.isFinite(Number(pushRes.rev)) ? Number(pushRes.rev) : remoteRev;
+        lanSyncLastSavedStateJson = localJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(localState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast("Saved local changes to Desktop");
+        return { ok: true, action: "pushed" };
+      }
+
+      if (localUnchanged || !baseState) {
+        // Desktop changed (or first sync after pairing) -> pull cleanly into Android
+        applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+        lanSyncLastRev = remoteRev;
+        lanSyncLastSavedStateJson = remoteJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(remoteState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (!silent) showToast("Synced updates from Desktop");
+        return { ok: true, action: "pulled" };
+      }
+
+      // Both Desktop and Android changed offline -> deterministic 3-way merge!
+      const mergedState = mergeSyncedStates(baseState, localState, remoteState, localUpdatedMs, remoteUpdatedMs);
+      const mergedJson = stableStringify(mergedState);
+      if (mergedJson !== localJson) {
+        applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true });
+      }
+      let nextRev = remoteRev;
+      if (mergedJson !== remoteJson) {
+        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: mergedState })], 18000);
+        if (!pushRes || !pushRes.ok) {
+          lanSyncLastError = (pushRes && pushRes.error) || "Push merged state failed";
+          lanSyncStatus = Number(pushRes && pushRes.status) === 401 ? "auth_err" : "offline";
+          syncServerStatusUi();
+          if (!silent) showToast(lanSyncLastError, "alert");
+          return { ok: false, action: "push_merge_err" };
+        }
+        if (Number.isFinite(Number(pushRes.rev))) nextRev = Number(pushRes.rev);
+      }
+      lanSyncLastRev = nextRev;
+      lanSyncLastSavedStateJson = mergedJson;
+      lanSyncLastSyncMs = Date.now();
+      lanSyncStatus = "ok";
+      saveLanSyncBaseState(mergedState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+      syncServerStatusUi();
+      if (!silent) showToast("Merged updates with Desktop");
+      return { ok: true, action: "merged" };
+    } finally {
+      lanSyncInFlight = false;
+      if (lanSyncPending && lanSyncEnabled && lanSyncStatus === "ok") {
+        flushLanSyncSave(false);
+      }
+    }
+  }
+
+  async function flushLanSyncSave(force = false) {
+    clearTimeout(lanSyncTimer);
+    lanSyncTimer = null;
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled) return false;
+    if (!force && !lanSyncPending) return false;
+    const res = await syncLanBidirectional({ reason: "save", silent: true });
+    return Boolean(res && res.ok);
+  }
+
+  async function pollLanSyncIfChanged() {
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled || lanSyncInFlight) return;
+    await syncLanBidirectional({ reason: "poll", silent: true });
+  }
+
+  async function connectAndroidLanSync(rawUrl, rawToken) {
+    if (!hasAndroidLanSync()) return { ok: false, error: "Only available in Android app" };
+    const u = String(rawUrl || "").trim();
+    const tok = String(rawToken || "").trim();
+    if (!u || !tok) return { ok: false, error: "Enter both Desktop Sync URL and Pairing Token" };
+    const pingRes = await androidLanRequest("lanSyncPing", [u, tok], 10000);
+    if (!pingRes || !pingRes.ok) {
+      lanSyncLastError = (pingRes && pingRes.error) || "Could not connect to Desktop";
+      return { ok: false, error: lanSyncLastError };
+    }
+    const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : window.MyTradingGearsAndroid;
+    let saved = { ok: false, error: "save_failed" };
+    try { saved = JSON.parse(String(br.saveLanSyncConfig(true, u, tok) || "{}")); } catch (_) {}
+    if (!saved || !saved.ok) {
+      lanSyncLastError = (saved && saved.error) || "Could not save LAN Sync settings";
+      return { ok: false, error: lanSyncLastError };
+    }
+    const changedHost = lanSyncUrl && lanSyncUrl !== saved.url;
+    lanSyncEnabled = true;
+    lanSyncUrl = saved.url || u;
+    lanSyncToken = tok;
+    lanSyncLastError = "";
+    lanSyncLastRev = -1;
+    if (changedHost) saveLanSyncBaseState(null);
+    lanSyncStatus = "ok";
+    syncServerStatusUi();
+    const syncRes = await syncLanBidirectional({ reason: "manual", silent: false });
+    return { ok: Boolean(syncRes && syncRes.ok), error: lanSyncLastError, action: syncRes && syncRes.action };
+  }
+
+  function disconnectAndroidLanSync() {
+    clearTimeout(lanSyncTimer);
+    lanSyncTimer = null;
+    if (hasAndroidLanSync()) {
+      try {
+        const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : window.MyTradingGearsAndroid;
+        if (br && typeof br.clearLanSyncConfig === "function") br.clearLanSyncConfig();
+      } catch (_) {}
+    }
+    lanSyncEnabled = false;
+    lanSyncUrl = "";
+    lanSyncToken = "";
+    lanSyncStatus = "none";
+    lanSyncLastRev = -1;
+    lanSyncLastSyncMs = 0;
+    lanSyncLastError = "";
+    lanSyncPending = false;
+    lanSyncLastSavedStateJson = "";
+    saveLanSyncBaseState(null);
+    syncServerStatusUi();
+    showToast("Disconnected Desktop LAN Sync");
+  }
+
+  async function initLanSyncOnBoot() {
+    if (IS_EMBED) return;
+    if (serverSyncEnabled) {
+      await fetchDesktopLanSyncStatus();
+      return;
+    }
+    if (!hasAndroidLanSync()) return;
+    const cfg = getAndroidLanConfigSync();
+    if (!cfg || !cfg.enabled) return;
+    lanSyncEnabled = true;
+    lanSyncUrl = String(cfg.url || "");
+    lanSyncToken = String(cfg.token || "");
+    lanSyncLastSyncMs = Number(cfg.lastSyncMs || 0);
+    lanSyncLastRev = Number.isFinite(Number(cfg.lastRev)) ? Number(cfg.lastRev) : -1;
+    lanSyncStatus = "ok";
+    syncServerStatusUi();
+    await syncLanBidirectional({ reason: "boot", silent: true });
+  }
+
+  _onScheduleLanSyncSave = scheduleLanSyncSave;
+
   function syncFsaUi() {
     syncServerFileUi();
+    syncDesktopLanUi();
     if (typeof refreshAndroidSyncFileUi === "function") refreshAndroidSyncFileUi();
     const sec = document.getElementById("state-fsa-sec");
     const row = document.getElementById("state-fsa-row");
@@ -62891,12 +63579,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     syncServerStatusUi();
   }
 
-  // Lightweight background poll (every 15s while visible) so updates synced by Google Drive / Syncthing apply automatically.
+  // Lightweight background poll (every 15s while visible) so updates synced via Drive / Syncthing / LAN apply automatically.
   if (!IS_EMBED) {
     setInterval(() => {
       if (document.hidden) return;
       if (serverSyncEnabled) pollServerStateIfChanged();
-      else if (linkedFileStatus === "ok") pollLinkedFileIfChanged();
+      else {
+        if (linkedFileStatus === "ok") pollLinkedFileIfChanged();
+        if (lanSyncEnabled) pollLanSyncIfChanged();
+      }
     }, 15000);
   }
   window.__mtgLinkedFileState = () => ({
@@ -62909,6 +63600,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     linkedFileStatus,
     linkedFileReadOnly,
     linkedFileLastSyncMs,
+  });
+  window.__mtgLanSyncState = () => ({
+    desktopLanInfo,
+    lanSyncEnabled,
+    lanSyncUrl,
+    lanSyncStatus,
+    lanSyncLastRev,
+    lanSyncLastSyncMs,
+    lanSyncLastError,
   });
 
   function importSettingsJsonFile() {
@@ -74686,6 +75386,150 @@ ZYN|PTL LTD (Class A)|Q</script>
       return;
     }
 
+    if (kind === "lansync") {
+      tvSheetTitleEl.textContent = t("LAN / Desktop Sync");
+      const desc = document.createElement("div");
+      desc.className = "tv-sync-desc";
+      desc.textContent = isZh()
+        ? "通过同一 Wi-Fi、Tailscale 或 USB 直连桌面端，自动双向同步自选列表、画线、笔记、预警、交易记录和设置（不同步历史行情数据）。"
+        : "Auto-sync watchlists, drawings, notes, alerts, trades & settings directly with your Desktop app over Wi-Fi, Tailscale, or USB (market candle data is not synced).";
+      tvSheetBodyEl.appendChild(desc);
+
+      if (lanSyncEnabled && lanSyncUrl) {
+        const meta = document.createElement("div");
+        meta.className = "tv-sync-meta";
+        const uEl = document.createElement("div");
+        uEl.className = "mono";
+        uEl.textContent = lanSyncUrl;
+        const subEl = document.createElement("div");
+        subEl.className = "tv-sync-meta-sub";
+        const tStr = lanSyncLastSyncMs
+          ? new Date(lanSyncLastSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+          : "";
+        if (lanSyncStatus === "ok") subEl.textContent = t("Synced") + (tStr ? ` \u00b7 ${tStr}` : "");
+        else if (lanSyncStatus === "auth_err") subEl.textContent = t("Token Error") + (lanSyncLastError ? ` \u00b7 ${lanSyncLastError}` : "");
+        else if (lanSyncStatus === "offline") subEl.textContent = t("Offline") + (tStr ? ` \u00b7 last ${tStr}` : "");
+        else subEl.textContent = lanSyncLastError || t("Offline");
+        meta.append(uEl, subEl);
+        tvSheetBodyEl.appendChild(meta);
+      }
+
+      const form = document.createElement("div");
+      form.className = "tv-lan-form";
+
+      const mkField = (lblTxt, id, type, placeholder, initVal, withEye = false) => {
+        const wrap = document.createElement("div");
+        wrap.className = "tv-lan-field";
+        const lbl = document.createElement("label");
+        lbl.className = "tv-lan-lbl";
+        lbl.setAttribute("for", id);
+        lbl.textContent = lblTxt;
+        const inRow = document.createElement("div");
+        inRow.className = "tv-lan-in-row";
+        const inp = document.createElement("input");
+        inp.id = id;
+        inp.type = type;
+        inp.className = "tv-lan-in mono";
+        inp.placeholder = placeholder;
+        inp.autocomplete = "off";
+        inp.spellcheck = false;
+        inp.value = initVal || "";
+        inRow.appendChild(inp);
+        if (withEye) {
+          const eye = document.createElement("button");
+          eye.type = "button";
+          eye.className = "tv-lan-eye";
+          eye.textContent = t("Show");
+          eye.addEventListener("click", () => {
+            const nextText = inp.type === "password";
+            inp.type = nextText ? "text" : "password";
+            eye.textContent = t(nextText ? "Hide" : "Show");
+          });
+          inRow.appendChild(eye);
+        }
+        wrap.append(lbl, inRow);
+        form.appendChild(wrap);
+        return inp;
+      };
+
+      const pairIn = mkField(
+        isZh() ? "粘贴桌面端配对码 (可选，一键填入)" : "Paste Pairing Code (optional 1-step setup)",
+        "tv-lan-pair-in",
+        "text",
+        "mtg-sync://pair?url=...&token=...",
+        ""
+      );
+      const urlIn = mkField(
+        isZh() ? "桌面端同步地址 (URL)" : "Desktop Sync URL",
+        "tv-lan-url-in",
+        "url",
+        "http://192.168.1.x:8766",
+        lanSyncUrl || ""
+      );
+      const tokIn = mkField(
+        isZh() ? "配对密钥 (Token)" : "Pairing Token",
+        "tv-lan-tok-in",
+        "password",
+        "Paste token from Desktop",
+        lanSyncToken || "",
+        true
+      );
+      const errEl = document.createElement("div");
+      errEl.className = "tv-lan-err";
+      errEl.id = "tv-lan-err";
+      errEl.hidden = true;
+      form.appendChild(errEl);
+
+      pairIn.addEventListener("input", () => {
+        const parsed = typeof parseLanPairCode === "function" ? parseLanPairCode(pairIn.value) : null;
+        if (parsed) {
+          if (parsed.url) urlIn.value = parsed.url;
+          if (parsed.token) tokIn.value = parsed.token;
+          errEl.hidden = true;
+        }
+      });
+
+      tvSheetBodyEl.appendChild(form);
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      list.appendChild(makeSheetListRow(lanSyncEnabled ? "Update & Sync" : "Connect & Sync", "\u2713", true, async () => {
+        errEl.hidden = true;
+        const parsed = typeof parseLanPairCode === "function" ? parseLanPairCode(pairIn.value) : null;
+        const useUrl = (parsed && parsed.url) || urlIn.value.trim();
+        const useTok = (parsed && parsed.token) || tokIn.value.trim();
+        const res = typeof connectAndroidLanSync === "function"
+          ? await connectAndroidLanSync(useUrl, useTok)
+          : { ok: false, error: "Unavailable" };
+        if (!res || !res.ok) {
+          errEl.textContent = (res && res.error) || "Connection failed";
+          errEl.hidden = false;
+        } else {
+          renderTvSheet("lansync");
+        }
+      }));
+      if (lanSyncEnabled) {
+        list.appendChild(makeSheetListRow("Sync Now", "\u21bb", lanSyncStatus === "ok", async () => {
+          errEl.hidden = true;
+          const res = typeof syncLanBidirectional === "function"
+            ? await syncLanBidirectional({ reason: "manual", silent: false })
+            : { ok: false };
+          if (!res || !res.ok) {
+            errEl.textContent = lanSyncLastError || "Sync failed";
+            errEl.hidden = false;
+          } else {
+            renderTvSheet("lansync");
+          }
+        }));
+        list.appendChild(makeSheetListRow("Disconnect", "\u00d7", false, () => {
+          if (typeof disconnectAndroidLanSync === "function") disconnectAndroidLanSync();
+          renderTvSheet("lansync");
+        }));
+      }
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
     if (kind === "more") {
       tvSheetTitleEl.textContent = t("Chart Actions");
       const secStyle = makeSheetSection("Chart Type");
@@ -74823,12 +75667,23 @@ ZYN|PTL LTD (Class A)|Q</script>
       { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
     ]);
 
+    const lanVal = lanSyncEnabled
+      ? (lanSyncStatus === "ok" ? "Synced \u2713" : lanSyncStatus === "auth_err" ? "Token Error" : "Offline")
+      : "Off";
     const syncVal = linkedFileStatus === "ok" && linkedFileName
       ? `${linkedFileName}${linkedFileReadOnly ? " (RO)" : " \u2713"}`
       : (linkedFileStatus === "prompt" || linkedFileStatus === "err")
         ? "Reconnect"
         : "Off";
     const dataRows = [];
+    if (typeof hasAndroidLanSync === "function" && hasAndroidLanSync()) {
+      dataRows.push({
+        label: "LAN / Desktop Sync",
+        val: lanVal,
+        on: lanSyncEnabled && lanSyncStatus === "ok",
+        onClick: () => openTvSheet("lansync"),
+      });
+    }
     if (typeof hasLinkedFileSupport === "function" && hasLinkedFileSupport()) {
       dataRows.push({
         label: "Auto-Sync File (Drive / Syncthing)",
@@ -74872,6 +75727,11 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (androidActiveTab === "menu") renderTvMenuView();
     if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "syncfile") {
       renderTvSheet("syncfile");
+    }
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "lansync") {
+      const ae = document.activeElement;
+      const typingInForm = Boolean(ae && ae.closest && ae.closest(".tv-lan-form"));
+      if (!typingInForm) renderTvSheet("lansync");
     }
   }
 
@@ -76866,6 +77726,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
   syncServerStatusUi();
   initLinkedFileOnBoot();
+  if (typeof initLanSyncOnBoot === "function") initLanSyncOnBoot();
   snapshotLsKeys();
   resize();
 

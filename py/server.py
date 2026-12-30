@@ -33,6 +33,7 @@ from py.app_icon import APP_ICON_SVG, render_app_icon_png
 from py.crypto_index_feeds import ALL_SUPPORTED_INDEX_IDS, CryptoIndexFeedCache
 from py.data_sync import CANDLE_ID_RE, CandleCacheStore, DEFAULT_DB_PATH, ServerSyncManager
 from py.io_utils import write_bytes_atomic
+from py.lan_sync import LanSyncManager, default_lan_sync_config_path
 from py.state_schema import (
     ALLOWED_STATE_KEYS,
     EXCLUDED_CACHE_KEYS,
@@ -863,6 +864,9 @@ class MarketChartsServer(ThreadingHTTPServer):
       verbose: bool,
       candle_store: CandleCacheStore | None = None,
       state_config_path: Path | None = None,
+      lan_sync_config_path: Path | None = None,
+      lan_sync_bind_host: str = "0.0.0.0",
+      lan_sync_auto_start: bool = False,
   ) -> None:
     if ":" in addr[0]:
       self.address_family = socket.AF_INET6
@@ -871,6 +875,13 @@ class MarketChartsServer(ThreadingHTTPServer):
     self.state_config_path = state_config_path
     self.candles = candle_store or CandleCacheStore(store.path.parent / "market_data_cache.sqlite")
     self.sync_mgr = ServerSyncManager(self.candles, base_dir=TRADING_DIR)
+    self.lan_sync = LanSyncManager(
+        self.store,
+        config_path=lan_sync_config_path or default_lan_sync_config_path(),
+        bind_host=lan_sync_bind_host,
+        verbose=verbose,
+        auto_start=lan_sync_auto_start,
+    )
     self.dividends = DividendCache()
     self.volumes = VolumeCache()
     self.crypto_indices = CryptoIndexFeedCache()
@@ -890,6 +901,10 @@ class MarketChartsServer(ThreadingHTTPServer):
     })
 
   def server_close(self) -> None:
+    try:
+      self.lan_sync.stop()
+    except Exception:
+      pass
     try:
       self.sync_mgr.stop(wait_sec=2.0)
     except Exception:
@@ -1067,6 +1082,13 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       self._send_json(HTTPStatus.OK, self.server.store.file_info())
       return
 
+    if path == "/api/lan-sync":
+      if not self._check_same_origin(require_origin=False):
+        self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        return
+      self._send_json(HTTPStatus.OK, self.server.lan_sync.status())
+      return
+
     if path == "/api/dividends":
       if not self._check_same_origin(require_origin=False):
         self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
@@ -1212,7 +1234,7 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
 
   def do_POST(self) -> None:
     parsed = urlparse(self.path)
-    if parsed.path not in ("/api/state", "/api/state-file", "/api/candles", "/api/indicators", "/api/sync/start", "/api/sync/pause", "/api/sync/stop"):
+    if parsed.path not in ("/api/state", "/api/state-file", "/api/lan-sync", "/api/candles", "/api/indicators", "/api/sync/start", "/api/sync/pause", "/api/sync/stop"):
       self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
       return
     if not self._check_same_origin(require_origin=True):
@@ -1248,6 +1270,29 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       return
     if not isinstance(body, dict):
       self._send_json(HTTPStatus.BAD_REQUEST, {"error": "expected json object"})
+      return
+    if parsed.path == "/api/lan-sync":
+      action = str(body.get("action") or "").strip().lower()
+      try:
+        if action == "enable":
+          raw_port = body.get("port")
+          port_val = int(raw_port) if raw_port is not None and str(raw_port).strip() != "" else None
+          self._send_json(HTTPStatus.OK, self.server.lan_sync.enable(port=port_val))
+          return
+        if action == "disable":
+          self._send_json(HTTPStatus.OK, self.server.lan_sync.disable())
+          return
+        if action == "rotate_token":
+          self._send_json(HTTPStatus.OK, self.server.lan_sync.rotate_token())
+          return
+        if action == "set_port":
+          port_val = int(body.get("port"))
+          self._send_json(HTTPStatus.OK, self.server.lan_sync.set_port(port_val))
+          return
+      except Exception as exc:
+        self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+        return
+      self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "invalid action"})
       return
     if parsed.path == "/api/state-file":
       action = str(body.get("action") or "").strip().lower()
@@ -1423,7 +1468,14 @@ def main(argv: list[str] | None = None) -> int:
   # Keep market_data_cache.sqlite local to the app dir (never inside a synced state-file folder).
   local_candle_store = CandleCacheStore(DEFAULT_DB_PATH)
   try:
-    srv = MarketChartsServer((args.host, args.port), args.html, store, verbose=args.verbose, candle_store=local_candle_store)
+    srv = MarketChartsServer(
+        (args.host, args.port),
+        args.html,
+        store,
+        verbose=args.verbose,
+        candle_store=local_candle_store,
+        lan_sync_auto_start=True,
+    )
   except OSError as exc:
     sys.stderr.write(f"[error] Could not start server on http://{args.host}:{args.port}: {exc}\n")
     sys.stderr.write("        Another instance may already be running, or pass --port <num>.\n")

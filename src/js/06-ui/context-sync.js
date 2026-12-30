@@ -762,7 +762,10 @@
     }
     if (typeof syncAndroidNoteAlerts === "function") syncAndroidNoteAlerts();
     if (serverSyncEnabled && !skipServer) flushServerQueue();
-    if (!skipFileSave) scheduleLinkedFileSave(true);
+    if (!skipFileSave) {
+      scheduleLinkedFileSave(true);
+      if (typeof scheduleLanSyncSave === "function") scheduleLanSyncSave(true);
+    }
     return keys.length;
   }
 
@@ -1028,7 +1031,10 @@
     const res = await syncLinkedFileBidirectional({ reason: "save", silent: true, forceWrite: force });
     return Boolean(res && res.ok);
   }
-  window.__mtgFlushStateFile = () => { flushLinkedFileSave(false); };
+  window.__mtgFlushStateFile = () => {
+    flushLinkedFileSave(false);
+    if (typeof flushLanSyncSave === "function") flushLanSyncSave(false);
+  };
 
   async function pollLinkedFileIfChanged() {
     if (serverSyncEnabled || IS_EMBED || !hasActiveLinkedFile() || linkedFileStatus !== "ok") return;
@@ -1448,8 +1454,533 @@
     });
   }
 
+  // --- Option B: Desktop LAN Sync listener UI (/api/lan-sync) & Android 3-way LAN Sync client ---
+  let desktopLanTokenVisible = false;
+  let desktopLanFetchInFlight = false;
+
+  async function copyTextWithToast(text, okMsg) {
+    if (!text) return;
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        showToast(okMsg || "Copied");
+        return;
+      }
+    } catch (_) {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast(okMsg || "Copied");
+    } catch (_) {
+      showToast("Copy failed", "alert");
+    }
+  }
+
+  async function fetchDesktopLanSyncStatus() {
+    if (!serverSyncEnabled || IS_EMBED || desktopLanFetchInFlight) return desktopLanInfo;
+    desktopLanFetchInFlight = true;
+    try {
+      const resp = await fetch("/api/lan-sync", { cache: "no-store" });
+      if (resp.ok) {
+        desktopLanInfo = await resp.json();
+        syncDesktopLanUi();
+      }
+    } catch (_) {
+    } finally {
+      desktopLanFetchInFlight = false;
+    }
+    return desktopLanInfo;
+  }
+
+  async function desktopLanSyncAction(action, extra = null) {
+    if (!serverSyncEnabled || IS_EMBED) return null;
+    try {
+      const body = Object.assign({ action }, extra || {});
+      const resp = await fetch("/api/lan-sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        cache: "no-store",
+      });
+      const res = await resp.json().catch(() => null);
+      if (!resp.ok || !res || !res.ok) {
+        showToast((res && res.error) || "LAN Sync action failed", "alert");
+        return null;
+      }
+      desktopLanInfo = res;
+      syncDesktopLanUi();
+      if (action === "enable") showToast(`LAN Sync enabled on port ${res.port}`);
+      else if (action === "disable") showToast("LAN Sync disabled");
+      else if (action === "rotate_token") showToast("Generated new LAN Sync token \u2014 re-pair Android");
+      return res;
+    } catch (_) {
+      showToast("Could not contact local server", "alert");
+      return null;
+    }
+  }
+
+  function syncDesktopLanUi() {
+    const sec = document.getElementById("state-lan-sec");
+    const statusRow = document.getElementById("state-lan-status");
+    const box = document.getElementById("state-lan-box");
+    const row = document.getElementById("state-lan-row");
+    if (!sec || !row) return;
+    const show = serverSyncEnabled && !IS_EMBED;
+    sec.hidden = !show;
+    if (!show) return;
+
+    const info = desktopLanInfo;
+    const running = Boolean(info && info.running);
+    const enabled = Boolean(info && info.enabled);
+
+    if (statusRow) {
+      statusRow.className = "wl-pop-sync" + (running ? " ok" : enabled ? " warn" : "");
+      const txt = statusRow.querySelector(".wl-pop-sync-txt");
+      if (txt) {
+        if (running) {
+          const syncTime = info.lastClientSyncMs
+            ? ` \u00b7 Android ${new Date(info.lastClientSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+            : "";
+          txt.textContent = `LAN Sync: ON (port ${info.port})${syncTime}`;
+        } else if (enabled) {
+          txt.textContent = "LAN Sync: Starting\u2026";
+        } else {
+          txt.textContent = "LAN Sync: Off (loopback only)";
+        }
+      }
+    }
+
+    if (box) {
+      box.textContent = "";
+      box.hidden = !running;
+      if (running && info) {
+        const addKv = (label, valText, copyVal, copyMsg, extraBtn = null) => {
+          const kv = document.createElement("div");
+          kv.className = "state-lan-kv";
+          const kEl = document.createElement("span");
+          kEl.className = "state-lan-k";
+          kEl.textContent = label;
+          const vEl = document.createElement("span");
+          vEl.className = "state-lan-v mono";
+          vEl.textContent = valText;
+          vEl.title = copyVal || valText;
+          kv.append(kEl, vEl);
+          if (extraBtn) kv.appendChild(extraBtn);
+          if (copyVal) {
+            const cb = document.createElement("button");
+            cb.type = "button";
+            cb.className = "state-lan-copy";
+            cb.textContent = t("Copy");
+            cb.addEventListener("click", (e) => { e.stopPropagation(); copyTextWithToast(copyVal, copyMsg); });
+            kv.appendChild(cb);
+          }
+          box.appendChild(kv);
+        };
+        const primUrl = info.primaryUrl || info.adbUrl || "";
+        addKv("URL", primUrl, primUrl, "Copied Desktop Sync URL");
+        if (Array.isArray(info.urls) && info.urls.length > 1) {
+          for (let i = 1; i < Math.min(info.urls.length, 3); i++) {
+            addKv(`Alt ${i}`, info.urls[i], info.urls[i], "Copied alternate URL");
+          }
+        }
+        const tok = String(info.token || "");
+        const maskedTok = tok.length > 8 ? `${tok.slice(0, 4)}\u2022\u2022\u2022\u2022${tok.slice(-4)}` : "\u2022\u2022\u2022\u2022\u2022\u2022";
+        const eyeBtn = document.createElement("button");
+        eyeBtn.type = "button";
+        eyeBtn.className = "state-lan-copy";
+        eyeBtn.textContent = t(desktopLanTokenVisible ? "Hide" : "Show");
+        eyeBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          desktopLanTokenVisible = !desktopLanTokenVisible;
+          syncDesktopLanUi();
+        });
+        addKv("Token", desktopLanTokenVisible ? tok : maskedTok, tok, "Copied LAN Sync token", eyeBtn);
+        const note = document.createElement("div");
+        note.className = "state-lan-note";
+        note.textContent = "Syncs user_state.json only (no market candle data). Same Wi-Fi, Tailscale, or USB adb reverse.";
+        box.appendChild(note);
+      }
+    }
+
+    row.textContent = "";
+    const mk = (id, text, title, onClick, extraCls = "") => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "db-btn" + (extraCls ? " " + extraCls : "");
+      if (id) b.id = id;
+      b.textContent = t(text);
+      b.title = t(title);
+      b.addEventListener("click", (e) => { e.stopPropagation(); onClick(); });
+      return b;
+    };
+    const existingLanRow2 = document.getElementById("state-lan-row2");
+    if (existingLanRow2) existingLanRow2.remove();
+    if (running && info) {
+      row.appendChild(mk("state-lan-copy-pair", "Copy Pairing Code", "Copy 1-paste pairing code for Android app", () => copyTextWithToast(info.pairCode || "", "Copied Pairing Code \u2014 paste in Android Menu \u2192 LAN Sync"), "active"));
+      const row2 = document.createElement("div");
+      row2.id = "state-lan-row2";
+      row2.className = "wl-pop-io";
+      row2.style.paddingTop = "2px";
+      row2.appendChild(mk("state-lan-rotate", "Rotate Token", "Generate a new pairing secret token", () => desktopLanSyncAction("rotate_token")));
+      row2.appendChild(mk("state-lan-disable", "Disable", "Stop listening for Android LAN Sync connections", () => desktopLanSyncAction("disable")));
+      row.insertAdjacentElement("afterend", row2);
+    } else {
+      row.appendChild(mk("state-lan-enable", "Enable LAN Sync", "Start token-authenticated sync listener for your Android app (port 8766)", () => desktopLanSyncAction("enable"), "active"));
+    }
+  }
+
+  // Android LAN Sync async bridge
+  let _androidLanReqSeq = 0;
+  const _androidLanWaiters = new Map();
+  window.__mtgOnAndroidLanSyncResult = (reqId, jsonStr) => {
+    const entry = _androidLanWaiters.get(reqId);
+    if (!entry) return;
+    _androidLanWaiters.delete(reqId);
+    if (entry.timer) clearTimeout(entry.timer);
+    let parsed = { ok: false, error: "bad_response" };
+    try { parsed = JSON.parse(String(jsonStr || "{}")); } catch (_) {}
+    entry.resolve(parsed);
+  };
+
+  function androidLanRequest(methodName, args = [], timeoutMs = 18000) {
+    return new Promise((resolve) => {
+      const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : (window.MyTradingGearsAndroid || null);
+      if (!br || typeof br[methodName] !== "function") {
+        resolve({ ok: false, error: "bridge_unavailable" });
+        return;
+      }
+      const reqId = `ls_${Date.now()}_${++_androidLanReqSeq}`;
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            if (_androidLanWaiters.delete(reqId)) resolve({ ok: false, error: "timeout" });
+          }, timeoutMs)
+        : null;
+      _androidLanWaiters.set(reqId, { resolve, timer });
+      try {
+        br[methodName](reqId, ...args);
+      } catch (err) {
+        if (_androidLanWaiters.delete(reqId)) {
+          if (timer) clearTimeout(timer);
+          resolve({ ok: false, error: String(err && err.message || "invoke_failed") });
+        }
+      }
+    });
+  }
+
+  function getAndroidLanConfigSync() {
+    try {
+      const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : (window.MyTradingGearsAndroid || null);
+      if (!br || typeof br.getLanSyncConfig !== "function") return null;
+      const parsed = JSON.parse(String(br.getLanSyncConfig() || "{}"));
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch (_) { return null; }
+  }
+
+  function parseLanPairCode(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+    try {
+      if (s.startsWith("mtg-sync://")) {
+        const u = new URL(s.replace(/^mtg-sync:\/\//, "https://"));
+        const url = (u.searchParams.get("url") || "").trim();
+        const token = (u.searchParams.get("token") || "").trim();
+        if (url || token) return { url, token };
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  function loadLanSyncBaseState() {
+    try {
+      const raw = window.localStorage.getItem(LAN_SYNC_BASE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch (_) { return null; }
+  }
+  function saveLanSyncBaseState(stateObj, metaPatch = null) {
+    try {
+      if (!stateObj) {
+        window.localStorage.removeItem(LAN_SYNC_BASE_KEY);
+        window.localStorage.removeItem(LAN_SYNC_META_KEY);
+        return;
+      }
+      window.localStorage.setItem(LAN_SYNC_BASE_KEY, stableStringify(stateObj));
+      if (metaPatch && typeof metaPatch === "object") {
+        const cur = loadLanSyncMeta();
+        window.localStorage.setItem(LAN_SYNC_META_KEY, JSON.stringify({ ...cur, ...metaPatch }));
+      }
+    } catch (_) {}
+  }
+  function loadLanSyncMeta() {
+    try {
+      const raw = window.localStorage.getItem(LAN_SYNC_META_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch (_) { return {}; }
+  }
+
+  function scheduleLanSyncSave(immediate = false) {
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled) return;
+    lanSyncPending = true;
+    try {
+      const curMeta = loadLanSyncMeta();
+      window.localStorage.setItem(LAN_SYNC_META_KEY, JSON.stringify({ ...curMeta, localEditMs: Date.now() }));
+    } catch (_) {}
+    clearTimeout(lanSyncTimer);
+    lanSyncTimer = setTimeout(() => {
+      lanSyncTimer = null;
+      flushLanSyncSave(false);
+    }, immediate ? 0 : 500);
+  }
+
+  async function syncLanBidirectional(opts = null) {
+    const reason = (opts && opts.reason) || "poll";
+    const silent = Boolean(opts && opts.silent);
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled) {
+      return { ok: false, action: "disabled" };
+    }
+    if (lanSyncInFlight) {
+      if (reason === "save") lanSyncPending = true;
+      return { ok: false, action: "busy" };
+    }
+    lanSyncInFlight = true;
+    if (reason === "save") lanSyncPending = false;
+    try {
+      const { payload: localPayload } = buildPersistedStatePayload();
+      const localState = localPayload.state;
+      const localJson = stableStringify(localState);
+      const baseState = loadLanSyncBaseState();
+      const baseJson = baseState ? stableStringify(baseState) : lanSyncLastSavedStateJson;
+      const localHasChanges = !baseJson || localJson !== baseJson;
+      const prevMeta = loadLanSyncMeta();
+      const localUpdatedMs = Number(prevMeta.localEditMs || Date.now());
+
+      // Use conditional `?since=rev` on idle polls; fetch full remote state when local has edits or on manual/boot.
+      const sinceArg = (reason === "poll" && !localHasChanges && lanSyncLastRev >= 0) ? lanSyncLastRev : -1;
+      const pullRes = await androidLanRequest("lanSyncPull", [sinceArg], 15000);
+      if (!pullRes || !pullRes.ok) {
+        const status = Number(pullRes && pullRes.status || 0);
+        lanSyncLastError = (pullRes && pullRes.error) || "Desktop unreachable";
+        lanSyncStatus = status === 401 ? "auth_err" : status === 0 ? "offline" : "err";
+        syncServerStatusUi();
+        if (!silent) showToast(lanSyncLastError, "alert");
+        return { ok: false, action: "pull_err", error: lanSyncLastError };
+      }
+
+      lanSyncLastError = "";
+      if (pullRes.notModified) {
+        lanSyncStatus = "ok";
+        lanSyncLastSyncMs = Date.now();
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast("Already up to date with Desktop");
+        return { ok: true, action: "not_modified" };
+      }
+
+      const remoteRev = Number.isFinite(Number(pullRes.rev)) ? Number(pullRes.rev) : lanSyncLastRev;
+      const remoteState = extractPersistedStateDict({ state: pullRes.state || {} });
+      const remoteJson = stableStringify(remoteState);
+      const remoteKeys = Object.keys(remoteState);
+      const remoteUpdatedMs = Number(pullRes.updatedMs || 0);
+
+      // Identical state -> update baseline & rev
+      if (remoteJson === localJson) {
+        lanSyncLastRev = remoteRev;
+        lanSyncLastSavedStateJson = localJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(localState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast("Already up to date with Desktop");
+        return { ok: true, action: "noop" };
+      }
+
+      // Desktop has no state yet -> seed Desktop with Android's local state
+      if (!remoteKeys.length) {
+        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: localState })], 18000);
+        if (!pushRes || !pushRes.ok) {
+          lanSyncLastError = (pushRes && pushRes.error) || "Push failed";
+          lanSyncStatus = Number(pushRes && pushRes.status) === 401 ? "auth_err" : "offline";
+          syncServerStatusUi();
+          if (!silent) showToast(lanSyncLastError, "alert");
+          return { ok: false, action: "push_err" };
+        }
+        lanSyncLastRev = Number.isFinite(Number(pushRes.rev)) ? Number(pushRes.rev) : remoteRev;
+        lanSyncLastSavedStateJson = localJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(localState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (!silent) showToast("Synced local data to Desktop");
+        return { ok: true, action: "pushed_seed" };
+      }
+
+      const localUnchanged = Boolean(baseJson && localJson === baseJson);
+      const remoteUnchanged = Boolean(baseJson && remoteJson === baseJson);
+
+      if (remoteUnchanged) {
+        // Only Android changed since last sync -> push to Desktop
+        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: localState })], 18000);
+        if (!pushRes || !pushRes.ok) {
+          lanSyncLastError = (pushRes && pushRes.error) || "Push failed";
+          lanSyncStatus = Number(pushRes && pushRes.status) === 401 ? "auth_err" : "offline";
+          syncServerStatusUi();
+          if (!silent) showToast(lanSyncLastError, "alert");
+          return { ok: false, action: "push_err" };
+        }
+        lanSyncLastRev = Number.isFinite(Number(pushRes.rev)) ? Number(pushRes.rev) : remoteRev;
+        lanSyncLastSavedStateJson = localJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(localState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (reason === "manual" && !silent) showToast("Saved local changes to Desktop");
+        return { ok: true, action: "pushed" };
+      }
+
+      if (localUnchanged || !baseState) {
+        // Desktop changed (or first sync after pairing) -> pull cleanly into Android
+        applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+        lanSyncLastRev = remoteRev;
+        lanSyncLastSavedStateJson = remoteJson;
+        lanSyncLastSyncMs = Date.now();
+        lanSyncStatus = "ok";
+        saveLanSyncBaseState(remoteState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        syncServerStatusUi();
+        if (!silent) showToast("Synced updates from Desktop");
+        return { ok: true, action: "pulled" };
+      }
+
+      // Both Desktop and Android changed offline -> deterministic 3-way merge!
+      const mergedState = mergeSyncedStates(baseState, localState, remoteState, localUpdatedMs, remoteUpdatedMs);
+      const mergedJson = stableStringify(mergedState);
+      if (mergedJson !== localJson) {
+        applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true });
+      }
+      let nextRev = remoteRev;
+      if (mergedJson !== remoteJson) {
+        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: mergedState })], 18000);
+        if (!pushRes || !pushRes.ok) {
+          lanSyncLastError = (pushRes && pushRes.error) || "Push merged state failed";
+          lanSyncStatus = Number(pushRes && pushRes.status) === 401 ? "auth_err" : "offline";
+          syncServerStatusUi();
+          if (!silent) showToast(lanSyncLastError, "alert");
+          return { ok: false, action: "push_merge_err" };
+        }
+        if (Number.isFinite(Number(pushRes.rev))) nextRev = Number(pushRes.rev);
+      }
+      lanSyncLastRev = nextRev;
+      lanSyncLastSavedStateJson = mergedJson;
+      lanSyncLastSyncMs = Date.now();
+      lanSyncStatus = "ok";
+      saveLanSyncBaseState(mergedState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+      syncServerStatusUi();
+      if (!silent) showToast("Merged updates with Desktop");
+      return { ok: true, action: "merged" };
+    } finally {
+      lanSyncInFlight = false;
+      if (lanSyncPending && lanSyncEnabled && lanSyncStatus === "ok") {
+        flushLanSyncSave(false);
+      }
+    }
+  }
+
+  async function flushLanSyncSave(force = false) {
+    clearTimeout(lanSyncTimer);
+    lanSyncTimer = null;
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled) return false;
+    if (!force && !lanSyncPending) return false;
+    const res = await syncLanBidirectional({ reason: "save", silent: true });
+    return Boolean(res && res.ok);
+  }
+
+  async function pollLanSyncIfChanged() {
+    if (serverSyncEnabled || IS_EMBED || !hasAndroidLanSync() || !lanSyncEnabled || lanSyncInFlight) return;
+    await syncLanBidirectional({ reason: "poll", silent: true });
+  }
+
+  async function connectAndroidLanSync(rawUrl, rawToken) {
+    if (!hasAndroidLanSync()) return { ok: false, error: "Only available in Android app" };
+    const u = String(rawUrl || "").trim();
+    const tok = String(rawToken || "").trim();
+    if (!u || !tok) return { ok: false, error: "Enter both Desktop Sync URL and Pairing Token" };
+    const pingRes = await androidLanRequest("lanSyncPing", [u, tok], 10000);
+    if (!pingRes || !pingRes.ok) {
+      lanSyncLastError = (pingRes && pingRes.error) || "Could not connect to Desktop";
+      return { ok: false, error: lanSyncLastError };
+    }
+    const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : window.MyTradingGearsAndroid;
+    let saved = { ok: false, error: "save_failed" };
+    try { saved = JSON.parse(String(br.saveLanSyncConfig(true, u, tok) || "{}")); } catch (_) {}
+    if (!saved || !saved.ok) {
+      lanSyncLastError = (saved && saved.error) || "Could not save LAN Sync settings";
+      return { ok: false, error: lanSyncLastError };
+    }
+    const changedHost = lanSyncUrl && lanSyncUrl !== saved.url;
+    lanSyncEnabled = true;
+    lanSyncUrl = saved.url || u;
+    lanSyncToken = tok;
+    lanSyncLastError = "";
+    lanSyncLastRev = -1;
+    if (changedHost) saveLanSyncBaseState(null);
+    lanSyncStatus = "ok";
+    syncServerStatusUi();
+    const syncRes = await syncLanBidirectional({ reason: "manual", silent: false });
+    return { ok: Boolean(syncRes && syncRes.ok), error: lanSyncLastError, action: syncRes && syncRes.action };
+  }
+
+  function disconnectAndroidLanSync() {
+    clearTimeout(lanSyncTimer);
+    lanSyncTimer = null;
+    if (hasAndroidLanSync()) {
+      try {
+        const br = typeof getAndroidBridge === "function" ? getAndroidBridge() : window.MyTradingGearsAndroid;
+        if (br && typeof br.clearLanSyncConfig === "function") br.clearLanSyncConfig();
+      } catch (_) {}
+    }
+    lanSyncEnabled = false;
+    lanSyncUrl = "";
+    lanSyncToken = "";
+    lanSyncStatus = "none";
+    lanSyncLastRev = -1;
+    lanSyncLastSyncMs = 0;
+    lanSyncLastError = "";
+    lanSyncPending = false;
+    lanSyncLastSavedStateJson = "";
+    saveLanSyncBaseState(null);
+    syncServerStatusUi();
+    showToast("Disconnected Desktop LAN Sync");
+  }
+
+  async function initLanSyncOnBoot() {
+    if (IS_EMBED) return;
+    if (serverSyncEnabled) {
+      await fetchDesktopLanSyncStatus();
+      return;
+    }
+    if (!hasAndroidLanSync()) return;
+    const cfg = getAndroidLanConfigSync();
+    if (!cfg || !cfg.enabled) return;
+    lanSyncEnabled = true;
+    lanSyncUrl = String(cfg.url || "");
+    lanSyncToken = String(cfg.token || "");
+    lanSyncLastSyncMs = Number(cfg.lastSyncMs || 0);
+    lanSyncLastRev = Number.isFinite(Number(cfg.lastRev)) ? Number(cfg.lastRev) : -1;
+    lanSyncStatus = "ok";
+    syncServerStatusUi();
+    await syncLanBidirectional({ reason: "boot", silent: true });
+  }
+
+  _onScheduleLanSyncSave = scheduleLanSyncSave;
+
   function syncFsaUi() {
     syncServerFileUi();
+    syncDesktopLanUi();
     if (typeof refreshAndroidSyncFileUi === "function") refreshAndroidSyncFileUi();
     const sec = document.getElementById("state-fsa-sec");
     const row = document.getElementById("state-fsa-row");
@@ -1535,12 +2066,15 @@
     syncServerStatusUi();
   }
 
-  // Lightweight background poll (every 15s while visible) so updates synced by Google Drive / Syncthing apply automatically.
+  // Lightweight background poll (every 15s while visible) so updates synced via Drive / Syncthing / LAN apply automatically.
   if (!IS_EMBED) {
     setInterval(() => {
       if (document.hidden) return;
       if (serverSyncEnabled) pollServerStateIfChanged();
-      else if (linkedFileStatus === "ok") pollLinkedFileIfChanged();
+      else {
+        if (linkedFileStatus === "ok") pollLinkedFileIfChanged();
+        if (lanSyncEnabled) pollLanSyncIfChanged();
+      }
     }, 15000);
   }
   window.__mtgLinkedFileState = () => ({
@@ -1553,6 +2087,15 @@
     linkedFileStatus,
     linkedFileReadOnly,
     linkedFileLastSyncMs,
+  });
+  window.__mtgLanSyncState = () => ({
+    desktopLanInfo,
+    lanSyncEnabled,
+    lanSyncUrl,
+    lanSyncStatus,
+    lanSyncLastRev,
+    lanSyncLastSyncMs,
+    lanSyncLastError,
   });
 
   function importSettingsJsonFile() {

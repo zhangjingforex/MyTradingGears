@@ -1704,11 +1704,67 @@ def run_all(shots_dir=None):
             "source": """
               window.__ANDROID_CALLS = { alerts: [], guides: [], saves: [] };
               window.__ANDROID_SAF = { linked: false, name: 'user_state.json', hasRead: true, hasWrite: true, content: '', writes: 0 };
+              window.__ANDROID_LAN = { enabled: false, url: '', token: '', rev: 1, pushes: 0, remoteState: {}, updatedMs: Date.now() };
               const safReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidStateFileResult && window.__mtgOnAndroidStateFileResult(reqId, JSON.stringify(obj)), 10);
+              const lanReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidLanSyncResult && window.__mtgOnAndroidLanSyncResult(reqId, JSON.stringify(obj)), 10);
               window.MyTradingGearsAndroid = {
                 syncNoteAlerts: (j) => window.__ANDROID_CALLS.alerts.push(JSON.parse(j)),
                 openGuide: (p) => window.__ANDROID_CALLS.guides.push(p),
                 saveFile: (fn, mime, content, isB64) => window.__ANDROID_CALLS.saves.push({ fn, mime, isB64, len: (content || '').length }),
+                getLanSyncConfig: () => JSON.stringify({
+                  enabled: window.__ANDROID_LAN.enabled,
+                  configured: Boolean(window.__ANDROID_LAN.url && window.__ANDROID_LAN.token),
+                  url: window.__ANDROID_LAN.url,
+                  token: window.__ANDROID_LAN.token,
+                  lastSyncMs: window.__ANDROID_LAN.updatedMs,
+                  lastRev: window.__ANDROID_LAN.rev,
+                }),
+                saveLanSyncConfig: (enabled, url, token) => {
+                  window.__ANDROID_LAN.enabled = Boolean(enabled);
+                  window.__ANDROID_LAN.url = String(url || '').trim();
+                  window.__ANDROID_LAN.token = String(token || '').trim();
+                  return JSON.stringify({ ok: true, enabled: window.__ANDROID_LAN.enabled, url: window.__ANDROID_LAN.url });
+                },
+                clearLanSyncConfig: () => {
+                  window.__ANDROID_LAN.enabled = false;
+                  window.__ANDROID_LAN.url = '';
+                  window.__ANDROID_LAN.token = '';
+                  return JSON.stringify({ ok: true });
+                },
+                lanSyncPing: (reqId, url, token) => {
+                  if (String(token || '').trim() !== 'mock_lan_secret_123456') {
+                    lanReply(reqId, { ok: false, status: 401, error: 'Invalid pairing token' });
+                    return;
+                  }
+                  lanReply(reqId, { ok: true, status: 200, rev: window.__ANDROID_LAN.rev, updatedMs: window.__ANDROID_LAN.updatedMs, file: 'user_state.json' });
+                },
+                lanSyncPull: (reqId, sinceRev) => {
+                  if (!window.__ANDROID_LAN.enabled) { lanReply(reqId, { ok: false, error: 'not_enabled' }); return; }
+                  if (sinceRev >= 0 && sinceRev === window.__ANDROID_LAN.rev) {
+                    lanReply(reqId, { ok: true, status: 304, notModified: true, rev: window.__ANDROID_LAN.rev });
+                    return;
+                  }
+                  lanReply(reqId, {
+                    ok: true,
+                    status: 200,
+                    notModified: false,
+                    rev: window.__ANDROID_LAN.rev,
+                    exists: Object.keys(window.__ANDROID_LAN.remoteState).length > 0,
+                    updatedMs: window.__ANDROID_LAN.updatedMs,
+                    file: 'user_state.json',
+                    state: JSON.parse(JSON.stringify(window.__ANDROID_LAN.remoteState)),
+                  });
+                },
+                lanSyncPush: (reqId, bodyJson) => {
+                  if (!window.__ANDROID_LAN.enabled) { lanReply(reqId, { ok: false, error: 'not_enabled' }); return; }
+                  const body = JSON.parse(String(bodyJson || '{}'));
+                  if (body.replace && typeof body.replace === 'object') window.__ANDROID_LAN.remoteState = body.replace;
+                  else if (body.state && typeof body.state === 'object') window.__ANDROID_LAN.remoteState = body.state;
+                  window.__ANDROID_LAN.rev++;
+                  window.__ANDROID_LAN.pushes++;
+                  window.__ANDROID_LAN.updatedMs = Date.now();
+                  lanReply(reqId, { ok: true, status: 200, rev: window.__ANDROID_LAN.rev, updatedMs: window.__ANDROID_LAN.updatedMs, changed: true });
+                },
                 getLinkedStateFileInfo: () => JSON.stringify({
                   linked: window.__ANDROID_SAF.linked,
                   uri: window.__ANDROID_SAF.linked ? 'content://mock/drive/user_state.json' : '',
@@ -2272,6 +2328,58 @@ def run_all(shots_dir=None):
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Unlink Synced File'))?.click()")
             wait_for(cdp, "window.__mtgLinkedFileState()?.linkedFileStatus === 'none'", 8, "Android SAF unlink")
             cdp.eval("document.getElementById('tv-sheet-close')?.click()")
+
+            # 10) Option B: Android LAN / Desktop Direct Sync + 1-paste pairing code + 3-way merge E2E
+            cdp.eval("""(() => {
+              const curDraw = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+              const curWl = JSON.parse(localStorage.getItem('tv.watchlists') || '{}');
+              window.__ANDROID_LAN.rev = 5;
+              window.__ANDROID_LAN.updatedMs = Date.now() - 4000;
+              window.__ANDROID_LAN.remoteState = {
+                'tv.watchlists': curWl,
+                'tv.drawings': { ...curDraw, 'US:NVDA': [{ id: 'lan_desk_1', type: 'hline', p1: { ts: 1700000000, price: 145 }, color: '#0284c7', width: 1.5, style: 'solid' }] },
+                'tv.scaleMode': 'linear',
+              };
+            })()""")
+            cdp.eval("document.getElementById('tv-nav-menu')?.click()")
+            time.sleep(0.15)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(r => r.textContent.includes('LAN / Desktop Sync'))?.click()")
+            time.sleep(0.2)
+            # Paste 1-step pairing code -> auto-fills URL & Token -> tap Connect & Sync
+            cdp.eval("""(() => {
+              const inp = document.getElementById('tv-lan-pair-in');
+              inp.value = 'mtg-sync://pair?url=http%3A%2F%2F192.168.1.42%3A8766&token=mock_lan_secret_123456';
+              inp.dispatchEvent(new Event('input', { bubbles: true }));
+            })()""")
+            time.sleep(0.1)
+            pair_parsed = cdp.eval("({ url: document.getElementById('tv-lan-url-in')?.value, tok: document.getElementById('tv-lan-tok-in')?.value })")
+            assert pair_parsed == {"url": "http://192.168.1.42:8766", "tok": "mock_lan_secret_123456"}, f"LAN pairing code auto-fill failed: {pair_parsed}"
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Connect & Sync'))?.click()")
+            wait_for(cdp, "window.__mtgLanSyncState()?.lanSyncEnabled === true && window.__mtgLanSyncState()?.lanSyncStatus === 'ok' && (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:NVDA'] || []).some(d => d.id === 'lan_desk_1')", 10, "Android LAN Sync initial pull")
+            time.sleep(0.2)
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "22d_android_lan_sync_sheet.png")
+            # Simulate BOTH devices editing offline before Sync Now -> 3-way merge preserves both drawings on both devices!
+            cdp.eval("""(() => {
+              window.__ANDROID_LAN.rev = 6;
+              window.__ANDROID_LAN.updatedMs = Date.now() + 1000;
+              window.__ANDROID_LAN.remoteState['tv.drawings']['US:NVDA'].push({ id: 'lan_desk_2', type: 'hline', p1: { ts: 1700100000, price: 150 }, color: '#0284c7', width: 1.5, style: 'solid' });
+              const loc = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+              loc['US:NVDA'] = [...(loc['US:NVDA'] || []), { id: 'lan_and_1', type: 'hline', p1: { ts: 1700200000, price: 155 }, color: '#d92d20', width: 1.5, style: 'solid' }];
+              localStorage.setItem('tv.drawings', JSON.stringify(loc));
+            })()""")
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Sync Now'))?.click()")
+            wait_for(cdp, "(() => { const ids = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:NVDA'] || []).map(d => d.id); return ids.includes('lan_desk_2') && ids.includes('lan_and_1') && window.__ANDROID_LAN.pushes >= 1; })()", 10, "Android LAN 3-way merge")
+            lan_merged = cdp.eval("""(() => ({
+              localIds: (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:NVDA'] || []).map(d => d.id),
+              remoteIds: (window.__ANDROID_LAN.remoteState['tv.drawings']['US:NVDA'] || []).map(d => d.id),
+              pushes: window.__ANDROID_LAN.pushes,
+            }))()""")
+            assert set(["lan_desk_1", "lan_desk_2", "lan_and_1"]).issubset(set(lan_merged["localIds"])) and set(["lan_desk_1", "lan_desk_2", "lan_and_1"]).issubset(set(lan_merged["remoteIds"])), f"Android LAN 3-way merge mismatch: {lan_merged}"
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Disconnect'))?.click()")
+            wait_for(cdp, "window.__mtgLanSyncState()?.lanSyncEnabled === false", 8, "Android LAN disconnect")
+            cdp.eval("document.getElementById('tv-sheet-close')?.click()")
+
             if orig_draw_android is not None:
                 cdp.eval(f"localStorage.setItem('tv.drawings', {json.dumps(orig_draw_android)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.drawings' }}));")
             else:
@@ -3314,7 +3422,8 @@ def run_all(shots_dir=None):
         idx_tmp = tempfile.mkdtemp(prefix="tv_idx_srv_")
         idx_state = Path(idx_tmp) / "user_state.json"
         idx_cfg = Path(idx_tmp) / "state_file_cfg.json"
-        idx_httpd = _mtg_srv.MarketChartsServer(("127.0.0.1", 0), ROOT / "market_charts.html", _mtg_srv.StateStore(idx_state, default_path=idx_state), verbose=False, state_config_path=idx_cfg)
+        idx_lan_cfg = Path(idx_tmp) / "lan_sync.json"
+        idx_httpd = _mtg_srv.MarketChartsServer(("127.0.0.1", 0), ROOT / "market_charts.html", _mtg_srv.StateStore(idx_state, default_path=idx_state), verbose=False, state_config_path=idx_cfg, lan_sync_config_path=idx_lan_cfg, lan_sync_bind_host="127.0.0.1", lan_sync_auto_start=False)
         idx_port = idx_httpd.bound_port
         idx_thread = _th.Thread(target=idx_httpd.serve_forever, daemon=True)
         idx_thread.start()
@@ -3790,6 +3899,29 @@ def run_all(shots_dir=None):
             cdp.eval("document.getElementById('state-srv-reset-btn')?.click()")
             wait_for(cdp, "window.__mtgLinkedFileState()?.serverStateIsCustom === false", 10, "Desktop server reset to default state file")
             results["option_c_synced_file"] = "PASS"
+
+            # 8s. Option B: Desktop LAN Sync enable -> real Android HTTP push -> Desktop pulls live -> disable
+            cdp.eval("document.getElementById('state-lan-enable')?.click()")
+            wait_for(cdp, "window.__mtgLanSyncState()?.desktopLanInfo?.running === true && Boolean(window.__mtgLanSyncState()?.desktopLanInfo?.token)", 10, "Desktop enable LAN Sync")
+            time.sleep(0.2)
+            lan_desk = cdp.eval("window.__mtgLanSyncState().desktopLanInfo")
+            assert lan_desk["running"] and lan_desk["port"] > 0 and lan_desk["pairCode"].startswith("mtg-sync://pair?"), f"Desktop LAN Sync enable failed: {lan_desk}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "33_desktop_lan_sync_pop.png")
+            # Simulate Android pushing a scaleMode change directly to Desktop's live LAN Sync HTTP listener!
+            lan_push_req = urllib.request.Request(
+                f"http://127.0.0.1:{lan_desk['port']}/sync/state",
+                data=json.dumps({"patch": {"tv.scaleMode": "linear"}}).encode("utf-8"),
+                headers={"Authorization": f"Bearer {lan_desk['token']}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(lan_push_req, timeout=5) as resp:
+                assert resp.status == 200
+            cdp.eval("document.getElementById('state-srv-sync-btn')?.click()")
+            wait_for(cdp, "document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'linear'", 10, "Desktop receives Android LAN push")
+            cdp.eval("document.getElementById('state-lan-disable')?.click()")
+            wait_for(cdp, "window.__mtgLanSyncState()?.desktopLanInfo?.running === false", 10, "Desktop disable LAN Sync")
+            results["option_b_lan_sync"] = "PASS"
         finally:
             idx_httpd.shutdown()
             idx_httpd.server_close()
