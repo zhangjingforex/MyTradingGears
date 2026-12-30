@@ -1702,17 +1702,57 @@ def run_all(shots_dir=None):
         cdp.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
         bridge_init_id = cdp.call("Page.addScriptToEvaluateOnNewDocument", {
             "source": """
-              window.__ANDROID_CALLS = { alerts: [], guides: [], saves: [] };
+              window.__ANDROID_CALLS = { alerts: [], guides: [], saves: [], externalUrls: [] };
               window.__ANDROID_SAF = { linked: false, name: 'user_state.json', hasRead: true, hasWrite: true, content: '', writes: 0 };
               window.__ANDROID_LAN = { enabled: false, url: '', token: '', rev: 1, pushes: 0, remoteState: {}, updatedMs: Date.now() };
               window.__ANDROID_GH = { enabled: false, token: '', repo: 'octodroid/mytradinggears-sync', path: 'user_state.json', login: 'octodroid', sha: 'sha_1', etag: '"g1"', content: '', pushes: 0, lastSyncMs: Date.now() };
+              window.__ANDROID_UPD = { currentVersion: '1.0.45', currentCode: 45, latestVersion: '1.0.99', latestCode: 99, checks: 0, downloads: 0, installed: false, lastCheckedMs: Date.now() };
               const safReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidStateFileResult && window.__mtgOnAndroidStateFileResult(reqId, JSON.stringify(obj)), 10);
               const lanReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidLanSyncResult && window.__mtgOnAndroidLanSyncResult(reqId, JSON.stringify(obj)), 10);
               const ghReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidGitHubSyncResult && window.__mtgOnAndroidGitHubSyncResult(reqId, JSON.stringify(obj)), 10);
+              const updReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidUpdateResult && window.__mtgOnAndroidUpdateResult(reqId, JSON.stringify(obj)), 15);
               window.MyTradingGearsAndroid = {
                 syncNoteAlerts: (j) => window.__ANDROID_CALLS.alerts.push(JSON.parse(j)),
                 openGuide: (p) => window.__ANDROID_CALLS.guides.push(p),
+                openExternalUrl: (u) => window.__ANDROID_CALLS.externalUrls.push(u),
                 saveFile: (fn, mime, content, isB64) => window.__ANDROID_CALLS.saves.push({ fn, mime, isB64, len: (content || '').length }),
+                getAppVersionInfo: () => JSON.stringify({
+                  versionName: window.__ANDROID_UPD.currentVersion,
+                  versionCode: window.__ANDROID_UPD.currentCode,
+                  repo: 'zhangjingforex/MyTradingGears',
+                  canInstallPackages: true,
+                  lastCheckedMs: window.__ANDROID_UPD.lastCheckedMs,
+                }),
+                checkAppUpdate: (reqId) => {
+                  window.__ANDROID_UPD.checks++;
+                  updReply(reqId, {
+                    ok: true,
+                    currentVersion: window.__ANDROID_UPD.currentVersion,
+                    currentCode: window.__ANDROID_UPD.currentCode,
+                    latestVersion: window.__ANDROID_UPD.latestVersion,
+                    latestCode: window.__ANDROID_UPD.latestCode,
+                    tag: 'android-v' + window.__ANDROID_UPD.latestVersion,
+                    releaseName: 'MyTradingGears Android v' + window.__ANDROID_UPD.latestVersion,
+                    notes: 'Add in-app GitHub APK update check & installer\\n\\nCommit: abc1234\\nSHA-256: ' + 'a'.repeat(64),
+                    publishedAt: '2026-12-30T23:45:00Z',
+                    htmlUrl: 'https://github.com/zhangjingforex/MyTradingGears/releases/tag/android-v' + window.__ANDROID_UPD.latestVersion,
+                    apkName: 'MyTradingGears.apk',
+                    apkUrl: 'https://github.com/zhangjingforex/MyTradingGears/releases/download/android-v' + window.__ANDROID_UPD.latestVersion + '/MyTradingGears.apk',
+                    apkSize: 10485760,
+                    sha256: 'a'.repeat(64),
+                    updateAvailable: window.__ANDROID_UPD.latestCode > window.__ANDROID_UPD.currentCode,
+                    checkedAtMs: Date.now(),
+                  });
+                },
+                downloadAndInstallAppUpdate: (reqId, apkUrl, expectedSha256) => {
+                  window.__ANDROID_UPD.downloads++;
+                  setTimeout(() => window.__mtgOnAndroidUpdateProgress && window.__mtgOnAndroidUpdateProgress(reqId, 4194304, 10485760, 40), 15);
+                  setTimeout(() => {
+                    window.__mtgOnAndroidUpdateProgress && window.__mtgOnAndroidUpdateProgress(reqId, 10485760, 10485760, 100);
+                    window.__ANDROID_UPD.installed = true;
+                    updReply(reqId, { ok: true, launched: true, needsPermission: false, sizeBytes: 10485760 });
+                  }, 45);
+                },
                 getGitHubSyncConfig: () => JSON.stringify({
                   enabled: window.__ANDROID_GH.enabled,
                   configured: Boolean(window.__ANDROID_GH.token && window.__ANDROID_GH.repo),
@@ -2515,6 +2555,22 @@ def run_all(shots_dir=None):
             assert set(["gh_desk_1", "gh_desk_2", "gh_and_1"]).issubset(set(gh_merged["localIds"])) and set(["gh_desk_1", "gh_desk_2", "gh_and_1"]).issubset(set(gh_merged["repoIds"])), f"Android GitHub 3-way merge mismatch: {gh_merged}"
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Disconnect'))?.click()")
             wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === false", 8, "Android GitHub disconnect")
+            cdp.eval("document.getElementById('tv-sheet-close')?.click()")
+
+            # 12) Android In-App GitHub APK Update Check, Badge, Download Progress & Installer E2E
+            cdp.eval("document.getElementById('tv-nav-menu')?.click()")
+            time.sleep(0.15)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(r => r.textContent.includes('App Updates'))?.click()")
+            time.sleep(0.2)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Check for Update'))?.click()")
+            wait_for(cdp, "window.__mtgAppUpdateState()?.updateAvailable === true && window.__mtgAppUpdateState()?.latestVersion === '1.0.99' && !document.getElementById('tv-nav-menu-badge')?.hidden", 10, "Android GitHub APK update detected")
+            time.sleep(0.2)
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "22f_android_app_update_sheet.png")
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Download & Install'))?.click()")
+            wait_for(cdp, "window.__ANDROID_UPD.installed === true && window.__mtgAppUpdateState()?.downloading === false && window.__mtgAppUpdateState()?.dlPct === 100", 10, "Android APK download & installer launch")
+            upd_chk = cdp.eval("({ checks: window.__ANDROID_UPD.checks, downloads: window.__ANDROID_UPD.downloads, installed: window.__ANDROID_UPD.installed, st: window.__mtgAppUpdateState() })")
+            assert upd_chk["checks"] >= 1 and upd_chk["downloads"] == 1 and upd_chk["installed"] and "installer opened" in upd_chk["st"]["statusMsg"].lower(), f"Android App Update E2E failed: {upd_chk}"
             cdp.eval("document.getElementById('tv-sheet-close')?.click()")
 
             if orig_draw_android is not None:

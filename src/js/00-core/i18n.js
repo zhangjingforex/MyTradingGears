@@ -772,6 +772,14 @@
     "Rotate Token": "重置密钥",
     "Disable": "关闭",
     "Auto-Sync File (Drive / Syncthing)": "自动同步文件 (Drive / Syncthing)",
+    "App Updates": "应用更新",
+    "Check for Update": "检查更新",
+    "Checking\u2026": "正在检查…",
+    "Up to date": "已是最新版本",
+    "View Release on GitHub": "在 GitHub 查看发布详情",
+    "What's New": "更新内容",
+    "Downloading\u2026": "正在下载…",
+    "Download & Install": "下载并安装",
   };
 
   const ZH_RULES = [
@@ -905,7 +913,7 @@
     "sym-label", "live-label", "readout", "hint", "tz-meta", "sb-clock",
     "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-layer-lbl", "db-lock-lbl",
     "db-fs-val", "note-pop-meta", "note-fs-val", "note-pop-lock-lbl", "note-pop-alert-lbl", "note-al-title",
-    "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-draw-banner-txt", "tv-sheet-title",
+    "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-nav-menu-badge", "tv-draw-banner-txt", "tv-sheet-title",
     "tv-ov-av", "tv-ov-sym", "tv-ov-exch", "tv-ov-name", "tv-ov-px", "tv-ov-ccy", "tv-ov-status", "tv-ov-chg", "tv-ov-period", "tv-ov-ext", "tv-ov-loading", "tv-ov-full-top-lbl", "tv-ov-to-chart-lbl", "tv-ov-stats-title",
     "scan-match-badge", "scan-status-txt", "scan-refine-btn", "scan-wl-open-btn", "scan-wl-save-btn", "scan-chain-txt", "scan-expr-pill", "scan-c1-idx", "scan-win-lbl",
     "syminfo-ticker", "syminfo-badges", "syminfo-body", "syminfo-desc-text", "syminfo-open-base-btn", "syminfo-corr-base-btn",

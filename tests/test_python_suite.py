@@ -878,6 +878,21 @@ class TestAndroidAssetSync(unittest.TestCase):
             self.assertTrue((dest / "docs" / "guide" / "sample.png").is_file())
             self.assertFalse((dest / "docs" / "guide" / "ignore.txt").exists())
 
+    def test_android_updater_manifest_fileprovider_and_release_workflow(self):
+        manifest = (ROOT / "android" / "app" / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
+        self.assertIn("android.permission.REQUEST_INSTALL_PACKAGES", manifest)
+        self.assertIn("androidx.core.content.FileProvider", manifest)
+        self.assertIn("${applicationId}.fileprovider", manifest)
+        file_paths = (ROOT / "android" / "app" / "src" / "main" / "res" / "xml" / "file_paths.xml").read_text(encoding="utf-8")
+        self.assertIn('path="apk_updates/"', file_paths)
+        updater_kt = (ROOT / "android" / "app" / "src" / "main" / "java" / "com" / "mytradinggears" / "app" / "AppUpdateClient.kt").read_text(encoding="utf-8")
+        self.assertIn("releases/latest", updater_kt)
+        self.assertIn("SHA-256", updater_kt)
+        wf = (ROOT / ".github" / "workflows" / "android-apk.yml").read_text(encoding="utf-8")
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main'", wf)
+        self.assertIn("sha256sum dist-apk/MyTradingGears.apk", wf)
+        self.assertIn("gh release create", wf)
+
 
 class TestDataSyncAndCandleCacheApi(unittest.TestCase):
     def test_catalog_loader_includes_all_available_symbols(self):

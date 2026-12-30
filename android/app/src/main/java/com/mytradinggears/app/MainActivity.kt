@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Message
+import android.provider.Settings
 import android.util.Base64
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
@@ -28,12 +29,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -65,10 +68,12 @@ class MainActivity : AppCompatActivity() {
     private var pendingLinkedReqId: String? = null
     private var pendingLinkedCreateContent: String? = null
     private var pendingNoteTarget: NoteTarget? = null
+    private var pendingInstallApkPath: String? = null
     private var pageLoaded = false
     private var notifPermissionPrompted = false
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val stateFileExecutor = Executors.newSingleThreadExecutor()
+    private val updateExecutor = Executors.newSingleThreadExecutor()
 
     private val openFileLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -207,12 +212,27 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled gracefully by NoteAlertReceiver */ }
 
+    private val unknownSourcesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apkPath = pendingInstallApkPath
+        if (apkPath.isNullOrBlank()) return@registerForActivityResult
+        if (packageManager.canRequestPackageInstalls()) {
+            pendingInstallApkPath = null
+            val f = File(apkPath)
+            if (f.isFile) {
+                launchApkInstaller(f)
+            }
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
         NoteAlertScheduler.ensureChannel(this)
+        updateExecutor.execute { AppUpdateClient.cleanupCachedApks(applicationContext) }
         extractNoteTarget(intent)?.let { pendingNoteTarget = it }
 
         val root = FrameLayout(this).apply {
@@ -479,6 +499,7 @@ class MainActivity : AppCompatActivity() {
         filePathCallback = null
         ioExecutor.shutdown()
         stateFileExecutor.shutdown()
+        updateExecutor.shutdown()
         webView.destroy()
         super.onDestroy()
     }
@@ -510,6 +531,43 @@ class MainActivity : AppCompatActivity() {
             val js = "window.__mtgOnAndroidGitHubSyncResult && window.__mtgOnAndroidGitHubSyncResult(" +
                 "${JSONObject.quote(reqId)}, ${JSONObject.quote(jsonStr)});"
             webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun dispatchAppUpdateCallback(reqId: String, payload: JSONObject) {
+        val jsonStr = payload.toString()
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            val js = "window.__mtgOnAndroidUpdateResult && window.__mtgOnAndroidUpdateResult(" +
+                "${JSONObject.quote(reqId)}, ${JSONObject.quote(jsonStr)});"
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun dispatchAppUpdateProgress(reqId: String, downloaded: Long, total: Long, pct: Int) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed || !::webView.isInitialized) return@runOnUiThread
+            val js = "window.__mtgOnAndroidUpdateProgress && window.__mtgOnAndroidUpdateProgress(" +
+                "${JSONObject.quote(reqId)}, $downloaded, $total, $pct);"
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: File): Boolean {
+        return try {
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "${packageName}.fileprovider",
+                apkFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -765,6 +823,88 @@ class MainActivity : AppCompatActivity() {
             stateFileExecutor.execute {
                 val res = GitHubSyncClient.push(applicationContext, content, sha)
                 dispatchGitHubSyncCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun getAppVersionInfo(): String {
+            return AppUpdateClient.getVersionSummary(applicationContext).toString()
+        }
+
+        @JavascriptInterface
+        fun checkAppUpdate(reqId: String) {
+            val safeId = reqId.ifBlank { "upd_chk" }
+            updateExecutor.execute {
+                val res = AppUpdateClient.checkForUpdate(applicationContext)
+                dispatchAppUpdateCallback(safeId, res)
+            }
+        }
+
+        @JavascriptInterface
+        fun downloadAndInstallAppUpdate(reqId: String, apkUrl: String, expectedSha256: String) {
+            val safeId = reqId.ifBlank { "upd_dl" }
+            updateExecutor.execute {
+                val outcome = AppUpdateClient.downloadApk(
+                    applicationContext,
+                    apkUrl,
+                    expectedSha256
+                ) { downloaded, total, pct ->
+                    dispatchAppUpdateProgress(safeId, downloaded, total, pct)
+                }
+                if (!outcome.ok || outcome.apkFile == null) {
+                    dispatchAppUpdateCallback(
+                        safeId,
+                        JSONObject().put("ok", false).put("error", outcome.error.ifEmpty { "Download failed" })
+                    )
+                    return@execute
+                }
+                val apkFile = outcome.apkFile
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (!packageManager.canRequestPackageInstalls()) {
+                        pendingInstallApkPath = apkFile.absolutePath
+                        try {
+                            val permIntent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:$packageName")
+                            )
+                            unknownSourcesLauncher.launch(permIntent)
+                            dispatchAppUpdateCallback(
+                                safeId,
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("launched", false)
+                                    .put("needsPermission", true)
+                                    .put("sizeBytes", outcome.sizeBytes)
+                            )
+                        } catch (_: Exception) {
+                            pendingInstallApkPath = null
+                            dispatchAppUpdateCallback(
+                                safeId,
+                                JSONObject().put("ok", false).put("error", "Enable 'Install unknown apps' in Android Settings to install updates")
+                            )
+                        }
+                        return@runOnUiThread
+                    }
+                    val okLaunch = launchApkInstaller(apkFile)
+                    dispatchAppUpdateCallback(
+                        safeId,
+                        JSONObject()
+                            .put("ok", okLaunch)
+                            .put("launched", okLaunch)
+                            .put("needsPermission", false)
+                            .put("sizeBytes", outcome.sizeBytes)
+                            .put("error", if (okLaunch) "" else "Could not open Android package installer")
+                    )
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun openExternalUrl(url: String) {
+            val clean = url.trim()
+            if (clean.startsWith("https://")) {
+                runOnUiThread { openExternalUri(Uri.parse(clean)) }
             }
         }
     }

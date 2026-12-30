@@ -79,6 +79,7 @@
   const tvSheetBodyEl = document.getElementById("tv-sheet-body");
   const tvNavNlBadge = document.getElementById("tv-nav-nl-badge");
   const tvNavThBadge = document.getElementById("tv-nav-th-badge");
+  const tvNavMenuBadge = document.getElementById("tv-nav-menu-badge");
   const wlTvEditBtn = document.getElementById("wl-tv-edit-btn");
   const wlTvAddBtn = document.getElementById("wl-tv-add-btn");
   const symCloseBtn = document.getElementById("sym-close-btn");
@@ -195,6 +196,242 @@
       renderTvMenuView();
     }
   }
+
+  const ANDROID_UPD_AUTO_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
+  let appUpdateState = {
+    currentVersion: "",
+    currentCode: 0,
+    latestVersion: "",
+    releaseName: "",
+    notes: "",
+    publishedAt: "",
+    htmlUrl: "",
+    apkName: "",
+    apkUrl: "",
+    apkSize: 0,
+    sha256: "",
+    updateAvailable: false,
+    noReleases: false,
+    checkedAtMs: 0,
+    checking: false,
+    downloading: false,
+    dlPct: 0,
+    dlBytes: 0,
+    dlTotal: 0,
+    error: "",
+    statusMsg: "",
+  };
+  let _androidUpdReqSeq = 0;
+  const _androidUpdWaiters = new Map();
+
+  function hasAndroidAppUpdater() {
+    const br = getAndroidBridge();
+    return Boolean(
+      br &&
+      typeof br.getAppVersionInfo === "function" &&
+      typeof br.checkAppUpdate === "function" &&
+      typeof br.downloadAndInstallAppUpdate === "function"
+    );
+  }
+
+  function fmtUpdateBytes(n) {
+    const b = Number(n || 0);
+    if (!Number.isFinite(b) || b <= 0) return "";
+    if (b >= 1024 * 1024) return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(b / 1024))} KB`;
+  }
+
+  function syncAndroidUpdateBadge() {
+    if (!tvNavMenuBadge) return;
+    const avail = Boolean(hasAndroidAppUpdater() && appUpdateState.updateAvailable);
+    tvNavMenuBadge.textContent = "!";
+    tvNavMenuBadge.hidden = !avail;
+    tvNavMenuBadge.classList.toggle("due", avail);
+  }
+
+  function refreshAndroidUpdateUi() {
+    syncAndroidUpdateBadge();
+    if (!androidUiReady || !isAndroidApp()) return;
+    if (androidActiveTab === "menu") renderTvMenuView();
+    if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden && tvActiveSheet === "appupdate") {
+      renderTvSheet("appupdate");
+    }
+  }
+
+  window.__mtgOnAndroidUpdateResult = (reqId, jsonStr) => {
+    const entry = _androidUpdWaiters.get(reqId);
+    if (!entry) return;
+    _androidUpdWaiters.delete(reqId);
+    if (entry.timer) clearTimeout(entry.timer);
+    let parsed = { ok: false, error: "bad_response" };
+    try { parsed = JSON.parse(String(jsonStr || "{}")); } catch (_) {}
+    entry.resolve(parsed);
+  };
+
+  window.__mtgOnAndroidUpdateProgress = (_reqId, downloaded, total, pct) => {
+    appUpdateState.dlBytes = Number(downloaded || 0);
+    appUpdateState.dlTotal = Number(total || 0);
+    appUpdateState.dlPct = Number.isFinite(Number(pct)) ? Math.max(0, Math.min(100, Number(pct))) : 0;
+    const fill = document.getElementById("tv-upd-fill");
+    const txt = document.getElementById("tv-upd-prog-txt");
+    if (fill && appUpdateState.dlPct >= 0) {
+      fill.style.width = `${appUpdateState.dlPct}%`;
+    }
+    if (txt) {
+      const dlStr = fmtUpdateBytes(appUpdateState.dlBytes);
+      const totStr = fmtUpdateBytes(appUpdateState.dlTotal);
+      txt.textContent = totStr
+        ? `${t("Downloading\u2026")} ${appUpdateState.dlPct}% (${dlStr} / ${totStr})`
+        : `${t("Downloading\u2026")} ${dlStr}`;
+    }
+  };
+
+  function androidUpdateRequest(methodName, args = [], timeoutMs = 30000) {
+    return new Promise((resolve) => {
+      const br = getAndroidBridge();
+      if (!br || typeof br[methodName] !== "function") {
+        resolve({ ok: false, error: "bridge_unavailable" });
+        return;
+      }
+      const reqId = `upd_${Date.now()}_${++_androidUpdReqSeq}`;
+      const timer = timeoutMs > 0
+        ? setTimeout(() => {
+            if (_androidUpdWaiters.delete(reqId)) resolve({ ok: false, error: "Request timed out" });
+          }, timeoutMs)
+        : null;
+      _androidUpdWaiters.set(reqId, { resolve, timer });
+      try {
+        br[methodName](reqId, ...args);
+      } catch (err) {
+        if (_androidUpdWaiters.delete(reqId)) {
+          if (timer) clearTimeout(timer);
+          resolve({ ok: false, error: String((err && err.message) || "invoke_failed") });
+        }
+      }
+    });
+  }
+
+  function applyAppUpdateCheckPayload(res) {
+    if (!res || typeof res !== "object") return;
+    if (res.currentVersion) appUpdateState.currentVersion = String(res.currentVersion);
+    if (Number.isFinite(Number(res.currentCode))) appUpdateState.currentCode = Number(res.currentCode);
+    if (res.ok) {
+      appUpdateState.latestVersion = String(res.latestVersion || appUpdateState.currentVersion || "");
+      appUpdateState.releaseName = String(res.releaseName || "");
+      appUpdateState.notes = String(res.notes || "");
+      appUpdateState.publishedAt = String(res.publishedAt || "");
+      appUpdateState.htmlUrl = String(res.htmlUrl || "");
+      appUpdateState.apkName = String(res.apkName || "");
+      appUpdateState.apkUrl = String(res.apkUrl || "");
+      appUpdateState.apkSize = Number(res.apkSize || 0);
+      appUpdateState.sha256 = String(res.sha256 || "");
+      appUpdateState.updateAvailable = Boolean(res.updateAvailable);
+      appUpdateState.noReleases = Boolean(res.noReleases);
+      appUpdateState.checkedAtMs = Number(res.checkedAtMs || Date.now());
+      appUpdateState.error = "";
+    }
+  }
+
+  async function checkAndroidAppUpdate(opts = null) {
+    const silent = Boolean(opts && opts.silent);
+    if (!hasAndroidAppUpdater() || appUpdateState.checking || appUpdateState.downloading) return null;
+    appUpdateState.checking = true;
+    appUpdateState.error = "";
+    appUpdateState.statusMsg = "";
+    refreshAndroidUpdateUi();
+    try {
+      const res = await androidUpdateRequest("checkAppUpdate", [], 25000);
+      if (!res || !res.ok) {
+        appUpdateState.error = (res && res.error) || "Could not check GitHub for updates";
+        if (!silent) showToast(appUpdateState.error, "alert");
+        return res;
+      }
+      applyAppUpdateCheckPayload(res);
+      if (appUpdateState.updateAvailable) {
+        const msg = isZh()
+          ? `发现新版本 v${appUpdateState.latestVersion} — 请前往「菜单 → 应用更新」`
+          : `New app update v${appUpdateState.latestVersion} available \u2014 open Menu \u2192 App Updates`;
+        showToast(msg);
+      } else if (!silent) {
+        showToast(appUpdateState.noReleases
+          ? (isZh() ? "GitHub 暂无已发布的 APK 版本" : "No published APK release on GitHub yet")
+          : (isZh() ? `当前已是最新版本 (v${appUpdateState.currentVersion})` : `You're up to date (v${appUpdateState.currentVersion})`));
+      }
+      return res;
+    } finally {
+      appUpdateState.checking = false;
+      refreshAndroidUpdateUi();
+    }
+  }
+
+  async function startAndroidAppUpdateDownload() {
+    if (!hasAndroidAppUpdater() || appUpdateState.downloading) return null;
+    if (!appUpdateState.apkUrl) {
+      appUpdateState.error = "No downloadable APK asset found in latest release";
+      refreshAndroidUpdateUi();
+      return null;
+    }
+    appUpdateState.downloading = true;
+    appUpdateState.dlPct = 0;
+    appUpdateState.dlBytes = 0;
+    appUpdateState.dlTotal = appUpdateState.apkSize || 0;
+    appUpdateState.error = "";
+    appUpdateState.statusMsg = "";
+    refreshAndroidUpdateUi();
+    try {
+      const res = await androidUpdateRequest(
+        "downloadAndInstallAppUpdate",
+        [appUpdateState.apkUrl, appUpdateState.sha256 || ""],
+        180000
+      );
+      if (!res || !res.ok) {
+        appUpdateState.error = (res && res.error) || "APK download or install failed";
+        showToast(appUpdateState.error, "alert");
+        return res;
+      }
+      if (res.needsPermission) {
+        appUpdateState.statusMsg = isZh()
+          ? "请在系统设置中允许「安装未知应用」，返回后将自动开始安装。"
+          : "Allow 'Install unknown apps' for MyTradingGears — installation will start automatically when you return.";
+        showToast(appUpdateState.statusMsg);
+      } else if (res.launched) {
+        appUpdateState.statusMsg = isZh()
+          ? "已启动系统安装程序，请在弹窗中确认更新。"
+          : "Android installer opened — confirm to update in place (your data is preserved).";
+      }
+      return res;
+    } finally {
+      appUpdateState.downloading = false;
+      refreshAndroidUpdateUi();
+    }
+  }
+
+  function initAndroidAppUpdateOnBoot() {
+    if (!hasAndroidAppUpdater()) return;
+    try {
+      const br = getAndroidBridge();
+      const info = JSON.parse(String(br.getAppVersionInfo() || "{}"));
+      if (info && typeof info === "object") {
+        appUpdateState.currentVersion = String(info.versionName || "1.0.0");
+        appUpdateState.currentCode = Number(info.versionCode || 1);
+        appUpdateState.checkedAtMs = Number(info.lastCheckedMs || 0);
+        if (info.cached && typeof info.cached === "object") {
+          applyAppUpdateCheckPayload({ ok: true, ...info.cached });
+        }
+      }
+    } catch (_) {}
+    syncAndroidUpdateBadge();
+    const ageMs = Date.now() - (appUpdateState.checkedAtMs || 0);
+    if (!appUpdateState.checkedAtMs || ageMs > ANDROID_UPD_AUTO_INTERVAL_MS) {
+      setTimeout(() => {
+        if (!document.hidden && !appUpdateState.checking && !appUpdateState.downloading) {
+          checkAndroidAppUpdate({ silent: true });
+        }
+      }, 4000);
+    }
+  }
+
+  window.__mtgAppUpdateState = () => ({ ...appUpdateState });
 
   function syncAndroidNavBadges(noteCnt = null, noteDueCnt = null) {
     if (!androidUiReady || !isAndroidApp()) return;
@@ -791,6 +1028,114 @@
       return;
     }
 
+    if (kind === "appupdate") {
+      tvSheetTitleEl.textContent = t("App Updates");
+      const meta = document.createElement("div");
+      meta.className = "tv-sync-meta";
+      const curRow = document.createElement("div");
+      curRow.className = "mono";
+      const curVerTxt = appUpdateState.currentVersion ? `v${appUpdateState.currentVersion}` : "v1.0.0";
+      const buildTxt = appUpdateState.currentCode ? ` (build ${appUpdateState.currentCode})` : "";
+      curRow.textContent = (isZh() ? "当前版本：" : "Installed: ") + curVerTxt + buildTxt;
+      const latRow = document.createElement("div");
+      latRow.className = "tv-sync-meta-sub";
+      if (appUpdateState.checking) {
+        latRow.textContent = t("Checking\u2026");
+      } else if (appUpdateState.updateAvailable && appUpdateState.latestVersion) {
+        const sz = fmtUpdateBytes(appUpdateState.apkSize);
+        const dt = appUpdateState.publishedAt ? appUpdateState.publishedAt.slice(0, 10) : "";
+        const extra = [sz, dt].filter(Boolean).join(" \u00b7 ");
+        latRow.textContent = (isZh() ? `GitHub 最新版本：v${appUpdateState.latestVersion}` : `Latest on GitHub: v${appUpdateState.latestVersion}`) + (extra ? ` (${extra})` : "");
+      } else if (appUpdateState.checkedAtMs > 0) {
+        const tm = new Date(appUpdateState.checkedAtMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        latRow.textContent = appUpdateState.noReleases
+          ? (isZh() ? `GitHub 暂无已发布版本 · ${tm}` : `No GitHub release published yet \u00b7 ${tm}`)
+          : `${t("Up to date")} \u00b7 ${tm}`;
+      } else {
+        latRow.textContent = isZh() ? "点击下方检查 GitHub 是否有新版本 APK" : "Tap Check for Update to query GitHub Releases";
+      }
+      meta.append(curRow, latRow);
+      tvSheetBodyEl.appendChild(meta);
+
+      if (appUpdateState.notes && (appUpdateState.updateAvailable || appUpdateState.latestVersion)) {
+        const secLbl = document.createElement("div");
+        secLbl.className = "tv-sh-lbl";
+        secLbl.textContent = t("What's New");
+        const notesBox = document.createElement("div");
+        notesBox.className = "tv-upd-notes";
+        notesBox.textContent = appUpdateState.notes;
+        tvSheetBodyEl.append(secLbl, notesBox);
+      }
+
+      if (appUpdateState.downloading) {
+        const progWrap = document.createElement("div");
+        progWrap.className = "tv-upd-prog";
+        const bar = document.createElement("div");
+        bar.className = "tv-upd-bar";
+        const fill = document.createElement("div");
+        fill.className = "tv-upd-fill";
+        fill.id = "tv-upd-fill";
+        fill.style.width = `${appUpdateState.dlPct}%`;
+        bar.appendChild(fill);
+        const pTxt = document.createElement("div");
+        pTxt.className = "tv-upd-prog-txt mono";
+        pTxt.id = "tv-upd-prog-txt";
+        const dlStr = fmtUpdateBytes(appUpdateState.dlBytes);
+        const totStr = fmtUpdateBytes(appUpdateState.dlTotal);
+        pTxt.textContent = totStr
+          ? `${t("Downloading\u2026")} ${appUpdateState.dlPct}% (${dlStr || "0 KB"} / ${totStr})`
+          : t("Downloading\u2026");
+        progWrap.append(bar, pTxt);
+        tvSheetBodyEl.appendChild(progWrap);
+      }
+
+      if (appUpdateState.error) {
+        const errEl = document.createElement("div");
+        errEl.className = "tv-lan-err";
+        errEl.textContent = appUpdateState.error;
+        tvSheetBodyEl.appendChild(errEl);
+      } else if (appUpdateState.statusMsg) {
+        const msgEl = document.createElement("div");
+        msgEl.className = "tv-sync-desc";
+        msgEl.textContent = appUpdateState.statusMsg;
+        tvSheetBodyEl.appendChild(msgEl);
+      }
+
+      const list = document.createElement("div");
+      list.className = "tv-sh-list";
+      if (appUpdateState.updateAvailable && appUpdateState.apkUrl) {
+        const dlLabel = appUpdateState.downloading
+          ? t("Downloading\u2026")
+          : (isZh() ? `下载并安装 v${appUpdateState.latestVersion}` : `Download & Install v${appUpdateState.latestVersion}`);
+        const dlRow = makeSheetListRow(dlLabel, appUpdateState.downloading ? `${appUpdateState.dlPct}%` : "\u2193", true, () => {
+          if (!appUpdateState.downloading) startAndroidAppUpdateDownload();
+        });
+        if (appUpdateState.downloading) dlRow.disabled = true;
+        list.appendChild(dlRow);
+      }
+      const chkRow = makeSheetListRow(
+        appUpdateState.checking ? "Checking\u2026" : "Check for Update",
+        "\u21bb",
+        !appUpdateState.updateAvailable && !appUpdateState.checking,
+        () => {
+          if (!appUpdateState.checking && !appUpdateState.downloading) {
+            checkAndroidAppUpdate({ silent: false });
+          }
+        }
+      );
+      if (appUpdateState.checking || appUpdateState.downloading) chkRow.disabled = true;
+      list.appendChild(chkRow);
+      if (appUpdateState.htmlUrl) {
+        list.appendChild(makeSheetListRow("View Release on GitHub", "\u2197", false, () => {
+          const br = getAndroidBridge();
+          if (br && typeof br.openExternalUrl === "function") br.openExternalUrl(appUpdateState.htmlUrl);
+          else window.open(appUpdateState.htmlUrl, "_blank", "noopener,noreferrer");
+        }));
+      }
+      tvSheetBodyEl.appendChild(list);
+      return;
+    }
+
     if (kind === "more") {
       tvSheetTitleEl.textContent = t("Chart Actions");
       const secStyle = makeSheetSection("Chart Type");
@@ -972,7 +1317,7 @@
     );
     addSection("Data & Backup", dataRows);
 
-    addSection("Preferences & Help", [
+    const prefRows = [
       {
         label: "Intraday Overview on Tap",
         val: androidOverviewOnTap ? "ON" : "OFF",
@@ -991,7 +1336,24 @@
       },
       { label: "Language", val: isZh() ? "\u7b80\u4f53\u4e2d\u6587" : "English", on: true, onClick: () => { setUiLang(isZh() ? "en" : "zh", true); syncAndroidLangUi(); } },
       { label: "User Guide", val: "\u203a", onClick: () => { if (typeof openUserGuide === "function") openUserGuide(); } },
-    ]);
+    ];
+    if (hasAndroidAppUpdater()) {
+      const updVal = appUpdateState.updateAvailable && appUpdateState.latestVersion
+        ? `Update v${appUpdateState.latestVersion}`
+        : (appUpdateState.currentVersion ? `v${appUpdateState.currentVersion}` : "Check");
+      prefRows.push({
+        label: "App Updates",
+        val: updVal,
+        on: Boolean(appUpdateState.updateAvailable),
+        onClick: () => {
+          openTvSheet("appupdate");
+          if (!appUpdateState.checkedAtMs && !appUpdateState.checking) {
+            checkAndroidAppUpdate({ silent: true });
+          }
+        },
+      });
+    }
+    addSection("Preferences & Help", prefRows);
   }
 
   function refreshAndroidSyncFileUi() {
@@ -1172,6 +1534,7 @@
       }
       syncAndroidLangUi();
       syncAndroidNavBadges();
+      initAndroidAppUpdateOnBoot();
       setAndroidTab("wl");
     }
   }

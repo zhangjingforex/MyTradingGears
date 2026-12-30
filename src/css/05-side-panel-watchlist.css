@@ -306,6 +306,42 @@
     color: var(--down);
     padding: 4px 2px;
   }
+  .tv-upd-notes {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 132px;
+    overflow-y: auto;
+  }
+  .tv-upd-prog {
+    margin-bottom: 10px;
+  }
+  .tv-upd-bar {
+    width: 100%;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    overflow: hidden;
+  }
+  .tv-upd-fill {
+    height: 100%;
+    width: 0%;
+    background: #0284c7;
+    transition: width 120ms linear;
+  }
+  .tv-upd-prog-txt {
+    margin-top: 4px;
+    font-size: 11px;
+    color: var(--muted);
+  }
   .state-btn-dot {
     position: absolute;
     top: 4px;

@@ -110,6 +110,7 @@ jobs:
           fi
 
       - name: Stage APK outputs & verify signing certificate
+        id: stage
         shell: bash
         run: |
           mkdir -p dist-apk
@@ -121,6 +122,9 @@ jobs:
             cp android/app/build/outputs/apk/debug/app-debug.apk "dist-apk/MyTradingGears.apk"
           fi
           ls -lh dist-apk/
+          APK_SHA256=$(sha256sum dist-apk/MyTradingGears.apk | awk '{print $1}')
+          echo "sha256=${APK_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "SHA256(MyTradingGears.apk): ${APK_SHA256}"
           keytool -printcert -jarfile dist-apk/MyTradingGears.apk | grep -E "Owner:|Valid from:|SHA256:" || true
 
       - name: Upload APK artifact
@@ -130,17 +134,20 @@ jobs:
           path: dist-apk/*.apk
           retention-days: 90
 
-      - name: Publish GitHub Release (on tag or manual trigger)
-        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.create_release) || github.event_name == 'release' }}
+      - name: Publish GitHub Release (push to main, release, or manual trigger)
+        if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.create_release) || github.event_name == 'release' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          APK_SHA256: ${{ steps.stage.outputs.sha256 }}
         run: |
           TAG="android-v${{ steps.ver.outputs.name }}"
+          COMMIT_MSG="$(git log -1 --pretty=%s 2>/dev/null || echo 'Latest update')"
+          NOTES=$(printf "%s\n\nCommit: %s\nSHA-256: %s\n\nDownload **MyTradingGears.apk** (or update in-app via Menu -> App Updates)." "$COMMIT_MSG" "${GITHUB_SHA::7}" "$APK_SHA256")
           if [ "${{ github.event_name }}" = "release" ]; then
             gh release upload "${{ github.ref_name }}" dist-apk/*.apk --clobber
           else
             gh release create "$TAG" dist-apk/*.apk \
               --title "MyTradingGears Android v${{ steps.ver.outputs.name }}" \
-              --notes "Automated Android APK build for MyTradingGears (commit ${GITHUB_SHA::7}). Download **MyTradingGears.apk** and install on Android 8.0+ (enable 'Install unknown apps' if prompted)." \
+              --notes "$NOTES" \
               --latest || gh release upload "$TAG" dist-apk/*.apk --clobber
           fi

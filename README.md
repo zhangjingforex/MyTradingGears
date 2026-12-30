@@ -44,6 +44,7 @@ The main artifact, `market_charts.html`, runs directly from `file://` in any des
   - **GitHub Sync (Repository + PAT):** Auto-syncs `user_state.json` across Desktop, Android, and standalone `file://` browsers via a user-specified GitHub repository (`owner/repo` or `repo-name`) and Personal Access Token (PAT) using the GitHub Contents API, conditional `ETag` polling (`304 Not Modified`), 1-paste pairing codes (`mtg-gh://pair?…`), and 3-way conflict-safe merging.
   - **LAN / Direct Sync (Android):** Opt-in token-authenticated sync listener (`py/lan_sync.py`, port `8766`) over local Wi-Fi, Tailscale, or USB `adb reverse` with 1-paste pairing codes (`mtg-sync://pair?…`).
   - **Cross-Device Synced File (Drive / Syncthing):** Link a shared `user_state.json` via Desktop file path / File System Access API and Android persistent Storage Access Framework URI, plus manual Export/Import.
+  - **Android In-App Updates:** Every push to `main` publishes a signed GitHub Release (`MyTradingGears.apk` + SHA-256). Check and install updates in place from Android **Menu → App Updates** (with automatic SHA-256 integrity verification and live download progress).
   - Or run the optional local server (`serve_market_charts.py`) to auto-save directly to `user_state.json` on disk.
 
 ---
