@@ -2,46 +2,47 @@ package com.mytradinggears.app
 
 import android.content.Context
 import android.net.Uri
-import org.json.JSONArray
+import android.util.Base64
 import org.json.JSONObject
-import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.ProtocolException
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 
 /**
- * Native Android private GitHub Gist bidirectional sync client (Option A).
+ * Native Android GitHub Repository bidirectional sync client.
  *
- * Syncs ONLY user_state.json (`mytradinggears_user_state.json`) inside a secret
- * (`public: false`) GitHub Gist over HTTPS. Historical market candle data is
- * never uploaded or synced. Uses ETag / If-None-Match conditional polling so
- * idle polls returning 304 Not Modified cost zero GitHub API rate limit.
+ * Syncs ONLY `user_state.json` to a user-specified GitHub repository over HTTPS
+ * using the GitHub Contents API (`GET`/`PUT /repos/{owner}/{repo}/contents/{path}`)
+ * and a Personal Access Token (PAT). Historical market candle data is never
+ * uploaded or synced. Uses `ETag` / `If-None-Match` conditional polling so idle
+ * polls returning `304 Not Modified` cost zero GitHub API rate limit.
  */
 object GitHubSyncClient {
     private const val PREFS_NAME = "mtg_github_sync"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_TOKEN = "token"
-    private const val KEY_GIST_ID = "gist_id"
-    private const val KEY_FILENAME = "filename"
+    private const val KEY_REPO = "repo"
+    private const val KEY_PATH = "path"
     private const val KEY_LOGIN = "login"
+    private const val KEY_SHA = "sha"
     private const val KEY_ETAG = "etag"
     private const val KEY_LAST_SYNC_MS = "last_sync_ms"
 
     private const val API_BASE = "https://api.github.com"
-    private const val GIST_FILENAME = "mytradinggears_user_state.json"
-    private const val GIST_DESCRIPTION = "MyTradingGears Sync State (auto-managed)"
+    private const val DEFAULT_PATH = "user_state.json"
     private const val MAX_RESP_BYTES = 16 * 1024 * 1024 // 16 MiB
     private const val CONNECT_TIMEOUT_MS = 8000
     private const val READ_TIMEOUT_MS = 18000
-    private val GIST_ID_RE = Regex("^[A-Fa-f0-9]{16,64}$")
-    private val GIST_URL_ID_RE = Regex("([A-Fa-f0-9]{20,64})(?:[/?#]|$)")
+
+    private val OWNER_RE = Regex("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+    private val REPO_RE = Regex("^[A-Za-z0-9._-]{1,100}$")
+    private val REPO_URL_RE = Regex(
+        "^(?:https?://(?:www\\.)?github\\.com/|git@github\\.com:)([^/?#\\s]+)/([^/?#\\s]+)",
+        RegexOption.IGNORE_CASE
+    )
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -62,22 +63,77 @@ object GitHubSyncClient {
             h.endsWith(".githubusercontent.com")
     }
 
+    private fun encSeg(seg: String): String = URLEncoder.encode(seg, "UTF-8").replace("+", "%20")
+
+    private fun contentsApiPath(repoFull: String, filePath: String): String {
+        val parts = repoFull.split("/", limit = 2)
+        val owner = encSeg(parts[0])
+        val repo = encSeg(parts[1])
+        val encPath = filePath.trim('/').split('/').filter { it.isNotEmpty() }.joinToString("/") { encSeg(it) }
+        return "/repos/$owner/$repo/contents/$encPath"
+    }
+
+    private fun decodeBase64Utf8(rawB64: String): String {
+        val cleaned = rawB64.replace(Regex("\\s+"), "")
+        if (cleaned.isEmpty()) return ""
+        return String(Base64.decode(cleaned, Base64.DEFAULT), Charsets.UTF_8)
+    }
+
+    private data class ParsedRepo(val owner: String, val repo: String, val error: String)
+
+    private fun parseRepoInput(rawRepo: String): ParsedRepo {
+        val s = rawRepo.trim()
+        if (s.isEmpty()) {
+            return ParsedRepo("", "", "Please enter a GitHub repository name (e.g. owner/repo or repo-name)")
+        }
+        var owner: String
+        var repo: String
+        val m = REPO_URL_RE.find(s)
+        if (m != null) {
+            owner = m.groupValues[1].trim()
+            repo = m.groupValues[2].trim()
+        } else {
+            val parts = s.trim('/').split('/').filter { it.isNotEmpty() }
+            when (parts.size) {
+                1 -> {
+                    owner = ""
+                    repo = parts[0]
+                }
+                2 -> {
+                    owner = parts[0]
+                    repo = parts[1]
+                }
+                else -> return ParsedRepo("", "", "Invalid repository format (use owner/repo or repo-name)")
+            }
+        }
+        if (repo.endsWith(".git")) repo = repo.removeSuffix(".git")
+        if (owner.isNotEmpty() && !OWNER_RE.matches(owner)) {
+            return ParsedRepo("", "", "Invalid GitHub owner/username")
+        }
+        if (!REPO_RE.matches(repo) || repo == "." || repo == "..") {
+            return ParsedRepo("", "", "Invalid GitHub repository name")
+        }
+        return ParsedRepo(owner, repo, "")
+    }
+
     fun getConfig(context: Context): JSONObject {
         val p = prefs(context)
         val token = p.getString(KEY_TOKEN, "").orEmpty().trim()
-        val gistId = p.getString(KEY_GIST_ID, "").orEmpty().trim()
-        val filename = p.getString(KEY_FILENAME, GIST_FILENAME).orEmpty().ifBlank { GIST_FILENAME }
+        val repo = p.getString(KEY_REPO, "").orEmpty().trim()
+        val path = p.getString(KEY_PATH, DEFAULT_PATH).orEmpty().trim().trimStart('/').ifBlank { DEFAULT_PATH }
         val login = p.getString(KEY_LOGIN, "").orEmpty().trim()
+        val sha = p.getString(KEY_SHA, "").orEmpty().trim()
         val etag = p.getString(KEY_ETAG, "").orEmpty().trim()
-        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && gistId.isNotEmpty()
+        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && repo.isNotEmpty()
         return JSONObject()
             .put("enabled", enabled)
-            .put("configured", token.isNotEmpty() && gistId.isNotEmpty())
-            .put("gistId", gistId)
-            .put("gistUrl", if (gistId.isNotEmpty()) "https://gist.github.com/$gistId" else "")
-            .put("filename", filename)
+            .put("configured", token.isNotEmpty() && repo.isNotEmpty())
+            .put("repo", repo)
+            .put("repoUrl", if (repo.isNotEmpty()) "https://github.com/$repo" else "")
+            .put("path", path)
             .put("login", login)
             .put("tokenMask", maskToken(token))
+            .put("sha", sha)
             .put("etag", etag)
             .put("lastSyncMs", p.getLong(KEY_LAST_SYNC_MS, 0L))
     }
@@ -85,17 +141,23 @@ object GitHubSyncClient {
     fun getPairCode(context: Context): JSONObject {
         val p = prefs(context)
         val token = p.getString(KEY_TOKEN, "").orEmpty().trim()
-        val gistId = p.getString(KEY_GIST_ID, "").orEmpty().trim()
-        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && gistId.isNotEmpty()
+        val repo = p.getString(KEY_REPO, "").orEmpty().trim()
+        val path = p.getString(KEY_PATH, DEFAULT_PATH).orEmpty().trim().trimStart('/').ifBlank { DEFAULT_PATH }
+        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && repo.isNotEmpty()
         if (!enabled) {
             return JSONObject().put("ok", false).put("error", "GitHub Sync is not connected")
         }
         val encTok = URLEncoder.encode(token, "UTF-8")
-        val encGist = URLEncoder.encode(gistId, "UTF-8")
+        val encRepo = URLEncoder.encode(repo, "UTF-8")
+        var pair = "mtg-gh://pair?token=$encTok&repo=$encRepo"
+        if (path != DEFAULT_PATH) {
+            pair += "&path=${URLEncoder.encode(path, "UTF-8")}"
+        }
         return JSONObject()
             .put("ok", true)
-            .put("pairCode", "mtg-gh://pair?token=$encTok&gist=$encGist")
-            .put("gistId", gistId)
+            .put("pairCode", pair)
+            .put("repo", repo)
+            .put("path", path)
     }
 
     fun clearConfig(context: Context): JSONObject {
@@ -122,125 +184,6 @@ object GitHubSyncClient {
         return out.toByteArray()
     }
 
-    private fun readLineCrlf(input: InputStream): String? {
-        val buf = ByteArrayOutputStream()
-        var prevCr = false
-        while (true) {
-            val b = input.read()
-            if (b == -1) {
-                return if (buf.size() == 0) null else buf.toString("ISO-8859-1")
-            }
-            if (b == '\n'.code) {
-                val arr = buf.toByteArray()
-                val len = if (prevCr && arr.isNotEmpty()) arr.size - 1 else arr.size
-                return String(arr, 0, len, Charsets.ISO_8859_1)
-            }
-            prevCr = (b == '\r'.code)
-            buf.write(b)
-            if (buf.size() > 65536) throw IllegalStateException("HTTP header line too long")
-        }
-    }
-
-    private fun readExactBytes(input: InputStream, count: Int): ByteArray {
-        if (count > MAX_RESP_BYTES) throw IllegalStateException("Response too large")
-        val out = ByteArray(count)
-        var off = 0
-        while (off < count) {
-            val n = input.read(out, off, count - off)
-            if (n <= 0) break
-            off += n
-        }
-        return if (off == count) out else out.copyOf(off)
-    }
-
-    private fun readChunkedBody(input: InputStream): ByteArray {
-        val out = ByteArrayOutputStream()
-        while (true) {
-            val sizeLine = readLineCrlf(input)?.trim() ?: break
-            val semi = sizeLine.indexOf(';')
-            val hex = if (semi >= 0) sizeLine.substring(0, semi).trim() else sizeLine
-            if (hex.isEmpty()) continue
-            val chunkLen = hex.toInt(16)
-            if (chunkLen <= 0) {
-                while (true) {
-                    val tr = readLineCrlf(input)
-                    if (tr == null || tr.isEmpty()) break
-                }
-                break
-            }
-            if (out.size() + chunkLen > MAX_RESP_BYTES) throw IllegalStateException("Response too large")
-            out.write(readExactBytes(input, chunkLen))
-            readLineCrlf(input)
-        }
-        return out.toByteArray()
-    }
-
-    /** Verified-TLS fallback for PATCH in case a vendor HttpURLConnection rejects non-standard verbs. */
-    private fun doTlsPatchFallback(fullUrl: String, token: String, bodyBytes: ByteArray): GhResp {
-        val parsed = URL(fullUrl)
-        val host = parsed.host
-        val port = if (parsed.port > 0) parsed.port else 443
-        if (!parsed.protocol.equals("https", ignoreCase = true) || !isAllowedGitHubHost(host)) {
-            return GhResp(0, "", "", "Disallowed GitHub URL")
-        }
-        val pathWithQuery = buildString {
-            append(parsed.path.ifEmpty { "/" })
-            if (!parsed.query.isNullOrEmpty()) append('?').append(parsed.query)
-        }
-        val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-        val sock = factory.createSocket(host, port) as SSLSocket
-        sock.use { s ->
-            s.soTimeout = READ_TIMEOUT_MS
-            s.startHandshake()
-            if (!HttpsURLConnection.getDefaultHostnameVerifier().verify(host, s.session)) {
-                return GhResp(0, "", "", "TLS hostname verification failed")
-            }
-            val out = s.outputStream
-            val sb = StringBuilder()
-            sb.append("PATCH ").append(pathWithQuery).append(" HTTP/1.1\r\n")
-            sb.append("Host: ").append(host).append("\r\n")
-            sb.append("Authorization: Bearer ").append(token).append("\r\n")
-            sb.append("Accept: application/vnd.github+json\r\n")
-            sb.append("X-GitHub-Api-Version: 2022-11-28\r\n")
-            sb.append("User-Agent: MyTradingGears-Sync\r\n")
-            sb.append("Content-Type: application/json; charset=utf-8\r\n")
-            sb.append("Content-Length: ").append(bodyBytes.size).append("\r\n")
-            sb.append("Connection: close\r\n\r\n")
-            out.write(sb.toString().toByteArray(Charsets.ISO_8859_1))
-            out.write(bodyBytes)
-            out.flush()
-
-            val inp = BufferedInputStream(s.inputStream, 16384)
-            val statusLine = readLineCrlf(inp) ?: return GhResp(0, "", "", "Empty response from GitHub")
-            val code = statusLine.split(' ').getOrNull(1)?.toIntOrNull()
-                ?: return GhResp(0, "", "", "Malformed HTTP response")
-            var contentLen = -1
-            var isChunked = false
-            var respEtag = ""
-            while (true) {
-                val line = readLineCrlf(inp) ?: break
-                if (line.isEmpty()) break
-                val colon = line.indexOf(':')
-                if (colon > 0) {
-                    val k = line.substring(0, colon).trim().lowercase(Locale.US)
-                    val v = line.substring(colon + 1).trim()
-                    when (k) {
-                        "content-length" -> contentLen = v.toIntOrNull() ?: -1
-                        "transfer-encoding" -> if (v.lowercase(Locale.US).contains("chunked")) isChunked = true
-                        "etag" -> respEtag = v
-                    }
-                }
-            }
-            if (code == 204 || code == 304) return GhResp(code, "", respEtag)
-            val bytes = when {
-                isChunked -> readChunkedBody(inp)
-                contentLen >= 0 -> readExactBytes(inp, contentLen)
-                else -> readAllCapped(inp)
-            }
-            return GhResp(code, bytes.toString(Charsets.UTF_8), respEtag)
-        }
-    }
-
     private fun performRequest(
         method: String,
         pathOrUrl: String,
@@ -261,16 +204,7 @@ object GitHubSyncClient {
             }
             val conn = (parsed.openConnection() as HttpURLConnection)
             try {
-                try {
-                    conn.requestMethod = method
-                } catch (_: ProtocolException) {
-                    conn.disconnect()
-                    return if (method == "PATCH" && bodyBytes != null) {
-                        doTlsPatchFallback(targetUrl, token, bodyBytes)
-                    } else {
-                        GhResp(0, "", "", "Unsupported HTTP method $method")
-                    }
-                }
+                conn.requestMethod = method
                 conn.connectTimeout = CONNECT_TIMEOUT_MS
                 conn.readTimeout = READ_TIMEOUT_MS
                 conn.useCaches = false
@@ -318,107 +252,112 @@ object GitHubSyncClient {
         return GhResp(0, "", "", "Too many redirects from GitHub")
     }
 
-    private fun extractGistFileContent(
-        gistObj: JSONObject,
+    private fun decodeContentsObject(
+        obj: JSONObject,
         token: String,
-        preferredName: String
+        repoFull: String
     ): Pair<String, String> {
-        val files = gistObj.optJSONObject("files") ?: return Pair(preferredName, "")
-        var fname = preferredName
-        var fObj = files.optJSONObject(preferredName)
-        if (fObj == null) {
-            for (cand in listOf(GIST_FILENAME, "user_state.json")) {
-                val c = files.optJSONObject(cand)
-                if (c != null) {
-                    fObj = c
-                    fname = cand
-                    break
+        val sha = obj.optString("sha", "").trim()
+        val enc = obj.optString("encoding", "").trim().lowercase(Locale.US)
+        val rawC = obj.optString("content", "")
+        if (rawC.isNotEmpty() && enc == "base64") {
+            return Pair(sha, decodeBase64Utf8(rawC))
+        }
+        val size = obj.optLong("size", 0L)
+        if (size > 0L && sha.isNotEmpty()) {
+            val parts = repoFull.split("/", limit = 2)
+            val bResp = performRequest(
+                "GET",
+                "/repos/${encSeg(parts[0])}/${encSeg(parts[1])}/git/blobs/${encSeg(sha)}",
+                token
+            )
+            if (bResp.status == 200) {
+                try {
+                    val bObj = JSONObject(bResp.body)
+                    val bRaw = bObj.optString("content", "")
+                    if (bRaw.isNotEmpty()) return Pair(sha, decodeBase64Utf8(bRaw))
+                } catch (_: Exception) {
                 }
             }
         }
-        if (fObj == null) {
-            val keys = files.keys()
-            while (keys.hasNext()) {
-                val k = keys.next()
-                if (k.lowercase(Locale.US).endsWith(".json")) {
-                    val c = files.optJSONObject(k)
-                    if (c != null) {
-                        fObj = c
-                        fname = k
-                        break
-                    }
-                }
-            }
-        }
-        if (fObj == null) return Pair(preferredName, "")
-        val truncated = fObj.optBoolean("truncated", false)
-        val rawUrl = fObj.optString("raw_url", "").trim()
-        if (truncated && rawUrl.startsWith("https://")) {
-            val rawResp = performRequest("GET", rawUrl, token)
-            if (rawResp.status == 200) {
-                return Pair(fname, rawResp.body)
-            }
-        }
-        return Pair(fname, fObj.optString("content", ""))
+        return Pair(sha, rawC)
     }
 
-    private fun discoverExistingGist(token: String): Pair<String, String> {
-        val resp = performRequest("GET", "/gists?per_page=100", token)
-        if (resp.status != 200) return Pair("", GIST_FILENAME)
-        return try {
-            val arr = JSONArray(resp.body)
-            for (i in 0 until arr.length()) {
-                val g = arr.optJSONObject(i) ?: continue
-                val files = g.optJSONObject("files") ?: continue
-                if (files.has(GIST_FILENAME)) {
-                    return Pair(g.optString("id", "").trim(), GIST_FILENAME)
-                }
-                val desc = g.optString("description", "")
-                if (files.has("user_state.json") && desc.contains("MyTradingGears")) {
-                    return Pair(g.optString("id", "").trim(), "user_state.json")
-                }
+    private fun putRepoFile(
+        token: String,
+        repoFull: String,
+        filePath: String,
+        contentText: String,
+        sha: String,
+        message: String
+    ): JSONObject {
+        val b64 = Base64.encodeToString(contentText.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val reqObj = JSONObject()
+            .put("message", message)
+            .put("content", b64)
+        if (sha.isNotEmpty()) reqObj.put("sha", sha)
+        val resp = performRequest("PUT", contentsApiPath(repoFull, filePath), token, reqObj.toString())
+        if (resp.status !in 200..201) {
+            val msg = when (resp.status) {
+                0 -> resp.error.ifEmpty { "GitHub unreachable" }
+                401 -> "Invalid GitHub token"
+                403 -> "GitHub token needs Contents (Read and write) permission for $repoFull"
+                404 -> "Repository $repoFull not found or token lacks write permission"
+                409 -> "Remote repository changed concurrently"
+                else -> "GitHub push failed (HTTP ${resp.status})"
             }
-            Pair("", GIST_FILENAME)
+            return JSONObject()
+                .put("ok", false)
+                .put("status", resp.status)
+                .put("conflict", resp.status == 409)
+                .put("error", msg)
+        }
+        var newSha = sha
+        try {
+            val j = JSONObject(resp.body)
+            val cObj = j.optJSONObject("content")
+            if (cObj != null) {
+                val s = cObj.optString("sha", "").trim()
+                if (s.isNotEmpty()) newSha = s
+            }
         } catch (_: Exception) {
-            Pair("", GIST_FILENAME)
         }
-    }
-
-    private fun parseTokenAndGist(rawToken: String, rawGistId: String): Pair<String, String> {
-        var token = rawToken.trim()
-        var gistId = rawGistId.trim()
-        if (token.lowercase(Locale.US).startsWith("mtg-gh://")) {
-            try {
-                val uri = Uri.parse(token)
-                val pTok = uri.getQueryParameter("token").orEmpty().trim()
-                val pGist = (uri.getQueryParameter("gist") ?: uri.getQueryParameter("gistId")).orEmpty().trim()
-                if (pTok.isNotEmpty()) token = pTok
-                if (pGist.isNotEmpty() && gistId.isEmpty()) gistId = pGist
-            } catch (_: Exception) {
-            }
-        }
-        if (gistId.isNotEmpty() && !GIST_ID_RE.matches(gistId)) {
-            val m = GIST_URL_ID_RE.find(gistId)
-            if (m != null) gistId = m.groupValues[1]
-        }
-        return Pair(token, gistId)
+        return JSONObject()
+            .put("ok", true)
+            .put("status", resp.status)
+            .put("sha", newSha)
     }
 
     fun connect(
         context: Context,
         rawToken: String,
-        rawGistId: String,
+        rawRepo: String,
         initialContent: String
     ): JSONObject {
-        val (token, initialGistId) = parseTokenAndGist(rawToken, rawGistId)
+        var token = rawToken.trim()
+        var repoIn = rawRepo.trim()
+        var filePath = DEFAULT_PATH
+        if (token.lowercase(Locale.US).startsWith("mtg-gh://")) {
+            try {
+                val uri = Uri.parse(token)
+                val pTok = uri.getQueryParameter("token").orEmpty().trim()
+                val pRepo = uri.getQueryParameter("repo").orEmpty().trim()
+                val pPath = uri.getQueryParameter("path").orEmpty().trim().trimStart('/')
+                if (pTok.isNotEmpty()) token = pTok
+                if (pRepo.isNotEmpty() && repoIn.isEmpty()) repoIn = pRepo
+                if (pPath.isNotEmpty()) filePath = pPath
+            } catch (_: Exception) {
+            }
+        }
         if (token.length < 10) {
             return JSONObject().put("ok", false).put("error", "Please enter a valid GitHub Personal Access Token")
         }
-        if (initialGistId.isNotEmpty() && !GIST_ID_RE.matches(initialGistId)) {
-            return JSONObject().put("ok", false).put("error", "Invalid Gist ID (leave blank to auto-find or create one)")
+        val parsedRepo = parseRepoInput(repoIn)
+        if (parsedRepo.error.isNotEmpty()) {
+            return JSONObject().put("ok", false).put("error", parsedRepo.error)
         }
 
-        // Best-effort /user lookup (fine-grained PATs with Gists-only scope may return 403 here)
+        // Best-effort /user lookup (fine-grained repo PATs may return 403 here; only required if owner omitted)
         var login = ""
         val userResp = performRequest("GET", "/user", token)
         if (userResp.status == 0) {
@@ -434,78 +373,109 @@ object GitHubSyncClient {
             }
         }
 
-        var gistId = initialGistId
-        var filename = GIST_FILENAME
+        val owner = parsedRepo.owner.ifEmpty { login }
+        if (owner.isEmpty()) {
+            return JSONObject().put(
+                "ok",
+                false
+            ).put(
+                "error",
+                "Enter repository as owner/repo (e.g. username/my-repo) when using a fine-grained token"
+            )
+        }
+        val repoName = parsedRepo.repo
+        var repoFull = "$owner/$repoName"
+
+        // Verify repository access; if 404 and owned by authenticated user, try creating private repo
+        val rResp = performRequest("GET", "/repos/${encSeg(owner)}/${encSeg(repoName)}", token)
+        if (rResp.status == 0) {
+            return JSONObject().put("ok", false).put("error", rResp.error.ifEmpty { "Could not reach GitHub" })
+        }
+        if (rResp.status == 401) {
+            return JSONObject().put("ok", false).put("error", "Invalid GitHub token")
+        }
+        if (rResp.status == 404) {
+            if (login.isNotEmpty() && owner.equals(login, ignoreCase = true)) {
+                val createBody = JSONObject()
+                    .put("name", repoName)
+                    .put("private", true)
+                    .put("auto_init", false)
+                    .put("description", "MyTradingGears Sync State (user_state.json)")
+                    .toString()
+                val cResp = performRequest("POST", "/user/repos", token, createBody)
+                if (cResp.status !in 200..201) {
+                    return JSONObject().put("ok", false).put("status", cResp.status)
+                        .put("error", "Repository $repoFull not found (create it on GitHub first or grant repo access)")
+                }
+                try {
+                    val fn = JSONObject(cResp.body).optString("full_name", "").trim()
+                    if (fn.isNotEmpty()) repoFull = fn
+                } catch (_: Exception) {
+                }
+            } else {
+                return JSONObject().put("ok", false).put("status", 404)
+                    .put("error", "Repository $repoFull not found or token lacks access")
+            }
+        } else if (rResp.status != 200) {
+            val msg = if (rResp.status == 403) "Token lacks access to repository $repoFull"
+            else "Could not access repository $repoFull (HTTP ${rResp.status})"
+            return JSONObject().put("ok", false).put("status", rResp.status).put("error", msg)
+        } else {
+            try {
+                val fn = JSONObject(rResp.body).optString("full_name", "").trim()
+                if (fn.isNotEmpty()) repoFull = fn
+            } catch (_: Exception) {
+            }
+        }
+
+        // Check existing user_state.json in repo
+        val fResp = performRequest("GET", contentsApiPath(repoFull, filePath), token)
+        var sha = ""
         var etag = ""
         var content = ""
         var created = false
 
-        if (gistId.isEmpty()) {
-            val (foundId, foundName) = discoverExistingGist(token)
-            if (foundId.isNotEmpty()) {
-                gistId = foundId
-                filename = foundName
-            }
-        }
-
-        if (gistId.isNotEmpty()) {
-            val gResp = performRequest("GET", "/gists/${URLEncoder.encode(gistId, "UTF-8")}", token)
-            if (gResp.status == 401) {
-                return JSONObject().put("ok", false).put("error", "Invalid GitHub token")
-            }
-            if (gResp.status != 200) {
-                val msg = if (gResp.status == 0) gResp.error.ifEmpty { "Could not reach GitHub" }
-                else "Could not access Gist $gistId (HTTP ${gResp.status})"
-                return JSONObject().put("ok", false).put("status", gResp.status).put("error", msg)
-            }
-            etag = gResp.etag
-            try {
-                val gObj = JSONObject(gResp.body)
-                val (fn, txt) = extractGistFileContent(gObj, token, filename)
-                filename = fn
-                content = txt
-            } catch (_: Exception) {
-                return JSONObject().put("ok", false).put("error", "Invalid response from GitHub Gist")
-            }
-        } else {
-            val seedText = initialContent.ifBlank { "{\"version\":1,\"state\":{}}\n" }
-            val filesObj = JSONObject().put(GIST_FILENAME, JSONObject().put("content", seedText))
-            val reqBody = JSONObject()
-                .put("description", GIST_DESCRIPTION)
-                .put("public", false)
-                .put("files", filesObj)
-                .toString()
-            val cResp = performRequest("POST", "/gists", token, reqBody)
-            if (cResp.status !in 200..201) {
-                val msg = when (cResp.status) {
-                    0 -> cResp.error.ifEmpty { "Could not reach GitHub" }
-                    401 -> "Invalid GitHub token"
-                    403, 404, 422 -> "GitHub token needs Gists (Read and write) permission"
-                    else -> "GitHub API error (HTTP ${cResp.status})"
+        when (fResp.status) {
+            200 -> {
+                etag = fResp.etag
+                try {
+                    val fObj = JSONObject(fResp.body)
+                    val (s, txt) = decodeContentsObject(fObj, token, repoFull)
+                    sha = s
+                    content = txt
+                } catch (_: Exception) {
+                    return JSONObject().put("ok", false).put("error", "Could not decode $filePath from repository")
                 }
-                return JSONObject().put("ok", false).put("status", cResp.status).put("error", msg)
             }
-            etag = cResp.etag
-            try {
-                val createdObj = JSONObject(cResp.body)
-                gistId = createdObj.optString("id", "").trim()
-            } catch (_: Exception) {
+            404, 409 -> {
+                val seedText = initialContent.ifBlank { "{\"version\":1,\"state\":{}}\n" }
+                val putRes = putRepoFile(token, repoFull, filePath, seedText, "", "Initialize user_state.json (Android)")
+                if (!putRes.optBoolean("ok", false)) return putRes
+                sha = putRes.optString("sha", "")
+                etag = ""
+                content = seedText
+                created = true
             }
-            if (gistId.isEmpty()) {
-                return JSONObject().put("ok", false).put("error", "Unexpected response when creating Gist")
+            else -> {
+                val msg = when (fResp.status) {
+                    0 -> fResp.error.ifEmpty { "Could not reach GitHub" }
+                    401 -> "Invalid GitHub token"
+                    403 -> "GitHub token lacks repository Contents read permission"
+                    else -> "Could not read $filePath from $repoFull (HTTP ${fResp.status})"
+                }
+                return JSONObject().put("ok", false).put("status", fResp.status).put("error", msg)
             }
-            filename = GIST_FILENAME
-            content = seedText
-            created = true
         }
 
         val nowMs = System.currentTimeMillis()
+        val effectiveLogin = login.ifEmpty { owner }
         prefs(context).edit()
             .putBoolean(KEY_ENABLED, true)
             .putString(KEY_TOKEN, token)
-            .putString(KEY_GIST_ID, gistId)
-            .putString(KEY_FILENAME, filename)
-            .putString(KEY_LOGIN, login)
+            .putString(KEY_REPO, repoFull)
+            .putString(KEY_PATH, filePath)
+            .putString(KEY_LOGIN, effectiveLogin)
+            .putString(KEY_SHA, sha)
             .putString(KEY_ETAG, etag)
             .putLong(KEY_LAST_SYNC_MS, nowMs)
             .apply()
@@ -513,11 +483,12 @@ object GitHubSyncClient {
         return JSONObject()
             .put("ok", true)
             .put("created", created)
-            .put("gistId", gistId)
-            .put("gistUrl", "https://gist.github.com/$gistId")
-            .put("filename", filename)
-            .put("login", login)
+            .put("repo", repoFull)
+            .put("repoUrl", "https://github.com/$repoFull")
+            .put("path", filePath)
+            .put("login", effectiveLogin)
             .put("tokenMask", maskToken(token))
+            .put("sha", sha)
             .put("etag", etag)
             .put("content", content)
             .put("lastSyncMs", nowMs)
@@ -526,16 +497,17 @@ object GitHubSyncClient {
     fun pull(context: Context, useEtag: Boolean): JSONObject {
         val p = prefs(context)
         val token = p.getString(KEY_TOKEN, "").orEmpty().trim()
-        val gistId = p.getString(KEY_GIST_ID, "").orEmpty().trim()
-        val filename = p.getString(KEY_FILENAME, GIST_FILENAME).orEmpty().ifBlank { GIST_FILENAME }
+        val repoFull = p.getString(KEY_REPO, "").orEmpty().trim()
+        val filePath = p.getString(KEY_PATH, DEFAULT_PATH).orEmpty().trim().trimStart('/').ifBlank { DEFAULT_PATH }
+        val curSha = p.getString(KEY_SHA, "").orEmpty().trim()
         val curEtag = p.getString(KEY_ETAG, "").orEmpty().trim()
-        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && gistId.isNotEmpty()
+        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && repoFull.isNotEmpty()
         if (!enabled) {
             return JSONObject().put("ok", false).put("error", "not_enabled")
         }
         val resp = performRequest(
             "GET",
-            "/gists/${URLEncoder.encode(gistId, "UTF-8")}",
+            contentsApiPath(repoFull, filePath),
             token,
             etag = if (useEtag && curEtag.isNotEmpty()) curEtag else ""
         )
@@ -546,27 +518,44 @@ object GitHubSyncClient {
                 .put("ok", true)
                 .put("status", 304)
                 .put("notModified", true)
-                .put("gistId", gistId)
+                .put("notFound", false)
+                .put("repo", repoFull)
+                .put("path", filePath)
+                .put("sha", curSha)
                 .put("etag", curEtag)
+                .put("lastSyncMs", nowMs)
+        }
+        if (resp.status == 404 || resp.status == 409) {
+            val nowMs = System.currentTimeMillis()
+            p.edit().putString(KEY_SHA, "").putString(KEY_ETAG, "").putLong(KEY_LAST_SYNC_MS, nowMs).apply()
+            return JSONObject()
+                .put("ok", true)
+                .put("status", 404)
+                .put("notModified", false)
+                .put("notFound", true)
+                .put("repo", repoFull)
+                .put("path", filePath)
+                .put("sha", "")
+                .put("etag", "")
+                .put("content", "")
                 .put("lastSyncMs", nowMs)
         }
         if (resp.status != 200) {
             val msg = when (resp.status) {
                 0 -> resp.error.ifEmpty { "GitHub unreachable" }
                 401 -> "Invalid GitHub token"
-                403 -> "GitHub token lacks Gists permission"
-                404 -> "Synced Gist not found"
+                403 -> "GitHub token lacks repository Contents read permission"
                 else -> "GitHub sync error (HTTP ${resp.status})"
             }
             return JSONObject().put("ok", false).put("status", resp.status).put("error", msg)
         }
         return try {
-            val gObj = JSONObject(resp.body)
-            val (actualName, content) = extractGistFileContent(gObj, token, filename)
+            val fObj = JSONObject(resp.body)
+            val (sha, content) = decodeContentsObject(fObj, token, repoFull)
             val newEtag = resp.etag.ifEmpty { curEtag }
             val nowMs = System.currentTimeMillis()
             p.edit()
-                .putString(KEY_FILENAME, actualName)
+                .putString(KEY_SHA, sha)
                 .putString(KEY_ETAG, newEtag)
                 .putLong(KEY_LAST_SYNC_MS, nowMs)
                 .apply()
@@ -574,57 +563,43 @@ object GitHubSyncClient {
                 .put("ok", true)
                 .put("status", 200)
                 .put("notModified", false)
-                .put("gistId", gistId)
-                .put("filename", actualName)
-                .put("content", content)
+                .put("notFound", false)
+                .put("repo", repoFull)
+                .put("path", filePath)
+                .put("sha", sha)
                 .put("etag", newEtag)
+                .put("content", content)
                 .put("lastSyncMs", nowMs)
         } catch (_: Exception) {
-            JSONObject().put("ok", false).put("status", resp.status).put("error", "Invalid Gist JSON")
+            JSONObject().put("ok", false).put("status", resp.status).put("error", "Invalid GitHub file payload")
         }
     }
 
-    fun push(context: Context, content: String): JSONObject {
+    fun push(context: Context, content: String, shaOverride: String = ""): JSONObject {
         val p = prefs(context)
         val token = p.getString(KEY_TOKEN, "").orEmpty().trim()
-        val gistId = p.getString(KEY_GIST_ID, "").orEmpty().trim()
-        val filename = p.getString(KEY_FILENAME, GIST_FILENAME).orEmpty().ifBlank { GIST_FILENAME }
-        val curEtag = p.getString(KEY_ETAG, "").orEmpty().trim()
-        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && gistId.isNotEmpty()
+        val repoFull = p.getString(KEY_REPO, "").orEmpty().trim()
+        val filePath = p.getString(KEY_PATH, DEFAULT_PATH).orEmpty().trim().trimStart('/').ifBlank { DEFAULT_PATH }
+        val enabled = p.getBoolean(KEY_ENABLED, false) && token.isNotEmpty() && repoFull.isNotEmpty()
         if (!enabled) {
             return JSONObject().put("ok", false).put("error", "not_enabled")
         }
-        val reqBody = JSONObject()
-            .put("files", JSONObject().put(filename, JSONObject().put("content", content)))
-            .toString()
-        val resp = performRequest(
-            "PATCH",
-            "/gists/${URLEncoder.encode(gistId, "UTF-8")}",
-            token,
-            bodyJson = reqBody
-        )
-        if (resp.status != 200) {
-            val msg = when (resp.status) {
-                0 -> resp.error.ifEmpty { "GitHub unreachable" }
-                401 -> "Invalid GitHub token"
-                403 -> "GitHub token needs Gists write permission"
-                404 -> "Synced Gist not found or token lacks Gists write permission"
-                else -> "GitHub update failed (HTTP ${resp.status})"
-            }
-            return JSONObject().put("ok", false).put("status", resp.status).put("error", msg)
-        }
-        val newEtag = resp.etag.ifEmpty { curEtag }
+        val sha = shaOverride.trim().ifEmpty { p.getString(KEY_SHA, "").orEmpty().trim() }
+        val putRes = putRepoFile(token, repoFull, filePath, content, sha, "Sync user_state.json (Android)")
+        if (!putRes.optBoolean("ok", false)) return putRes
+        val newSha = putRes.optString("sha", sha)
         val nowMs = System.currentTimeMillis()
         p.edit()
-            .putString(KEY_ETAG, newEtag)
+            .putString(KEY_SHA, newSha)
+            .putString(KEY_ETAG, "")
             .putLong(KEY_LAST_SYNC_MS, nowMs)
             .apply()
         return JSONObject()
             .put("ok", true)
-            .put("status", 200)
-            .put("gistId", gistId)
-            .put("filename", filename)
-            .put("etag", newEtag)
+            .put("status", putRes.optInt("status", 200))
+            .put("repo", repoFull)
+            .put("path", filePath)
+            .put("sha", newSha)
             .put("lastSyncMs", nowMs)
     }
 }

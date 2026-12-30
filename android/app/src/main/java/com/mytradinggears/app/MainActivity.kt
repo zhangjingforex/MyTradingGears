@@ -742,10 +742,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun githubSyncConnect(reqId: String, token: String, gistId: String, initialContent: String) {
+        fun githubSyncConnect(reqId: String, token: String, repo: String, initialContent: String) {
             val safeId = reqId.ifBlank { "gh_connect" }
             stateFileExecutor.execute {
-                val res = GitHubSyncClient.connect(applicationContext, token, gistId, initialContent)
+                val res = GitHubSyncClient.connect(applicationContext, token, repo, initialContent)
                 dispatchGitHubSyncCallback(safeId, res)
             }
         }
@@ -760,10 +760,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
-        fun githubSyncPush(reqId: String, content: String) {
+        fun githubSyncPush(reqId: String, content: String, sha: String) {
             val safeId = reqId.ifBlank { "gh_push" }
             stateFileExecutor.execute {
-                val res = GitHubSyncClient.push(applicationContext, content)
+                val res = GitHubSyncClient.push(applicationContext, content, sha)
                 dispatchGitHubSyncCallback(safeId, res)
             }
         }

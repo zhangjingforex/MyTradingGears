@@ -1,20 +1,25 @@
-"""Private GitHub Gist bidirectional sync engine (Option A) for MyTradingGears.
+"""Private GitHub Repository bidirectional sync engine for MyTradingGears.
 
 Syncs ONLY `user_state.json` (watchlists, drawings, notes, alerts, trade history,
-and chart settings) via a single secret (`public: false`) GitHub Gist over HTTPS.
-Historical market candle data (`market_data_cache.sqlite`) is never synced.
+and chart settings) to a user-specified GitHub repository over HTTPS using the
+GitHub REST Contents API (`GET`/`PUT /repos/{owner}/{repo}/contents/{path}`)
+and a Personal Access Token (PAT). Historical market candle data
+(`market_data_cache.sqlite`) is never synced.
+
 Uses conditional `ETag` / `If-None-Match` polling (`304 Not Modified` uses zero
-GitHub API rate limit) and deterministic 3-way conflict-safe merging.
+GitHub API rate limit), handles >1 MB files via the Git Blobs API, handles
+concurrent `409 Conflict` pushes via automatic re-pull + retry, and uses
+deterministic 3-way conflict-safe merging.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 from pathlib import Path
 import platform
 import re
-import sys
 import threading
 import time
 from typing import Any
@@ -23,19 +28,19 @@ from urllib.parse import parse_qs, quote, urlparse
 import urllib.request
 
 from py.io_utils import write_bytes_atomic
-from py.state_schema import ALLOWED_STATE_KEYS, MERGEABLE_STATE_KEYS
+from py.state_schema import ALLOWED_STATE_KEYS
 
 GITHUB_API_BASE = "https://api.github.com"
-GIST_FILENAME = "mytradinggears_user_state.json"
-GIST_DESCRIPTION = "MyTradingGears Sync State (auto-managed)"
+DEFAULT_SYNC_PATH = "user_state.json"
 POLL_INTERVAL_SEC = 30.0
 DEBOUNCE_PUSH_SEC = 1.5
-_GIST_ID_RE = re.compile(r"^[A-Fa-f0-9]{16,64}$")
+_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+_REPO_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 _MERGEABLE_DICT_KEYS = frozenset({"tv.maPeriods", "tv.ind", "tv.paneFracs", "tv.paneMin", "tv.proj"})
 
 
 def default_github_sync_config_path() -> Path:
-  """Return per-user config file storing GitHub Gist sync credentials & state (0600 perms)."""
+  """Return per-user config file storing GitHub sync credentials & state (0600 perms)."""
   sys_name = platform.system()
   if sys_name == "Darwin":
     base = Path.home() / "Library" / "Application Support" / "MyTradingGears"
@@ -276,12 +281,44 @@ def merge_synced_states(
   return merged
 
 
-def build_github_pair_code(token: str, gist_id: str) -> str:
-  if not token:
+def parse_repo_input(raw_repo: str) -> tuple[str, str, str]:
+  """Parse `owner/repo`, `https://github.com/owner/repo(.git)`, or bare `repo-name`.
+
+  Returns `(owner, repo, error)`. `owner` may be empty when only a bare repo name
+  was provided (resolved against `GET /user` login).
+  """
+  s = str(raw_repo or "").strip()
+  if not s:
+    return "", "", "Please enter a GitHub repository name (e.g. owner/repo or repo-name)"
+  # Strip github.com URL prefix or git@github.com: prefix
+  m_url = re.match(r"^(?:https?://(?:www\.)?github\.com/|git@github\.com:)([^/?#\s]+)/([^/?#\s]+)", s, re.IGNORECASE)
+  if m_url:
+    owner = m_url.group(1).strip()
+    repo = m_url.group(2).strip()
+  else:
+    s = s.strip("/")
+    parts = [p for p in s.split("/") if p]
+    if len(parts) == 1:
+      owner, repo = "", parts[0]
+    elif len(parts) == 2:
+      owner, repo = parts[0], parts[1]
+    else:
+      return "", "", "Invalid repository format (use owner/repo or repo-name)"
+  if repo.endswith(".git"):
+    repo = repo[:-4]
+  if owner and not _OWNER_RE.match(owner):
+    return "", "", "Invalid GitHub owner/username"
+  if not _REPO_RE.match(repo) or repo in (".", ".."):
+    return "", "", "Invalid GitHub repository name"
+  return owner, repo, ""
+
+
+def build_github_pair_code(token: str, repo: str, path: str = DEFAULT_SYNC_PATH) -> str:
+  if not token or not repo:
     return ""
-  parts = [f"token={quote(token, safe='')}"]
-  if gist_id:
-    parts.append(f"gist={quote(gist_id, safe='')}")
+  parts = [f"token={quote(token, safe='')}", f"repo={quote(repo, safe='')}"]
+  if path and path != DEFAULT_SYNC_PATH:
+    parts.append(f"path={quote(path, safe='')}")
   return "mtg-gh://pair?" + "&".join(parts)
 
 
@@ -294,8 +331,15 @@ def mask_token(token: str) -> str:
   return f"{t[:4]}••••{t[-4:]}"
 
 
+def _decode_b64_utf8(b64_text: str) -> str:
+  cleaned = "".join(str(b64_text or "").split())
+  if not cleaned:
+    return ""
+  return base64.b64decode(cleaned.encode("ascii")).decode("utf-8", errors="replace")
+
+
 class GitHubSyncManager:
-  """Manages Desktop-side background & on-demand sync with a private GitHub Gist."""
+  """Manages Desktop-side background & on-demand sync with a GitHub repository."""
 
   def __init__(
       self,
@@ -316,9 +360,10 @@ class GitHubSyncManager:
     self._sync_lock = threading.Lock()
     self._enabled = False
     self._token = ""
-    self._gist_id = ""
-    self._filename = GIST_FILENAME
+    self._repo = ""  # normalized "owner/repo"
+    self._path = DEFAULT_SYNC_PATH
     self._login = ""
+    self._sha = ""
     self._etag = ""
     self._status = "off"  # "off" | "ok" | "offline" | "auth_err" | "err"
     self._last_sync_ms = 0
@@ -332,7 +377,7 @@ class GitHubSyncManager:
     self._bg_thread: threading.Thread | None = None
 
     self._load_config()
-    if auto_start and self._enabled and self._token and self._gist_id:
+    if auto_start and self._enabled and self._token and self._repo:
       self._start_bg_thread()
 
   def _load_config(self) -> None:
@@ -342,27 +387,32 @@ class GitHubSyncManager:
       raw = json.loads(self.config_path.read_text(encoding="utf-8"))
       if not isinstance(raw, dict):
         return
+      repo = str(raw.get("repo") or "").strip()
+      if not repo:
+        return
       self._enabled = bool(raw.get("enabled", False))
       self._token = str(raw.get("token") or "").strip()
-      self._gist_id = str(raw.get("gistId") or "").strip()
-      self._filename = str(raw.get("filename") or GIST_FILENAME).strip() or GIST_FILENAME
+      self._repo = repo
+      self._path = str(raw.get("path") or DEFAULT_SYNC_PATH).strip().lstrip("/") or DEFAULT_SYNC_PATH
       self._login = str(raw.get("login") or "").strip()
+      self._sha = str(raw.get("sha") or "").strip()
       self._etag = str(raw.get("etag") or "").strip()
       self._last_sync_ms = int(raw.get("lastSyncMs") or 0)
       self._last_action = str(raw.get("lastAction") or "")
-      if self._enabled and self._token and self._gist_id:
+      if self._enabled and self._token and self._repo:
         self._status = "ok"
     except Exception:
       pass
 
   def _save_config_locked(self) -> None:
     payload = {
-        "version": 1,
+        "version": 2,
         "enabled": self._enabled,
         "token": self._token,
-        "gistId": self._gist_id,
-        "filename": self._filename,
+        "repo": self._repo,
+        "path": self._path,
         "login": self._login,
+        "sha": self._sha,
         "etag": self._etag,
         "lastSyncMs": self._last_sync_ms,
         "lastAction": self._last_action,
@@ -430,356 +480,388 @@ class GitHubSyncManager:
         err_body = b""
       return int(exc.code), resp_hdrs, err_body
 
-  def _extract_gist_file_content(
-      self, gist_obj: dict[str, Any], token: str, preferred_name: str
-  ) -> tuple[str, str]:
-    """Return `(filename, content_text)` from a GitHub Gist response (handling >1MB truncated raw_url)."""
-    files = gist_obj.get("files")
-    if not isinstance(files, dict) or not files:
-      return preferred_name, ""
-    f_obj = files.get(preferred_name)
-    fname = preferred_name
-    if not isinstance(f_obj, dict):
-      for cand in (GIST_FILENAME, "user_state.json"):
-        if isinstance(files.get(cand), dict):
-          f_obj = files[cand]
-          fname = cand
-          break
-    if not isinstance(f_obj, dict):
-      for k, v in files.items():
-        if isinstance(v, dict) and str(k).lower().endswith(".json"):
-          f_obj = v
-          fname = str(k)
-          break
-    if not isinstance(f_obj, dict):
-      return preferred_name, ""
-    if f_obj.get("truncated") and f_obj.get("raw_url"):
-      st, _h, raw_b = self._gh_request("GET", str(f_obj["raw_url"]), token, timeout=20.0)
-      if st == 200:
-        return fname, raw_b.decode("utf-8", errors="replace")
-    return fname, str(f_obj.get("content") or "")
+  def _contents_api_path(self, repo_full: str, file_path: str) -> str:
+    owner, repo = repo_full.split("/", 1)
+    enc_path = "/".join(quote(seg, safe="") for seg in file_path.strip("/").split("/") if seg)
+    return f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/contents/{enc_path}"
 
-  def _discover_existing_gist(self, token: str) -> tuple[str, str]:
-    """Find an existing secret MyTradingGears sync Gist in the user's GitHub account."""
-    st, _h, body = self._gh_request("GET", "/gists?per_page=100", token, timeout=15.0)
-    if st != 200:
-      return "", GIST_FILENAME
-    try:
-      arr = json.loads(body.decode("utf-8", errors="replace"))
-    except Exception:
-      return "", GIST_FILENAME
-    if not isinstance(arr, list):
-      return "", GIST_FILENAME
-    for g in arr:
-      if not isinstance(g, dict):
-        continue
-      files = g.get("files")
-      if not isinstance(files, dict):
-        continue
-      if GIST_FILENAME in files:
-        return str(g.get("id") or ""), GIST_FILENAME
-      desc = str(g.get("description") or "")
-      if "user_state.json" in files and "MyTradingGears" in desc:
-        return str(g.get("id") or ""), "user_state.json"
-    return "", GIST_FILENAME
+  def _pull_file(
+      self, token: str, repo_full: str, file_path: str, etag: str = ""
+  ) -> tuple[int, str, str, str, str]:
+    """Pull file from repo via Contents API.
 
-  def _create_secret_gist(self, token: str, initial_state: dict[str, Any]) -> tuple[bool, str, str, str]:
-    """Create a new secret (`public: false`) Gist seeded with initial_state."""
-    payload_str = json.dumps(
-        {"version": 1, "updatedMs": int(time.time() * 1000), "state": initial_state},
-        indent=2,
-        ensure_ascii=False,
-        sort_keys=True,
-    ) + "\n"
+    Returns `(http_status, content_text, blob_sha, new_etag, error_msg)`.
+    For `404`/`409` (file missing or empty repo), returns `(404, "", "", "", "")`.
+    """
     st, hdrs, body = self._gh_request(
-        "POST",
-        "/gists",
-        token,
-        body={
-            "description": GIST_DESCRIPTION,
-            "public": False,
-            "files": {GIST_FILENAME: {"content": payload_str}},
-        },
-        timeout=20.0,
+        "GET", self._contents_api_path(repo_full, file_path), token, etag=etag, timeout=15.0
     )
-    if st in (200, 201):
-      try:
-        j = json.loads(body.decode("utf-8", errors="replace"))
-        gid = str(j.get("id") or "").strip()
-        if gid:
-          return True, gid, hdrs.get("etag", ""), ""
-      except Exception:
-        pass
-      return False, "", "", "Unexpected response from GitHub when creating Gist"
-    if st == 401:
-      return False, "", "", "Invalid GitHub token"
-    if st in (403, 404, 422):
-      return False, "", "", "GitHub token needs Gists (Read and write) permission"
-    return False, "", "", f"GitHub API error (HTTP {st})"
+    if st == 304:
+      return 304, "", "", hdrs.get("etag", "") or etag, ""
+    if st in (404, 409):
+      return 404, "", "", "", ""
+    if st != 200:
+      err = (
+          "Invalid GitHub token"
+          if st == 401
+          else ("GitHub token lacks repository Contents read permission" if st == 403 else f"GitHub sync error (HTTP {st})")
+      )
+      return st, "", "", "", err
+    new_etag = hdrs.get("etag", "")
+    try:
+      obj = json.loads(body.decode("utf-8", errors="replace"))
+      if not isinstance(obj, dict):
+        return 500, "", "", "", "Unexpected response from GitHub Contents API"
+      sha = str(obj.get("sha") or "").strip()
+      enc = str(obj.get("encoding") or "").strip().lower()
+      raw_c = str(obj.get("content") or "")
+      if raw_c and enc == "base64":
+        return 200, _decode_b64_utf8(raw_c), sha, new_etag, ""
+      # Files > 1 MB return empty content in Contents API; fetch full blob via Git Blobs API.
+      size = int(obj.get("size") or 0)
+      if size > 0 and sha:
+        owner, repo = repo_full.split("/", 1)
+        st_b, _hb, b_body = self._gh_request(
+            "GET",
+            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/git/blobs/{quote(sha, safe='')}",
+            token,
+            timeout=20.0,
+        )
+        if st_b == 200:
+          b_obj = json.loads(b_body.decode("utf-8", errors="replace"))
+          if isinstance(b_obj, dict) and b_obj.get("content"):
+            return 200, _decode_b64_utf8(str(b_obj["content"])), sha, new_etag, ""
+      return 200, raw_c, sha, new_etag, ""
+    except Exception as exc:
+      return 500, "", "", "", f"Could not decode GitHub file: {exc}"
 
-  def _push_gist(self, token: str, gist_id: str, filename: str, state: dict[str, Any]) -> tuple[bool, str, str, int]:
+  def _push_file(
+      self,
+      token: str,
+      repo_full: str,
+      file_path: str,
+      state: dict[str, Any],
+      sha: str = "",
+      message: str = "Sync user_state.json (Desktop)",
+  ) -> tuple[bool, str, str, int]:
+    """Create or update `file_path` in `repo_full`. Returns `(ok, new_sha, error, status)`."""
     payload_str = json.dumps(
         {"version": 1, "updatedMs": int(time.time() * 1000), "state": state},
         indent=2,
         ensure_ascii=False,
         sort_keys=True,
     ) + "\n"
-    st, hdrs, _body = self._gh_request(
-        "PATCH",
-        f"/gists/{quote(gist_id, safe='')}",
+    b64_content = base64.b64encode(payload_str.encode("utf-8")).decode("ascii")
+    body: dict[str, Any] = {"message": message, "content": b64_content}
+    if sha:
+      body["sha"] = sha
+    st, _hdrs, resp_body = self._gh_request(
+        "PUT",
+        self._contents_api_path(repo_full, file_path),
         token,
-        body={"files": {filename: {"content": payload_str}}},
+        body=body,
         timeout=20.0,
     )
-    if st == 200:
-      return True, hdrs.get("etag", ""), "", 200
+    if st in (200, 201):
+      new_sha = sha
+      try:
+        j = json.loads(resp_body.decode("utf-8", errors="replace"))
+        if isinstance(j, dict) and isinstance(j.get("content"), dict):
+          new_sha = str(j["content"].get("sha") or sha).strip()
+      except Exception:
+        pass
+      return True, new_sha, "", st
     if st == 401:
       return False, "", "Invalid GitHub token", 401
     if st == 403:
-      return False, "", "GitHub token needs Gists write permission", 403
+      return False, "", "GitHub token needs Contents (Read and write) permission for this repository", 403
     if st == 404:
-      return False, "", "Synced Gist not found or token lacks Gists write permission", 404
-    return False, "", f"GitHub update failed (HTTP {st})", st
+      return False, "", f"Repository {repo_full} not found or token lacks write permission", 404
+    if st == 409:
+      return False, "", "Remote repository changed concurrently", 409
+    return False, "", f"GitHub push failed (HTTP {st})", st
 
-  def connect(self, raw_token: str, raw_gist_id: str = "") -> dict[str, Any]:
+  def connect(self, raw_token: str, raw_repo: str = "", raw_path: str = DEFAULT_SYNC_PATH) -> dict[str, Any]:
     token = str(raw_token or "").strip()
-    gist_id = str(raw_gist_id or "").strip()
+    repo_in = str(raw_repo or "").strip()
+    file_path = str(raw_path or DEFAULT_SYNC_PATH).strip().lstrip("/") or DEFAULT_SYNC_PATH
     if token.lower().startswith("mtg-gh://"):
       try:
         parsed_p = urlparse(token)
         qs_p = parse_qs(parsed_p.query)
         p_tok = (qs_p.get("token", [""])[0] or "").strip()
-        p_gid = (qs_p.get("gist", [""])[0] or qs_p.get("gistId", [""])[0] or "").strip()
+        p_repo = (qs_p.get("repo", [""])[0] or "").strip()
+        p_path = (qs_p.get("path", [""])[0] or "").strip().lstrip("/")
         if p_tok:
           token = p_tok
-        if p_gid and not gist_id:
-          gist_id = p_gid
+        if p_repo and not repo_in:
+          repo_in = p_repo
+        if p_path:
+          file_path = p_path
       except Exception:
         pass
     if len(token) < 10:
       return {"ok": False, "error": "Please enter a valid GitHub Personal Access Token"}
-    if gist_id and not _GIST_ID_RE.match(gist_id):
-      # Also allow pasting a full Gist URL like https://gist.github.com/user/<id>
-      m = re.search(r"([A-Fa-f0-9]{20,64})(?:[/?#]|$)", gist_id)
-      if m:
-        gist_id = m.group(1)
-      else:
-        return {"ok": False, "error": "Invalid Gist ID (leave blank to auto-find or create one)"}
+    owner, repo_name, repo_err = parse_repo_input(repo_in)
+    if repo_err:
+      return {"ok": False, "error": repo_err}
 
-    # 1) Validate token & fetch login username (optional for fine-grained tokens without user:read -> fallback to /gists)
+    # Best-effort /user lookup (fine-grained repo PATs may return 403 on /user; required only if owner was omitted).
     login = ""
     try:
-      st_u, _h_u, b_u = self._gh_request("GET", "/user", token, timeout=12.0)
+      st_u, _hu, b_u = self._gh_request("GET", "/user", token, timeout=12.0)
       if st_u == 401:
         return {"ok": False, "error": "Invalid GitHub token"}
       if st_u == 200:
         try:
-          login = str(json.loads(b_u.decode("utf-8", errors="replace")).get("login") or "")
+          login = str(json.loads(b_u.decode("utf-8", errors="replace")).get("login") or "").strip()
         except Exception:
           pass
     except Exception as exc:
       return {"ok": False, "error": f"Could not reach GitHub: {exc}"}
 
-    filename = GIST_FILENAME
-    created_new = False
-    new_etag = ""
+    if not owner:
+      if login:
+        owner = login
+      else:
+        return {
+            "ok": False,
+            "error": "Enter repository as owner/repo (e.g. username/my-repo) when using a fine-grained token",
+        }
+    repo_full = f"{owner}/{repo_name}"
 
     with self._sync_lock:
-      snap = self.store.snapshot()
-      local_state = extract_persisted_state(snap.get("state") or {})
+      # Verify repository access; if 404 and owned by authenticated user, offer seamless private repo auto-creation.
       try:
-        if gist_id:
-          st_g, _h_g, b_g = self._gh_request("GET", f"/gists/{quote(gist_id, safe='')}", token, timeout=15.0)
-          if st_g == 401:
-            return {"ok": False, "error": "Invalid GitHub token"}
-          if st_g != 200:
-            return {"ok": False, "error": f"Could not access Gist {gist_id} (HTTP {st_g})"}
-          g_obj = json.loads(b_g.decode("utf-8", errors="replace"))
-          filename, _ = self._extract_gist_file_content(g_obj, token, GIST_FILENAME)
-        else:
-          found_id, found_name = self._discover_existing_gist(token)
-          if found_id:
-            gist_id = found_id
-            filename = found_name
+        st_r, _hr, b_r = self._gh_request(
+            "GET", f"/repos/{quote(owner, safe='')}/{quote(repo_name, safe='')}", token, timeout=15.0
+        )
+        if st_r == 401:
+          return {"ok": False, "error": "Invalid GitHub token"}
+        if st_r == 404:
+          # Try creating private repository if classic token has repo creation rights for the user
+          if login and owner.lower() == login.lower():
+            st_c, _hc, b_c = self._gh_request(
+                "POST",
+                "/user/repos",
+                token,
+                body={
+                    "name": repo_name,
+                    "private": True,
+                    "auto_init": False,
+                    "description": "MyTradingGears Sync State (user_state.json)",
+                },
+                timeout=15.0,
+            )
+            if st_c not in (200, 201):
+              return {
+                  "ok": False,
+                  "error": f"Repository {repo_full} not found (create it on GitHub first or grant repo access)",
+              }
+            try:
+              c_obj = json.loads(b_c.decode("utf-8", errors="replace"))
+              if isinstance(c_obj, dict) and c_obj.get("full_name"):
+                repo_full = str(c_obj["full_name"]).strip()
+            except Exception:
+              pass
           else:
-            ok_c, gid, et, err_c = self._create_secret_gist(token, local_state)
-            if not ok_c:
-              return {"ok": False, "error": err_c}
-            gist_id = gid
-            filename = GIST_FILENAME
-            new_etag = et
-            created_new = True
+            return {
+                "ok": False,
+                "error": f"Repository {repo_full} not found or token lacks access",
+            }
+        elif st_r != 200:
+          msg = (
+              f"Token lacks access to repository {repo_full}"
+              if st_r == 403
+              else f"Could not access repository {repo_full} (HTTP {st_r})"
+          )
+          return {"ok": False, "error": msg}
+        else:
+          try:
+            r_obj = json.loads(b_r.decode("utf-8", errors="replace"))
+            if isinstance(r_obj, dict) and r_obj.get("full_name"):
+              repo_full = str(r_obj["full_name"]).strip()
+          except Exception:
+            pass
       except Exception as exc:
         return {"ok": False, "error": f"Could not reach GitHub: {exc}"}
 
       with self._cfg_lock:
-        changed_gist = self._gist_id != gist_id
+        changed_target = (self._repo != repo_full) or (self._path != file_path)
         self._enabled = True
         self._token = token
-        self._gist_id = gist_id
-        self._filename = filename
-        self._login = login
-        self._etag = new_etag if created_new else ""
+        self._repo = repo_full
+        self._path = file_path
+        self._login = login or owner
+        self._etag = ""
+        if changed_target:
+          self._sha = ""
+          self._save_base_state(None)
         self._status = "ok"
         self._last_error = ""
-        if created_new:
-          self._last_sync_ms = int(time.time() * 1000)
-          self._last_action = "created"
-          self._save_base_state(local_state)
-        elif changed_gist:
-          self._save_base_state(None)
         self._save_config_locked()
 
     self._start_bg_thread()
-    if created_new:
-      return {"ok": True, "action": "created", "status": self.status(), "snapshot": self.store.snapshot()}
     return self.sync_now(reason="connect")
 
   def sync_now(self, reason: str = "manual") -> dict[str, Any]:
     with self._cfg_lock:
-      if not self._enabled or not self._token or not self._gist_id:
+      if not self._enabled or not self._token or not self._repo:
         return {"ok": False, "error": "GitHub Sync is not connected", "status": self._status_locked()}
       token = self._token
-      gist_id = self._gist_id
-      filename = self._filename
+      repo_full = self._repo
+      file_path = self._path
       cur_etag = self._etag
 
     with self._sync_lock:
-      snap = self.store.snapshot()
-      local_state = extract_persisted_state(snap.get("state") or {})
-      local_json = canonical_json(local_state)
-      local_ms = int(snap.get("updatedMs") or int(time.time() * 1000))
-      base_state = self._load_base_state()
-      base_json = canonical_json(base_state) if base_state is not None else ""
-      local_unchanged = bool(base_state is not None and local_json == base_json)
+      for attempt in range(2):
+        snap = self.store.snapshot()
+        local_state = extract_persisted_state(snap.get("state") or {})
+        local_json = canonical_json(local_state)
+        local_ms = int(snap.get("updatedMs") or int(time.time() * 1000))
+        base_state = self._load_base_state()
+        base_json = canonical_json(base_state) if base_state is not None else ""
+        local_unchanged = bool(base_state is not None and local_json == base_json)
 
-      use_etag = cur_etag if (reason == "poll" and local_unchanged and cur_etag) else ""
-      try:
-        st, hdrs, body = self._gh_request(
-            "GET", f"/gists/{quote(gist_id, safe='')}", token, etag=use_etag, timeout=15.0
-        )
-      except Exception as exc:
-        with self._cfg_lock:
-          self._status = "offline"
-          self._last_error = f"GitHub unreachable: {exc}"
-          return {"ok": False, "error": self._last_error, "status": self._status_locked()}
-
-      if st == 304:
-        with self._cfg_lock:
-          self._status = "ok"
-          self._last_error = ""
-          self._last_sync_ms = int(time.time() * 1000)
-          self._last_action = "not_modified"
-          self._save_config_locked()
-          return {"ok": True, "action": "not_modified", "status": self._status_locked(), "snapshot": snap}
-
-      if st != 200:
-        err_msg = (
-            "Invalid GitHub token"
-            if st == 401
-            else ("Synced Gist not found" if st == 404 else f"GitHub sync error (HTTP {st})")
-        )
-        with self._cfg_lock:
-          self._status = "auth_err" if st in (401, 403) else "err"
-          self._last_error = err_msg
-          return {"ok": False, "error": err_msg, "status": self._status_locked()}
-
-      new_etag = hdrs.get("etag", "") or cur_etag
-      try:
-        gist_obj = json.loads(body.decode("utf-8", errors="replace"))
-        actual_name, content_str = self._extract_gist_file_content(gist_obj, token, filename)
-      except Exception as exc:
-        with self._cfg_lock:
-          self._status = "err"
-          self._last_error = f"Could not parse Gist response: {exc}"
-          return {"ok": False, "error": self._last_error, "status": self._status_locked()}
-
-      remote_raw: dict[str, Any] = {}
-      if content_str.strip():
+        use_etag = cur_etag if (attempt == 0 and reason == "poll" and local_unchanged and cur_etag) else ""
         try:
-          parsed_c = json.loads(content_str)
-          if isinstance(parsed_c, dict):
-            remote_raw = parsed_c
-        except Exception:
-          remote_raw = {}
-      remote_state = extract_persisted_state(remote_raw)
-      remote_json = canonical_json(remote_state)
-      remote_ms = int(remote_raw.get("updatedMs") or 0)
+          st, content_str, remote_sha, new_etag, pull_err = self._pull_file(
+              token, repo_full, file_path, etag=use_etag
+          )
+        except Exception as exc:
+          with self._cfg_lock:
+            self._status = "offline"
+            self._last_error = f"GitHub unreachable: {exc}"
+            return {"ok": False, "error": self._last_error, "status": self._status_locked()}
 
-      action = "noop"
-      final_state = local_state
-      final_snap = snap
+        if st == 304:
+          with self._cfg_lock:
+            self._status = "ok"
+            self._last_error = ""
+            self._last_sync_ms = int(time.time() * 1000)
+            self._last_action = "not_modified"
+            self._save_config_locked()
+            return {"ok": True, "action": "not_modified", "status": self._status_locked(), "snapshot": snap}
 
-      if remote_json == local_json:
+        if st not in (200, 404):
+          with self._cfg_lock:
+            self._status = "auth_err" if st in (401, 403) else "err"
+            self._last_error = pull_err or f"GitHub sync error (HTTP {st})"
+            return {"ok": False, "error": self._last_error, "status": self._status_locked()}
+
+        remote_raw: dict[str, Any] = {}
+        if st == 200 and content_str.strip():
+          try:
+            parsed_c = json.loads(content_str)
+            if isinstance(parsed_c, dict):
+              remote_raw = parsed_c
+          except Exception:
+            remote_raw = {}
+        remote_state = extract_persisted_state(remote_raw)
+        remote_json = canonical_json(remote_state)
+        remote_ms = int(remote_raw.get("updatedMs") or 0)
+
         action = "noop"
         final_state = local_state
-      elif not remote_state:
-        if local_state:
-          ok_p, p_et, err_p, p_code = self._push_gist(token, gist_id, actual_name, local_state)
+        final_snap = snap
+        final_sha = remote_sha
+        final_etag = new_etag
+
+        if st == 200 and remote_json == local_json:
+          action = "noop"
+          final_state = local_state
+        elif st == 404 or not remote_state:
+          ok_p, pushed_sha, err_p, p_code = self._push_file(
+              token,
+              repo_full,
+              file_path,
+              local_state,
+              sha=remote_sha if st == 200 else "",
+              message="Initialize user_state.json (Desktop)" if st == 404 else "Sync user_state.json (Desktop)",
+          )
+          if p_code == 409 and attempt == 0:
+            cur_etag = ""
+            continue
           if not ok_p:
             with self._cfg_lock:
               self._status = "auth_err" if p_code in (401, 403) else "err"
               self._last_error = err_p
               return {"ok": False, "error": err_p, "status": self._status_locked()}
-          if p_et:
-            new_etag = p_et
-          action = "pushed"
+          final_sha = pushed_sha
+          final_etag = ""
+          action = "created" if st == 404 else "pushed"
           final_state = local_state
-      else:
-        remote_unchanged = bool(base_state is not None and remote_json == base_json)
-        if remote_unchanged:
-          ok_p, p_et, err_p, p_code = self._push_gist(token, gist_id, actual_name, local_state)
-          if not ok_p:
-            with self._cfg_lock:
-              self._status = "auth_err" if p_code in (401, 403) else "err"
-              self._last_error = err_p
-              return {"ok": False, "error": err_p, "status": self._status_locked()}
-          if p_et:
-            new_etag = p_et
-          action = "pushed"
-          final_state = local_state
-        elif local_unchanged or (base_state is None and not local_state):
-          self.store.apply({"replace": remote_state})
-          final_snap = self.store.snapshot()
-          action = "pulled"
-          final_state = remote_state
         else:
-          # Both sides diverged (or first connect when BOTH Desktop & Gist already have data) -> 3-way merge!
-          merged = merge_synced_states(base_state, local_state, remote_state, local_ms, remote_ms)
-          merged_json = canonical_json(merged)
-          if merged_json != local_json:
-            self.store.apply({"replace": merged})
-            final_snap = self.store.snapshot()
-          if merged_json != remote_json:
-            ok_p, p_et, err_p, p_code = self._push_gist(token, gist_id, actual_name, merged)
+          remote_unchanged = bool(base_state is not None and remote_json == base_json)
+          if remote_unchanged:
+            ok_p, pushed_sha, err_p, p_code = self._push_file(
+                token, repo_full, file_path, local_state, sha=remote_sha
+            )
+            if p_code == 409 and attempt == 0:
+              cur_etag = ""
+              continue
             if not ok_p:
               with self._cfg_lock:
                 self._status = "auth_err" if p_code in (401, 403) else "err"
                 self._last_error = err_p
                 return {"ok": False, "error": err_p, "status": self._status_locked()}
-            if p_et:
-              new_etag = p_et
-          action = "merged"
-          final_state = merged
+            final_sha = pushed_sha
+            final_etag = ""
+            action = "pushed"
+            final_state = local_state
+          elif local_unchanged or (base_state is None and not local_state):
+            self.store.apply({"replace": remote_state})
+            final_snap = self.store.snapshot()
+            action = "pulled"
+            final_state = remote_state
+          else:
+            merged = merge_synced_states(base_state, local_state, remote_state, local_ms, remote_ms)
+            merged_json = canonical_json(merged)
+            if merged_json != local_json:
+              self.store.apply({"replace": merged})
+              final_snap = self.store.snapshot()
+            if merged_json != remote_json:
+              ok_p, pushed_sha, err_p, p_code = self._push_file(
+                  token, repo_full, file_path, merged, sha=remote_sha, message="Merge user_state.json (Desktop)"
+              )
+              if p_code == 409 and attempt == 0:
+                cur_etag = ""
+                continue
+              if not ok_p:
+                with self._cfg_lock:
+                  self._status = "auth_err" if p_code in (401, 403) else "err"
+                  self._last_error = err_p
+                  return {"ok": False, "error": err_p, "status": self._status_locked()}
+              final_sha = pushed_sha
+              final_etag = ""
+            action = "merged"
+            final_state = merged
 
-      self._save_base_state(final_state)
+        self._save_base_state(final_state)
+        with self._cfg_lock:
+          self._sha = final_sha
+          self._etag = final_etag
+          self._status = "ok"
+          self._last_error = ""
+          self._last_sync_ms = int(time.time() * 1000)
+          self._last_action = action
+          self._save_config_locked()
+          return {"ok": True, "action": action, "status": self._status_locked(), "snapshot": final_snap}
+
       with self._cfg_lock:
-        self._filename = actual_name
-        self._etag = new_etag
-        self._status = "ok"
-        self._last_error = ""
-        self._last_sync_ms = int(time.time() * 1000)
-        self._last_action = action
-        self._save_config_locked()
-        return {"ok": True, "action": action, "status": self._status_locked(), "snapshot": final_snap}
+        self._status = "err"
+        self._last_error = "Conflict while syncing with GitHub — retry Sync Now"
+        return {"ok": False, "error": self._last_error, "status": self._status_locked()}
 
   def disconnect(self) -> dict[str, Any]:
     self._stop_bg_thread()
     with self._cfg_lock:
       self._enabled = False
       self._token = ""
-      self._gist_id = ""
+      self._repo = ""
+      self._path = DEFAULT_SYNC_PATH
       self._login = ""
+      self._sha = ""
       self._etag = ""
       self._status = "off"
       self._last_sync_ms = 0
@@ -796,17 +878,18 @@ class GitHubSyncManager:
 
   def get_pair_code(self) -> dict[str, Any]:
     with self._cfg_lock:
-      if not self._enabled or not self._token or not self._gist_id:
+      if not self._enabled or not self._token or not self._repo:
         return {"ok": False, "error": "GitHub Sync is not connected"}
       return {
           "ok": True,
-          "pairCode": build_github_pair_code(self._token, self._gist_id),
-          "gistId": self._gist_id,
+          "pairCode": build_github_pair_code(self._token, self._repo, self._path),
+          "repo": self._repo,
+          "path": self._path,
       }
 
   def notify_local_change(self) -> None:
     with self._cfg_lock:
-      if not self._enabled or not self._token or not self._gist_id:
+      if not self._enabled or not self._token or not self._repo:
         return
       self._local_dirty = True
       self._dirty_since = time.monotonic()
@@ -817,9 +900,9 @@ class GitHubSyncManager:
         "ok": True,
         "enabled": self._enabled,
         "status": self._status,
-        "gistId": self._gist_id,
-        "gistUrl": f"https://gist.github.com/{self._gist_id}" if self._gist_id else "",
-        "filename": self._filename,
+        "repo": self._repo,
+        "repoUrl": f"https://github.com/{self._repo}" if self._repo else "",
+        "path": self._path,
         "login": self._login,
         "tokenMask": mask_token(self._token),
         "lastSyncMs": self._last_sync_ms,
@@ -849,7 +932,6 @@ class GitHubSyncManager:
     self._bg_thread = None
 
   def _bg_loop(self) -> None:
-    # Initial boot pull/merge shortly after startup
     if not self._stop_ev.wait(0.8):
       try:
         self.sync_now(reason="poll")
@@ -881,7 +963,6 @@ class GitHubSyncManager:
         last_poll = time.monotonic()
 
   def stop(self) -> None:
-    # Best-effort flush if local edits were pending on shutdown
     dirty = False
     with self._cfg_lock:
       dirty = self._enabled and self._local_dirty

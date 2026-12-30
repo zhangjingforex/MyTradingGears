@@ -1705,7 +1705,7 @@ def run_all(shots_dir=None):
               window.__ANDROID_CALLS = { alerts: [], guides: [], saves: [] };
               window.__ANDROID_SAF = { linked: false, name: 'user_state.json', hasRead: true, hasWrite: true, content: '', writes: 0 };
               window.__ANDROID_LAN = { enabled: false, url: '', token: '', rev: 1, pushes: 0, remoteState: {}, updatedMs: Date.now() };
-              window.__ANDROID_GH = { enabled: false, token: '', gistId: 'abcdef0123456789abcdef01', login: 'octodroid', etag: '"g1"', content: '', pushes: 0, lastSyncMs: Date.now() };
+              window.__ANDROID_GH = { enabled: false, token: '', repo: 'octodroid/mytradinggears-sync', path: 'user_state.json', login: 'octodroid', sha: 'sha_1', etag: '"g1"', content: '', pushes: 0, lastSyncMs: Date.now() };
               const safReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidStateFileResult && window.__mtgOnAndroidStateFileResult(reqId, JSON.stringify(obj)), 10);
               const lanReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidLanSyncResult && window.__mtgOnAndroidLanSyncResult(reqId, JSON.stringify(obj)), 10);
               const ghReply = (reqId, obj) => setTimeout(() => window.__mtgOnAndroidGitHubSyncResult && window.__mtgOnAndroidGitHubSyncResult(reqId, JSON.stringify(obj)), 10);
@@ -1715,42 +1715,48 @@ def run_all(shots_dir=None):
                 saveFile: (fn, mime, content, isB64) => window.__ANDROID_CALLS.saves.push({ fn, mime, isB64, len: (content || '').length }),
                 getGitHubSyncConfig: () => JSON.stringify({
                   enabled: window.__ANDROID_GH.enabled,
-                  configured: Boolean(window.__ANDROID_GH.token && window.__ANDROID_GH.gistId),
-                  gistId: window.__ANDROID_GH.gistId,
-                  filename: 'mytradinggears_user_state.json',
+                  configured: Boolean(window.__ANDROID_GH.token && window.__ANDROID_GH.repo),
+                  repo: window.__ANDROID_GH.repo,
+                  path: window.__ANDROID_GH.path,
                   login: window.__ANDROID_GH.login,
                   tokenMask: window.__ANDROID_GH.token ? (window.__ANDROID_GH.token.slice(0, 4) + '••••' + window.__ANDROID_GH.token.slice(-4)) : '',
+                  sha: window.__ANDROID_GH.sha,
                   etag: window.__ANDROID_GH.etag,
                   lastSyncMs: window.__ANDROID_GH.lastSyncMs,
                 }),
                 getGitHubSyncPairCode: () => JSON.stringify(window.__ANDROID_GH.enabled
-                  ? { ok: true, pairCode: 'mtg-gh://pair?token=' + encodeURIComponent(window.__ANDROID_GH.token) + '&gist=' + encodeURIComponent(window.__ANDROID_GH.gistId), gistId: window.__ANDROID_GH.gistId }
+                  ? { ok: true, pairCode: 'mtg-gh://pair?token=' + encodeURIComponent(window.__ANDROID_GH.token) + '&repo=' + encodeURIComponent(window.__ANDROID_GH.repo), repo: window.__ANDROID_GH.repo }
                   : { ok: false, error: 'GitHub Sync is not connected' }),
                 clearGitHubSyncConfig: () => {
                   window.__ANDROID_GH.enabled = false;
                   window.__ANDROID_GH.token = '';
                   return JSON.stringify({ ok: true });
                 },
-                githubSyncConnect: (reqId, rawToken, rawGistId, initialContent) => {
+                githubSyncConnect: (reqId, rawToken, rawRepo, initialContent) => {
                   const tok = String(rawToken || '').trim();
+                  const rep = String(rawRepo || '').trim();
                   if (tok !== 'ghp_mock_android_token_987654') {
                     ghReply(reqId, { ok: false, status: 401, error: 'Invalid GitHub token' });
                     return;
                   }
-                  const gid = String(rawGistId || '').trim() || window.__ANDROID_GH.gistId;
+                  if (!rep) {
+                    ghReply(reqId, { ok: false, status: 400, error: 'Missing repository name' });
+                    return;
+                  }
                   window.__ANDROID_GH.enabled = true;
                   window.__ANDROID_GH.token = tok;
-                  window.__ANDROID_GH.gistId = gid;
+                  window.__ANDROID_GH.repo = rep.includes('/') ? rep : ('octodroid/' + rep);
                   window.__ANDROID_GH.lastSyncMs = Date.now();
                   const created = !window.__ANDROID_GH.content;
                   if (created) window.__ANDROID_GH.content = String(initialContent || '');
                   ghReply(reqId, {
                     ok: true,
                     created,
-                    gistId: gid,
-                    filename: 'mytradinggears_user_state.json',
+                    repo: window.__ANDROID_GH.repo,
+                    path: window.__ANDROID_GH.path,
                     login: window.__ANDROID_GH.login,
                     tokenMask: tok.slice(0, 4) + '••••' + tok.slice(-4),
+                    sha: window.__ANDROID_GH.sha,
                     etag: window.__ANDROID_GH.etag,
                     content: window.__ANDROID_GH.content,
                     lastSyncMs: window.__ANDROID_GH.lastSyncMs,
@@ -1763,25 +1769,28 @@ def run_all(shots_dir=None):
                     ok: true,
                     status: 200,
                     notModified: false,
-                    gistId: window.__ANDROID_GH.gistId,
-                    filename: 'mytradinggears_user_state.json',
+                    notFound: false,
+                    repo: window.__ANDROID_GH.repo,
+                    path: window.__ANDROID_GH.path,
+                    sha: window.__ANDROID_GH.sha,
                     content: window.__ANDROID_GH.content,
                     etag: window.__ANDROID_GH.etag,
                     lastSyncMs: window.__ANDROID_GH.lastSyncMs,
                   });
                 },
-                githubSyncPush: (reqId, content) => {
+                githubSyncPush: (reqId, content, sha) => {
                   if (!window.__ANDROID_GH.enabled) { ghReply(reqId, { ok: false, error: 'not_enabled' }); return; }
                   window.__ANDROID_GH.content = String(content || '');
                   window.__ANDROID_GH.pushes++;
+                  window.__ANDROID_GH.sha = 'sha_' + (window.__ANDROID_GH.pushes + 1);
                   window.__ANDROID_GH.etag = '"g' + (window.__ANDROID_GH.pushes + 1) + '"';
                   window.__ANDROID_GH.lastSyncMs = Date.now();
                   ghReply(reqId, {
                     ok: true,
                     status: 200,
-                    gistId: window.__ANDROID_GH.gistId,
-                    filename: 'mytradinggears_user_state.json',
-                    etag: window.__ANDROID_GH.etag,
+                    repo: window.__ANDROID_GH.repo,
+                    path: window.__ANDROID_GH.path,
+                    sha: window.__ANDROID_GH.sha,
                     lastSyncMs: window.__ANDROID_GH.lastSyncMs,
                   });
                 },
@@ -2454,7 +2463,7 @@ def run_all(shots_dir=None):
             wait_for(cdp, "window.__mtgLanSyncState()?.lanSyncEnabled === false", 8, "Android LAN disconnect")
             cdp.eval("document.getElementById('tv-sheet-close')?.click()")
 
-            # 11) Option A: Android GitHub Gist Sync + 1-paste pairing code + 3-way merge E2E
+            # 11) Option A: Android GitHub Repository + PAT Sync + 1-paste pairing code + 3-way merge E2E
             cdp.eval("""(() => {
               const curDraw = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
               const curWl = JSON.parse(localStorage.getItem('tv.watchlists') || '{}');
@@ -2471,22 +2480,22 @@ def run_all(shots_dir=None):
             })()""")
             cdp.eval("document.getElementById('tv-nav-menu')?.click()")
             time.sleep(0.15)
-            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(r => r.textContent.includes('GitHub Gist Sync'))?.click()")
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(r => r.textContent.includes('GitHub Sync'))?.click()")
             time.sleep(0.2)
             cdp.eval("""(() => {
               const inp = document.getElementById('tv-gh-pair-in');
-              inp.value = 'mtg-gh://pair?token=ghp_mock_android_token_987654&gist=abcdef0123456789abcdef01';
+              inp.value = 'mtg-gh://pair?token=ghp_mock_android_token_987654&repo=octodroid%2Fmytradinggears-sync';
               inp.dispatchEvent(new Event('input', { bubbles: true }));
             })()""")
             time.sleep(0.1)
-            gh_pair_parsed = cdp.eval("({ tok: document.getElementById('tv-gh-tok-in')?.value, gid: document.getElementById('tv-gh-gist-in')?.value })")
-            assert gh_pair_parsed == {"tok": "ghp_mock_android_token_987654", "gid": "abcdef0123456789abcdef01"}, f"GitHub pairing code auto-fill failed: {gh_pair_parsed}"
+            gh_pair_parsed = cdp.eval("({ repo: document.getElementById('tv-gh-repo-in')?.value, tok: document.getElementById('tv-gh-tok-in')?.value })")
+            assert gh_pair_parsed == {"repo": "octodroid/mytradinggears-sync", "tok": "ghp_mock_android_token_987654"}, f"GitHub pairing code auto-fill failed: {gh_pair_parsed}"
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Connect & Sync'))?.click()")
-            wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === true && window.__mtgGhSyncState()?.ghSyncStatus === 'ok' && (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).some(d => d.id === 'gh_desk_1')", 10, "Android GitHub Sync initial pull")
+            wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === true && window.__mtgGhSyncState()?.ghSyncStatus === 'ok' && window.__mtgGhSyncState()?.ghSyncRepo === 'octodroid/mytradinggears-sync' && (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).some(d => d.id === 'gh_desk_1')", 10, "Android GitHub Sync initial pull")
             time.sleep(0.2)
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "22e_android_gh_sync_sheet.png")
-            # Simulate BOTH Desktop (Gist) and Android editing offline before Sync Now -> 3-way merge preserves both!
+            # Simulate BOTH Desktop (repo) and Android editing offline before Sync Now -> 3-way merge preserves both!
             cdp.eval("""(() => {
               const cur = JSON.parse(window.__ANDROID_GH.content);
               cur.updatedMs = Date.now() + 1000;
@@ -2500,10 +2509,10 @@ def run_all(shots_dir=None):
             wait_for(cdp, "(() => { const ids = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).map(d => d.id); return ids.includes('gh_desk_2') && ids.includes('gh_and_1') && window.__ANDROID_GH.pushes >= 1; })()", 10, "Android GitHub 3-way merge")
             gh_merged = cdp.eval("""(() => ({
               localIds: (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).map(d => d.id),
-              gistIds: (JSON.parse(window.__ANDROID_GH.content).state['tv.drawings']['US:MSFT'] || []).map(d => d.id),
+              repoIds: (JSON.parse(window.__ANDROID_GH.content).state['tv.drawings']['US:MSFT'] || []).map(d => d.id),
               pushes: window.__ANDROID_GH.pushes,
             }))()""")
-            assert set(["gh_desk_1", "gh_desk_2", "gh_and_1"]).issubset(set(gh_merged["localIds"])) and set(["gh_desk_1", "gh_desk_2", "gh_and_1"]).issubset(set(gh_merged["gistIds"])), f"Android GitHub 3-way merge mismatch: {gh_merged}"
+            assert set(["gh_desk_1", "gh_desk_2", "gh_and_1"]).issubset(set(gh_merged["localIds"])) and set(["gh_desk_1", "gh_desk_2", "gh_and_1"]).issubset(set(gh_merged["repoIds"])), f"Android GitHub 3-way merge mismatch: {gh_merged}"
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Disconnect'))?.click()")
             wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === false", 8, "Android GitHub disconnect")
             cdp.eval("document.getElementById('tv-sheet-close')?.click()")
@@ -3552,8 +3561,9 @@ def run_all(shots_dir=None):
         idx_cfg = Path(idx_tmp) / "state_file_cfg.json"
         idx_lan_cfg = Path(idx_tmp) / "lan_sync.json"
         idx_gh_cfg = Path(idx_tmp) / "github_sync.json"
+        import base64 as _b64
         from http.server import BaseHTTPRequestHandler as _GhBaseHandler, ThreadingHTTPServer as _GhSrv
-        mock_gh_store = {"gists": {}, "order": [], "seq": 1}
+        mock_gh_store = {"repos": {"octodesk/mytradinggears-sync": {"private": True, "files": {}}}, "seq": 1}
         MOCK_GH_DESK_TOK = "ghp_mock_desktop_token_123456"
 
         class _MockDesktopGhHandler(_GhBaseHandler):
@@ -3573,53 +3583,48 @@ def run_all(shots_dir=None):
             def _body(self):
                 n = int(self.headers.get("Content-Length") or "0")
                 return json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
-            def _gp(self, gid):
-                g = mock_gh_store["gists"][gid]
-                return {"id": gid, "description": g["description"], "public": g["public"], "files": {k: {"filename": k, "truncated": False, "content": v} for k, v in g["files"].items()}}
             def do_GET(self):
                 if not self._ok():
                     self._send(401, {"message": "Bad credentials"}); return
                 p = self.path.split("?", 1)[0]
                 if p == "/user":
                     self._send(200, {"login": "octodesk"}); return
-                if p == "/gists":
-                    self._send(200, [self._gp(gid) for gid in mock_gh_store["order"]]); return
-                if p.startswith("/gists/"):
-                    gid = p[len("/gists/"):]
-                    g = mock_gh_store["gists"].get(gid)
-                    if not g:
+                parts = [seg for seg in p.split("/") if seg]
+                if len(parts) == 3 and parts[0] == "repos":
+                    rf = f"{parts[1]}/{parts[2]}"
+                    if rf not in mock_gh_store["repos"]:
                         self._send(404, {"message": "Not Found"}); return
-                    if (self.headers.get("If-None-Match") or "").strip() == g["etag"]:
-                        self.send_response(304); self.send_header("ETag", g["etag"]); self.send_header("Content-Length", "0"); self.end_headers(); return
-                    self._send(200, self._gp(gid), g["etag"]); return
+                    self._send(200, {"full_name": rf, "private": mock_gh_store["repos"][rf]["private"]}); return
+                if len(parts) >= 5 and parts[0] == "repos" and parts[3] == "contents":
+                    rf = f"{parts[1]}/{parts[2]}"
+                    fp = "/".join(parts[4:])
+                    r_obj = mock_gh_store["repos"].get(rf)
+                    if not r_obj or fp not in r_obj["files"]:
+                        self._send(404, {"message": "Not Found"}); return
+                    f = r_obj["files"][fp]
+                    if (self.headers.get("If-None-Match") or "").strip() == f["etag"]:
+                        self.send_response(304); self.send_header("ETag", f["etag"]); self.send_header("Content-Length", "0"); self.end_headers(); return
+                    self._send(200, {"path": fp, "sha": f["sha"], "size": len(f["content"]), "encoding": "base64", "content": _b64.b64encode(f["content"].encode("utf-8")).decode("ascii")}, f["etag"]); return
                 self._send(404, {"message": "Not Found"})
-            def do_POST(self):
-                if not self._ok():
-                    self._send(401, {"message": "Bad credentials"}); return
-                if self.path.split("?", 1)[0] == "/gists":
-                    b = self._body()
-                    gid = f"f0e1d2c3b4a596877869{mock_gh_store['seq']:04x}"
-                    et = f'"d{mock_gh_store["seq"]}"'
-                    mock_gh_store["seq"] += 1
-                    mock_gh_store["gists"][gid] = {"description": b.get("description", ""), "public": bool(b.get("public", True)), "files": {k: str((v or {}).get("content") or "") for k, v in (b.get("files") or {}).items()}, "etag": et}
-                    mock_gh_store["order"].append(gid)
-                    self._send(201, self._gp(gid), et); return
-                self._send(404, {"message": "Not Found"})
-            def do_PATCH(self):
+            def do_PUT(self):
                 if not self._ok():
                     self._send(401, {"message": "Bad credentials"}); return
                 p = self.path.split("?", 1)[0]
-                if p.startswith("/gists/"):
-                    gid = p[len("/gists/"):]
-                    g = mock_gh_store["gists"].get(gid)
-                    if not g:
+                parts = [seg for seg in p.split("/") if seg]
+                if len(parts) >= 5 and parts[0] == "repos" and parts[3] == "contents":
+                    rf = f"{parts[1]}/{parts[2]}"
+                    fp = "/".join(parts[4:])
+                    r_obj = mock_gh_store["repos"].get(rf)
+                    if not r_obj:
                         self._send(404, {"message": "Not Found"}); return
                     b = self._body()
-                    for k, v in (b.get("files") or {}).items():
-                        g["files"][k] = str((v or {}).get("content") or "")
-                    g["etag"] = f'"d{mock_gh_store["seq"]}"'
+                    txt = _b64.b64decode(str(b.get("content") or "").encode("ascii")).decode("utf-8")
+                    sha = f"dsha_{mock_gh_store['seq']:04x}"
+                    et = f'"d{mock_gh_store["seq"]}"'
                     mock_gh_store["seq"] += 1
-                    self._send(200, self._gp(gid), g["etag"]); return
+                    existed = fp in r_obj["files"]
+                    r_obj["files"][fp] = {"content": txt, "sha": sha, "etag": et}
+                    self._send(200 if existed else 201, {"content": {"path": fp, "sha": sha}}); return
                 self._send(404, {"message": "Not Found"})
 
         mock_gh_httpd = _GhSrv(("127.0.0.1", 0), _MockDesktopGhHandler)
@@ -4125,29 +4130,30 @@ def run_all(shots_dir=None):
             wait_for(cdp, "window.__mtgLanSyncState()?.desktopLanInfo?.running === false", 10, "Desktop disable LAN Sync")
             results["option_b_lan_sync"] = "PASS"
 
-            # 8t. Option A: Desktop GitHub Gist Sync connect -> secret Gist create -> remote update pull -> disconnect
+            # 8t. Option A: Desktop GitHub Repository + PAT Sync connect -> init user_state.json -> remote pull -> disconnect
             cdp.eval("document.getElementById('state-gh-open-form')?.click()")
             time.sleep(0.15)
-            cdp.eval(f"document.getElementById('state-gh-tok-in').value = {json.dumps(MOCK_GH_DESK_TOK)}; document.getElementById('state-gh-connect-apply')?.click();")
-            wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === true && window.__mtgGhSyncState()?.desktopGhInfo?.login === 'octodesk'", 10, "Desktop connect GitHub Gist Sync")
+            cdp.eval(f"document.getElementById('state-gh-repo-in').value = 'octodesk/mytradinggears-sync'; document.getElementById('state-gh-tok-in').value = {json.dumps(MOCK_GH_DESK_TOK)}; document.getElementById('state-gh-connect-apply')?.click();")
+            wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === true && window.__mtgGhSyncState()?.desktopGhInfo?.repo === 'octodesk/mytradinggears-sync'", 10, "Desktop connect GitHub Repo Sync")
             time.sleep(0.2)
             gh_desk = cdp.eval("window.__mtgGhSyncState().desktopGhInfo")
-            gid_desk = gh_desk["gistId"]
-            assert gid_desk in mock_gh_store["gists"] and mock_gh_store["gists"][gid_desk]["public"] is False, f"Expected secret Gist created: {gh_desk}"
-            assert "token" not in gh_desk and MOCK_GH_DESK_TOK not in json.dumps(gh_desk), "Raw GitHub token must never appear in status"
+            repo_files = mock_gh_store["repos"]["octodesk/mytradinggears-sync"]["files"]
+            assert "user_state.json" in repo_files, f"Expected user_state.json created in repo: {gh_desk}"
+            assert "token" not in gh_desk and MOCK_GH_DESK_TOK not in json.dumps(gh_desk), "Raw GitHub PAT must never appear in status"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "34_desktop_gh_sync_pop.png")
-            # Simulate Android updating the secret Gist remotely -> Desktop Sync Now pulls immediately!
-            g_obj = json.loads(mock_gh_store["gists"][gid_desk]["files"]["mytradinggears_user_state.json"])
+            # Simulate Android committing an update to user_state.json in the repo -> Desktop Sync Now pulls immediately!
+            g_obj = json.loads(repo_files["user_state.json"]["content"])
             g_obj["updatedMs"] = int(time.time() * 1000) + 5000
             g_obj["state"]["tv.scaleMode"] = "log"
             g_obj["state"]["tv.showMacd"] = False
-            mock_gh_store["gists"][gid_desk]["files"]["mytradinggears_user_state.json"] = json.dumps(g_obj)
-            mock_gh_store["gists"][gid_desk]["etag"] = '"d_remote_edit"'
+            repo_files["user_state.json"]["content"] = json.dumps(g_obj)
+            repo_files["user_state.json"]["sha"] = "dsha_remote_edit"
+            repo_files["user_state.json"]["etag"] = '"d_remote_edit"'
             cdp.eval("document.getElementById('state-gh-sync-now')?.click()")
-            wait_for(cdp, "document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'log' && !document.getElementById('macd-btn')?.classList.contains('active')", 10, "Desktop GitHub Sync Now pulls remote Gist update")
+            wait_for(cdp, "document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'log' && !document.getElementById('macd-btn')?.classList.contains('active')", 10, "Desktop GitHub Sync Now pulls remote repo update")
             cdp.eval("document.getElementById('state-gh-disconnect')?.click()")
-            wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === false", 10, "Desktop disconnect GitHub Gist Sync")
+            wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === false", 10, "Desktop disconnect GitHub Repo Sync")
             results["option_a_github_sync"] = "PASS"
         finally:
             idx_httpd.shutdown()

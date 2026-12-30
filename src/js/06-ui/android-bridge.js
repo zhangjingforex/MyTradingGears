@@ -632,21 +632,20 @@
     }
 
     if (kind === "ghsync") {
-      tvSheetTitleEl.textContent = t("GitHub Gist Sync");
+      tvSheetTitleEl.textContent = t("GitHub Sync");
       const desc = document.createElement("div");
       desc.className = "tv-sync-desc";
       desc.textContent = isZh()
-        ? "通过私有 GitHub Gist 在桌面端与手机端之间自动双向同步自选列表、画线、笔记、预警、交易记录和设置（不同步历史行情数据）。"
-        : "Auto-sync watchlists, drawings, notes, alerts, trades & settings across Desktop and Android using a private secret GitHub Gist (market candle data is not synced).";
+        ? "输入您的 GitHub 仓库名称与个人访问令牌 (PAT)，在桌面端与手机端之间自动双向同步 user_state.json（自选列表、画线、笔记、预警、交易记录和设置；不同步历史行情数据）。"
+        : "Enter your GitHub repository name and Personal Access Token (PAT) to auto-sync user_state.json (watchlists, drawings, notes, alerts, trades & settings) across Desktop and Android (market candle data is not synced).";
       tvSheetBodyEl.appendChild(desc);
 
-      if (ghSyncEnabled && ghSyncGistId) {
+      if (ghSyncEnabled && ghSyncRepo) {
         const meta = document.createElement("div");
         meta.className = "tv-sync-meta";
         const uEl = document.createElement("div");
         uEl.className = "mono";
-        const shortGid = ghSyncGistId.length > 16 ? `${ghSyncGistId.slice(0, 8)}\u2026${ghSyncGistId.slice(-6)}` : ghSyncGistId;
-        uEl.textContent = (ghSyncLogin ? `@${ghSyncLogin} \u00b7 ` : "") + `gist ${shortGid}`;
+        uEl.textContent = `${ghSyncRepo} \u00b7 ${ghSyncPath || "user_state.json"}`;
         const subEl = document.createElement("div");
         subEl.className = "tv-sync-meta-sub";
         const tStr = ghSyncLastSyncMs
@@ -702,26 +701,26 @@
         isZh() ? "粘贴桌面端配对码 (可选，一键填入)" : "Paste Pairing Code (optional 1-step setup)",
         "tv-gh-pair-in",
         "text",
-        "mtg-gh://pair?token=...&gist=...",
+        "mtg-gh://pair?token=...&repo=...",
         ""
+      );
+      const repoIn = mkField(
+        isZh() ? "GitHub 仓库名称 (owner/repo 或 repo-name)" : "Repository Name (owner/repo or repo-name)",
+        "tv-gh-repo-in",
+        "text",
+        "username/mytradinggears-sync",
+        ghSyncRepo || ""
       );
       const tokPlaceholder = ghSyncEnabled && ghSyncTokenMask
         ? `Saved (${ghSyncTokenMask}) \u2014 paste to replace`
         : "ghp_... or github_pat_...";
       const tokIn = mkField(
-        isZh() ? "GitHub 个人访问令牌 (需 Gists 读写权限)" : "GitHub Personal Access Token (Gists read & write)",
+        isZh() ? "个人访问令牌 PAT (需 Contents 读写权限)" : "Personal Access Token / PAT (Contents read & write)",
         "tv-gh-tok-in",
         "password",
         tokPlaceholder,
         "",
         true
-      );
-      const gistIn = mkField(
-        isZh() ? "Gist ID (可选 — 留空将自动查找或创建)" : "Gist ID (optional — auto-find or create)",
-        "tv-gh-gist-in",
-        "text",
-        "Leave blank to auto-find / create",
-        ghSyncGistId || ""
       );
       const errEl = document.createElement("div");
       errEl.className = "tv-lan-err";
@@ -732,8 +731,8 @@
       pairIn.addEventListener("input", () => {
         const parsed = typeof parseGhPairCode === "function" ? parseGhPairCode(pairIn.value) : null;
         if (parsed) {
+          if (parsed.repo) repoIn.value = parsed.repo;
           if (parsed.token) tokIn.value = parsed.token;
-          if (parsed.gistId) gistIn.value = parsed.gistId;
           errEl.hidden = true;
         }
       });
@@ -745,15 +744,20 @@
       list.appendChild(makeSheetListRow(ghSyncEnabled ? "Update & Sync" : "Connect & Sync", "\u2713", true, async () => {
         errEl.hidden = true;
         const parsed = typeof parseGhPairCode === "function" ? parseGhPairCode(pairIn.value) : null;
+        const useRepo = (parsed && parsed.repo) || repoIn.value.trim();
         const useTok = (parsed && parsed.token) || tokIn.value.trim();
-        const useGist = (parsed && parsed.gistId) || gistIn.value.trim();
+        if (!useRepo) {
+          errEl.textContent = isZh() ? "请输入 GitHub 仓库名称 (如 owner/repo)" : "Enter a GitHub repository name (e.g. owner/repo)";
+          errEl.hidden = false;
+          return;
+        }
         if (!useTok) {
-          errEl.textContent = isZh() ? "请输入 GitHub 访问令牌或粘贴配对码" : "Enter a GitHub token or paste a pairing code";
+          errEl.textContent = isZh() ? "请输入 GitHub 个人访问令牌 (PAT) 或粘贴配对码" : "Enter a GitHub PAT or paste a pairing code";
           errEl.hidden = false;
           return;
         }
         const res = typeof connectGhSync === "function"
-          ? await connectGhSync(useTok, useGist)
+          ? await connectGhSync(useTok, useRepo)
           : { ok: false, error: "Unavailable" };
         if (!res || !res.ok) {
           errEl.textContent = (res && res.error) || "Connection failed";
@@ -938,7 +942,7 @@
     const dataRows = [];
     if (typeof hasAndroidGitHubSync === "function" && hasAndroidGitHubSync()) {
       dataRows.push({
-        label: "GitHub Gist Sync",
+        label: "GitHub Sync",
         val: ghVal,
         on: ghSyncEnabled && ghSyncStatus === "ok",
         onClick: () => openTvSheet("ghsync"),

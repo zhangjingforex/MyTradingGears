@@ -1980,10 +1980,9 @@
 
   _onScheduleLanSyncSave = scheduleLanSyncSave;
 
-  // --- Option A: Private GitHub Gist Sync (Desktop server /api/github-sync + Android bridge + file:// HTTPS) ---
+  // --- Option A: GitHub Repository Sync (Desktop server /api/github-sync + Android bridge + file:// HTTPS) ---
   const GH_API_BASE = "https://api.github.com";
-  const GH_DEFAULT_FILENAME = "mytradinggears_user_state.json";
-  const GH_GIST_DESC = "MyTradingGears Sync State (auto-managed)";
+  const GH_DEFAULT_PATH = "user_state.json";
   let desktopGhFetchInFlight = false;
   let desktopGhBusy = false;
 
@@ -1994,19 +1993,67 @@
       if (s.toLowerCase().startsWith("mtg-gh://")) {
         const u = new URL(s.replace(/^mtg-gh:\/\//i, "https://"));
         const token = (u.searchParams.get("token") || "").trim();
-        const gistId = (u.searchParams.get("gist") || u.searchParams.get("gistId") || "").trim();
-        if (token || gistId) return { token, gistId };
+        const repo = (u.searchParams.get("repo") || "").trim();
+        const path = (u.searchParams.get("path") || "").trim().replace(/^\/+/, "");
+        if (token || repo) return { token, repo, path };
       }
     } catch (_) {}
     return null;
   }
 
-  function normalizeGhGistId(raw) {
-    const s = String(raw || "").trim();
-    if (!s) return "";
-    if (/^[A-Fa-f0-9]{16,64}$/.test(s)) return s;
-    const m = s.match(/([A-Fa-f0-9]{20,64})(?:[/?#]|$)/);
-    return m ? m[1] : s;
+  function parseGhRepoInput(rawRepo) {
+    const s = String(rawRepo || "").trim();
+    if (!s) return { owner: "", repo: "", error: "Please enter a GitHub repository name (e.g. owner/repo or repo-name)" };
+    let owner = "";
+    let repo = "";
+    const m = s.match(/^(?:https?:\/\/(?:www\.)?github\.com\/|git@github\.com:)([^/?#\s]+)\/([^/?#\s]+)/i);
+    if (m) {
+      owner = m[1].trim();
+      repo = m[2].trim();
+    } else {
+      const parts = s.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
+      if (parts.length === 1) {
+        repo = parts[0];
+      } else if (parts.length === 2) {
+        owner = parts[0];
+        repo = parts[1];
+      } else {
+        return { owner: "", repo: "", error: "Invalid repository format (use owner/repo or repo-name)" };
+      }
+    }
+    if (repo.endsWith(".git")) repo = repo.slice(0, -4);
+    if (owner && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(owner)) {
+      return { owner: "", repo: "", error: "Invalid GitHub owner/username" };
+    }
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(repo) || repo === "." || repo === "..") {
+      return { owner: "", repo: "", error: "Invalid GitHub repository name" };
+    }
+    return { owner, repo, error: "" };
+  }
+
+  function ghContentsApiPath(repoFull, filePath) {
+    const [owner, repo] = String(repoFull || "").split("/", 2);
+    const encPath = String(filePath || GH_DEFAULT_PATH).replace(/^\/+|\/+$/g, "").split("/").filter(Boolean).map(encodeURIComponent).join("/");
+    return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encPath}`;
+  }
+
+  function utf8ToBase64(str) {
+    const bytes = new TextEncoder().encode(String(str || ""));
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function base64ToUtf8(b64) {
+    const cleaned = String(b64 || "").replace(/\s+/g, "");
+    if (!cleaned) return "";
+    const bin = atob(cleaned);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder("utf-8").decode(bytes);
   }
 
   function maskGhToken(tok) {
@@ -2047,7 +2094,7 @@
     return desktopGhInfo;
   }
 
-  async function desktopGhSyncConnect(rawToken, rawGistId = "") {
+  async function desktopGhSyncConnect(rawToken, rawRepo = "") {
     if (!serverSyncEnabled || IS_EMBED) return { ok: false, error: "Server mode unavailable" };
     if (serverDirtyKeys.size || hasPendingServerWork()) {
       requeueDirtyKeysFromStorage();
@@ -2057,21 +2104,22 @@
       const resp = await fetch("/api/github-sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "connect", token: String(rawToken || "").trim(), gistId: String(rawGistId || "").trim() }),
+        body: JSON.stringify({ action: "connect", token: String(rawToken || "").trim(), repo: String(rawRepo || "").trim() }),
         cache: "no-store",
       });
       const res = await resp.json().catch(() => null);
       if (!resp.ok || !res || !res.ok) {
-        const err = (res && res.error) || "Could not connect GitHub Gist Sync";
+        const err = (res && res.error) || "Could not connect GitHub Sync";
         return { ok: false, error: err };
       }
       if (res.status) desktopGhInfo = res.status;
       applyServerGhSnapshot(res.snapshot);
       syncServerStatusUi();
-      if (res.action === "created") showToast("Created private GitHub Gist & synced");
-      else if (res.action === "pulled") showToast("Connected & loaded updates from GitHub Gist");
-      else if (res.action === "merged") showToast("Connected & merged with GitHub Gist");
-      else showToast("Connected & synced with GitHub Gist");
+      const repoLbl = (res.status && res.status.repo) || "GitHub";
+      if (res.action === "created") showToast(`Initialized user_state.json in ${repoLbl}`);
+      else if (res.action === "pulled") showToast(`Connected & loaded updates from ${repoLbl}`);
+      else if (res.action === "merged") showToast(`Connected & merged with ${repoLbl}`);
+      else showToast(`Connected & synced with ${repoLbl}`);
       return res;
     } catch (_) {
       return { ok: false, error: "Could not contact local server" };
@@ -2101,10 +2149,10 @@
       }
       applyServerGhSnapshot(res.snapshot);
       syncServerStatusUi();
-      if (res.action === "pulled") showToast("Synced updates from GitHub Gist");
-      else if (res.action === "pushed") showToast("Saved local changes to GitHub Gist");
-      else if (res.action === "merged") showToast("Merged updates with GitHub Gist");
-      else showToast("Already up to date with GitHub Gist");
+      if (res.action === "pulled") showToast("Synced updates from GitHub");
+      else if (res.action === "pushed" || res.action === "created") showToast("Saved local changes to GitHub");
+      else if (res.action === "merged") showToast("Merged updates with GitHub");
+      else showToast("Already up to date with GitHub");
       return res;
     } catch (_) {
       showToast("Could not contact local server", "alert");
@@ -2126,7 +2174,7 @@
         showToast((res && res.error) || "Could not get GitHub pairing code", "alert");
         return;
       }
-      await copyTextWithToast(res.pairCode, "Copied GitHub Pairing Code \u2014 paste in Android Menu \u2192 GitHub Gist Sync");
+      await copyTextWithToast(res.pairCode, "Copied GitHub Pairing Code \u2014 paste in Android Menu \u2192 GitHub Sync");
     } catch (_) {
       showToast("Could not contact local server", "alert");
     }
@@ -2143,9 +2191,9 @@
       });
       const res = await resp.json().catch(() => null);
       if (res && res.status) desktopGhInfo = res.status;
-      else desktopGhInfo = { ok: true, enabled: false, status: "off", gistId: "", login: "", tokenMask: "", lastSyncMs: 0, lastError: "" };
+      else desktopGhInfo = { ok: true, enabled: false, status: "off", repo: "", path: GH_DEFAULT_PATH, login: "", tokenMask: "", lastSyncMs: 0, lastError: "" };
       syncServerStatusUi();
-      showToast("Disconnected GitHub Gist Sync");
+      showToast("Disconnected GitHub Sync");
     } catch (_) {
       showToast("Could not contact local server", "alert");
     }
@@ -2238,154 +2286,187 @@
     }
   }
 
-  async function webExtractGistContent(gistObj, token, preferredName) {
-    const files = gistObj && gistObj.files && typeof gistObj.files === "object" ? gistObj.files : null;
-    if (!files) return { filename: preferredName, content: "" };
-    let fname = preferredName;
-    let fObj = files[preferredName];
-    if (!fObj || typeof fObj !== "object") {
-      for (const cand of [GH_DEFAULT_FILENAME, "user_state.json"]) {
-        if (files[cand] && typeof files[cand] === "object") { fObj = files[cand]; fname = cand; break; }
+  async function webDecodeContents(obj, token, repoFull) {
+    const sha = String((obj && obj.sha) || "").trim();
+    const enc = String((obj && obj.encoding) || "").trim().toLowerCase();
+    const rawC = String((obj && obj.content) || "");
+    if (rawC && enc === "base64") return { sha, content: base64ToUtf8(rawC) };
+    const size = Number((obj && obj.size) || 0);
+    if (size > 0 && sha) {
+      const [owner, repo] = String(repoFull || "").split("/", 2);
+      const br = await webGhRequest("GET", `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/blobs/${encodeURIComponent(sha)}`, token);
+      if (br.status === 200) {
+        try {
+          const bo = JSON.parse(br.text);
+          if (bo && bo.content) return { sha, content: base64ToUtf8(bo.content) };
+        } catch (_) {}
       }
     }
-    if (!fObj || typeof fObj !== "object") {
-      for (const [k, v] of Object.entries(files)) {
-        if (v && typeof v === "object" && k.toLowerCase().endsWith(".json")) { fObj = v; fname = k; break; }
-      }
-    }
-    if (!fObj || typeof fObj !== "object") return { filename: preferredName, content: "" };
-    if (fObj.truncated && typeof fObj.raw_url === "string" && fObj.raw_url.startsWith("https://")) {
-      const rr = await webGhRequest("GET", fObj.raw_url, token);
-      if (rr.status === 200) return { filename: fname, content: rr.text };
-    }
-    return { filename: fname, content: String(fObj.content || "") };
+    return { sha, content: rawC };
   }
 
-  async function webGhConnect(rawToken, rawGistId, initialContent) {
+  async function webGhPutFile(token, repoFull, filePath, contentText, sha, message) {
+    const body = { message, content: utf8ToBase64(contentText) };
+    if (sha) body.sha = sha;
+    const r = await webGhRequest("PUT", ghContentsApiPath(repoFull, filePath), token, body);
+    if (r.status !== 200 && r.status !== 201) {
+      const err = r.status === 401 ? "Invalid GitHub token"
+        : r.status === 403 ? `GitHub token needs Contents (Read and write) permission for ${repoFull}`
+        : r.status === 404 ? `Repository ${repoFull} not found or token lacks write permission`
+        : r.status === 409 ? "Remote repository changed concurrently"
+        : r.status === 0 ? r.error : `GitHub push failed (HTTP ${r.status})`;
+      return { ok: false, status: r.status, conflict: r.status === 409, error: err };
+    }
+    let newSha = sha;
+    try {
+      const j = JSON.parse(r.text);
+      if (j && j.content && j.content.sha) newSha = String(j.content.sha);
+    } catch (_) {}
+    return { ok: true, status: r.status, sha: newSha };
+  }
+
+  async function webGhConnect(rawToken, rawRepo, initialContent) {
     const parsedPair = parseGhPairCode(rawToken);
     const token = String((parsedPair && parsedPair.token) || rawToken || "").trim();
-    let gistId = normalizeGhGistId((parsedPair && parsedPair.gistId) || rawGistId || "");
+    const repoIn = String((parsedPair && parsedPair.repo) || rawRepo || "").trim();
+    const filePath = String((parsedPair && parsedPair.path) || GH_DEFAULT_PATH).replace(/^\/+/, "") || GH_DEFAULT_PATH;
     if (token.length < 10) return { ok: false, error: "Please enter a valid GitHub Personal Access Token" };
-    if (gistId && !/^[A-Fa-f0-9]{16,64}$/.test(gistId)) return { ok: false, error: "Invalid Gist ID (leave blank to auto-find or create one)" };
+    const pr = parseGhRepoInput(repoIn);
+    if (pr.error) return { ok: false, error: pr.error };
 
     let login = "";
     const uRes = await webGhRequest("GET", "/user", token);
     if (uRes.status === 0) return { ok: false, error: uRes.error || "Could not reach GitHub" };
     if (uRes.status === 401) return { ok: false, error: "Invalid GitHub token" };
     if (uRes.status === 200) {
-      try { login = String(JSON.parse(uRes.text).login || ""); } catch (_) {}
+      try { login = String(JSON.parse(uRes.text).login || "").trim(); } catch (_) {}
     }
 
-    let filename = GH_DEFAULT_FILENAME;
+    const owner = pr.owner || login;
+    if (!owner) {
+      return { ok: false, error: "Enter repository as owner/repo (e.g. username/my-repo) when using a fine-grained token" };
+    }
+    let repoFull = `${owner}/${pr.repo}`;
+
+    const rRes = await webGhRequest("GET", `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(pr.repo)}`, token);
+    if (rRes.status === 0) return { ok: false, error: rRes.error || "Could not reach GitHub" };
+    if (rRes.status === 401) return { ok: false, error: "Invalid GitHub token" };
+    if (rRes.status === 404) {
+      if (login && owner.toLowerCase() === login.toLowerCase()) {
+        const cRes = await webGhRequest("POST", "/user/repos", token, {
+          name: pr.repo,
+          private: true,
+          auto_init: false,
+          description: "MyTradingGears Sync State (user_state.json)",
+        });
+        if (cRes.status !== 200 && cRes.status !== 201) {
+          return { ok: false, status: cRes.status, error: `Repository ${repoFull} not found (create it on GitHub first or grant repo access)` };
+        }
+        try {
+          const fn = String(JSON.parse(cRes.text).full_name || "").trim();
+          if (fn) repoFull = fn;
+        } catch (_) {}
+      } else {
+        return { ok: false, status: 404, error: `Repository ${repoFull} not found or token lacks access` };
+      }
+    } else if (rRes.status !== 200) {
+      return { ok: false, status: rRes.status, error: rRes.status === 403 ? `Token lacks access to repository ${repoFull}` : `Could not access repository ${repoFull} (HTTP ${rRes.status})` };
+    } else {
+      try {
+        const fn = String(JSON.parse(rRes.text).full_name || "").trim();
+        if (fn) repoFull = fn;
+      } catch (_) {}
+    }
+
+    const fRes = await webGhRequest("GET", ghContentsApiPath(repoFull, filePath), token);
+    let sha = "";
     let etag = "";
     let content = "";
     let created = false;
-    if (!gistId) {
-      const lRes = await webGhRequest("GET", "/gists?per_page=100", token);
-      if (lRes.status === 200) {
-        try {
-          const arr = JSON.parse(lRes.text);
-          if (Array.isArray(arr)) {
-            for (const g of arr) {
-              const fs = g && g.files;
-              if (!fs || typeof fs !== "object") continue;
-              if (Object.prototype.hasOwnProperty.call(fs, GH_DEFAULT_FILENAME)) { gistId = String(g.id || ""); filename = GH_DEFAULT_FILENAME; break; }
-              if (Object.prototype.hasOwnProperty.call(fs, "user_state.json") && String(g.description || "").includes("MyTradingGears")) {
-                gistId = String(g.id || ""); filename = "user_state.json"; break;
-              }
-            }
-          }
-        } catch (_) {}
-      }
-    }
-
-    if (gistId) {
-      const gRes = await webGhRequest("GET", `/gists/${encodeURIComponent(gistId)}`, token);
-      if (gRes.status === 401) return { ok: false, error: "Invalid GitHub token" };
-      if (gRes.status !== 200) return { ok: false, status: gRes.status, error: gRes.status === 0 ? gRes.error : `Could not access Gist ${gistId} (HTTP ${gRes.status})` };
-      etag = gRes.etag;
+    if (fRes.status === 200) {
+      etag = fRes.etag;
       try {
-        const ex = await webExtractGistContent(JSON.parse(gRes.text), token, filename);
-        filename = ex.filename;
-        content = ex.content;
+        const dec = await webDecodeContents(JSON.parse(fRes.text), token, repoFull);
+        sha = dec.sha;
+        content = dec.content;
       } catch (_) {
-        return { ok: false, error: "Invalid Gist response" };
+        return { ok: false, error: `Could not decode ${filePath} from repository` };
       }
-    } else {
+    } else if (fRes.status === 404 || fRes.status === 409) {
       const seedText = initialContent || '{"version":1,"state":{}}\n';
-      const cRes = await webGhRequest("POST", "/gists", token, {
-        description: GH_GIST_DESC,
-        public: false,
-        files: { [GH_DEFAULT_FILENAME]: { content: seedText } },
-      });
-      if (cRes.status !== 200 && cRes.status !== 201) {
-        const err = cRes.status === 401 ? "Invalid GitHub token"
-          : (cRes.status === 403 || cRes.status === 404 || cRes.status === 422) ? "GitHub token needs Gists (Read and write) permission"
-          : cRes.status === 0 ? cRes.error : `GitHub API error (HTTP ${cRes.status})`;
-        return { ok: false, status: cRes.status, error: err };
-      }
-      etag = cRes.etag;
-      try { gistId = String(JSON.parse(cRes.text).id || ""); } catch (_) {}
-      if (!gistId) return { ok: false, error: "Unexpected GitHub response" };
+      const putRes = await webGhPutFile(token, repoFull, filePath, seedText, "", "Initialize user_state.json (Web)");
+      if (!putRes.ok) return putRes;
+      sha = putRes.sha;
       content = seedText;
       created = true;
+    } else {
+      const err = fRes.status === 401 ? "Invalid GitHub token"
+        : fRes.status === 403 ? "GitHub token lacks repository Contents read permission"
+        : fRes.status === 0 ? fRes.error : `Could not read ${filePath} from ${repoFull} (HTTP ${fRes.status})`;
+      return { ok: false, status: fRes.status, error: err };
     }
 
     const nowMs = Date.now();
-    saveLocalGhCfg({ enabled: true, token, gistId, filename, login, etag, lastSyncMs: nowMs });
-    return { ok: true, created, gistId, filename, login, tokenMask: maskGhToken(token), etag, content, lastSyncMs: nowMs };
+    const effectiveLogin = login || owner;
+    saveLocalGhCfg({ enabled: true, token, repo: repoFull, path: filePath, login: effectiveLogin, sha, etag, lastSyncMs: nowMs });
+    return { ok: true, created, repo: repoFull, path: filePath, login: effectiveLogin, tokenMask: maskGhToken(token), sha, etag, content, lastSyncMs: nowMs };
   }
 
   async function webGhPull(useEtag) {
     const cfg = loadLocalGhCfg();
-    if (!cfg || !cfg.enabled || !cfg.token || !cfg.gistId) return { ok: false, error: "not_enabled" };
-    const r = await webGhRequest("GET", `/gists/${encodeURIComponent(cfg.gistId)}`, cfg.token, null, useEtag && cfg.etag ? cfg.etag : "");
+    if (!cfg || !cfg.enabled || !cfg.token || !cfg.repo) return { ok: false, error: "not_enabled" };
+    const fp = cfg.path || GH_DEFAULT_PATH;
+    const r = await webGhRequest("GET", ghContentsApiPath(cfg.repo, fp), cfg.token, null, useEtag && cfg.etag ? cfg.etag : "");
     if (r.status === 304) {
       const nowMs = Date.now();
       saveLocalGhCfg({ ...cfg, lastSyncMs: nowMs });
-      return { ok: true, status: 304, notModified: true, gistId: cfg.gistId, etag: cfg.etag, lastSyncMs: nowMs };
+      return { ok: true, status: 304, notModified: true, notFound: false, repo: cfg.repo, path: fp, sha: cfg.sha || "", etag: cfg.etag || "", lastSyncMs: nowMs };
+    }
+    if (r.status === 404 || r.status === 409) {
+      const nowMs = Date.now();
+      saveLocalGhCfg({ ...cfg, sha: "", etag: "", lastSyncMs: nowMs });
+      return { ok: true, status: 404, notModified: false, notFound: true, repo: cfg.repo, path: fp, sha: "", etag: "", content: "", lastSyncMs: nowMs };
     }
     if (r.status !== 200) {
-      const err = r.status === 401 ? "Invalid GitHub token" : r.status === 404 ? "Synced Gist not found" : r.status === 0 ? r.error : `GitHub sync error (HTTP ${r.status})`;
+      const err = r.status === 401 ? "Invalid GitHub token"
+        : r.status === 403 ? "GitHub token lacks repository Contents read permission"
+        : r.status === 0 ? r.error : `GitHub sync error (HTTP ${r.status})`;
       return { ok: false, status: r.status, error: err };
     }
     try {
-      const ex = await webExtractGistContent(JSON.parse(r.text), cfg.token, cfg.filename || GH_DEFAULT_FILENAME);
+      const dec = await webDecodeContents(JSON.parse(r.text), cfg.token, cfg.repo);
       const newEtag = r.etag || cfg.etag || "";
       const nowMs = Date.now();
-      saveLocalGhCfg({ ...cfg, filename: ex.filename, etag: newEtag, lastSyncMs: nowMs });
-      return { ok: true, status: 200, notModified: false, gistId: cfg.gistId, filename: ex.filename, content: ex.content, etag: newEtag, lastSyncMs: nowMs };
+      saveLocalGhCfg({ ...cfg, sha: dec.sha, etag: newEtag, lastSyncMs: nowMs });
+      return { ok: true, status: 200, notModified: false, notFound: false, repo: cfg.repo, path: fp, sha: dec.sha, content: dec.content, etag: newEtag, lastSyncMs: nowMs };
     } catch (_) {
-      return { ok: false, status: r.status, error: "Invalid Gist JSON" };
+      return { ok: false, status: r.status, error: "Invalid GitHub file payload" };
     }
   }
 
-  async function webGhPush(content) {
+  async function webGhPush(content, shaOverride = "") {
     const cfg = loadLocalGhCfg();
-    if (!cfg || !cfg.enabled || !cfg.token || !cfg.gistId) return { ok: false, error: "not_enabled" };
-    const fn = cfg.filename || GH_DEFAULT_FILENAME;
-    const r = await webGhRequest("PATCH", `/gists/${encodeURIComponent(cfg.gistId)}`, cfg.token, { files: { [fn]: { content } } });
-    if (r.status !== 200) {
-      const err = r.status === 401 ? "Invalid GitHub token" : (r.status === 403 || r.status === 404) ? "GitHub token needs Gists write permission" : r.status === 0 ? r.error : `GitHub update failed (HTTP ${r.status})`;
-      return { ok: false, status: r.status, error: err };
-    }
-    const newEtag = r.etag || cfg.etag || "";
+    if (!cfg || !cfg.enabled || !cfg.token || !cfg.repo) return { ok: false, error: "not_enabled" };
+    const fp = cfg.path || GH_DEFAULT_PATH;
+    const sha = String(shaOverride || "").trim() || String(cfg.sha || "").trim();
+    const putRes = await webGhPutFile(cfg.token, cfg.repo, fp, content, sha, "Sync user_state.json (Web)");
+    if (!putRes.ok) return putRes;
     const nowMs = Date.now();
-    saveLocalGhCfg({ ...cfg, etag: newEtag, lastSyncMs: nowMs });
-    return { ok: true, status: 200, gistId: cfg.gistId, filename: fn, etag: newEtag, lastSyncMs: nowMs };
+    saveLocalGhCfg({ ...cfg, sha: putRes.sha, etag: "", lastSyncMs: nowMs });
+    return { ok: true, status: putRes.status, repo: cfg.repo, path: fp, sha: putRes.sha, lastSyncMs: nowMs };
   }
 
-  async function ghClientConnect(token, gistId, initialContent) {
-    if (hasAndroidGitHubSync()) return await androidGhRequest("githubSyncConnect", [token, gistId, initialContent], 25000);
-    return await webGhConnect(token, gistId, initialContent);
+  async function ghClientConnect(token, repo, initialContent) {
+    if (hasAndroidGitHubSync()) return await androidGhRequest("githubSyncConnect", [token, repo, initialContent], 25000);
+    return await webGhConnect(token, repo, initialContent);
   }
   async function ghClientPull(useEtag) {
     if (hasAndroidGitHubSync()) return await androidGhRequest("githubSyncPull", [Boolean(useEtag)], 20000);
     return await webGhPull(Boolean(useEtag));
   }
-  async function ghClientPush(content) {
-    if (hasAndroidGitHubSync()) return await androidGhRequest("githubSyncPush", [content], 22000);
-    return await webGhPush(content);
+  async function ghClientPush(content, sha = "") {
+    if (hasAndroidGitHubSync()) return await androidGhRequest("githubSyncPush", [content, String(sha || "")], 22000);
+    return await webGhPush(content, sha);
   }
   function ghClientGetPairCode() {
     if (hasAndroidGitHubSync()) {
@@ -2398,12 +2479,10 @@
       return { ok: false, error: "Unavailable" };
     }
     const cfg = loadLocalGhCfg();
-    if (!cfg || !cfg.enabled || !cfg.token || !cfg.gistId) return { ok: false, error: "GitHub Sync is not connected" };
-    return {
-      ok: true,
-      pairCode: `mtg-gh://pair?token=${encodeURIComponent(cfg.token)}&gist=${encodeURIComponent(cfg.gistId)}`,
-      gistId: cfg.gistId,
-    };
+    if (!cfg || !cfg.enabled || !cfg.token || !cfg.repo) return { ok: false, error: "GitHub Sync is not connected" };
+    let pair = `mtg-gh://pair?token=${encodeURIComponent(cfg.token)}&repo=${encodeURIComponent(cfg.repo)}`;
+    if (cfg.path && cfg.path !== GH_DEFAULT_PATH) pair += `&path=${encodeURIComponent(cfg.path)}`;
+    return { ok: true, pairCode: pair, repo: cfg.repo, path: cfg.path || GH_DEFAULT_PATH };
   }
   function ghClientClear() {
     if (hasAndroidGitHubSync()) {
@@ -2478,6 +2557,8 @@
   async function reconcileGhContent(remoteText, opts = null) {
     const reason = (opts && opts.reason) || "poll";
     const silent = Boolean(opts && opts.silent);
+    const remoteSha = String((opts && opts.sha) || "");
+    const notFound = Boolean(opts && opts.notFound);
     const { payload: localPayload } = buildPersistedStatePayload();
     const localState = localPayload.state;
     const localJson = stableStringify(localState);
@@ -2488,7 +2569,7 @@
 
     let parsedRemote = {};
     const trimmed = String(remoteText || "").trim();
-    if (trimmed) {
+    if (!notFound && trimmed) {
       try {
         const p = JSON.parse(trimmed);
         if (p && typeof p === "object" && !Array.isArray(p)) parsedRemote = p;
@@ -2499,21 +2580,24 @@
     const remoteKeys = Object.keys(remoteState);
     const remoteUpdatedMs = Number(parsedRemote && parsedRemote.updatedMs) || 0;
 
-    if (remoteJson === localJson) {
+    if (!notFound && remoteJson === localJson) {
       ghSyncLastSavedStateJson = localJson;
       ghSyncLastSyncMs = Date.now();
       ghSyncStatus = "ok";
       ghSyncLastError = "";
       saveGhSyncBaseState(localState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (reason === "manual" && !silent) showToast("Already up to date with GitHub Gist");
+      if (reason === "manual" && !silent) showToast("Already up to date with GitHub");
       return { ok: true, action: "noop" };
     }
 
-    if (!remoteKeys.length) {
+    if (notFound || !remoteKeys.length) {
       const pushText = JSON.stringify(localPayload, null, 2) + "\n";
-      const pushRes = await ghClientPush(pushText);
+      const pushRes = await ghClientPush(pushText, notFound ? "" : remoteSha);
       if (!pushRes || !pushRes.ok) {
+        if (pushRes && (pushRes.conflict || Number(pushRes.status) === 409)) {
+          return { ok: false, conflict: true, action: "conflict" };
+        }
         const st = Number(pushRes && pushRes.status || 0);
         ghSyncLastError = (pushRes && pushRes.error) || "Push failed";
         ghSyncStatus = (st === 401 || st === 403) ? "auth_err" : st === 0 ? "offline" : "err";
@@ -2521,15 +2605,16 @@
         if (!silent) showToast(ghSyncLastError, "alert");
         return { ok: false, action: "push_err", error: ghSyncLastError };
       }
-      if (pushRes.etag) ghSyncEtag = String(pushRes.etag);
+      if (pushRes.sha) ghSyncSha = String(pushRes.sha);
+      ghSyncEtag = "";
       ghSyncLastSavedStateJson = localJson;
       ghSyncLastSyncMs = Date.now();
       ghSyncStatus = "ok";
       ghSyncLastError = "";
       saveGhSyncBaseState(localState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (!silent) showToast("Synced local data to GitHub Gist");
-      return { ok: true, action: "pushed_seed" };
+      if (!silent) showToast("Synced local data to GitHub");
+      return { ok: true, action: notFound ? "created" : "pushed_seed" };
     }
 
     const localUnchanged = Boolean(baseJson && localJson === baseJson);
@@ -2537,8 +2622,11 @@
 
     if (remoteUnchanged) {
       const pushText = JSON.stringify(localPayload, null, 2) + "\n";
-      const pushRes = await ghClientPush(pushText);
+      const pushRes = await ghClientPush(pushText, remoteSha);
       if (!pushRes || !pushRes.ok) {
+        if (pushRes && (pushRes.conflict || Number(pushRes.status) === 409)) {
+          return { ok: false, conflict: true, action: "conflict" };
+        }
         const st = Number(pushRes && pushRes.status || 0);
         ghSyncLastError = (pushRes && pushRes.error) || "Push failed";
         ghSyncStatus = (st === 401 || st === 403) ? "auth_err" : st === 0 ? "offline" : "err";
@@ -2546,14 +2634,15 @@
         if (!silent) showToast(ghSyncLastError, "alert");
         return { ok: false, action: "push_err", error: ghSyncLastError };
       }
-      if (pushRes.etag) ghSyncEtag = String(pushRes.etag);
+      if (pushRes.sha) ghSyncSha = String(pushRes.sha);
+      ghSyncEtag = "";
       ghSyncLastSavedStateJson = localJson;
       ghSyncLastSyncMs = Date.now();
       ghSyncStatus = "ok";
       ghSyncLastError = "";
       saveGhSyncBaseState(localState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (reason === "manual" && !silent) showToast("Saved local changes to GitHub Gist");
+      if (reason === "manual" && !silent) showToast("Saved local changes to GitHub");
       return { ok: true, action: "pushed" };
     }
 
@@ -2565,7 +2654,7 @@
       ghSyncLastError = "";
       saveGhSyncBaseState(remoteState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (!silent) showToast("Synced updates from GitHub Gist");
+      if (!silent) showToast("Synced updates from GitHub");
       return { ok: true, action: "pulled" };
     }
 
@@ -2577,8 +2666,11 @@
     }
     if (mergedJson !== remoteJson) {
       const mergedPayload = { version: 1, updatedMs: Date.now(), state: mergedState };
-      const pushRes = await ghClientPush(JSON.stringify(mergedPayload, null, 2) + "\n");
+      const pushRes = await ghClientPush(JSON.stringify(mergedPayload, null, 2) + "\n", remoteSha);
       if (!pushRes || !pushRes.ok) {
+        if (pushRes && (pushRes.conflict || Number(pushRes.status) === 409)) {
+          return { ok: false, conflict: true, action: "conflict" };
+        }
         const st = Number(pushRes && pushRes.status || 0);
         ghSyncLastError = (pushRes && pushRes.error) || "Push merged state failed";
         ghSyncStatus = (st === 401 || st === 403) ? "auth_err" : st === 0 ? "offline" : "err";
@@ -2586,7 +2678,8 @@
         if (!silent) showToast(ghSyncLastError, "alert");
         return { ok: false, action: "push_merge_err", error: ghSyncLastError };
       }
-      if (pushRes.etag) ghSyncEtag = String(pushRes.etag);
+      if (pushRes.sha) ghSyncSha = String(pushRes.sha);
+      ghSyncEtag = "";
     }
     ghSyncLastSavedStateJson = mergedJson;
     ghSyncLastSyncMs = Date.now();
@@ -2594,7 +2687,7 @@
     ghSyncLastError = "";
     saveGhSyncBaseState(mergedState, { lastSyncMs: ghSyncLastSyncMs });
     syncServerStatusUi();
-    if (!silent) showToast("Merged updates with GitHub Gist");
+    if (!silent) showToast("Merged updates with GitHub");
     return { ok: true, action: "merged" };
   }
 
@@ -2609,33 +2702,54 @@
     ghSyncInFlight = true;
     if (reason === "save") ghSyncPending = false;
     try {
-      const { payload: localPayload } = buildPersistedStatePayload();
-      const localJson = stableStringify(localPayload.state);
-      const baseState = loadGhSyncBaseState();
-      const baseJson = baseState ? stableStringify(baseState) : ghSyncLastSavedStateJson;
-      const localUnchanged = Boolean(baseJson && localJson === baseJson);
-      const useEtag = reason === "poll" && localUnchanged;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const { payload: localPayload } = buildPersistedStatePayload();
+        const localJson = stableStringify(localPayload.state);
+        const baseState = loadGhSyncBaseState();
+        const baseJson = baseState ? stableStringify(baseState) : ghSyncLastSavedStateJson;
+        const localUnchanged = Boolean(baseJson && localJson === baseJson);
+        const useEtag = attempt === 0 && reason === "poll" && localUnchanged;
 
-      const pullRes = await ghClientPull(useEtag);
-      if (!pullRes || !pullRes.ok) {
-        const st = Number(pullRes && pullRes.status || 0);
-        ghSyncLastError = (pullRes && pullRes.error) || "GitHub unreachable";
-        ghSyncStatus = (st === 401 || st === 403) ? "auth_err" : st === 0 ? "offline" : "err";
-        syncServerStatusUi();
-        if (!silent) showToast(ghSyncLastError, "alert");
-        return { ok: false, action: "pull_err", error: ghSyncLastError };
+        const pullRes = await ghClientPull(useEtag);
+        if (!pullRes || !pullRes.ok) {
+          const st = Number(pullRes && pullRes.status || 0);
+          ghSyncLastError = (pullRes && pullRes.error) || "GitHub unreachable";
+          ghSyncStatus = (st === 401 || st === 403) ? "auth_err" : st === 0 ? "offline" : "err";
+          syncServerStatusUi();
+          if (!silent) showToast(ghSyncLastError, "alert");
+          return { ok: false, action: "pull_err", error: ghSyncLastError };
+        }
+        if (pullRes.etag) ghSyncEtag = String(pullRes.etag);
+        if (pullRes.sha !== undefined) ghSyncSha = String(pullRes.sha || "");
+        if (pullRes.path) ghSyncPath = String(pullRes.path);
+        if (pullRes.notModified) {
+          ghSyncStatus = "ok";
+          ghSyncLastError = "";
+          ghSyncLastSyncMs = Number(pullRes.lastSyncMs || Date.now());
+          syncServerStatusUi();
+          if (reason === "manual" && !silent) showToast("Already up to date with GitHub");
+          return { ok: true, action: "not_modified" };
+        }
+        const rec = await reconcileGhContent(String(pullRes.content || ""), {
+          reason,
+          silent,
+          sha: String(pullRes.sha || ""),
+          notFound: Boolean(pullRes.notFound),
+        });
+        if (rec && rec.conflict && attempt === 0) {
+          ghSyncEtag = "";
+          continue;
+        }
+        if (rec && rec.conflict) {
+          ghSyncLastError = "Conflict while syncing with GitHub \u2014 tap Sync Now to retry";
+          ghSyncStatus = "err";
+          syncServerStatusUi();
+          if (!silent) showToast(ghSyncLastError, "alert");
+          return { ok: false, action: "conflict", error: ghSyncLastError };
+        }
+        return rec;
       }
-      if (pullRes.etag) ghSyncEtag = String(pullRes.etag);
-      if (pullRes.filename) ghSyncFilename = String(pullRes.filename);
-      if (pullRes.notModified) {
-        ghSyncStatus = "ok";
-        ghSyncLastError = "";
-        ghSyncLastSyncMs = Number(pullRes.lastSyncMs || Date.now());
-        syncServerStatusUi();
-        if (reason === "manual" && !silent) showToast("Already up to date with GitHub Gist");
-        return { ok: true, action: "not_modified" };
-      }
-      return await reconcileGhContent(String(pullRes.content || ""), { reason, silent });
+      return { ok: false, action: "conflict" };
     } finally {
       ghSyncInFlight = false;
       if (ghSyncPending && ghSyncEnabled && ghSyncStatus === "ok") {
@@ -2658,36 +2772,37 @@
     await syncGhBidirectional({ reason: "poll", silent: true });
   }
 
-  async function connectGhSync(rawToken, rawGistId = "") {
-    if (serverSyncEnabled) return await desktopGhSyncConnect(rawToken, rawGistId);
+  async function connectGhSync(rawToken, rawRepo = "") {
+    if (serverSyncEnabled) return await desktopGhSyncConnect(rawToken, rawRepo);
     const { payload } = buildPersistedStatePayload();
     const initText = JSON.stringify(payload, null, 2) + "\n";
-    const res = await ghClientConnect(String(rawToken || "").trim(), String(rawGistId || "").trim(), initText);
+    const res = await ghClientConnect(String(rawToken || "").trim(), String(rawRepo || "").trim(), initText);
     if (!res || !res.ok) {
-      ghSyncLastError = (res && res.error) || "Could not connect GitHub Gist Sync";
+      ghSyncLastError = (res && res.error) || "Could not connect GitHub Sync";
       return { ok: false, error: ghSyncLastError };
     }
-    const changedGist = ghSyncGistId && ghSyncGistId !== res.gistId;
+    const changedTarget = ghSyncRepo && ghSyncRepo !== res.repo;
     ghSyncEnabled = true;
-    ghSyncGistId = String(res.gistId || "");
-    ghSyncFilename = String(res.filename || GH_DEFAULT_FILENAME);
+    ghSyncRepo = String(res.repo || "");
+    ghSyncPath = String(res.path || GH_DEFAULT_PATH);
     ghSyncLogin = String(res.login || "");
     ghSyncTokenMask = String(res.tokenMask || "");
+    ghSyncSha = String(res.sha || "");
     ghSyncEtag = String(res.etag || "");
     ghSyncLastError = "";
     ghSyncStatus = "ok";
-    if (changedGist) saveGhSyncBaseState(null);
+    if (changedTarget) saveGhSyncBaseState(null);
 
     if (res.created) {
       ghSyncLastSavedStateJson = stableStringify(payload.state);
       ghSyncLastSyncMs = Number(res.lastSyncMs || Date.now());
       saveGhSyncBaseState(payload.state, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      showToast("Created private GitHub Gist & synced");
-      return { ok: true, action: "created", gistId: ghSyncGistId };
+      showToast(`Initialized user_state.json in ${ghSyncRepo}`);
+      return { ok: true, action: "created", repo: ghSyncRepo };
     }
-    const rec = await reconcileGhContent(String(res.content || ""), { reason: "connect", silent: false });
-    return { ok: Boolean(rec && rec.ok), action: rec && rec.action, error: ghSyncLastError, gistId: ghSyncGistId };
+    const rec = await reconcileGhContent(String(res.content || ""), { reason: "connect", silent: false, sha: ghSyncSha });
+    return { ok: Boolean(rec && rec.ok), action: rec && rec.action, error: ghSyncLastError, repo: ghSyncRepo };
   }
 
   async function copyGhPairCode() {
@@ -2706,9 +2821,11 @@
     ghSyncTimer = null;
     ghClientClear();
     ghSyncEnabled = false;
-    ghSyncGistId = "";
+    ghSyncRepo = "";
+    ghSyncPath = GH_DEFAULT_PATH;
     ghSyncLogin = "";
     ghSyncTokenMask = "";
+    ghSyncSha = "";
     ghSyncEtag = "";
     ghSyncStatus = "off";
     ghSyncLastSyncMs = 0;
@@ -2717,7 +2834,7 @@
     ghSyncLastSavedStateJson = "";
     saveGhSyncBaseState(null);
     syncServerStatusUi();
-    showToast("Disconnected GitHub Gist Sync");
+    showToast("Disconnected GitHub Sync");
   }
 
   async function initGhSyncOnBoot() {
@@ -2730,10 +2847,11 @@
       const cfg = getAndroidGhConfigSync();
       if (!cfg || !cfg.enabled) return;
       ghSyncEnabled = true;
-      ghSyncGistId = String(cfg.gistId || "");
-      ghSyncFilename = String(cfg.filename || GH_DEFAULT_FILENAME);
+      ghSyncRepo = String(cfg.repo || "");
+      ghSyncPath = String(cfg.path || GH_DEFAULT_PATH);
       ghSyncLogin = String(cfg.login || "");
       ghSyncTokenMask = String(cfg.tokenMask || "");
+      ghSyncSha = String(cfg.sha || "");
       ghSyncEtag = String(cfg.etag || "");
       ghSyncLastSyncMs = Number(cfg.lastSyncMs || 0);
       ghSyncStatus = "ok";
@@ -2742,12 +2860,13 @@
       return;
     }
     const localCfg = loadLocalGhCfg();
-    if (localCfg && localCfg.enabled && localCfg.token && localCfg.gistId) {
+    if (localCfg && localCfg.enabled && localCfg.token && localCfg.repo) {
       ghSyncEnabled = true;
-      ghSyncGistId = String(localCfg.gistId || "");
-      ghSyncFilename = String(localCfg.filename || GH_DEFAULT_FILENAME);
+      ghSyncRepo = String(localCfg.repo || "");
+      ghSyncPath = String(localCfg.path || GH_DEFAULT_PATH);
       ghSyncLogin = String(localCfg.login || "");
       ghSyncTokenMask = maskGhToken(localCfg.token);
+      ghSyncSha = String(localCfg.sha || "");
       ghSyncEtag = String(localCfg.etag || "");
       ghSyncLastSyncMs = Number(localCfg.lastSyncMs || 0);
       ghSyncStatus = "ok";
@@ -2771,8 +2890,9 @@
     const info = serverSyncEnabled ? desktopGhInfo : {
       enabled: ghSyncEnabled,
       status: ghSyncStatus,
-      gistId: ghSyncGistId,
-      gistUrl: ghSyncGistId ? `https://gist.github.com/${ghSyncGistId}` : "",
+      repo: ghSyncRepo,
+      repoUrl: ghSyncRepo ? `https://github.com/${ghSyncRepo}` : "",
+      path: ghSyncPath,
       login: ghSyncLogin,
       tokenMask: ghSyncTokenMask,
       lastSyncMs: ghSyncLastSyncMs,
@@ -2786,11 +2906,10 @@
       const txt = statusRow.querySelector(".wl-pop-sync-txt");
       if (txt) {
         if (enabled) {
-          const who = info.login ? `@${info.login}` : "Gist";
           const tStr = info.lastSyncMs
             ? ` \u00b7 ${new Date(info.lastSyncMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
             : "";
-          if (st === "ok") txt.textContent = `GitHub Sync: ON (${who}${tStr})`;
+          if (st === "ok") txt.textContent = `GitHub Sync: ON${tStr}`;
           else if (st === "auth_err") txt.textContent = `GitHub Sync: ${t("Token Error")}`;
           else if (st === "offline") txt.textContent = `GitHub Sync: ${t("Offline")}${tStr}`;
           else txt.textContent = `GitHub Sync: ${info.lastError || t("GitHub Sync error")}`;
@@ -2825,10 +2944,9 @@
           }
           box.appendChild(kv);
         };
-        const gid = String(info.gistId || "");
-        const shortGid = gid.length > 16 ? `${gid.slice(0, 8)}\u2026${gid.slice(-6)}` : gid;
-        if (gid) addKv("Gist", shortGid, gid, "Copied GitHub Gist ID");
-        if (info.tokenMask) addKv("Token", info.tokenMask, "", "");
+        const repoStr = String(info.repo || "");
+        if (repoStr) addKv("Repo", repoStr, repoStr, "Copied GitHub repository");
+        if (info.tokenMask) addKv("PAT", info.tokenMask, "", "");
         if (info.lastError && st !== "ok") {
           const er = document.createElement("div");
           er.className = "state-gh-err";
@@ -2837,7 +2955,7 @@
         }
         const note = document.createElement("div");
         note.className = "state-lan-note";
-        note.textContent = "Private secret Gist \u00b7 syncs user_state.json only (no market candle data).";
+        note.textContent = `Syncs ${info.path || GH_DEFAULT_PATH} only (no market candle data).`;
         box.appendChild(note);
       }
     }
@@ -2861,90 +2979,98 @@
       row2.id = "state-gh-row2";
       row2.className = "wl-pop-io";
       row2.style.paddingTop = "2px";
-      row2.appendChild(mk("state-gh-sync-now", "Sync Now", "Immediately pull, 3-way merge, and push user_state.json with GitHub Gist", () => {
+      row2.appendChild(mk("state-gh-sync-now", "Sync Now", "Immediately pull, 3-way merge, and push user_state.json with GitHub", () => {
         if (serverSyncEnabled) desktopGhSyncNow();
         else syncGhBidirectional({ reason: "manual", silent: false });
       }));
       if (st === "auth_err" || st === "err") {
-        row2.appendChild(mk("state-gh-edit-btn", "Update Token\u2026", "Enter a new GitHub Personal Access Token", () => {
+        row2.appendChild(mk("state-gh-edit-btn", "Update Settings\u2026", "Update GitHub repository or PAT", () => {
           if (form) {
             form.hidden = !form.hidden;
+            const repoIn = document.getElementById("state-gh-repo-in");
             const tokIn = document.getElementById("state-gh-tok-in");
-            const gidIn = document.getElementById("state-gh-gist-in");
-            if (!form.hidden && gidIn) gidIn.value = info.gistId || "";
+            if (!form.hidden && repoIn) repoIn.value = info.repo || "";
             if (!form.hidden && tokIn) tokIn.focus();
           }
         }));
       }
-      row2.appendChild(mk("state-gh-disconnect", "Disconnect", "Stop syncing with GitHub Gist and remove saved token", () => {
+      row2.appendChild(mk("state-gh-disconnect", "Disconnect", "Stop syncing with GitHub and remove saved PAT", () => {
         if (form) form.hidden = true;
         disconnectGhSync();
       }));
       row.insertAdjacentElement("afterend", row2);
     } else {
-      row.appendChild(mk("state-gh-open-form", "Connect GitHub\u2026", "Connect a private GitHub Gist to auto-sync user_state.json across Desktop and Android", () => {
+      row.appendChild(mk("state-gh-open-form", "Connect GitHub\u2026", "Connect a GitHub repository + PAT to auto-sync user_state.json across Desktop and Android", () => {
         if (!form) return;
         form.hidden = !form.hidden;
         const errEl = document.getElementById("state-gh-err");
         if (errEl) errEl.hidden = true;
-        const tokIn = document.getElementById("state-gh-tok-in");
-        if (!form.hidden && tokIn) tokIn.focus();
+        const repoIn = document.getElementById("state-gh-repo-in");
+        if (!form.hidden && repoIn) repoIn.focus();
       }, "active"));
     }
   }
 
+  const ghRepoIn = document.getElementById("state-gh-repo-in");
   const ghTokIn = document.getElementById("state-gh-tok-in");
-  const ghGistIn = document.getElementById("state-gh-gist-in");
   const ghErrEl = document.getElementById("state-gh-err");
   const ghApplyBtn = document.getElementById("state-gh-connect-apply");
   const ghCancelBtn = document.getElementById("state-gh-connect-cancel");
+  const applyDesktopPairPaste = (rawVal) => {
+    const parsed = parseGhPairCode(rawVal);
+    if (parsed && (parsed.token || parsed.repo)) {
+      if (parsed.repo && ghRepoIn) ghRepoIn.value = parsed.repo;
+      if (parsed.token && ghTokIn) ghTokIn.value = parsed.token;
+      if (ghErrEl) ghErrEl.hidden = true;
+      return true;
+    }
+    return false;
+  };
   const submitDesktopGhForm = async () => {
     if (desktopGhBusy) return;
     if (ghErrEl) ghErrEl.hidden = true;
+    const rawRepo = ghRepoIn ? ghRepoIn.value.trim() : "";
     const rawTok = ghTokIn ? ghTokIn.value.trim() : "";
-    const rawGist = ghGistIn ? ghGistIn.value.trim() : "";
-    const parsed = parseGhPairCode(rawTok);
+    const parsed = parseGhPairCode(rawTok) || parseGhPairCode(rawRepo);
+    const useRepo = (parsed && parsed.repo) || rawRepo;
     const useTok = (parsed && parsed.token) || rawTok;
-    const useGist = (parsed && parsed.gistId) || rawGist;
+    if (!useRepo) {
+      if (ghErrEl) { ghErrEl.textContent = "Please enter a GitHub repository name (e.g. owner/repo)"; ghErrEl.hidden = false; }
+      return;
+    }
     if (!useTok) {
-      if (ghErrEl) { ghErrEl.textContent = "Please enter a GitHub token or pairing code"; ghErrEl.hidden = false; }
+      if (ghErrEl) { ghErrEl.textContent = "Please enter a GitHub PAT or pairing code"; ghErrEl.hidden = false; }
       return;
     }
     desktopGhBusy = true;
     if (ghApplyBtn) { ghApplyBtn.disabled = true; ghApplyBtn.textContent = "Connecting\u2026"; }
     try {
-      const res = await connectGhSync(useTok, useGist);
+      const res = await connectGhSync(useTok, useRepo);
       if (!res || !res.ok) {
         if (ghErrEl) { ghErrEl.textContent = (res && res.error) || "Could not connect to GitHub"; ghErrEl.hidden = false; }
       } else {
         const form = document.getElementById("state-gh-form");
         if (form) form.hidden = true;
         if (ghTokIn) ghTokIn.value = "";
-        if (ghGistIn) ghGistIn.value = "";
+        if (ghRepoIn) ghRepoIn.value = "";
       }
     } finally {
       desktopGhBusy = false;
       if (ghApplyBtn) { ghApplyBtn.disabled = false; ghApplyBtn.textContent = t("Connect & Sync"); }
     }
   };
-  if (ghTokIn) {
-    ghTokIn.addEventListener("click", (e) => e.stopPropagation());
-    ghTokIn.addEventListener("input", () => {
-      const parsed = parseGhPairCode(ghTokIn.value);
-      if (parsed && parsed.token) {
-        ghTokIn.value = parsed.token;
-        if (parsed.gistId && ghGistIn) ghGistIn.value = parsed.gistId;
-        if (ghErrEl) ghErrEl.hidden = true;
-      }
-    });
-    ghTokIn.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); submitDesktopGhForm(); }
+  if (ghRepoIn) {
+    ghRepoIn.addEventListener("click", (e) => e.stopPropagation());
+    ghRepoIn.addEventListener("input", () => applyDesktopPairPaste(ghRepoIn.value));
+    ghRepoIn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); if (ghTokIn && !ghTokIn.value.trim()) ghTokIn.focus(); else submitDesktopGhForm(); }
       else if (e.key === "Escape") { const f = document.getElementById("state-gh-form"); if (f) f.hidden = true; }
     });
   }
-  if (ghGistIn) {
-    ghGistIn.addEventListener("click", (e) => e.stopPropagation());
-    ghGistIn.addEventListener("keydown", (e) => {
+  if (ghTokIn) {
+    ghTokIn.addEventListener("click", (e) => e.stopPropagation());
+    ghTokIn.addEventListener("input", () => applyDesktopPairPaste(ghTokIn.value));
+    ghTokIn.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); submitDesktopGhForm(); }
       else if (e.key === "Escape") { const f = document.getElementById("state-gh-form"); if (f) f.hidden = true; }
     });
@@ -3043,7 +3169,7 @@
     syncServerStatusUi();
   }
 
-  // Lightweight background poll (every 15s while visible; GitHub Gist every 30s with 0-cost ETag 304).
+  // Lightweight background poll (every 15s while visible; GitHub repo every 30s with 0-cost ETag 304).
   if (!IS_EMBED) {
     let _bgSyncTick = 0;
     setInterval(() => {
@@ -3080,7 +3206,8 @@
   window.__mtgGhSyncState = () => ({
     desktopGhInfo,
     ghSyncEnabled,
-    ghSyncGistId,
+    ghSyncRepo,
+    ghSyncPath,
     ghSyncLogin,
     ghSyncStatus,
     ghSyncLastSyncMs,

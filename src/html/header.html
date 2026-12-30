@@ -272,13 +272,13 @@
               <div class="wl-pop-sync" id="state-sync-row"><span class="wl-pop-sync-dot" aria-hidden="true"></span><span class="wl-pop-sync-txt">Saved in browser only</span></div>
               <div id="state-gh-sec" hidden>
                 <div class="pop-sep"></div>
-                <div class="pop-hdr">GitHub Gist Sync (Private)</div>
+                <div class="pop-hdr">GitHub Sync (Repository)</div>
                 <div class="wl-pop-sync" id="state-gh-status"><span class="wl-pop-sync-dot" aria-hidden="true"></span><span class="wl-pop-sync-txt">GitHub Sync: Off</span></div>
                 <div class="state-lan-box" id="state-gh-box" hidden></div>
                 <div class="state-srv-edit" id="state-gh-form" hidden>
-                  <input type="password" id="state-gh-tok-in" class="state-srv-path-in mono" placeholder="GitHub Token or mtg-gh://pair?…" autocomplete="off" spellcheck="false" aria-label="GitHub Personal Access Token or Pairing Code">
-                  <input type="text" id="state-gh-gist-in" class="state-srv-path-in mono" style="margin-top:4px;" placeholder="Gist ID (optional — auto-find/create)" autocomplete="off" spellcheck="false" aria-label="Optional GitHub Gist ID">
-                  <div class="state-lan-note" style="margin-top:4px;">Needs a GitHub token with Gists (Read &amp; write). Syncs user_state.json only.</div>
+                  <input type="text" id="state-gh-repo-in" class="state-srv-path-in mono" placeholder="Repository (owner/repo or repo-name)" autocomplete="off" spellcheck="false" aria-label="GitHub repository name">
+                  <input type="password" id="state-gh-tok-in" class="state-srv-path-in mono" style="margin-top:4px;" placeholder="PAT (ghp_… / github_pat_…) or mtg-gh://pair?…" autocomplete="off" spellcheck="false" aria-label="GitHub Personal Access Token or Pairing Code">
+                  <div class="state-lan-note" style="margin-top:4px;">Use a private repo &amp; PAT with Contents (Read &amp; write). Syncs user_state.json only.</div>
                   <div class="state-gh-err" id="state-gh-err" hidden></div>
                   <div class="wl-pop-io">
                     <button type="button" class="db-btn active" id="state-gh-connect-apply">Connect &amp; Sync</button>

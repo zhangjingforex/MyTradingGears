@@ -1300,7 +1300,8 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
         if action == "connect":
           res = self.server.github_sync.connect(
               str(body.get("token") or ""),
-              str(body.get("gistId") or ""),
+              str(body.get("repo") or ""),
+              str(body.get("path") or "user_state.json"),
           )
           self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST, res)
           return
