@@ -933,7 +933,9 @@ def run_all(shots_dir=None):
             }
           }
           const testXs = [Math.round(r.width * 0.56), Math.round(r.width * 0.68), Math.round(r.width * 0.80)];
+          const testLeftXs = [Math.round(r.width * 0.08), Math.round(r.width * 0.18), Math.round(r.width * 0.28)];
           const hasExtLine = targetY !== null && testXs.every(x => [-1, 0, 1].some(dy => isRed(x, targetY + dy)));
+          const hasLeftExtLine = targetY !== null && testLeftXs.every(x => [-1, 0, 1].some(dy => isRed(x, targetY + dy)));
           const extBtn = document.getElementById('db-ext');
           return {
             barVisible: !document.getElementById('draw-bar')?.hidden,
@@ -941,13 +943,15 @@ def run_all(shots_dir=None):
             extActive: Boolean(extBtn && extBtn.classList.contains('active')),
             targetY,
             hasExtLine,
+            hasLeftExtLine,
             testClientX: Math.round(r.left + r.width * 0.68),
+            testLeftClientX: Math.round(r.left + r.width * 0.18),
             testClientY: targetY !== null ? Math.round(r.top + targetY) : null,
             emptyClientX: Math.round(r.left + r.width * 0.08),
             emptyClientY: Math.round(r.top + r.height * 0.08),
           };
         })()""")
-        assert pt_before["barVisible"] and pt_before["extVisible"] and not pt_before["extActive"] and pt_before["targetY"] is not None and not pt_before["hasExtLine"], (
+        assert pt_before["barVisible"] and pt_before["extVisible"] and not pt_before["extActive"] and pt_before["targetY"] is not None and not pt_before["hasExtLine"] and not pt_before["hasLeftExtLine"], (
             f"Price Target pre-extend check failed: {pt_before}"
         )
         # Enable Ext on the Price Target drawing
@@ -963,8 +967,7 @@ def run_all(shots_dir=None):
             return p[0] > 180 && p[1] < 85 && p[2] < 75;
           }};
           const ty = {pt_before['targetY']};
-          const testXs = [Math.round(r.width * 0.56), Math.round(r.width * 0.68), Math.round(r.width * 0.80)];
-          const hasExtDotted = testXs.every(cx => {{
+          const checkDotted = (xs) => xs.every(cx => {{
             let hits = 0, gaps = 0;
             for (let dx = -8; dx <= 8; dx++) {{
               if ([-1, 0, 1].some(dy => isRed(cx + dx, ty + dy))) hits++;
@@ -972,6 +975,10 @@ def run_all(shots_dir=None):
             }}
             return hits >= 3 && gaps >= 3;
           }});
+          const testXs = [Math.round(r.width * 0.56), Math.round(r.width * 0.68), Math.round(r.width * 0.80)];
+          const testLeftXs = [Math.round(r.width * 0.08), Math.round(r.width * 0.18), Math.round(r.width * 0.28)];
+          const hasExtDotted = checkDotted(testXs);
+          const hasLeftExtDotted = checkDotted(testLeftXs);
           // Right price axis pill at target level (rightmost ~40px of chart canvas)
           const hasAxisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
           const stored = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD'] || []).find(d => d.type === 'ptarget');
@@ -980,14 +987,15 @@ def run_all(shots_dir=None):
             extActive: Boolean(document.getElementById('db-ext')?.classList.contains('active')),
             storedExtend: Boolean(stored && stored.extend),
             hasExtDotted,
+            hasLeftExtDotted,
             hasAxisPill,
             lblBox,
             chartLeft: r.left,
             chartTop: r.top,
           }};
         }})()""")
-        assert pt_after["extActive"] and pt_after["storedExtend"] and pt_after["hasExtDotted"] and pt_after["hasAxisPill"], (
-            f"Price Target extended dotted target-level check failed: {pt_after}"
+        assert pt_after["extActive"] and pt_after["storedExtend"] and pt_after["hasExtDotted"] and pt_after["hasLeftExtDotted"] and pt_after["hasAxisPill"], (
+            f"Price Target extended bidirectional dotted target-level check failed: {pt_after}"
         )
         pt_lb = pt_after["lblBox"]
         assert (
@@ -1034,7 +1042,22 @@ def run_all(shots_dir=None):
           c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['testClientX']}, clientY: {pt_before['testClientY']} }}));
         }})()""")
         time.sleep(0.15)
-        assert cdp.eval("document.getElementById('draw-bar')?.hidden === false"), "Clicking extended Price Target level line did not select the drawing"
+        assert cdp.eval("document.getElementById('draw-bar')?.hidden === false"), "Clicking right-extended Price Target level line did not select the drawing"
+        # Deselect again and verify clicking on the LEFT-extended dotted target level line also selects it
+        cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['emptyClientX']}, clientY: {pt_before['emptyClientY']} }}));
+          c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['emptyClientX']}, clientY: {pt_before['emptyClientY']} }}));
+        }})()""")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('draw-bar')?.hidden === true"), "Expected draw-bar hidden before left-extension hit-test"
+        cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['testLeftClientX']}, clientY: {pt_before['testClientY']} }}));
+          c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt_before['testLeftClientX']}, clientY: {pt_before['testClientY']} }}));
+        }})()""")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('draw-bar')?.hidden === false"), "Clicking left-extended Price Target level line did not select the drawing"
         # Clean up Price Target drawing & restore default color/width
         cdp.eval("document.querySelector('#draw-bar .swatch-btn[data-dcol=\"#0284c7\"]')?.click(); document.querySelector('#draw-bar [data-dw=\"1.5\"]')?.click(); document.getElementById('db-del')?.click();")
         time.sleep(0.15)
@@ -1136,12 +1159,14 @@ def run_all(shots_dir=None):
         fw_g = fw["geom"]
         assert (
             fw_g["extApex"] is not None
+            and fw_g["targetDotSx"] <= -20
+            and fw_g["targetDotEx"] >= fw_g["plotW"] + 20
             and fw_g["railAExt"]["x2"] > fw_g["railA"]["x2"] + 15
             and fw_g["railBExt"]["x2"] > fw_g["railB"]["x2"] + 15
             and abs(fw_g["railAExt"]["x2"] - fw_g["railBExt"]["x2"]) < 0.5
             and abs(fw_g["railAExt"]["y2"] - fw_g["railBExt"]["y2"]) < 0.5
             and fw_g["railAExt"]["x2"] < fw_g["plotW"] - 20
-        ), f"Falling Wedge rails did not stop cleanly at intersection point: {fw_g}"
+        ), f"Falling Wedge rails / bidirectional target span check failed: {fw_g}"
         fw_px = cdp.eval(f"""(() => {{
           const c = document.getElementById('chart');
           const r = c.getBoundingClientRect();
@@ -1156,8 +1181,7 @@ def run_all(shots_dir=None):
             return p[0] === 255 && p[1] === 255 && p[2] === 255;
           }};
           const ty = Math.round({fw_g['yTarget']});
-          const testXs = [Math.round(r.width * 0.42), Math.round(r.width * 0.60), Math.round(r.width * 0.78)];
-          const dottedOk = testXs.every(cx => {{
+          const checkDotted = (xs) => xs.every(cx => {{
             let hits = 0, gaps = 0;
             for (let dx = -10; dx <= 10; dx++) {{
               if ([-1, 0, 1].some(dy => isRed(cx + dx, ty + dy))) hits++;
@@ -1165,6 +1189,10 @@ def run_all(shots_dir=None):
             }}
             return hits >= 3 && gaps >= 3;
           }});
+          const testXs = [Math.round(r.width * 0.42), Math.round(r.width * 0.60), Math.round(r.width * 0.78)];
+          const testLeftXs = [Math.round(r.width * 0.04), Math.round(r.width * 0.10)];
+          const dottedOk = checkDotted(testXs);
+          const dottedLeftOk = checkDotted(testLeftXs);
           // Verify extended lower horizontal rail (y = 0.38h) draws solid red between p4 and intersection apex,
           // and does NOT draw any red pixels past the intersection point!
           const rbY = Math.round({fw_g['railB']['y2']});
@@ -1186,6 +1214,7 @@ def run_all(shots_dir=None):
           const axisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
           return {{
             dottedOk,
+            dottedLeftOk,
             extBeforeApexOk,
             stoppedAtApexOk,
             pureWhiteInside,
@@ -1196,10 +1225,10 @@ def run_all(shots_dir=None):
             extBtnAct: document.getElementById('db-ext')?.classList.contains('active'),
           }};
         }})()""")
-        assert fw_px["dottedOk"] and fw_px["extBeforeApexOk"] and fw_px["stoppedAtApexOk"] and fw_px["pureWhiteInside"] >= 5 and fw_px["axisPill"] and fw_px["tgtBtnVis"] and fw_px["tgtBtnAct"] and fw_px["dirBtnHidden"] and fw_px["extBtnAct"], (
-            f"Falling Wedge dotted target / intersection-capped rail / unfilled pixel check failed: {fw_px}"
+        assert fw_px["dottedOk"] and fw_px["dottedLeftOk"] and fw_px["extBeforeApexOk"] and fw_px["stoppedAtApexOk"] and fw_px["pureWhiteInside"] >= 5 and fw_px["axisPill"] and fw_px["tgtBtnVis"] and fw_px["tgtBtnAct"] and fw_px["dirBtnHidden"] and fw_px["extBtnAct"], (
+            f"Falling Wedge bidirectional dotted target / intersection-capped rail / unfilled pixel check failed: {fw_px}"
         )
-        # Toggle Target off -> on and Ext off -> on (verify rails ALSO retract when Ext is toggled off!)
+        # Toggle Target off -> on and Ext off -> on (verify rails & left/right target extensions retract when Ext is toggled off!)
         cdp.eval("document.getElementById('db-pat-tgt')?.click()")
         time.sleep(0.12)
         assert cdp.eval(f"window.__mtgPatternGeom({json.dumps(fw['d']['id'])})?.showTarget === false"), "Target toggle off failed"
@@ -1209,8 +1238,8 @@ def run_all(shots_dir=None):
         cdp.eval("document.getElementById('db-ext')?.click()")
         time.sleep(0.12)
         fw_no_ext = cdp.eval(f"window.__mtgPatternGeom({json.dumps(fw['d']['id'])})")
-        assert fw_no_ext["extRight"] is False and fw_no_ext["targetDotEx"] < fw_no_ext["xB"] + 80 and abs(fw_no_ext["railAExt"]["x2"] - fw_no_ext["railA"]["x2"]) < 1 and abs(fw_no_ext["railBExt"]["x2"] - fw_no_ext["railB"]["x2"]) < 1, (
-            f"Pattern Ext off did not retract rails & target: {fw_no_ext}"
+        assert fw_no_ext["extRight"] is False and fw_no_ext["targetDotSx"] > fw_no_ext["xB"] - 25 and fw_no_ext["targetDotEx"] < fw_no_ext["xB"] + 80 and abs(fw_no_ext["railAExt"]["x2"] - fw_no_ext["railA"]["x2"]) < 1 and abs(fw_no_ext["railBExt"]["x2"] - fw_no_ext["railB"]["x2"]) < 1, (
+            f"Pattern Ext off did not retract rails & left/right target: {fw_no_ext}"
         )
         cdp.eval("document.getElementById('db-ext')?.click()")
         time.sleep(0.12)
@@ -1232,23 +1261,23 @@ def run_all(shots_dir=None):
         }})()""")
         assert fw_drag["hasP5"] and fw_drag["geom"]["xB"] < fw["geom"]["xB"] - 8, f"Breakout handle drag failed: {fw_drag}"
 
-        # 2) Bullish Flag (4 clicks, green; parallel rails never intersect so they extend all the way right)
+        # 2) Bullish Flag (4 clicks, green; parallel rails never intersect so they extend all the way right; target extends left & right)
         bf = draw_pattern("bflag", [(0.25, 0.44), (0.29, 0.28), (0.37, 0.31), (0.33, 0.35)], "#089981")
-        assert bf["geom"] and bf["geom"]["dir"] == 1 and bf["geom"]["targetPrice"] > bf["geom"]["breakPrice"] and bf["geom"]["railAExt"]["x2"] > bf["geom"]["plotW"] and bf["geom"]["railBExt"]["x2"] > bf["geom"]["plotW"], f"Bullish Flag mismatch: {bf}"
+        assert bf["geom"] and bf["geom"]["dir"] == 1 and bf["geom"]["targetPrice"] > bf["geom"]["breakPrice"] and bf["geom"]["railAExt"]["x2"] > bf["geom"]["plotW"] and bf["geom"]["railBExt"]["x2"] > bf["geom"]["plotW"] and bf["geom"]["targetDotSx"] <= -20 and bf["geom"]["targetDotEx"] > bf["geom"]["plotW"], f"Bullish Flag mismatch: {bf}"
 
-        # 3) Bearish Pennant (4 clicks, pink; rails already intersect at apex -> stop at apex, dotted target extends right)
+        # 3) Bearish Pennant (4 clicks, pink; rails already intersect at apex -> stop at apex, dotted target extends left & right)
         sp = draw_pattern("spennant", [(0.41, 0.16), (0.45, 0.30), (0.46, 0.24), (0.53, 0.27)], "#db2777")
-        assert sp["geom"] and sp["geom"]["dir"] == -1 and sp["geom"]["targetPrice"] < sp["geom"]["breakPrice"] and abs(sp["geom"]["railAExt"]["x2"] - sp["geom"]["railA"]["x2"]) < 0.5 and abs(sp["geom"]["railBExt"]["x2"] - sp["geom"]["railB"]["x2"]) < 0.5 and sp["geom"]["targetDotEx"] > sp["geom"]["plotW"], f"Bearish Pennant mismatch: {sp}"
+        assert sp["geom"] and sp["geom"]["dir"] == -1 and sp["geom"]["targetPrice"] < sp["geom"]["breakPrice"] and abs(sp["geom"]["railAExt"]["x2"] - sp["geom"]["railA"]["x2"]) < 0.5 and abs(sp["geom"]["railBExt"]["x2"] - sp["geom"]["railB"]["x2"]) < 0.5 and sp["geom"]["targetDotSx"] <= -20 and sp["geom"]["targetDotEx"] > sp["geom"]["plotW"], f"Bearish Pennant mismatch: {sp}"
 
-        # 4) Ascending Triangle (3 clicks, amber; top locked horizontal, rails stop at apex intersection, dotted target extends right)
+        # 4) Ascending Triangle (3 clicks, amber; top locked horizontal, rails stop at apex intersection, dotted target extends left & right)
         at = draw_pattern("atri", [(0.56, 0.28), (0.56, 0.39), (0.68, 0.34)], "#d97706")
-        assert at["d"] and at["geom"] and abs(at["d"]["p3"]["price"] - at["d"]["p1"]["price"]) < 1e-6 and at["geom"]["dir"] == 1 and at["geom"]["targetPrice"] > at["geom"]["breakPrice"] and abs(at["geom"]["railAExt"]["x2"] - at["geom"]["railA"]["x2"]) < 0.5 and abs(at["geom"]["railBExt"]["x2"] - at["geom"]["railB"]["x2"]) < 0.5 and at["geom"]["targetDotEx"] > at["geom"]["plotW"], (
+        assert at["d"] and at["geom"] and abs(at["d"]["p3"]["price"] - at["d"]["p1"]["price"]) < 1e-6 and at["geom"]["dir"] == 1 and at["geom"]["targetPrice"] > at["geom"]["breakPrice"] and abs(at["geom"]["railAExt"]["x2"] - at["geom"]["railA"]["x2"]) < 0.5 and abs(at["geom"]["railBExt"]["x2"] - at["geom"]["railB"]["x2"]) < 0.5 and at["geom"]["targetDotSx"] <= -20 and at["geom"]["targetDotEx"] > at["geom"]["plotW"], (
             f"Ascending Triangle mismatch: {at}"
         )
 
-        # 5) Symmetrical Triangle (3 clicks, blue; bilateral flip Up -> Down, rails stop at apex intersection, dotted target extends right)
+        # 5) Symmetrical Triangle (3 clicks, blue; bilateral flip Up -> Down, rails stop at apex intersection, dotted target extends left & right)
         st = draw_pattern("stri", [(0.71, 0.24), (0.71, 0.38), (0.83, 0.31)], "#0284c7")
-        assert st["geom"] and st["geom"]["dir"] == 1 and st["geom"]["targetPrice"] > st["geom"]["breakPrice"] and abs(st["geom"]["railAExt"]["x2"] - st["geom"]["railA"]["x2"]) < 0.5 and abs(st["geom"]["railBExt"]["x2"] - st["geom"]["railB"]["x2"]) < 0.5 and st["geom"]["targetDotEx"] > st["geom"]["plotW"], f"Symmetrical Triangle default up mismatch: {st}"
+        assert st["geom"] and st["geom"]["dir"] == 1 and st["geom"]["targetPrice"] > st["geom"]["breakPrice"] and abs(st["geom"]["railAExt"]["x2"] - st["geom"]["railA"]["x2"]) < 0.5 and abs(st["geom"]["railBExt"]["x2"] - st["geom"]["railB"]["x2"]) < 0.5 and st["geom"]["targetDotSx"] <= -20 and st["geom"]["targetDotEx"] > st["geom"]["plotW"], f"Symmetrical Triangle default up mismatch: {st}"
         assert cdp.eval("document.getElementById('db-pat-dir')?.hidden === false"), "Expected #db-pat-dir visible for Symmetrical Triangle"
         cdp.eval("document.getElementById('db-pat-dir')?.click()")
         time.sleep(0.15)

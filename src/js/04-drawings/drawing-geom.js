@@ -297,8 +297,8 @@
       dbExtBtn.classList.toggle("active", extOn);
       dbExtBtn.disabled = locked;
       dbExtBtn.title = t(
-        d.type === "ptarget" ? "Extend neck & target level right"
-          : isPat ? "Extend pattern lines & dotted target level right"
+        d.type === "ptarget" ? "Extend neck right & target level left/right"
+          : isPat ? "Extend pattern lines right & dotted target level left/right"
           : "Extend line right"
       );
     }
@@ -503,7 +503,7 @@
     if (typeof yToPrice === "function" && Number.isFinite(yTarget)) {
       targetPrice = yToPrice(yTarget);
     }
-    const targetSx = xB - 10;
+    const targetSx = d.extend && plotW > 0 ? Math.min(xB - 10, -20) : xB - 10;
     const targetEx = d.extend && plotW > 0 ? Math.max(xB + 10, plotW + 20) : xB + 10;
     return {
       step, pT, pL, pR, pB, breakPrice, extRight: Boolean(d.extend),
@@ -513,15 +513,15 @@
     };
   }
 
-  function buildTargetLabelBox(g, L, allowRightFallback = false) {
+  function buildTargetLabelBox(g, L, allowEdgeFallback = false) {
     if (!g || !Number.isFinite(g.xB) || !Number.isFinite(g.yB) || !Number.isFinite(g.yTarget) || !Number.isFinite(g.targetPrice)) return null;
     const minY = Math.min(g.yB, g.yTarget), maxY = Math.max(g.yB, g.yTarget);
     const inX = g.xB >= -40 && g.xB <= L.plotW + 40;
     const arrowYVis = maxY >= L.priceTop && minY <= L.priceBottom;
     const targetYVis = g.yTarget >= L.priceTop && g.yTarget <= L.priceBottom;
     const anchorAtBreak = inX && arrowYVis;
-    const anchorAtRight = !anchorAtBreak && Boolean(allowRightFallback) && g.xB < -40 && targetYVis;
-    if (!anchorAtBreak && !anchorAtRight) return null;
+    const anchorAtEdge = !anchorAtBreak && Boolean(allowEdgeFallback) && (g.xB < -40 || g.xB > L.plotW + 40) && targetYVis;
+    if (!anchorAtBreak && !anchorAtEdge) return null;
     const bp = g.breakPrice;
     const tp = g.targetPrice;
     const diff = tp - bp;
@@ -1044,13 +1044,27 @@
             ctx.moveTo(bx - 10, ty);
             ctx.lineTo(bx + 10, ty);
             ctx.stroke();
-            if (d.extend && g.targetEx > bx + 10) {
-              applyDash("dotted", lw);
-              ctx.beginPath();
-              ctx.moveTo(Math.max(-20, bx + 10), ty);
-              ctx.lineTo(g.targetEx, ty);
-              ctx.stroke();
-              ctx.setLineDash([]);
+            if (d.extend) {
+              const leftStart = Math.max(-20, g.targetSx);
+              const leftEnd = Math.min(L.plotW + 20, bx - 10);
+              const rightStart = Math.max(-20, bx + 10);
+              const rightEnd = Math.min(L.plotW + 20, g.targetEx);
+              const hasLeft = g.targetSx < bx - 10 && leftEnd > leftStart;
+              const hasRight = g.targetEx > bx + 10 && rightEnd > rightStart;
+              if (hasLeft || hasRight) {
+                applyDash("dotted", lw);
+                ctx.beginPath();
+                if (hasLeft) {
+                  ctx.moveTo(leftEnd, ty);
+                  ctx.lineTo(leftStart, ty);
+                }
+                if (hasRight) {
+                  ctx.moveTo(rightStart, ty);
+                  ctx.lineTo(rightEnd, ty);
+                }
+                ctx.stroke();
+                ctx.setLineDash([]);
+              }
             }
             ctx.fillStyle = col;
             ctx.beginPath();
@@ -1102,7 +1116,7 @@
           drawPill(L.axisX + 2, y - 8, RIGHT_AXIS_W - 4, 16, fmtPriceFull(d.p1.price), col, "#ffffff");
         }
       } else if (d.type === "ptarget" && d.extend && ptGeom && ptGeom.step >= 3) {
-        if (ptGeom.xB <= L.plotW && Number.isFinite(ptGeom.yTarget) && ptGeom.yTarget >= L.priceTop && ptGeom.yTarget <= L.priceBottom && Number.isFinite(ptGeom.targetPrice)) {
+        if (Number.isFinite(ptGeom.xB) && Number.isFinite(ptGeom.yTarget) && ptGeom.yTarget >= L.priceTop && ptGeom.yTarget <= L.priceBottom && Number.isFinite(ptGeom.targetPrice)) {
           const tpStr = ptGeom.targetPrice < 0 ? `-${fmtPriceFull(-ptGeom.targetPrice)}` : fmtPriceFull(ptGeom.targetPrice);
           ctx.save();
           ctx.font = `10.5px ${COLORS.mono}`; ctx.textAlign = "center";

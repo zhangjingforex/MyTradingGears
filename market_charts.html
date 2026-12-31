@@ -33589,7 +33589,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Show measured-move target level (dotted line)": "显示等幅目标位（虚线）",
     "Hide measured-move target level": "隐藏等幅目标位",
     "Flip breakout target direction (Up / Down)": "翻转突破目标方向（向上 / 向下）",
-    "Extend pattern lines & dotted target level right": "向右延伸形态线条与目标位虚线",
+    "Extend neck right & target level left/right": "向右延伸颈线并向左右延伸目标位",
+    "Extend pattern lines right & dotted target level left/right": "向右延伸形态线条并向左右延伸目标位虚线",
     "3 clicks \u00b7 dotted target": "3 次点击 · 虚线目标位",
     "4 clicks \u00b7 dotted target": "4 次点击 · 虚线目标位",
     "pole": "旗杆",
@@ -43070,8 +43071,8 @@ ZYN|PTL LTD (Class A)|Q</script>
       dbExtBtn.classList.toggle("active", extOn);
       dbExtBtn.disabled = locked;
       dbExtBtn.title = t(
-        d.type === "ptarget" ? "Extend neck & target level right"
-          : isPat ? "Extend pattern lines & dotted target level right"
+        d.type === "ptarget" ? "Extend neck right & target level left/right"
+          : isPat ? "Extend pattern lines right & dotted target level left/right"
           : "Extend line right"
       );
     }
@@ -43276,7 +43277,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (typeof yToPrice === "function" && Number.isFinite(yTarget)) {
       targetPrice = yToPrice(yTarget);
     }
-    const targetSx = xB - 10;
+    const targetSx = d.extend && plotW > 0 ? Math.min(xB - 10, -20) : xB - 10;
     const targetEx = d.extend && plotW > 0 ? Math.max(xB + 10, plotW + 20) : xB + 10;
     return {
       step, pT, pL, pR, pB, breakPrice, extRight: Boolean(d.extend),
@@ -43286,15 +43287,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     };
   }
 
-  function buildTargetLabelBox(g, L, allowRightFallback = false) {
+  function buildTargetLabelBox(g, L, allowEdgeFallback = false) {
     if (!g || !Number.isFinite(g.xB) || !Number.isFinite(g.yB) || !Number.isFinite(g.yTarget) || !Number.isFinite(g.targetPrice)) return null;
     const minY = Math.min(g.yB, g.yTarget), maxY = Math.max(g.yB, g.yTarget);
     const inX = g.xB >= -40 && g.xB <= L.plotW + 40;
     const arrowYVis = maxY >= L.priceTop && minY <= L.priceBottom;
     const targetYVis = g.yTarget >= L.priceTop && g.yTarget <= L.priceBottom;
     const anchorAtBreak = inX && arrowYVis;
-    const anchorAtRight = !anchorAtBreak && Boolean(allowRightFallback) && g.xB < -40 && targetYVis;
-    if (!anchorAtBreak && !anchorAtRight) return null;
+    const anchorAtEdge = !anchorAtBreak && Boolean(allowEdgeFallback) && (g.xB < -40 || g.xB > L.plotW + 40) && targetYVis;
+    if (!anchorAtBreak && !anchorAtEdge) return null;
     const bp = g.breakPrice;
     const tp = g.targetPrice;
     const diff = tp - bp;
@@ -43817,13 +43818,27 @@ ZYN|PTL LTD (Class A)|Q</script>
             ctx.moveTo(bx - 10, ty);
             ctx.lineTo(bx + 10, ty);
             ctx.stroke();
-            if (d.extend && g.targetEx > bx + 10) {
-              applyDash("dotted", lw);
-              ctx.beginPath();
-              ctx.moveTo(Math.max(-20, bx + 10), ty);
-              ctx.lineTo(g.targetEx, ty);
-              ctx.stroke();
-              ctx.setLineDash([]);
+            if (d.extend) {
+              const leftStart = Math.max(-20, g.targetSx);
+              const leftEnd = Math.min(L.plotW + 20, bx - 10);
+              const rightStart = Math.max(-20, bx + 10);
+              const rightEnd = Math.min(L.plotW + 20, g.targetEx);
+              const hasLeft = g.targetSx < bx - 10 && leftEnd > leftStart;
+              const hasRight = g.targetEx > bx + 10 && rightEnd > rightStart;
+              if (hasLeft || hasRight) {
+                applyDash("dotted", lw);
+                ctx.beginPath();
+                if (hasLeft) {
+                  ctx.moveTo(leftEnd, ty);
+                  ctx.lineTo(leftStart, ty);
+                }
+                if (hasRight) {
+                  ctx.moveTo(rightStart, ty);
+                  ctx.lineTo(rightEnd, ty);
+                }
+                ctx.stroke();
+                ctx.setLineDash([]);
+              }
             }
             ctx.fillStyle = col;
             ctx.beginPath();
@@ -43875,7 +43890,7 @@ ZYN|PTL LTD (Class A)|Q</script>
           drawPill(L.axisX + 2, y - 8, RIGHT_AXIS_W - 4, 16, fmtPriceFull(d.p1.price), col, "#ffffff");
         }
       } else if (d.type === "ptarget" && d.extend && ptGeom && ptGeom.step >= 3) {
-        if (ptGeom.xB <= L.plotW && Number.isFinite(ptGeom.yTarget) && ptGeom.yTarget >= L.priceTop && ptGeom.yTarget <= L.priceBottom && Number.isFinite(ptGeom.targetPrice)) {
+        if (Number.isFinite(ptGeom.xB) && Number.isFinite(ptGeom.yTarget) && ptGeom.yTarget >= L.priceTop && ptGeom.yTarget <= L.priceBottom && Number.isFinite(ptGeom.targetPrice)) {
           const tpStr = ptGeom.targetPrice < 0 ? `-${fmtPriceFull(-ptGeom.targetPrice)}` : fmtPriceFull(ptGeom.targetPrice);
           ctx.save();
           ctx.font = `10.5px ${COLORS.mono}`; ctx.textAlign = "center";
@@ -44765,7 +44780,7 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (Number.isFinite(yB)) breakPrice = _patClampPrice(yToPrice(yB));
         if (Number.isFinite(yTarget)) targetPrice = yToPrice(yTarget);
       }
-      targetDotSx = xB - 20;
+      targetDotSx = extRight && plotW > 0 ? Math.min(xB - 20, -20) : (xB - 20);
       targetDotEx = extRight && plotW > 0 ? Math.max(xB + 20, plotW + 20) : (xB + 64);
     }
 
@@ -45072,13 +45087,17 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
         ctx.stroke();
 
-        // Dotted horizontal target level line (always dotted; spans right to price axis when extend is on)
-        applyDash("dotted", lw);
-        ctx.beginPath();
-        ctx.moveTo(Math.max(-20, g.targetDotSx), ty);
-        ctx.lineTo(g.targetDotEx, ty);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        // Dotted horizontal target level line (always dotted; spans full chart width left & right when extend is on)
+        const dotSx = Math.max(-20, g.targetDotSx);
+        const dotEx = Math.min(L.plotW + 20, g.targetDotEx);
+        if (dotEx > dotSx) {
+          applyDash("dotted", lw);
+          ctx.beginPath();
+          ctx.moveTo(dotSx, ty);
+          ctx.lineTo(dotEx, ty);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
         // Breakout anchor dot
         ctx.fillStyle = col;
@@ -45125,7 +45144,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   function renderPatternRightAxisPill(d, g, L) {
     if (!d || !g || !g.ready || !g.showTarget || !g.extRight || g.heightY < 1) return;
-    if (!Number.isFinite(g.xB) || g.xB > L.plotW) return;
+    if (!Number.isFinite(g.xB)) return;
     if (!Number.isFinite(g.yTarget) || g.yTarget < L.priceTop || g.yTarget > L.priceBottom) return;
     if (!Number.isFinite(g.targetPrice)) return;
     const col = d.color || "#0284c7";

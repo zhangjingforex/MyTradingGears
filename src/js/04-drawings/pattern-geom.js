@@ -424,7 +424,7 @@
         if (Number.isFinite(yB)) breakPrice = _patClampPrice(yToPrice(yB));
         if (Number.isFinite(yTarget)) targetPrice = yToPrice(yTarget);
       }
-      targetDotSx = xB - 20;
+      targetDotSx = extRight && plotW > 0 ? Math.min(xB - 20, -20) : (xB - 20);
       targetDotEx = extRight && plotW > 0 ? Math.max(xB + 20, plotW + 20) : (xB + 64);
     }
 
@@ -731,13 +731,17 @@
         }
         ctx.stroke();
 
-        // Dotted horizontal target level line (always dotted; spans right to price axis when extend is on)
-        applyDash("dotted", lw);
-        ctx.beginPath();
-        ctx.moveTo(Math.max(-20, g.targetDotSx), ty);
-        ctx.lineTo(g.targetDotEx, ty);
-        ctx.stroke();
-        ctx.setLineDash([]);
+        // Dotted horizontal target level line (always dotted; spans full chart width left & right when extend is on)
+        const dotSx = Math.max(-20, g.targetDotSx);
+        const dotEx = Math.min(L.plotW + 20, g.targetDotEx);
+        if (dotEx > dotSx) {
+          applyDash("dotted", lw);
+          ctx.beginPath();
+          ctx.moveTo(dotSx, ty);
+          ctx.lineTo(dotEx, ty);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
 
         // Breakout anchor dot
         ctx.fillStyle = col;
@@ -784,7 +788,7 @@
 
   function renderPatternRightAxisPill(d, g, L) {
     if (!d || !g || !g.ready || !g.showTarget || !g.extRight || g.heightY < 1) return;
-    if (!Number.isFinite(g.xB) || g.xB > L.plotW) return;
+    if (!Number.isFinite(g.xB)) return;
     if (!Number.isFinite(g.yTarget) || g.yTarget < L.priceTop || g.yTarget > L.priceBottom) return;
     if (!Number.isFinite(g.targetPrice)) return;
     const col = d.color || "#0284c7";
