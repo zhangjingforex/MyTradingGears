@@ -1027,14 +1027,21 @@ def run_all(shots_dir=None):
               return {{ d, geom: d ? window.__mtgPatternGeom(d.id) : null }};
             }})()""")
 
-        # 1) Falling Wedge (4 clicks, bullish upward target + pixel-verified dotted target line, extended rails, NO interior fill & right-axis pill)
+        # 1) Falling Wedge (4 clicks, bullish upward target + pixel-verified dotted target line, rails extend ONLY up to intersection apex, NO interior fill & right-axis pill)
         fw = draw_pattern("fwedge", [(0.08, 0.25), (0.21, 0.34), (0.08, 0.38), (0.21, 0.38)], "#d92d20")
         assert fw["d"] and fw["geom"] and fw["geom"]["ready"] and fw["geom"]["dir"] == 1 and fw["geom"]["targetPrice"] > fw["geom"]["breakPrice"] and fw["geom"]["yTarget"] < fw["geom"]["yB"], (
             f"Falling Wedge geometry mismatch: {fw}"
         )
-        assert fw["geom"]["railAExt"]["x2"] > fw["geom"]["plotW"] and fw["geom"]["railBExt"]["x2"] > fw["geom"]["plotW"], (
-            f"Falling Wedge rails did not extend right when Ext is enabled: {fw['geom']}"
-        )
+        # Converging wedge rails must extend past p2/p4 and STOP cleanly at their intersection point (not shoot past it to plotW!)
+        fw_g = fw["geom"]
+        assert (
+            fw_g["extApex"] is not None
+            and fw_g["railAExt"]["x2"] > fw_g["railA"]["x2"] + 15
+            and fw_g["railBExt"]["x2"] > fw_g["railB"]["x2"] + 15
+            and abs(fw_g["railAExt"]["x2"] - fw_g["railBExt"]["x2"]) < 0.5
+            and abs(fw_g["railAExt"]["y2"] - fw_g["railBExt"]["y2"]) < 0.5
+            and fw_g["railAExt"]["x2"] < fw_g["plotW"] - 20
+        ), f"Falling Wedge rails did not stop cleanly at intersection point: {fw_g}"
         fw_px = cdp.eval(f"""(() => {{
           const c = document.getElementById('chart');
           const r = c.getBoundingClientRect();
@@ -1048,7 +1055,7 @@ def run_all(shots_dir=None):
             const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
             return p[0] === 255 && p[1] === 255 && p[2] === 255;
           }};
-          const ty = Math.round({fw['geom']['yTarget']});
+          const ty = Math.round({fw_g['yTarget']});
           const testXs = [Math.round(r.width * 0.42), Math.round(r.width * 0.60), Math.round(r.width * 0.78)];
           const dottedOk = testXs.every(cx => {{
             let hits = 0, gaps = 0;
@@ -1058,16 +1065,18 @@ def run_all(shots_dir=None):
             }}
             return hits >= 3 && gaps >= 3;
           }});
-          // Verify extended lower horizontal rail (y = 0.38h) draws solid red past p4 (x = 0.21w) at 0.35w & 0.55w!
-          const rbY = Math.round({fw['geom']['railB']['y2']});
-          const extRailOk = [Math.round(r.width * 0.35), Math.round(r.width * 0.55)].every(
-            cx => [-1, 0, 1].some(dy => isRed(cx, rbY + dy))
-          );
+          // Verify extended lower horizontal rail (y = 0.38h) draws solid red between p4 and intersection apex,
+          // and does NOT draw any red pixels past the intersection point!
+          const rbY = Math.round({fw_g['railB']['y2']});
+          const midExtX = Math.round(({fw_g['railB']['x2']} + {fw_g['railBExt']['x2']}) * 0.5);
+          const extBeforeApexOk = [-1, 0, 1].some(dy => isRed(midExtX, rbY + dy));
+          const pastApexXs = [Math.round({fw_g['railBExt']['x2']} + 35), Math.round({fw_g['railBExt']['x2']} + 95)];
+          const stoppedAtApexOk = pastApexXs.every(cx => ![-1, 0, 1].some(dy => isRed(cx, rbY + dy)));
           // Verify NO interior fill tint inside the wedge polygon (must find pure white #ffffff background pixels inside!)
-          const inLx = Math.round({fw['geom']['railA']['x1']} + 18);
-          const inRx = Math.round({fw['geom']['railA']['x2']} - 18);
-          const inTy = Math.round({fw['geom']['railA']['y2']} + 6);
-          const inBy = Math.round({fw['geom']['railB']['y2']} - 6);
+          const inLx = Math.round({fw_g['railA']['x1']} + 18);
+          const inRx = Math.round({fw_g['railA']['x2']} - 18);
+          const inTy = Math.round({fw_g['railA']['y2']} + 6);
+          const inBy = Math.round({fw_g['railB']['y2']} - 6);
           let pureWhiteInside = 0;
           for (let px = inLx; px <= inRx; px += 4) {{
             for (let py = inTy; py <= inBy; py += 4) {{
@@ -1077,7 +1086,8 @@ def run_all(shots_dir=None):
           const axisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
           return {{
             dottedOk,
-            extRailOk,
+            extBeforeApexOk,
+            stoppedAtApexOk,
             pureWhiteInside,
             axisPill,
             tgtBtnVis: !document.getElementById('db-pat-tgt')?.hidden,
@@ -1086,8 +1096,8 @@ def run_all(shots_dir=None):
             extBtnAct: document.getElementById('db-ext')?.classList.contains('active'),
           }};
         }})()""")
-        assert fw_px["dottedOk"] and fw_px["extRailOk"] and fw_px["pureWhiteInside"] >= 5 and fw_px["axisPill"] and fw_px["tgtBtnVis"] and fw_px["tgtBtnAct"] and fw_px["dirBtnHidden"] and fw_px["extBtnAct"], (
-            f"Falling Wedge dotted target / extended rail / unfilled pixel check failed: {fw_px}"
+        assert fw_px["dottedOk"] and fw_px["extBeforeApexOk"] and fw_px["stoppedAtApexOk"] and fw_px["pureWhiteInside"] >= 5 and fw_px["axisPill"] and fw_px["tgtBtnVis"] and fw_px["tgtBtnAct"] and fw_px["dirBtnHidden"] and fw_px["extBtnAct"], (
+            f"Falling Wedge dotted target / intersection-capped rail / unfilled pixel check failed: {fw_px}"
         )
         # Toggle Target off -> on and Ext off -> on (verify rails ALSO retract when Ext is toggled off!)
         cdp.eval("document.getElementById('db-pat-tgt')?.click()")
@@ -1122,23 +1132,23 @@ def run_all(shots_dir=None):
         }})()""")
         assert fw_drag["hasP5"] and fw_drag["geom"]["xB"] < fw["geom"]["xB"] - 8, f"Breakout handle drag failed: {fw_drag}"
 
-        # 2) Bullish Flag (4 clicks, green; rails extend right)
+        # 2) Bullish Flag (4 clicks, green; parallel rails never intersect so they extend all the way right)
         bf = draw_pattern("bflag", [(0.25, 0.44), (0.29, 0.28), (0.37, 0.31), (0.33, 0.35)], "#089981")
         assert bf["geom"] and bf["geom"]["dir"] == 1 and bf["geom"]["targetPrice"] > bf["geom"]["breakPrice"] and bf["geom"]["railAExt"]["x2"] > bf["geom"]["plotW"] and bf["geom"]["railBExt"]["x2"] > bf["geom"]["plotW"], f"Bullish Flag mismatch: {bf}"
 
-        # 3) Bearish Pennant (4 clicks, pink; rails extend right)
+        # 3) Bearish Pennant (4 clicks, pink; rails already intersect at apex -> stop at apex, dotted target extends right)
         sp = draw_pattern("spennant", [(0.41, 0.16), (0.45, 0.30), (0.46, 0.24), (0.53, 0.27)], "#db2777")
-        assert sp["geom"] and sp["geom"]["dir"] == -1 and sp["geom"]["targetPrice"] < sp["geom"]["breakPrice"] and sp["geom"]["railAExt"]["x2"] > sp["geom"]["plotW"] and sp["geom"]["railBExt"]["x2"] > sp["geom"]["plotW"], f"Bearish Pennant mismatch: {sp}"
+        assert sp["geom"] and sp["geom"]["dir"] == -1 and sp["geom"]["targetPrice"] < sp["geom"]["breakPrice"] and abs(sp["geom"]["railAExt"]["x2"] - sp["geom"]["railA"]["x2"]) < 0.5 and abs(sp["geom"]["railBExt"]["x2"] - sp["geom"]["railB"]["x2"]) < 0.5 and sp["geom"]["targetDotEx"] > sp["geom"]["plotW"], f"Bearish Pennant mismatch: {sp}"
 
-        # 4) Ascending Triangle (3 clicks, amber; top locked horizontal & both rails extend right)
+        # 4) Ascending Triangle (3 clicks, amber; top locked horizontal, rails stop at apex intersection, dotted target extends right)
         at = draw_pattern("atri", [(0.56, 0.28), (0.56, 0.39), (0.68, 0.34)], "#d97706")
-        assert at["d"] and at["geom"] and abs(at["d"]["p3"]["price"] - at["d"]["p1"]["price"]) < 1e-6 and at["geom"]["dir"] == 1 and at["geom"]["targetPrice"] > at["geom"]["breakPrice"] and at["geom"]["railAExt"]["x2"] > at["geom"]["plotW"] and at["geom"]["railBExt"]["x2"] > at["geom"]["plotW"], (
+        assert at["d"] and at["geom"] and abs(at["d"]["p3"]["price"] - at["d"]["p1"]["price"]) < 1e-6 and at["geom"]["dir"] == 1 and at["geom"]["targetPrice"] > at["geom"]["breakPrice"] and abs(at["geom"]["railAExt"]["x2"] - at["geom"]["railA"]["x2"]) < 0.5 and abs(at["geom"]["railBExt"]["x2"] - at["geom"]["railB"]["x2"]) < 0.5 and at["geom"]["targetDotEx"] > at["geom"]["plotW"], (
             f"Ascending Triangle mismatch: {at}"
         )
 
-        # 5) Symmetrical Triangle (3 clicks, blue; bilateral flip Up -> Down, both rails extend right + context menu items)
+        # 5) Symmetrical Triangle (3 clicks, blue; bilateral flip Up -> Down, rails stop at apex intersection, dotted target extends right)
         st = draw_pattern("stri", [(0.71, 0.24), (0.71, 0.38), (0.83, 0.31)], "#0284c7")
-        assert st["geom"] and st["geom"]["dir"] == 1 and st["geom"]["targetPrice"] > st["geom"]["breakPrice"] and st["geom"]["railAExt"]["x2"] > st["geom"]["plotW"] and st["geom"]["railBExt"]["x2"] > st["geom"]["plotW"], f"Symmetrical Triangle default up mismatch: {st}"
+        assert st["geom"] and st["geom"]["dir"] == 1 and st["geom"]["targetPrice"] > st["geom"]["breakPrice"] and abs(st["geom"]["railAExt"]["x2"] - st["geom"]["railA"]["x2"]) < 0.5 and abs(st["geom"]["railBExt"]["x2"] - st["geom"]["railB"]["x2"]) < 0.5 and st["geom"]["targetDotEx"] > st["geom"]["plotW"], f"Symmetrical Triangle default up mismatch: {st}"
         assert cdp.eval("document.getElementById('db-pat-dir')?.hidden === false"), "Expected #db-pat-dir visible for Symmetrical Triangle"
         cdp.eval("document.getElementById('db-pat-dir')?.click()")
         time.sleep(0.15)

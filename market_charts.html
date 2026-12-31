@@ -44520,6 +44520,60 @@ ZYN|PTL LTD (Class A)|Q</script>
     return { x1: rail.x1, y1: rail.y1, x2: ex, y2: ey };
   }
 
+  function _patExtendRailPair(railA, railB, plotW) {
+    if (!railA && !railB) return { railAExt: railA, railBExt: railB, extApex: null };
+    if (!railA || !railB || !(plotW > 0)) {
+      return {
+        railAExt: _patExtendRail(railA, plotW),
+        railBExt: _patExtendRail(railB, plotW),
+        extApex: null,
+      };
+    }
+    const daX = railA.x2 - railA.x1, daY = railA.y2 - railA.y1;
+    const dbX = railB.x2 - railB.x1, dbY = railB.y2 - railB.y1;
+    const lenA = Math.hypot(daX, daY);
+    const lenB = Math.hypot(dbX, dbY);
+    const denom = daX * dbY - daY * dbX;
+    if (lenA <= 1e-4 || lenB <= 1e-4 || Math.abs(denom) <= 1e-4 * lenA * lenB) {
+      // Parallel rails (e.g. Bullish/Bearish Flag) never intersect -> extend freely
+      return {
+        railAExt: _patExtendRail(railA, plotW),
+        railBExt: _patExtendRail(railB, plotW),
+        extApex: null,
+      };
+    }
+    const rx = railB.x1 - railA.x1;
+    const ry = railB.y1 - railA.y1;
+    const tA = (rx * dbY - ry * dbX) / denom;
+    const tB = (rx * daY - ry * daX) / denom;
+    const ix = railA.x1 + tA * daX;
+    const iy = railA.y1 + tA * daY;
+
+    // When the two forward boundary rays intersect, cap extension cleanly at the intersection point
+    if (tA >= -1e-6 && tB >= -1e-6 && Number.isFinite(ix) && Number.isFinite(iy)) {
+      const capRail = (rail, dx, t) => {
+        if (Math.abs(dx) <= 1e-4 || t <= 1 + 1e-6) return rail;
+        const full = _patExtendRail(rail, plotW);
+        if ((dx >= 0 && ix <= full.x2) || (dx < 0 && ix >= full.x2)) {
+          return { x1: rail.x1, y1: rail.y1, x2: ix, y2: iy };
+        }
+        return full;
+      };
+      return {
+        railAExt: capRail(railA, daX, tA),
+        railBExt: capRail(railB, dbX, tB),
+        extApex: { x: ix, y: iy },
+      };
+    }
+
+    // Diverging rails (intersection behind starts) -> extend freely
+    return {
+      railAExt: _patExtendRail(railA, plotW),
+      railBExt: _patExtendRail(railB, plotW),
+      extApex: null,
+    };
+  }
+
   function patternGeom(d, priceToY, idxToX, yToPrice, plotW) {
     const spec = patternSpec(d && d.type);
     if (!spec || !d || !d.p1) return null;
@@ -44654,8 +44708,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     }
 
-    const railAExt = extRight ? _patExtendRail(railA, plotW) : railA;
-    const railBExt = extRight ? _patExtendRail(railB, plotW) : railB;
+    const extPair = extRight ? _patExtendRailPair(railA, railB, plotW) : { railAExt: railA, railBExt: railB, extApex: null };
+    const railAExt = extPair.railAExt;
+    const railBExt = extPair.railBExt;
+    const extApex = extPair.extApex;
     const midLineExt = extRight ? _patExtendRail(midLine, plotW) : midLine;
     const breakRailExt = breakRail === railA ? railAExt : (breakRail === railB ? railBExt : breakRail);
 
@@ -44698,7 +44754,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     return {
       spec, step, dir, showTarget, extRight, ready,
       x1, y1, x2, y2, x3, y3, x4, y4, flagOffY,
-      pole, railA, railB, midLine, railAExt, railBExt, midLineExt, breakRail,
+      pole, railA, railB, midLine, railAExt, railBExt, midLineExt, extApex, breakRail,
       measureLine, heightY,
       xB, yB, breakPrice, yTarget, targetPrice,
       breakGuide, targetDotSx, targetDotEx,
@@ -45131,6 +45187,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       railB: g.railB,
       railAExt: g.railAExt,
       railBExt: g.railBExt,
+      extApex: g.extApex,
       plotW: lastDrawCtx.L.plotW,
     };
   };
