@@ -203,7 +203,12 @@ def wait_for(cdp, expr, timeout=20.0, desc="condition"):
         except Exception:
             pass
         time.sleep(0.12)
-    raise AssertionError(f"Timed out waiting for {desc}")
+    diag = None
+    try:
+        diag = cdp.eval("({ href: location.href, readyState: document.readyState, sym: document.getElementById('sym-label')?.textContent, live: document.getElementById('live-label')?.textContent, readout: document.getElementById('readout')?.innerText, errs: window.__ERRS })")
+    except Exception as ex:
+        diag = str(ex)
+    raise AssertionError(f"Timed out waiting for {desc}; diag={diag}")
 
 
 def install_error_hook(cdp):
@@ -951,7 +956,24 @@ def run_all(shots_dir=None):
         if pat_was_mag:
             cdp.eval("document.getElementById('magnet-btn')?.click()")
             time.sleep(0.1)
-        cdp.eval("document.getElementById('pattern-tool-btn')?.click()")
+        def cdp_click_xy(cx, cy):
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": cx, "y": cy})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": cx, "y": cy, "button": "left", "clickCount": 1})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": cx, "y": cy, "button": "left", "clickCount": 1})
+
+        def cdp_click_el(sel):
+            pt = cdp.eval(f"""(() => {{
+              const el = document.querySelector({json.dumps(sel)});
+              if (!el) return null;
+              el.scrollIntoView({{ block: 'nearest' }});
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0 ? {{ x: r.left + r.width * 0.5, y: r.top + r.height * 0.5 }} : null;
+            }})()""")
+            assert pt is not None, f"Element not visible for real mouse click: {sel}"
+            cdp_click_xy(pt["x"], pt["y"])
+
+        # Real mouse click on #pattern-tool-btn opens #pattern-pop (and second real click toggles closed)
+        cdp_click_el("#pattern-tool-btn")
         time.sleep(0.2)
         pat_pop_chk = cdp.eval("""(() => {
           const pop = document.getElementById('pattern-pop');
@@ -970,13 +992,21 @@ def run_all(shots_dir=None):
         )
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "13c_pattern_flyout_pop.png")
+        # Close via real mouse click on #pattern-tool-btn to verify toggle behavior
+        cdp_click_el("#pattern-tool-btn")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('pattern-pop')?.hidden === true"), "Second real click on #pattern-tool-btn did not close #pattern-pop"
 
         def draw_pattern(tool_id, rel_pts, color_hex=None):
-            cdp.eval(f"""(() => {{
-              document.getElementById('pattern-tool-btn')?.click();
-              document.querySelector('#pattern-pop [data-pat-tool="{tool_id}"]')?.click();
-            }})()""")
+            # Use REAL CDP mouse clicks (pointerdown + pointerup + click) on flyout button, menu item, AND chart canvas!
+            cdp_click_el("#pattern-tool-btn")
             time.sleep(0.12)
+            assert cdp.eval("document.getElementById('pattern-pop')?.hidden === false"), f"Pattern pop failed to open before selecting {tool_id}"
+            cdp_click_el(f'#pattern-pop [data-pat-tool="{tool_id}"]')
+            time.sleep(0.12)
+            assert cdp.eval("document.getElementById('pattern-pop')?.hidden === true && document.getElementById('pattern-tool-btn')?.classList.contains('active') === true"), (
+                f"Real mouse click on #pattern-pop [data-pat-tool=\"{tool_id}\"] did not activate pattern tool!"
+            )
             coords = cdp.eval(f"""(() => {{
               const r = document.getElementById('chart').getBoundingClientRect();
               return {json.dumps(rel_pts)}.map(([fx, fy]) => ({{
@@ -984,14 +1014,9 @@ def run_all(shots_dir=None):
                 y: Math.round(r.top + r.height * fy),
               }}));
             }})()""")
-            for idx_p, pt in enumerate(coords):
-                cdp.eval(f"""(() => {{
-                  const c = document.getElementById('chart');
-                  c.dispatchEvent(new PointerEvent('pointermove', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt['x']}, clientY: {pt['y']} }}));
-                  c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt['x']}, clientY: {pt['y']} }}));
-                  c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt['x']}, clientY: {pt['y']} }}));
-                }})()""")
-                time.sleep(0.07)
+            for pt in coords:
+                cdp_click_xy(pt["x"], pt["y"])
+                time.sleep(0.08)
             time.sleep(0.15)
             if color_hex:
                 cdp.eval(f"document.querySelector('#draw-bar .swatch-btn[data-dcol=\"{color_hex}\"]')?.click()")
@@ -1260,6 +1285,7 @@ def run_all(shots_dir=None):
         href_before = cdp.eval("window.location.href")
         cdp.eval("document.getElementById('guide-btn')?.click()")
         time.sleep(0.35)
+        cdp.call("Page.bringToFront")
         href_after = cdp.eval("window.location.href")
         assert href_after == href_before and "market_charts.html" in href_after, f"Chart tab navigated away after opening User Guide: {href_before} -> {href_after}"
         # Navigate directly to docs/user_guide.html and verify all 20 images/GIFs render cleanly with 0 JS errors

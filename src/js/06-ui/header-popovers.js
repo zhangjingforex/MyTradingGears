@@ -579,7 +579,7 @@
   applyToolbarOrder(lsGet("tv.toolbarOrder", null), false);
 
   document.addEventListener("pointerdown", (e) => {
-    if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop") && !e.target.closest("#arrange-pop")) closeAllPopovers();
+    if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop") && !e.target.closest("#pattern-pop") && !e.target.closest("#arrange-pop")) closeAllPopovers();
     if (openNoteId && !e.target.closest("#note-pop") && !e.target.closest("#draw-bar") && !e.target.closest("#db-vis-pop") && !e.target.closest("#chart") && !e.target.closest("#nl-confirm-modal")) {
       closeNotePopover(true);
     }
