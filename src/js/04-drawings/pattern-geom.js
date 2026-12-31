@@ -441,26 +441,7 @@
 
   function patternTargetLabelBox(g, L) {
     if (!g || !g.ready || !g.showTarget || g.heightY < 1) return null;
-    if (!Number.isFinite(g.xB) || !Number.isFinite(g.yB) || !Number.isFinite(g.yTarget) || !Number.isFinite(g.targetPrice)) return null;
-    const minY = Math.min(g.yB, g.yTarget), maxY = Math.max(g.yB, g.yTarget);
-    if (g.xB < -40 || g.xB > L.plotW + 40 || maxY < L.priceTop || minY > L.priceBottom) return null;
-    const bp = g.breakPrice;
-    const tp = g.targetPrice;
-    const diff = tp - bp;
-    const pct = bp > 0 ? (diff / bp) * 100 : 0;
-    const refP = Math.max(Math.abs(bp), Math.abs(tp));
-    const tpStr = tp < 0 ? `-${fmtPriceFull(-tp)}` : fmtPriceFull(tp);
-    const chgStr = `${fmtPriceSigned(diff, refP)} (${diff >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
-    const lbl = `${tpStr} \u00b7 ${chgStr}`;
-    ctx.save();
-    ctx.font = `600 11px ${COLORS.mono}`;
-    const pw = Math.ceil(ctx.measureText(lbl).width) + 6;
-    ctx.restore();
-    const ph = 18;
-    const down = g.yTarget >= g.yB;
-    const px = Math.max(4, Math.min(L.plotW - pw - 4, g.xB - pw * 0.5));
-    const pyBox = Math.max(L.priceTop + 4, Math.min(L.priceBottom - ph - 4, down ? g.yTarget + 5 : g.yTarget - ph - 5));
-    return { lbl, tpStr, chgStr, diff, pct, px, py: pyBox, pw, ph };
+    return buildTargetLabelBox(g, L, Boolean(g.extRight));
   }
 
   function patternHandles(d, dc) {
@@ -765,18 +746,9 @@
         ctx.fill();
         ctx.restore();
 
-        // Target price & % change readout
+        // Target price, breakout move & current-price change readout
         const box = patternTargetLabelBox(g, L);
-        if (box) {
-          ctx.save();
-          ctx.setLineDash([]);
-          ctx.font = `600 11px ${COLORS.mono}`;
-          ctx.fillStyle = col;
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(box.lbl, box.px + box.pw * 0.5, box.py + box.ph * 0.5 + 0.5);
-          ctx.restore();
-        }
+        if (box) drawTargetLabelBox(box, col);
       }
     }
 
@@ -840,6 +812,20 @@
     bias: PATTERN_SPECS[id].bias,
     clicks: PATTERN_SPECS[id].clicks,
   }));
+  window.__mtgTargetLabelBox = (drawId) => {
+    if (!lastDrawCtx) return null;
+    const d = curDrawings().find((x) => x.id === drawId);
+    if (!d) return null;
+    if (d.type === "ptarget") {
+      const g = priceTargetGeom(d, lastDrawCtx.priceToY, lastDrawCtx.idxToX, lastDrawCtx.yToPrice, lastDrawCtx.L.plotW);
+      return g && g.step >= 3 ? priceTargetLabelBox(g, lastDrawCtx.L) : null;
+    }
+    if (isPatternType(d.type)) {
+      const g = patternGeom(d, lastDrawCtx.priceToY, lastDrawCtx.idxToX, lastDrawCtx.yToPrice, lastDrawCtx.L.plotW);
+      return patternTargetLabelBox(g, lastDrawCtx.L);
+    }
+    return null;
+  };
   window.__mtgPatternGeom = (drawId) => {
     if (!lastDrawCtx) return null;
     const d = curDrawings().find((x) => x.id === drawId);

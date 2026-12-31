@@ -975,16 +975,34 @@ def run_all(shots_dir=None):
           // Right price axis pill at target level (rightmost ~40px of chart canvas)
           const hasAxisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
           const stored = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD'] || []).find(d => d.type === 'ptarget');
+          const lblBox = stored ? window.__mtgTargetLabelBox(stored.id) : null;
+          let line2PxHits = 0;
+          if (lblBox && lblBox.line2) {{
+            const y2 = Math.round(lblBox.py + 23.5);
+            for (let x = Math.round(lblBox.px + 2); x < Math.round(lblBox.px + lblBox.pw - 2); x++) {{
+              if ([-2, -1, 0, 1, 2].some(dy => isRed(x, y2 + dy))) line2PxHits++;
+            }}
+          }}
           return {{
             extActive: Boolean(document.getElementById('db-ext')?.classList.contains('active')),
             storedExtend: Boolean(stored && stored.extend),
             hasExtDotted,
             hasAxisPill,
+            lblBox,
+            line2PxHits,
           }};
         }})()""")
         assert pt_after["extActive"] and pt_after["storedExtend"] and pt_after["hasExtDotted"] and pt_after["hasAxisPill"], (
             f"Price Target extended dotted target-level check failed: {pt_after}"
         )
+        pt_lb = pt_after["lblBox"]
+        assert (
+            pt_lb and pt_lb["line2"].startswith("From now: ")
+            and pt_lb["curPrice"] > 0
+            and abs(pt_lb["curPct"] - (pt_lb["curDiff"] / pt_lb["curPrice"]) * 100.0) < 1e-6
+            and f"{pt_lb['curPct']:+.2f}%" in pt_lb["line2"]
+            and pt_after["line2PxHits"] >= 15
+        ), f"Price Target current-price change label check failed: {pt_after}"
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "13b_ptarget_extended.png")
         # Deselect by clicking empty space, then click on the extended target level line to confirm hit-testing works
@@ -1090,6 +1108,13 @@ def run_all(shots_dir=None):
         assert fw["d"] and fw["geom"] and fw["geom"]["ready"] and fw["geom"]["dir"] == 1 and fw["geom"]["targetPrice"] > fw["geom"]["breakPrice"] and fw["geom"]["yTarget"] < fw["geom"]["yB"], (
             f"Falling Wedge geometry mismatch: {fw}"
         )
+        fw_lb = cdp.eval(f"window.__mtgTargetLabelBox({json.dumps(fw['d']['id'])})")
+        assert (
+            fw_lb and fw_lb["line2"].startswith("From now: ")
+            and fw_lb["curPrice"] > 0
+            and abs(fw_lb["curDiff"] - (fw["geom"]["targetPrice"] - fw_lb["curPrice"])) < 1e-4
+            and f"{fw_lb['curPct']:+.2f}%" in fw_lb["line2"]
+        ), f"Falling Wedge current-price change label mismatch: {fw_lb}"
         # Converging wedge rails must extend past p2/p4 and STOP cleanly at their intersection point (not shoot past it to plotW!)
         fw_g = fw["geom"]
         assert (

@@ -506,17 +506,22 @@
     const targetSx = xB - 10;
     const targetEx = d.extend && plotW > 0 ? Math.max(xB + 10, plotW + 20) : xB + 10;
     return {
-      step, pT, pL, pR, pB, breakPrice,
+      step, pT, pL, pR, pB, breakPrice, extRight: Boolean(d.extend),
       xT, yT, xL, yL, xR, yR, xB, yB,
       ex, ey, yNeckT, hY, yTarget, targetSx, targetEx,
       guideX, guideY, breakGuideX, breakGuideY, targetPrice,
     };
   }
 
-  function priceTargetLabelBox(g, L) {
-    if (!g || !Number.isFinite(g.xB) || !Number.isFinite(g.yB) || !Number.isFinite(g.yTarget)) return null;
+  function buildTargetLabelBox(g, L, allowRightFallback = false) {
+    if (!g || !Number.isFinite(g.xB) || !Number.isFinite(g.yB) || !Number.isFinite(g.yTarget) || !Number.isFinite(g.targetPrice)) return null;
     const minY = Math.min(g.yB, g.yTarget), maxY = Math.max(g.yB, g.yTarget);
-    if (g.xB < 0 || g.xB > L.plotW || maxY < L.priceTop || minY > L.priceBottom) return null;
+    const inX = g.xB >= -40 && g.xB <= L.plotW + 40;
+    const arrowYVis = maxY >= L.priceTop && minY <= L.priceBottom;
+    const targetYVis = g.yTarget >= L.priceTop && g.yTarget <= L.priceBottom;
+    const anchorAtBreak = inX && arrowYVis;
+    const anchorAtRight = !anchorAtBreak && Boolean(allowRightFallback) && g.xB < -40 && targetYVis;
+    if (!anchorAtBreak && !anchorAtRight) return null;
     const bp = g.breakPrice;
     const tp = g.targetPrice;
     const diff = tp - bp;
@@ -524,16 +529,66 @@
     const refP = Math.max(Math.abs(bp), Math.abs(tp));
     const tpStr = tp < 0 ? `-${fmtPriceFull(-tp)}` : fmtPriceFull(tp);
     const chgStr = `${fmtPriceSigned(diff, refP)} (${diff >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
-    const lbl = `${tpStr} \u00b7 ${chgStr}`;
+    const line1 = `${tpStr} \u00b7 ${chgStr}`;
+    const curPrice = typeof currentProjBasePrice === "function"
+      ? currentProjBasePrice()
+      : (REAL_N > 0 && DATA[REAL_N - 1] ? DATA[REAL_N - 1][4] : NaN);
+    let line2 = "";
+    let curDiff = NaN;
+    let curPct = NaN;
+    let curChgStr = "";
+    if (Number.isFinite(curPrice) && curPrice > 0) {
+      curDiff = tp - curPrice;
+      curPct = (curDiff / curPrice) * 100;
+      const curRefP = Math.max(Math.abs(curPrice), Math.abs(tp));
+      curChgStr = `${fmtPriceSigned(curDiff, curRefP)} (${curDiff >= 0 ? "+" : ""}${curPct.toFixed(2)}%)`;
+      const prefix = typeof isZh === "function" && isZh() ? "\u8ddd\u73b0\u4ef7" : "From now";
+      line2 = `${prefix}: ${curChgStr}`;
+    }
     ctx.save();
     ctx.font = `600 11px ${COLORS.mono}`;
-    const pw = Math.ceil(ctx.measureText(lbl).width) + 6;
+    const w1 = ctx.measureText(line1).width;
+    let w2 = 0;
+    if (line2) {
+      ctx.font = `500 10.5px ${COLORS.mono}`;
+      w2 = ctx.measureText(line2).width;
+    }
     ctx.restore();
-    const ph = 18;
+    const pw = Math.ceil(Math.max(w1, w2)) + 8;
+    const ph = line2 ? 32 : 18;
     const down = g.yTarget >= g.yB;
-    const px = Math.max(4, Math.min(L.plotW - pw - 4, g.xB - pw * 0.5));
+    const rawPx = anchorAtBreak ? (g.xB - pw * 0.5) : (L.plotW - pw - 6);
+    const px = Math.max(4, Math.min(L.plotW - pw - 4, rawPx));
     const pyBox = Math.max(L.priceTop + 4, Math.min(L.priceBottom - ph - 4, down ? g.yTarget + 5 : g.yTarget - ph - 5));
-    return { lbl, tpStr, chgStr, diff, pct, px, py: pyBox, pw, ph };
+    const lbl = line2 ? `${line1}\n${line2}` : line1;
+    return { lbl, line1, line2, tpStr, chgStr, curChgStr, curPrice, curDiff, curPct, diff, pct, px, py: pyBox, pw, ph };
+  }
+
+  function drawTargetLabelBox(box, col) {
+    if (!box) return;
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const cx = box.px + box.pw * 0.5;
+    if (box.line2) {
+      ctx.font = `600 11px ${COLORS.mono}`;
+      ctx.fillStyle = col;
+      ctx.fillText(box.line1, cx, box.py + 9);
+      ctx.font = `500 10.5px ${COLORS.mono}`;
+      ctx.fillStyle = col;
+      ctx.globalAlpha = 0.88;
+      ctx.fillText(box.line2, cx, box.py + 23.5);
+    } else {
+      ctx.font = `600 11px ${COLORS.mono}`;
+      ctx.fillStyle = col;
+      ctx.fillText(box.line1, cx, box.py + box.ph * 0.5 + 0.5);
+    }
+    ctx.restore();
+  }
+
+  function priceTargetLabelBox(g, L) {
+    return buildTargetLabelBox(g, L, Boolean(g && g.extRight));
   }
 
   function drawSmallDrawTag(text, cx, cy, col, L) {
@@ -1018,17 +1073,9 @@
             ctx.arc(g.xB, g.yB, 2.5, 0, Math.PI * 2);
             ctx.fill();
             ctx.restore();
-            // Price change label at end of "target" line
+            // Target price, breakout move & current-price change label at end of "target" line
             const box = priceTargetLabelBox(g, L);
-            if (box) {
-              ctx.save();
-              ctx.setLineDash([]);
-              ctx.font = `600 11px ${COLORS.mono}`;
-              ctx.fillStyle = col;
-              ctx.textAlign = "center"; ctx.textBaseline = "middle";
-              ctx.fillText(box.lbl, box.px + box.pw * 0.5, box.py + box.ph * 0.5 + 0.5);
-              ctx.restore();
-            }
+            if (box) drawTargetLabelBox(box, col);
           }
           if (isSel && drawSelChrome) {
             const topAbove = g.yT <= g.yNeckT;
