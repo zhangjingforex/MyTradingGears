@@ -107,12 +107,13 @@
     for (const ev of events) {
       if (ev.allFixed) fixedCnt++;
     }
-    const allFixed = events.length > 0 && fixedCnt === events.length;
+    const allFixed = events.length > 0 ? fixedCnt === events.length : Boolean(anomalyFixEnabled);
     anomalyFixEnabled = !allFixed;
     anomalyBarOverrides.clear();
     anomalyStateSeq++;
     lsSet("tv.fixAnomalies", anomalyFixEnabled);
     rebuildTimeframe();
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     if (hoverAnomHit) {
       if (hoverAnomHit.kind === "range" && hoverAnomHit.runId) {
         const freshEv = groupActiveAnomEvents().find((e) => e.isRange && e.runId === hoverAnomHit.runId);
@@ -133,20 +134,6 @@
     const targetEntries = info.entries || [];
     for (const en of targetEntries) {
       anomalyBarOverrides.set(anomOverrideKey(symId, en.isHr, en.key), nextFixed);
-    }
-    let allMatch = true;
-    for (const bi of activeAnomIndices) {
-      const b = activeAnomMap.get(bi);
-      if (!b) continue;
-      for (const en of b.entries) {
-        if (isBaseAnomalyFixed(symId, en.isHr, en.key) !== nextFixed) { allMatch = false; break; }
-      }
-      if (!allMatch) break;
-    }
-    if (allMatch) {
-      anomalyFixEnabled = nextFixed;
-      anomalyBarOverrides.clear();
-      lsSet("tv.fixAnomalies", anomalyFixEnabled);
     }
     anomalyStateSeq++;
     rebuildTimeframe();

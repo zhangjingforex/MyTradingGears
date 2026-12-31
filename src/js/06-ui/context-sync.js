@@ -371,6 +371,7 @@
           anomalyBarOverrides.clear();
           anomalyStateSeq++;
           rebuildTimeframe();
+          if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
         } else if (typeof syncAnomPillUi === "function") {
           syncAnomPillUi();
         }

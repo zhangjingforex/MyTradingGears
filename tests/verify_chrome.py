@@ -2842,8 +2842,19 @@ def run_all(shots_dir=None):
               menuVisible: !document.getElementById('tv-menu-view')?.hidden,
               sections: document.querySelectorAll('#tv-menu-scroll .tv-menu-sec').length,
               activeNav: document.querySelector('#tv-nav .tv-nav-btn.active')?.dataset?.tvtab,
+              anomVal: Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('Anomaly Fix'))?.querySelector('.tv-menu-val')?.textContent?.trim(),
+              projVal: Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('Projected Candles'))?.querySelector('.tv-menu-val')?.textContent?.trim(),
             }))()""")
             assert menu_chk["menuVisible"] and menu_chk["sections"] == 4 and menu_chk["activeNav"] == "menu", f"Menu tab check failed: {menu_chk}"
+            assert menu_chk["anomVal"] == "ON" and menu_chk["projVal"] == "OFF", f"Expected Anomaly Fix ON and Projected Candles OFF by default in Android Menu: {menu_chk}"
+            # Verify Anomaly Fix toggles cleanly ON -> OFF -> ON even when active symbol (AAPL) has 0 anomalies
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('Anomaly Fix'))?.click()")
+            time.sleep(0.1)
+            assert cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('Anomaly Fix'))?.querySelector('.tv-menu-val')?.textContent?.trim() === 'OFF' && localStorage.getItem('tv.fixAnomalies') === 'false'"), "Android Menu Anomaly Fix ON -> OFF toggle failed on 0-anomaly symbol"
+            cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('Anomaly Fix'))?.click()")
+            time.sleep(0.1)
+            assert cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('Anomaly Fix'))?.querySelector('.tv-menu-val')?.textContent?.trim() === 'ON' && localStorage.getItem('tv.fixAnomalies') === 'true'"), "Android Menu Anomaly Fix OFF -> ON toggle failed"
+            cdp.eval("localStorage.removeItem('tv.fixAnomalies')")
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "22_android_tv_menu.png")
             cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(b => b.textContent.includes('User Guide'))?.click()")
