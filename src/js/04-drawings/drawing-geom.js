@@ -547,43 +547,27 @@
     }
     ctx.save();
     ctx.font = `600 11px ${COLORS.mono}`;
-    const w1 = ctx.measureText(line1).width;
-    let w2 = 0;
-    if (line2) {
-      ctx.font = `500 10.5px ${COLORS.mono}`;
-      w2 = ctx.measureText(line2).width;
-    }
+    const pw = Math.ceil(ctx.measureText(line1).width) + 6;
     ctx.restore();
-    const pw = Math.ceil(Math.max(w1, w2)) + 8;
-    const ph = line2 ? 32 : 18;
+    const ph = 18;
     const down = g.yTarget >= g.yB;
     const rawPx = anchorAtBreak ? (g.xB - pw * 0.5) : (L.plotW - pw - 6);
     const px = Math.max(4, Math.min(L.plotW - pw - 4, rawPx));
     const pyBox = Math.max(L.priceTop + 4, Math.min(L.priceBottom - ph - 4, down ? g.yTarget + 5 : g.yTarget - ph - 5));
-    const lbl = line2 ? `${line1}\n${line2}` : line1;
-    return { lbl, line1, line2, tpStr, chgStr, curChgStr, curPrice, curDiff, curPct, diff, pct, px, py: pyBox, pw, ph };
+    const lbl = line1;
+    const hoverLbl = line2 ? `${line1}\n${line2}` : line1;
+    return { lbl, hoverLbl, line1, line2, tpStr, chgStr, curChgStr, curPrice, curDiff, curPct, diff, pct, px, py: pyBox, pw, ph };
   }
 
   function drawTargetLabelBox(box, col) {
     if (!box) return;
     ctx.save();
     ctx.setLineDash([]);
+    ctx.font = `600 11px ${COLORS.mono}`;
+    ctx.fillStyle = col;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const cx = box.px + box.pw * 0.5;
-    if (box.line2) {
-      ctx.font = `600 11px ${COLORS.mono}`;
-      ctx.fillStyle = col;
-      ctx.fillText(box.line1, cx, box.py + 9);
-      ctx.font = `500 10.5px ${COLORS.mono}`;
-      ctx.fillStyle = col;
-      ctx.globalAlpha = 0.88;
-      ctx.fillText(box.line2, cx, box.py + 23.5);
-    } else {
-      ctx.font = `600 11px ${COLORS.mono}`;
-      ctx.fillStyle = col;
-      ctx.fillText(box.line1, cx, box.py + box.ph * 0.5 + 0.5);
-    }
+    ctx.fillText(box.lbl, box.px + box.pw * 0.5, box.py + box.ph * 0.5 + 0.5);
     ctx.restore();
   }
 
@@ -1477,7 +1461,7 @@
           const box = priceTargetLabelBox(g, L);
           if (box && mx >= box.px - 3 && mx <= box.px + box.pw + 3 && my >= box.py - 3 && my <= box.py + box.ph + 3) {
             return {
-              key: `ptarget:${d.id}`, text: box.lbl, color: d.color || "#0284c7",
+              key: `ptarget:${d.id}`, text: box.hoverLbl || box.lbl, color: d.color || "#0284c7",
               mono: true, weight: 600, size: 22, align: "center",
               x: box.px, y: box.py, w: box.pw, h: box.ph,
             };
@@ -1488,7 +1472,7 @@
         const box = patternTargetLabelBox(g, L);
         if (box && mx >= box.px - 3 && mx <= box.px + box.pw + 3 && my >= box.py - 3 && my <= box.py + box.ph + 3) {
           return {
-            key: `pat:${d.id}`, text: box.lbl, color: d.color || "#0284c7",
+            key: `pat:${d.id}`, text: box.hoverLbl || box.lbl, color: d.color || "#0284c7",
             mono: true, weight: 600, size: 22, align: "center",
             x: box.px, y: box.py, w: box.pw, h: box.ph,
           };
