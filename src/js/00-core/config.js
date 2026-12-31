@@ -70,7 +70,7 @@
 
   // Active resampled candles: [keyIso, open, high, low, close, volume, startKey, endKey, tsSec]
   // DATA holds REAL_N actual candles followed by activeProjCount() projected candles.
-  const DEFAULT_PROJ_ENABLED = true;
+  const DEFAULT_PROJ_ENABLED = false;
   const DEFAULT_PROJ_COUNT = 3;
   const DEFAULT_PROJ_TARGET = null;
   const DEFAULT_PROJ_WAVE = "line";

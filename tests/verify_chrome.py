@@ -255,6 +255,23 @@ def run_all(shots_dir=None):
         cdp.call("Page.navigate", {"url": HTML_URL + "#BTC-USD"})
         wait_for(cdp, "document.getElementById('readout')?.innerText.includes('Vol')", 25, "BTC-USD boot")
         time.sleep(1.5)
+
+        # Verify bar projection is disabled by default on fresh load, toggles ON cleanly, and resets back OFF
+        proj_def = cdp.eval("""(() => ({
+          btnActive: document.getElementById('proj-btn')?.classList.contains('active'),
+          btnPressed: document.getElementById('proj-btn')?.getAttribute('aria-pressed'),
+          toggleChecked: document.getElementById('proj-toggle')?.getAttribute('aria-checked'),
+          toggleTxt: document.getElementById('proj-toggle-txt')?.textContent?.trim(),
+        }))()""")
+        assert proj_def == {"btnActive": False, "btnPressed": "false", "toggleChecked": "false", "toggleTxt": "Off"}, f"Bar projection should be disabled by default: {proj_def}"
+        cdp.eval("document.getElementById('proj-btn')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('proj-btn')?.classList.contains('active') === true && document.getElementById('proj-toggle')?.getAttribute('aria-checked') === 'true'"), "Projected candles toggle ON failed"
+        cdp.eval("document.getElementById('proj-reset-btn')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("document.getElementById('proj-btn')?.classList.contains('active') === false && document.getElementById('proj-toggle')?.getAttribute('aria-checked') === 'false'"), "Projected candles reset to default OFF failed"
+        cdp.eval("localStorage.removeItem('tv.proj')")
+
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "01_btc_1d.png")
 
