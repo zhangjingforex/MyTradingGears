@@ -94,6 +94,15 @@
     vline: "Vert. Line",
     prange: "Price Range",
     ptarget: "Price Target",
+    fwedge: "Falling Wedge",
+    rwedge: "Rising Wedge",
+    bflag: "Bull Flag",
+    sflag: "Bear Flag",
+    bpennant: "Bull Pennant",
+    spennant: "Bear Pennant",
+    atri: "Asc. Triangle",
+    dtri: "Desc. Triangle",
+    stri: "Sym. Triangle",
     text: "Text",
     note: "Note Marker",
     measure: "Measure",
@@ -567,6 +576,26 @@
       }
       sec1.appendChild(grid);
       tvSheetBodyEl.appendChild(sec1);
+
+      if (typeof PATTERN_ORDER !== "undefined" && Array.isArray(PATTERN_ORDER)) {
+        const secPat = makeSheetSection("Chart Patterns");
+        const patGrid = document.createElement("div");
+        patGrid.className = "tv-sh-grid cols-3";
+        for (const pid of PATTERN_ORDER) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "tv-sh-btn" + (activeTool === pid ? " active" : "");
+          b.dataset.patSheetTool = pid;
+          b.textContent = t(TV_TOOL_NAMES[pid] || pid);
+          b.addEventListener("click", () => {
+            setActiveTool(pid);
+            closeTvSheet();
+          });
+          patGrid.appendChild(b);
+        }
+        secPat.appendChild(patGrid);
+        tvSheetBodyEl.appendChild(secPat);
+      }
 
       const sec2 = makeSheetSection("Drawing Controls");
       const g2 = document.createElement("div");

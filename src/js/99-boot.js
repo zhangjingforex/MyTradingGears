@@ -38,6 +38,7 @@
       liveLabelEl.textContent = t(liveLabelEl.dataset.rawLabel);
     }
     syncDrawPrefsUi();
+    if (typeof syncPatternToolBtn === "function") syncPatternToolBtn();
     syncDrawBar();
     syncButtons();
     syncFxUi();

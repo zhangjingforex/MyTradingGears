@@ -946,6 +946,234 @@ def run_all(shots_dir=None):
         time.sleep(0.15)
         results["ptarget_extend_target_level"] = "PASS"
 
+        # 8e3. Classical Chart Patterns (Wedges, Flags, Pennants, Triangles) with dotted Target Levels
+        pat_was_mag = cdp.eval("document.getElementById('magnet-btn')?.classList.contains('active')")
+        if pat_was_mag:
+            cdp.eval("document.getElementById('magnet-btn')?.click()")
+            time.sleep(0.1)
+        cdp.eval("document.getElementById('pattern-tool-btn')?.click()")
+        time.sleep(0.2)
+        pat_pop_chk = cdp.eval("""(() => {
+          const pop = document.getElementById('pattern-pop');
+          const items = Array.from(pop.querySelectorAll('[data-pat-tool]'));
+          const hdrs = Array.from(pop.querySelectorAll('.pat-sec-hdr')).map(el => el.textContent.trim());
+          return {
+            open: Boolean(pop && !pop.hidden),
+            count: items.length,
+            ids: items.map(el => el.dataset.patTool),
+            hdrs,
+            svgCount: pop.querySelectorAll('.pat-ico path').length,
+          };
+        })()""")
+        assert pat_pop_chk["open"] and pat_pop_chk["count"] == 9 and pat_pop_chk["hdrs"] == ["Wedges", "Flags & Pennants", "Triangles"] and pat_pop_chk["svgCount"] >= 27, (
+            f"Pattern flyout menu check failed: {pat_pop_chk}"
+        )
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13c_pattern_flyout_pop.png")
+
+        def draw_pattern(tool_id, rel_pts, color_hex=None):
+            cdp.eval(f"""(() => {{
+              document.getElementById('pattern-tool-btn')?.click();
+              document.querySelector('#pattern-pop [data-pat-tool="{tool_id}"]')?.click();
+            }})()""")
+            time.sleep(0.12)
+            coords = cdp.eval(f"""(() => {{
+              const r = document.getElementById('chart').getBoundingClientRect();
+              return {json.dumps(rel_pts)}.map(([fx, fy]) => ({{
+                x: Math.round(r.left + r.width * fx),
+                y: Math.round(r.top + r.height * fy),
+              }}));
+            }})()""")
+            for idx_p, pt in enumerate(coords):
+                cdp.eval(f"""(() => {{
+                  const c = document.getElementById('chart');
+                  c.dispatchEvent(new PointerEvent('pointermove', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt['x']}, clientY: {pt['y']} }}));
+                  c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt['x']}, clientY: {pt['y']} }}));
+                  c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: {pt['x']}, clientY: {pt['y']} }}));
+                }})()""")
+                time.sleep(0.07)
+            time.sleep(0.15)
+            if color_hex:
+                cdp.eval(f"document.querySelector('#draw-bar .swatch-btn[data-dcol=\"{color_hex}\"]')?.click()")
+                time.sleep(0.1)
+            return cdp.eval(f"""(() => {{
+              const list = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD'] || []).filter(d => d.type === '{tool_id}');
+              const d = list[list.length - 1];
+              return {{ d, geom: d ? window.__mtgPatternGeom(d.id) : null }};
+            }})()""")
+
+        # 1) Falling Wedge (4 clicks, bullish upward target + pixel-verified dotted target line & right-axis pill)
+        fw = draw_pattern("fwedge", [(0.08, 0.25), (0.21, 0.34), (0.08, 0.38), (0.21, 0.38)], "#d92d20")
+        assert fw["d"] and fw["geom"] and fw["geom"]["ready"] and fw["geom"]["dir"] == 1 and fw["geom"]["targetPrice"] > fw["geom"]["breakPrice"] and fw["geom"]["yTarget"] < fw["geom"]["yB"], (
+            f"Falling Wedge geometry mismatch: {fw}"
+        )
+        fw_px = cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          const r = c.getBoundingClientRect();
+          const ctx = c.getContext('2d');
+          const dpr = c.width / r.width;
+          const isRed = (x, y) => {{
+            const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+            return p[0] > 180 && p[1] < 85 && p[2] < 75;
+          }};
+          const ty = Math.round({fw['geom']['yTarget']});
+          const testXs = [Math.round(r.width * 0.42), Math.round(r.width * 0.60), Math.round(r.width * 0.78)];
+          const dottedOk = testXs.every(cx => {{
+            let hits = 0, gaps = 0;
+            for (let dx = -10; dx <= 10; dx++) {{
+              if ([-1, 0, 1].some(dy => isRed(cx + dx, ty + dy))) hits++;
+              else gaps++;
+            }}
+            return hits >= 3 && gaps >= 3;
+          }});
+          const axisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
+          return {{
+            dottedOk,
+            axisPill,
+            tgtBtnVis: !document.getElementById('db-pat-tgt')?.hidden,
+            tgtBtnAct: document.getElementById('db-pat-tgt')?.classList.contains('active'),
+            dirBtnHidden: document.getElementById('db-pat-dir')?.hidden,
+            extBtnAct: document.getElementById('db-ext')?.classList.contains('active'),
+          }};
+        }})()""")
+        assert fw_px["dottedOk"] and fw_px["axisPill"] and fw_px["tgtBtnVis"] and fw_px["tgtBtnAct"] and fw_px["dirBtnHidden"] and fw_px["extBtnAct"], (
+            f"Falling Wedge dotted target pixel/UI check failed: {fw_px}"
+        )
+        # Toggle Target off -> on and Ext off -> on
+        cdp.eval("document.getElementById('db-pat-tgt')?.click()")
+        time.sleep(0.12)
+        assert cdp.eval(f"window.__mtgPatternGeom({json.dumps(fw['d']['id'])})?.showTarget === false"), "Target toggle off failed"
+        cdp.eval("document.getElementById('db-pat-tgt')?.click()")
+        time.sleep(0.12)
+        assert cdp.eval(f"window.__mtgPatternGeom({json.dumps(fw['d']['id'])})?.showTarget === true"), "Target toggle on failed"
+        cdp.eval("document.getElementById('db-ext')?.click()")
+        time.sleep(0.12)
+        fw_no_ext = cdp.eval(f"window.__mtgPatternGeom({json.dumps(fw['d']['id'])})")
+        assert fw_no_ext["extRight"] is False and fw_no_ext["targetDotEx"] < fw_no_ext["xB"] + 80, f"Pattern Ext off failed: {fw_no_ext}"
+        cdp.eval("document.getElementById('db-ext')?.click()")
+        time.sleep(0.12)
+        # Drag breakout handle left slightly -> verify p5 updates & breakout anchor shifts
+        cdp.eval(f"""(() => {{
+          const c = document.getElementById('chart');
+          const r = c.getBoundingClientRect();
+          const sx = r.left + {fw['geom']['xB']};
+          const sy = r.top + {fw['geom']['yB']};
+          const dx = sx - 22;
+          c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 11, clientX: sx, clientY: sy }}));
+          c.dispatchEvent(new PointerEvent('pointermove', {{ bubbles: true, button: 0, pointerId: 11, clientX: dx, clientY: sy }}));
+          c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 11, clientX: dx, clientY: sy }}));
+        }})()""")
+        time.sleep(0.15)
+        fw_drag = cdp.eval(f"""(() => {{
+          const d = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD'] || []).find(x => x.id === {json.dumps(fw['d']['id'])});
+          return {{ hasP5: Boolean(d && d.p5), geom: window.__mtgPatternGeom({json.dumps(fw['d']['id'])}) }};
+        }})()""")
+        assert fw_drag["hasP5"] and fw_drag["geom"]["xB"] < fw["geom"]["xB"] - 8, f"Breakout handle drag failed: {fw_drag}"
+
+        # 2) Bullish Flag (4 clicks, green)
+        bf = draw_pattern("bflag", [(0.25, 0.44), (0.29, 0.28), (0.37, 0.31), (0.33, 0.35)], "#089981")
+        assert bf["geom"] and bf["geom"]["dir"] == 1 and bf["geom"]["targetPrice"] > bf["geom"]["breakPrice"], f"Bullish Flag mismatch: {bf}"
+
+        # 3) Bearish Pennant (4 clicks, pink)
+        sp = draw_pattern("spennant", [(0.41, 0.16), (0.45, 0.30), (0.46, 0.24), (0.53, 0.27)], "#db2777")
+        assert sp["geom"] and sp["geom"]["dir"] == -1 and sp["geom"]["targetPrice"] < sp["geom"]["breakPrice"], f"Bearish Pennant mismatch: {sp}"
+
+        # 4) Ascending Triangle (3 clicks, amber; top locked horizontal)
+        at = draw_pattern("atri", [(0.56, 0.28), (0.56, 0.39), (0.68, 0.34)], "#d97706")
+        assert at["d"] and at["geom"] and abs(at["d"]["p3"]["price"] - at["d"]["p1"]["price"]) < 1e-6 and at["geom"]["dir"] == 1 and at["geom"]["targetPrice"] > at["geom"]["breakPrice"], (
+            f"Ascending Triangle mismatch: {at}"
+        )
+
+        # 5) Symmetrical Triangle (3 clicks, blue; bilateral flip Up -> Down + context menu items)
+        st = draw_pattern("stri", [(0.71, 0.24), (0.71, 0.38), (0.83, 0.31)], "#0284c7")
+        assert st["geom"] and st["geom"]["dir"] == 1 and st["geom"]["targetPrice"] > st["geom"]["breakPrice"], f"Symmetrical Triangle default up mismatch: {st}"
+        assert cdp.eval("document.getElementById('db-pat-dir')?.hidden === false"), "Expected #db-pat-dir visible for Symmetrical Triangle"
+        cdp.eval("document.getElementById('db-pat-dir')?.click()")
+        time.sleep(0.15)
+        st_down = cdp.eval(f"window.__mtgPatternGeom({json.dumps(st['d']['id'])})")
+        assert st_down["dir"] == -1 and st_down["targetPrice"] < st_down["breakPrice"] and st_down["yTarget"] > st_down["yB"], (
+            f"Symmetrical Triangle flip to Down failed: {st_down}"
+        )
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13d_classical_patterns_targets.png")
+
+        # Context menu on Symmetrical Triangle offers Hide target level + Flip target direction
+        cdp.eval(f"""(() => {{
+          const r = document.getElementById('chart').getBoundingClientRect();
+          document.getElementById('chart').dispatchEvent(new MouseEvent('contextmenu', {{
+            bubbles: true, cancelable: true,
+            clientX: Math.round(r.left + {st_down['xB']}),
+            clientY: Math.round(r.top + {st_down['yB']}),
+          }}));
+        }})()""")
+        time.sleep(0.15)
+        pat_ctx = cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).map(el => el.textContent.trim())")
+        assert "Hide target level" in pat_ctx and "Flip target direction" in pat_ctx, f"Missing pattern context menu items: {pat_ctx}"
+        cdp.eval("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+        time.sleep(0.1)
+
+        # Lock disables pattern buttons; Clone creates unlocked copy; Behind layer works; zh-CN translates pattern pop
+        cdp.eval(f"""(() => {{
+          const r = document.getElementById('chart').getBoundingClientRect();
+          const c = document.getElementById('chart');
+          c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: Math.round(r.left + {st_down['xB']}), clientY: Math.round(r.top + {st_down['yB']}) }}));
+          c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: Math.round(r.left + {st_down['xB']}), clientY: Math.round(r.top + {st_down['yB']}) }}));
+        }})()""")
+        time.sleep(0.12)
+        cdp.eval("document.getElementById('db-layer')?.click(); document.getElementById('db-lock')?.click();")
+        time.sleep(0.12)
+        pat_lk = cdp.eval("""(() => ({
+          tgtDis: document.getElementById('db-pat-tgt')?.disabled,
+          dirDis: document.getElementById('db-pat-dir')?.disabled,
+          extDis: document.getElementById('db-ext')?.disabled,
+        }))()""")
+        assert pat_lk["tgtDis"] and pat_lk["dirDis"] and pat_lk["extDis"], f"Lock did not disable pattern controls: {pat_lk}"
+        cdp.eval("document.getElementById('db-clone')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || []).length === 6 && !document.getElementById('db-pat-tgt')?.disabled"), "Cloning locked pattern did not produce unlocked copy"
+        # Delete the unlocked clone first (tests single-pattern delete), then click original locked stri to unlock it
+        cdp.eval("document.getElementById('db-del')?.click()")
+        time.sleep(0.12)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.12)
+        assert cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || []).length === 5"), "Deleting cloned pattern failed"
+        cdp.eval(f"""(() => {{
+          const r = document.getElementById('chart').getBoundingClientRect();
+          const c = document.getElementById('chart');
+          c.dispatchEvent(new PointerEvent('pointerdown', {{ bubbles: true, button: 0, pointerId: 1, clientX: Math.round(r.left + {st_down['xB']}), clientY: Math.round(r.top + {st_down['yB']}) }}));
+          c.dispatchEvent(new PointerEvent('pointerup', {{ bubbles: true, button: 0, pointerId: 1, clientX: Math.round(r.left + {st_down['xB']}), clientY: Math.round(r.top + {st_down['yB']}) }}));
+        }})()""")
+        time.sleep(0.12)
+        assert cdp.eval("document.getElementById('db-lock')?.classList.contains('active') === true"), "Expected original locked stri to be selected"
+        cdp.eval("document.getElementById('db-lock')?.click()")
+        time.sleep(0.12)
+        assert cdp.eval("document.getElementById('db-lock')?.classList.contains('active') === false"), "Unlocking original stri failed"
+        cdp.eval("document.getElementById('lang-btn')?.click(); document.getElementById('pattern-tool-btn')?.click();")
+        time.sleep(0.15)
+        pat_zh = cdp.eval("Array.from(document.querySelectorAll('#pattern-pop .pat-name')).map(el => el.textContent.trim())")
+        assert "下降楔形" in pat_zh and "看涨旗形" in pat_zh and "对称三角形" in pat_zh, f"Chinese pattern i18n mismatch: {pat_zh}"
+        cdp.eval("document.getElementById('lang-btn')?.click(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));")
+        time.sleep(0.15)
+        # Restore default blue swatch & 1.5px width before clearing
+        cdp.eval("document.querySelector('#draw-bar .swatch-btn[data-dcol=\"#0284c7\"]')?.click(); document.querySelector('#draw-bar [data-dw=\"1.5\"]')?.click();")
+        time.sleep(0.1)
+        # Clean up all 5 patterns via Clear All -> Undo -> Redo so state is spotless for subsequent tests
+        cdp.eval("document.getElementById('clear-draw-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || []).length === 0"), "Clear all patterns failed"
+        cdp.eval("document.getElementById('undo-btn')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || []).length === 5"), "Undo after clearing patterns failed"
+        cdp.eval("document.getElementById('redo-btn')?.click()")
+        time.sleep(0.15)
+        assert cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || []).length === 0"), "Redo clear patterns failed"
+        if pat_was_mag:
+            cdp.eval("document.getElementById('magnet-btn')?.click()")
+            time.sleep(0.1)
+        results["classical_chart_patterns"] = "PASS"
+
         # 8e2. MACD & Volume pane upper-right maximize / minimize window controls (Desktop)
         pane_base = cdp.eval("""(() => {
           const L = window.__mtgPaneLayout();
@@ -2236,7 +2464,16 @@ def run_all(shots_dir=None):
             time.sleep(0.2)
             cdp.eval("localStorage.removeItem('tv.androidZoomBars')")
 
-            # Drawing sheet -> Trendline -> top drawing banner -> Done
+            # Drawing sheet -> verify all 9 Chart Patterns + Trendline -> top drawing banner -> Done
+            cdp.eval("document.getElementById('tv-cb-draw')?.click()")
+            time.sleep(0.2)
+            and_pat_cnt = cdp.eval("document.querySelectorAll('#tv-sheet-body [data-pat-sheet-tool]').length")
+            assert and_pat_cnt == 9, f"Expected 9 chart pattern tools in Android Drawing Tools sheet, got {and_pat_cnt}"
+            cdp.eval("document.querySelector('#tv-sheet-body [data-pat-sheet-tool=\"fwedge\"]')?.click()")
+            time.sleep(0.2)
+            assert cdp.eval("!document.getElementById('tv-draw-banner')?.hidden && document.getElementById('tv-draw-banner-txt')?.textContent.includes('Falling Wedge')"), "Android Falling Wedge drawing banner did not activate"
+            cdp.eval("document.getElementById('tv-draw-banner-done')?.click()")
+            time.sleep(0.15)
             cdp.eval("document.getElementById('tv-cb-draw')?.click()")
             time.sleep(0.2)
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim() === 'Trendline')?.click()")

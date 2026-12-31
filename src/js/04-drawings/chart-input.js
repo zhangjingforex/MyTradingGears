@@ -229,6 +229,62 @@
         }
         return;
       }
+      // Classical chart patterns (3-click triangles & 4-click wedges/flags/pennants) with dotted target level
+      if (typeof isPatternType === "function" && isPatternType(activeTool)) {
+        const spec = patternSpec(activeTool);
+        const isHorizTri = activeTool === "atri" || activeTool === "dtri";
+        if (spec.clicks === 3) {
+          if (!draftDraw) {
+            draftDraw = {
+              id: newDrawId(), type: activeTool,
+              p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt),
+              step: 1, showTarget: true, extend: true,
+              color: drawColor, width: drawWidth, style: drawStyle,
+            };
+            if (activeTool === "stri") draftDraw.breakDir = 1;
+            scheduleDraw();
+          } else if (draftDraw.step === 1) {
+            draftDraw.p2 = clonePt(pt);
+            draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : clonePt(pt);
+            draftDraw.step = 2;
+            scheduleDraw();
+          } else {
+            draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : clonePt(pt);
+            delete draftDraw.step;
+            pushUndo();
+            curDrawings().push(draftDraw); selectedDrawId = draftDraw.id; draftDraw = null;
+            saveDrawings(); setActiveTool("select"); syncDrawBar(); scheduleDraw();
+          }
+        } else {
+          if (!draftDraw) {
+            draftDraw = {
+              id: newDrawId(), type: activeTool,
+              p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt),
+              step: 1, showTarget: true, extend: true,
+              color: drawColor, width: drawWidth, style: drawStyle,
+            };
+            scheduleDraw();
+          } else if (draftDraw.step === 1) {
+            draftDraw.p2 = clonePt(pt);
+            draftDraw.p3 = clonePt(pt);
+            draftDraw.p4 = clonePt(pt);
+            draftDraw.step = 2;
+            scheduleDraw();
+          } else if (draftDraw.step === 2) {
+            draftDraw.p3 = clonePt(pt);
+            draftDraw.p4 = clonePt(pt);
+            draftDraw.step = 3;
+            scheduleDraw();
+          } else {
+            draftDraw.p4 = clonePt(pt);
+            delete draftDraw.step;
+            pushUndo();
+            curDrawings().push(draftDraw); selectedDrawId = draftDraw.id; draftDraw = null;
+            saveDrawings(); setActiveTool("select"); syncDrawBar(); scheduleDraw();
+          }
+        }
+        return;
+      }
       // 3-click tool: parallel channel
       if (activeTool === "channel") {
         if (!draftDraw) {
@@ -396,6 +452,17 @@
         if (draftDraw.step === 1) draftDraw.p2 = pt;
         else if (draftDraw.step === 2) draftDraw.p3 = pt;
         else draftDraw.p4 = projectBreakOntoNeck(draftDraw.p2, draftDraw.p3, pt, dc);
+      } else if (typeof isPatternType === "function" && isPatternType(draftDraw.type)) {
+        const isHorizTri = draftDraw.type === "atri" || draftDraw.type === "dtri";
+        if (draftDraw.step === 1) {
+          draftDraw.p2 = pt;
+          if (draftDraw.p3) draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : clonePt(pt);
+        } else if (draftDraw.step === 2) {
+          draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : pt;
+          if (draftDraw.p4) draftDraw.p4 = clonePt(pt);
+        } else {
+          draftDraw.p4 = pt;
+        }
       } else if (draftDraw.type === "channel" && draftDraw.step === 2) {
         draftDraw.p3 = pt;
       } else {
@@ -629,6 +696,8 @@
             } else if (dragDrawHandle === 3) {
               d.p4 = projectBreakOntoNeck(d.p2, d.p3, pt, dc);
             }
+          } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+            dragPatternHandle(d, dragDrawOrig, dragDrawHandle, pt, dc);
           } else if (d.type === "channel") {
             const origG = channelGeom(dragDrawOrig, dc.priceToY, dc.idxToX, dc.L.plotW);
             const clampP = (v) => (scaleMode === "log" ? Math.max(1e-12, v) : v);

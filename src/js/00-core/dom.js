@@ -205,6 +205,10 @@
   const autoBtn = document.getElementById("auto-btn");
   const drawRail = document.getElementById("draw-rail");
   const toolBtns = Array.from(drawRail.querySelectorAll("button[data-tool]"));
+  const patternToolBtn = document.getElementById("pattern-tool-btn");
+  const patternToolSvg = document.getElementById("pattern-tool-svg");
+  const patternMenuBtn = document.getElementById("pattern-menu-btn");
+  const patternPop = document.getElementById("pattern-pop");
   const magnetBtn = document.getElementById("magnet-btn");
   const magnetMenuBtn = document.getElementById("magnet-menu-btn");
   const magnetPop = document.getElementById("magnet-pop");
@@ -220,6 +224,8 @@
   const dbFsValBtn = document.getElementById("db-fs-val");
   const dbFsIncBtn = document.getElementById("db-fs-inc");
   const dbNoteEditBtn = document.getElementById("db-note-edit");
+  const dbPatTgtBtn = document.getElementById("db-pat-tgt");
+  const dbPatDirBtn = document.getElementById("db-pat-dir");
   const dbExtBtn = document.getElementById("db-ext");
   const dbExtLBtn = document.getElementById("db-ext-l");
   const dbExtRBtn = document.getElementById("db-ext-r");

@@ -18,6 +18,7 @@
   "03-chart/renderer.js",
   "04-drawings/drawing-store.js",
   "04-drawings/drawing-geom.js",
+  "04-drawings/pattern-geom.js",
   "04-drawings/notes-popover.js",
   "04-drawings/anomaly-ui.js",
   "04-drawings/chart-input.js",

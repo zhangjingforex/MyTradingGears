@@ -94,6 +94,7 @@
   :root[data-theme="dark"] .pt-num:focus { border-color: #38bdf8; }
 
   :root[data-theme="dark"] .tool-btn.active,
+  :root[data-theme="dark"] .pat-item.active,
   :root[data-theme="dark"] .db-btn.active,
   :root[data-theme="dark"] .rp-badge,
   :root[data-theme="dark"] .nl-badge.locked,

@@ -1,6 +1,9 @@
 
   // --- TradingView interaction: drawings, ruler, pane resize, Y-axis zoom ---
-  const VALID_DRAW_TYPES = new Set(["trend", "ray", "channel", "hline", "hray", "vline", "text", "note", "prange", "ptarget"]);
+  const VALID_DRAW_TYPES = new Set([
+    "trend", "ray", "channel", "hline", "hray", "vline", "text", "note", "prange", "ptarget",
+    "fwedge", "rwedge", "bflag", "sflag", "bpennant", "spennant", "atri", "dtri", "stri",
+  ]);
   const NOTE_FONT_MIN = 10;
   const NOTE_FONT_MAX = 28;
   const NOTE_FONT_DEFAULT = 13;
@@ -77,6 +80,7 @@
   }
   let _checkNoteAlerts = null;
   let activeTool = "select";
+  let lastPatternTool = "fwedge";
   let drawColor = "#0284c7";
   let drawWidth = 1.5;
   let drawStyle = "solid";

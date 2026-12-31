@@ -552,6 +552,56 @@
     "Note Marker": "笔记标记",
     "Price Range": "价格区间",
     "Price Target": "目标价位",
+    "Chart Patterns": "经典形态",
+    "Wedges": "楔形",
+    "Flags & Pennants": "旗形与三角旗",
+    "Triangles": "三角形",
+    "Falling Wedge": "下降楔形",
+    "Rising Wedge": "上升楔形",
+    "Bullish Flag": "看涨旗形",
+    "Bearish Flag": "看跌旗形",
+    "Bull Flag": "看涨旗形",
+    "Bear Flag": "看跌旗形",
+    "Bullish Pennant": "看涨三角旗",
+    "Bearish Pennant": "看跌三角旗",
+    "Bull Pennant": "看涨三角旗",
+    "Bear Pennant": "看跌三角旗",
+    "Ascending Triangle": "上升三角形",
+    "Descending Triangle": "下降三角形",
+    "Symmetrical Triangle": "对称三角形",
+    "Asc. Triangle": "上升三角",
+    "Desc. Triangle": "下降三角",
+    "Sym. Triangle": "对称三角",
+    "Target": "目标位",
+    "Up": "向上",
+    "Down": "向下",
+    "Hide target level": "隐藏目标位",
+    "Show target level": "显示目标位",
+    "Flip target direction": "翻转目标方向",
+    "Show measured-move target level (dotted line)": "显示等幅目标位（虚线）",
+    "Hide measured-move target level": "隐藏等幅目标位",
+    "Flip breakout target direction (Up / Down)": "翻转突破目标方向（向上 / 向下）",
+    "Extend dotted target level right to price axis": "将目标位虚线向右延伸至价格轴",
+    "3 clicks \u00b7 dotted target": "3 次点击 · 虚线目标位",
+    "4 clicks \u00b7 dotted target": "4 次点击 · 虚线目标位",
+    "pole": "旗杆",
+    "break": "突破点",
+    "target": "目标位",
+    "apex": "顶点",
+    "upper start": "上沿起点",
+    "upper end": "上沿终点",
+    "lower start": "下沿起点",
+    "lower end": "下沿终点",
+    "pole base": "旗杆起点",
+    "pole top": "旗杆顶部",
+    "flag end": "旗面终点",
+    "flag width": "旗面宽度",
+    "pullback low": "回调低点",
+    "bounce high": "反弹高点",
+    "resistance": "水平阻力",
+    "support low": "支撑低点",
+    "support": "水平支撑",
+    "resistance high": "阻力高点",
 
     // Watchlist details stats
     "52W High": "52周最高",
@@ -861,6 +911,7 @@
     [/^Scanned (\d+)\/(\d+) in ([^·]+) \u00b7 (\d+) match(?:es)?(.*)$/, (_, a, b, tf, m, tail) => `已筛选 ${a}/${b} (${tf.trim()}) · ${m} 个匹配${tail}`],
     [/^Current (HV|Parkinson|ATR%) \((\d+)\)$/, (_, m, w) => `当前 ${m} (${w})`],
     [/^Price Target \u00b7 (\d)\/4: Click "(.+)"$/, (_, step, name) => `目标价位 · ${step}/4：点击“${name}”`],
+    [/^(.+) \u00b7 (\d)\/([34]): Click "(.+)"$/, (_, patName, step, total, name) => `${ZH_EXACT[patName] || patName} · ${step}/${total}：点击“${ZH_EXACT[name] || name}”`],
     [/^Remove this note from (.+) \((.+)\)\?$/, (_, sym, meta) => `确认移除 ${sym} (${meta}) 的这条笔记？`],
     [/^Remove this (.+) from (.+)\?$/, (_, typ, sym) => `确认从 ${sym} 移除此${ZH_EXACT[typ] || typ}？`],
     [/^Remove all (\d+) drawings?(.*?) from (.+)\?$/, (_, n, suf, sym) => `确认移除 ${sym} 的全部 ${n} 个画线${suf ? "（含笔记）" : ""}？`],
@@ -926,7 +977,7 @@
 
   const DYNAMIC_SKIP_IDS = new Set([
     "sym-label", "live-label", "readout", "hint", "tz-meta", "sb-clock",
-    "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-layer-lbl", "db-lock-lbl",
+    "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-pat-tgt", "db-pat-dir", "db-layer-lbl", "db-lock-lbl",
     "db-fs-val", "note-pop-meta", "note-fs-val", "note-pop-lock-lbl", "note-pop-alert-lbl", "note-al-title",
     "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-nav-menu-badge", "tv-draw-banner-txt", "tv-sheet-title",
     "tv-ov-av", "tv-ov-sym", "tv-ov-exch", "tv-ov-name", "tv-ov-px", "tv-ov-ccy", "tv-ov-status", "tv-ov-chg", "tv-ov-period", "tv-ov-ext", "tv-ov-loading", "tv-ov-full-top-lbl", "tv-ov-to-chart-lbl", "tv-ov-stats-title",
@@ -979,7 +1030,8 @@
     }
     const withTitle = root.querySelectorAll("[title]");
     for (let i = 0; i < withTitle.length; i++) {
-      if (withTitle[i].id === "lang-btn" || withTitle[i].id === "theme-btn") continue;
+      const wid = withTitle[i].id;
+      if (wid === "lang-btn" || wid === "theme-btn" || wid === "pattern-tool-btn") continue;
       translateAttr(withTitle[i], "title", "i18nTitleEn");
     }
     const withPh = root.querySelectorAll("[placeholder]");

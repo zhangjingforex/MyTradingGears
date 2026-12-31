@@ -563,9 +563,125 @@
     if (d.p2) d.p2 = mv(orig.p2);
     if (d.p3 && orig.p3) d.p3 = mv(orig.p3);
     if (d.p4 && orig.p4) d.p4 = mv(orig.p4);
+    if (d.p5 && orig.p5) d.p5 = mv(orig.p5);
   }
 
   for (const b of toolBtns) b.addEventListener("click", () => setActiveTool(b.dataset.tool));
+
+  function syncPatternToolBtn() {
+    if (!patternToolBtn || typeof patternSpec !== "function") return;
+    const isPat = isPatternType(activeTool);
+    const spec = patternSpec(isPat ? activeTool : lastPatternTool) || patternSpec("fwedge");
+    patternToolBtn.classList.toggle("active", isPat);
+    if (patternToolSvg && spec) populatePatternSvg(patternToolSvg, spec);
+    if (spec) {
+      patternToolBtn.title = `${t("Chart Patterns")} (${t(spec.name)})`;
+    }
+    if (patternPop && !patternPop.hidden) {
+      patternPop.querySelectorAll("[data-pat-tool]").forEach((btn) => {
+        const on = activeTool === btn.dataset.patTool;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-checked", String(on));
+      });
+    }
+  }
+
+  function renderPatternPop() {
+    if (!patternPop || typeof PATTERN_GROUPS === "undefined") return;
+    while (patternPop.firstChild) patternPop.removeChild(patternPop.firstChild);
+    const ns = "http://www.w3.org/2000/svg";
+    for (let gi = 0; gi < PATTERN_GROUPS.length; gi++) {
+      const grp = PATTERN_GROUPS[gi];
+      if (gi > 0) {
+        const sep = document.createElement("div");
+        sep.className = "pop-sep";
+        patternPop.appendChild(sep);
+      }
+      const hdr = document.createElement("div");
+      hdr.className = "pat-sec-hdr";
+      hdr.textContent = t(grp.label);
+      patternPop.appendChild(hdr);
+      for (let i = 0; i < grp.ids.length; i++) {
+        const spec = PATTERN_SPECS[grp.ids[i]];
+        if (!spec) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pat-item" + (activeTool === spec.id ? " active" : "");
+        btn.setAttribute("role", "menuitemradio");
+        btn.setAttribute("aria-checked", String(activeTool === spec.id));
+        btn.dataset.patTool = spec.id;
+
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("class", "pat-ico");
+        svg.setAttribute("viewBox", "0 0 16 16");
+        svg.setAttribute("aria-hidden", "true");
+        populatePatternSvg(svg, spec);
+
+        const txt = document.createElement("span");
+        txt.className = "pat-txt";
+        const nm = document.createElement("span");
+        nm.className = "pat-name";
+        nm.textContent = t(spec.name);
+        const sub = document.createElement("span");
+        sub.className = "pat-sub";
+        sub.textContent = t(`${spec.clicks} clicks \u00b7 dotted target`);
+        txt.append(nm, sub);
+
+        const bias = document.createElement("span");
+        bias.className = "pat-bias " + (spec.bias > 0 ? "bull" : spec.bias < 0 ? "bear" : "bi");
+        bias.textContent = spec.bias > 0 ? "\u25b2" : spec.bias < 0 ? "\u25bc" : "\u25b2\u25bc";
+
+        btn.append(svg, txt, bias);
+        patternPop.appendChild(btn);
+      }
+    }
+  }
+
+  function openPatternPop() {
+    if (!patternPop || !patternToolBtn) return;
+    const willOpen = patternPop.hidden;
+    if (_closeAllPopovers) _closeAllPopovers();
+    if (!willOpen) return;
+    renderPatternPop();
+    patternPop.hidden = false;
+    const r = patternToolBtn.getBoundingClientRect();
+    const pw = patternPop.offsetWidth || 252;
+    const ph = patternPop.offsetHeight || 360;
+    const left = Math.min(window.innerWidth - pw - 6, r.right + 8);
+    const top = Math.max(6, Math.min(window.innerHeight - ph - 6, r.top - 12));
+    patternPop.style.left = `${Math.round(left)}px`;
+    patternPop.style.top = `${Math.round(top)}px`;
+    patternToolBtn.setAttribute("aria-expanded", "true");
+    if (patternMenuBtn) patternMenuBtn.setAttribute("aria-expanded", "true");
+  }
+
+  if (patternToolBtn) {
+    patternToolBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openPatternPop();
+    });
+    patternToolBtn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openPatternPop();
+    });
+  }
+  if (patternMenuBtn) {
+    patternMenuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openPatternPop();
+    });
+  }
+  if (patternPop) {
+    patternPop.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pat-tool]");
+      if (!btn) return;
+      const tid = btn.dataset.patTool;
+      if (_closeAllPopovers) _closeAllPopovers();
+      setActiveTool(tid);
+    });
+  }
+  syncPatternToolBtn();
   function openMagnetPop() {
     if (!magnetPop || !magnetBtn) return;
     const willOpen = magnetPop.hidden;
@@ -637,6 +753,10 @@
     trend: "Trendline", ray: "Ray", channel: "Parallel Channel",
     hline: "Horizontal Line", hray: "Horizontal Ray", vline: "Vertical Line",
     text: "Text Label", note: "Note Marker", prange: "Price Range", ptarget: "Price Target",
+    fwedge: "Falling Wedge", rwedge: "Rising Wedge",
+    bflag: "Bullish Flag", sflag: "Bearish Flag",
+    bpennant: "Bullish Pennant", spennant: "Bearish Pennant",
+    atri: "Ascending Triangle", dtri: "Descending Triangle", stri: "Symmetrical Triangle",
   };
   function toggleDrawingLayer(d) {
     if (!d) return;
@@ -816,9 +936,37 @@
     if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
     pushUndo();
     if (d.type === "ray") { d.type = "trend"; d.extend = false; }
+    else if (typeof isPatternType === "function" && isPatternType(d.type)) d.extend = !(d.extend !== false);
     else d.extend = !d.extend;
     saveDrawings(); syncDrawBar(); scheduleDraw();
   });
+  function togglePatternTarget(d) {
+    if (!d || typeof isPatternType !== "function" || !isPatternType(d.type)) return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
+    pushUndo();
+    d.showTarget = !(d.showTarget !== false);
+    saveDrawings(); syncDrawBar(); scheduleDraw();
+  }
+  function flipPatternDirection(d) {
+    if (!d || d.type !== "stri") return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
+    pushUndo();
+    d.breakDir = patternEffectiveDir(d) > 0 ? -1 : 1;
+    delete d.p5;
+    saveDrawings(); syncDrawBar(); scheduleDraw();
+  }
+  if (dbPatTgtBtn) {
+    dbPatTgtBtn.addEventListener("click", () => {
+      const d = curDrawings().find((x) => x.id === selectedDrawId);
+      if (d) togglePatternTarget(d);
+    });
+  }
+  if (dbPatDirBtn) {
+    dbPatDirBtn.addEventListener("click", () => {
+      const d = curDrawings().find((x) => x.id === selectedDrawId);
+      if (d) flipPatternDirection(d);
+    });
+  }
   function toggleChannelExt(side) {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || d.type !== "channel") return;

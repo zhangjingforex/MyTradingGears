@@ -1418,6 +1418,68 @@
   .mag-txt { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
   .mag-name { font-size: 12px; font-weight: 600; line-height: 1.25; }
   .mag-desc { font-size: 10.5px; color: var(--muted); line-height: 1.25; }
+  .pattern-pop {
+    position: fixed;
+    min-width: 248px;
+    max-height: min(460px, calc(100vh - 24px));
+    overflow-y: auto;
+    z-index: 40;
+    padding: 5px;
+  }
+  .pat-sec-hdr {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    padding: 5px 8px 3px;
+    user-select: none;
+  }
+  .pat-sec-hdr:first-child { padding-top: 2px; }
+  .pat-item {
+    width: 100%;
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 4px;
+    cursor: pointer;
+    text-align: left;
+    font-family: var(--sans);
+  }
+  .pat-item:hover { background: var(--btn-hover); }
+  .pat-item.active { background: #e0f2fe; color: #0369a1; }
+  .pat-ico {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    color: var(--muted);
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .pat-item:hover .pat-ico,
+  .pat-item.active .pat-ico { color: #0284c7; }
+  .pat-txt { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
+  .pat-name { font-size: 12px; font-weight: 600; line-height: 1.25; }
+  .pat-sub { font-size: 10px; color: var(--muted); line-height: 1.2; }
+  .pat-bias {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    flex-shrink: 0;
+  }
+  .pat-bias.bull { background: rgba(8, 153, 129, 0.12); color: var(--up); }
+  .pat-bias.bear { background: rgba(217, 45, 32, 0.12); color: var(--down); }
+  .pat-bias.bi { background: rgba(2, 132, 199, 0.12); color: #0284c7; }
   .tool-sep { width: 26px; height: 1px; background: var(--border); margin: 3px 0; flex-shrink: 0; }
 
   .stage-wrap {
@@ -3484,6 +3546,7 @@
   :root[data-theme="dark"] .pt-num:focus { border-color: #38bdf8; }
 
   :root[data-theme="dark"] .tool-btn.active,
+  :root[data-theme="dark"] .pat-item.active,
   :root[data-theme="dark"] .db-btn.active,
   :root[data-theme="dark"] .rp-badge,
   :root[data-theme="dark"] .nl-badge.locked,
@@ -6394,6 +6457,8 @@
           <button type="button" class="db-btn" id="db-note-edit" title="Edit note text">Edit</button>
         </span>
         <span class="db-sep"></span>
+        <button type="button" class="db-btn" id="db-pat-tgt" title="Show measured-move target level (dotted line)" hidden>Target</button>
+        <button type="button" class="db-btn" id="db-pat-dir" title="Flip breakout target direction (Up / Down)" hidden>&#9650; Up</button>
         <button type="button" class="db-btn" id="db-ext" title="Extend line right" hidden>Ext</button>
         <button type="button" class="db-btn" id="db-ext-l" title="Extend lines left" hidden>Ext L</button>
         <button type="button" class="db-btn" id="db-ext-r" title="Extend lines right" hidden>Ext R</button>
@@ -6444,6 +6509,10 @@
       <button type="button" class="tool-btn" data-tool="note" title="Note Marker (Alt+M · any panel)"><svg viewBox="0 0 16 16"><path d="M3 3h10a1 1 0 011 1v6.2a1 1 0 01-1 1H9.8L8 13.6l-1.8-2.4H3a1 1 0 01-1-1V4a1 1 0 011-1z"/><path d="M5 6.2h6M5 8.5h4.2"/></svg></button>
       <button type="button" class="tool-btn" data-tool="prange" title="Price Range (Alt+P)"><svg viewBox="0 0 16 16"><path d="M2.5 3h11M2.5 13h11M8 4v8M6 6l2-2 2 2M6 10l2 2 2-2"/></svg></button>
       <button type="button" class="tool-btn" data-tool="ptarget" title="Price Target (Alt+R · 4 clicks: top, left, right, break)"><svg viewBox="0 0 16 16"><path d="M1.8 10L11 7.2"/><path d="M6.2 2.4v6.2" stroke-dasharray="1.6 1.4"/><path d="M12.4 7.2v6.2m0 0l-1.9-2m1.9 2l1.9-2"/><circle cx="6.2" cy="2.4" r="1.1"/><circle cx="12.4" cy="7.2" r="1.1"/></svg></button>
+      <div class="tool-menu-wrap pop-wrap" id="pattern-wrap">
+        <button type="button" class="tool-btn" id="pattern-tool-btn" title="Chart Patterns (Wedges, Flags, Pennants, Triangles)" aria-haspopup="menu" aria-expanded="false"><svg id="pattern-tool-svg" viewBox="0 0 16 16"><path d="M2 3.2L13.6 9.8M2 8.2L13.6 11.4"/><path d="M11.6 8.7V3.2m0 0l-1.5 1.7m1.5-1.7l1.5 1.7"/><path d="M8.5 3.2h6" stroke-dasharray="1.4 1.4"/></svg></button>
+        <button type="button" class="tool-menu-caret" id="pattern-menu-btn" title="Chart Pattern tools" aria-label="Chart Pattern tools" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 6 6"><path d="M6 0v6H0z"/></svg></button>
+      </div>
       <button type="button" class="tool-btn" data-tool="measure" title="Measure / Ruler (Shift+Drag)"><svg viewBox="0 0 16 16"><path d="M2.5 11.5l9-9 2 2-9 9zM6 8l1.2 1.2M8.5 5.5l1.2 1.2"/></svg></button>
       <div class="tool-sep"></div>
       <div class="tool-menu-wrap pop-wrap" id="magnet-wrap">
@@ -6924,6 +6993,7 @@
       <span class="mag-txt"><span class="mag-name">Off</span><span class="mag-desc">Free cursor placement</span></span>
     </button>
   </div>
+  <div class="pop-menu pattern-pop" id="pattern-pop" role="menu" aria-label="Chart patterns" hidden></div>
   <div class="corr-backdrop" id="corr-modal" hidden>
     <div class="corr-card" role="dialog" aria-modal="true" aria-label="Correlation chart">
       <div class="corr-hdr">
@@ -32241,6 +32311,10 @@ ZYN|PTL LTD (Class A)|Q</script>
   const autoBtn = document.getElementById("auto-btn");
   const drawRail = document.getElementById("draw-rail");
   const toolBtns = Array.from(drawRail.querySelectorAll("button[data-tool]"));
+  const patternToolBtn = document.getElementById("pattern-tool-btn");
+  const patternToolSvg = document.getElementById("pattern-tool-svg");
+  const patternMenuBtn = document.getElementById("pattern-menu-btn");
+  const patternPop = document.getElementById("pattern-pop");
   const magnetBtn = document.getElementById("magnet-btn");
   const magnetMenuBtn = document.getElementById("magnet-menu-btn");
   const magnetPop = document.getElementById("magnet-pop");
@@ -32256,6 +32330,8 @@ ZYN|PTL LTD (Class A)|Q</script>
   const dbFsValBtn = document.getElementById("db-fs-val");
   const dbFsIncBtn = document.getElementById("db-fs-inc");
   const dbNoteEditBtn = document.getElementById("db-note-edit");
+  const dbPatTgtBtn = document.getElementById("db-pat-tgt");
+  const dbPatDirBtn = document.getElementById("db-pat-dir");
   const dbExtBtn = document.getElementById("db-ext");
   const dbExtLBtn = document.getElementById("db-ext-l");
   const dbExtRBtn = document.getElementById("db-ext-r");
@@ -33407,6 +33483,56 @@ ZYN|PTL LTD (Class A)|Q</script>
     "Note Marker": "笔记标记",
     "Price Range": "价格区间",
     "Price Target": "目标价位",
+    "Chart Patterns": "经典形态",
+    "Wedges": "楔形",
+    "Flags & Pennants": "旗形与三角旗",
+    "Triangles": "三角形",
+    "Falling Wedge": "下降楔形",
+    "Rising Wedge": "上升楔形",
+    "Bullish Flag": "看涨旗形",
+    "Bearish Flag": "看跌旗形",
+    "Bull Flag": "看涨旗形",
+    "Bear Flag": "看跌旗形",
+    "Bullish Pennant": "看涨三角旗",
+    "Bearish Pennant": "看跌三角旗",
+    "Bull Pennant": "看涨三角旗",
+    "Bear Pennant": "看跌三角旗",
+    "Ascending Triangle": "上升三角形",
+    "Descending Triangle": "下降三角形",
+    "Symmetrical Triangle": "对称三角形",
+    "Asc. Triangle": "上升三角",
+    "Desc. Triangle": "下降三角",
+    "Sym. Triangle": "对称三角",
+    "Target": "目标位",
+    "Up": "向上",
+    "Down": "向下",
+    "Hide target level": "隐藏目标位",
+    "Show target level": "显示目标位",
+    "Flip target direction": "翻转目标方向",
+    "Show measured-move target level (dotted line)": "显示等幅目标位（虚线）",
+    "Hide measured-move target level": "隐藏等幅目标位",
+    "Flip breakout target direction (Up / Down)": "翻转突破目标方向（向上 / 向下）",
+    "Extend dotted target level right to price axis": "将目标位虚线向右延伸至价格轴",
+    "3 clicks \u00b7 dotted target": "3 次点击 · 虚线目标位",
+    "4 clicks \u00b7 dotted target": "4 次点击 · 虚线目标位",
+    "pole": "旗杆",
+    "break": "突破点",
+    "target": "目标位",
+    "apex": "顶点",
+    "upper start": "上沿起点",
+    "upper end": "上沿终点",
+    "lower start": "下沿起点",
+    "lower end": "下沿终点",
+    "pole base": "旗杆起点",
+    "pole top": "旗杆顶部",
+    "flag end": "旗面终点",
+    "flag width": "旗面宽度",
+    "pullback low": "回调低点",
+    "bounce high": "反弹高点",
+    "resistance": "水平阻力",
+    "support low": "支撑低点",
+    "support": "水平支撑",
+    "resistance high": "阻力高点",
 
     // Watchlist details stats
     "52W High": "52周最高",
@@ -33716,6 +33842,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     [/^Scanned (\d+)\/(\d+) in ([^·]+) \u00b7 (\d+) match(?:es)?(.*)$/, (_, a, b, tf, m, tail) => `已筛选 ${a}/${b} (${tf.trim()}) · ${m} 个匹配${tail}`],
     [/^Current (HV|Parkinson|ATR%) \((\d+)\)$/, (_, m, w) => `当前 ${m} (${w})`],
     [/^Price Target \u00b7 (\d)\/4: Click "(.+)"$/, (_, step, name) => `目标价位 · ${step}/4：点击“${name}”`],
+    [/^(.+) \u00b7 (\d)\/([34]): Click "(.+)"$/, (_, patName, step, total, name) => `${ZH_EXACT[patName] || patName} · ${step}/${total}：点击“${ZH_EXACT[name] || name}”`],
     [/^Remove this note from (.+) \((.+)\)\?$/, (_, sym, meta) => `确认移除 ${sym} (${meta}) 的这条笔记？`],
     [/^Remove this (.+) from (.+)\?$/, (_, typ, sym) => `确认从 ${sym} 移除此${ZH_EXACT[typ] || typ}？`],
     [/^Remove all (\d+) drawings?(.*?) from (.+)\?$/, (_, n, suf, sym) => `确认移除 ${sym} 的全部 ${n} 个画线${suf ? "（含笔记）" : ""}？`],
@@ -33781,7 +33908,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
   const DYNAMIC_SKIP_IDS = new Set([
     "sym-label", "live-label", "readout", "hint", "tz-meta", "sb-clock",
-    "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-layer-lbl", "db-lock-lbl",
+    "anom-pill-dot", "anom-pill-lbl", "db-vis", "db-pat-tgt", "db-pat-dir", "db-layer-lbl", "db-lock-lbl",
     "db-fs-val", "note-pop-meta", "note-fs-val", "note-pop-lock-lbl", "note-pop-alert-lbl", "note-al-title",
     "tv-cb-av", "tv-cb-sym-lbl", "tv-cb-tf", "tv-nav-nl-badge", "tv-nav-th-badge", "tv-nav-menu-badge", "tv-draw-banner-txt", "tv-sheet-title",
     "tv-ov-av", "tv-ov-sym", "tv-ov-exch", "tv-ov-name", "tv-ov-px", "tv-ov-ccy", "tv-ov-status", "tv-ov-chg", "tv-ov-period", "tv-ov-ext", "tv-ov-loading", "tv-ov-full-top-lbl", "tv-ov-to-chart-lbl", "tv-ov-stats-title",
@@ -33834,7 +33961,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     const withTitle = root.querySelectorAll("[title]");
     for (let i = 0; i < withTitle.length; i++) {
-      if (withTitle[i].id === "lang-btn" || withTitle[i].id === "theme-btn") continue;
+      const wid = withTitle[i].id;
+      if (wid === "lang-btn" || wid === "theme-btn" || wid === "pattern-tool-btn") continue;
       translateAttr(withTitle[i], "title", "i18nTitleEn");
     }
     const withPh = root.querySelectorAll("[placeholder]");
@@ -42401,7 +42529,10 @@ ZYN|PTL LTD (Class A)|Q</script>
 // === 04-drawings/drawing-store.js ===
 
   // --- TradingView interaction: drawings, ruler, pane resize, Y-axis zoom ---
-  const VALID_DRAW_TYPES = new Set(["trend", "ray", "channel", "hline", "hray", "vline", "text", "note", "prange", "ptarget"]);
+  const VALID_DRAW_TYPES = new Set([
+    "trend", "ray", "channel", "hline", "hray", "vline", "text", "note", "prange", "ptarget",
+    "fwedge", "rwedge", "bflag", "sflag", "bpennant", "spennant", "atri", "dtri", "stri",
+  ]);
   const NOTE_FONT_MIN = 10;
   const NOTE_FONT_MAX = 28;
   const NOTE_FONT_DEFAULT = 13;
@@ -42478,6 +42609,7 @@ ZYN|PTL LTD (Class A)|Q</script>
   }
   let _checkNoteAlerts = null;
   let activeTool = "select";
+  let lastPatternTool = "fwedge";
   let drawColor = "#0284c7";
   let drawWidth = 1.5;
   let drawStyle = "solid";
@@ -42717,9 +42849,11 @@ ZYN|PTL LTD (Class A)|Q</script>
   function setActiveTool(t) {
     activeTool = t;
     draftDraw = null;
+    if (typeof isPatternType === "function" && isPatternType(t)) lastPatternTool = t;
     if (t !== "select" && openNoteId) closeNotePopover(true);
     if (t !== "measure" && measureState && measureState.dragging) measureState = null;
     for (const b of toolBtns) b.classList.toggle("active", b.dataset.tool === t);
+    if (typeof syncPatternToolBtn === "function") syncPatternToolBtn();
     canvas.style.cursor = t === "select" ? "crosshair" : (t === "text" || t === "note") ? "text" : "crosshair";
     if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     scheduleDraw();
@@ -42920,12 +43054,39 @@ ZYN|PTL LTD (Class A)|Q</script>
       });
     }
     const isChan = d.type === "channel";
-    const canExt = d.type === "trend" || d.type === "ray" || d.type === "ptarget";
+    const isPat = typeof isPatternType === "function" && isPatternType(d.type);
+    if (dbPatTgtBtn) {
+      dbPatTgtBtn.hidden = !isPat;
+      if (isPat) {
+        const showTgt = d.showTarget !== false;
+        dbPatTgtBtn.classList.toggle("active", showTgt);
+        dbPatTgtBtn.disabled = locked;
+        dbPatTgtBtn.textContent = t("Target");
+        dbPatTgtBtn.title = t(showTgt ? "Hide measured-move target level" : "Show measured-move target level (dotted line)");
+      }
+    }
+    if (dbPatDirBtn) {
+      const isSym = d.type === "stri";
+      dbPatDirBtn.hidden = !isSym;
+      if (isSym) {
+        const dir = patternEffectiveDir(d);
+        dbPatDirBtn.textContent = dir > 0 ? `\u25b2 ${t("Up")}` : `\u25bc ${t("Down")}`;
+        dbPatDirBtn.classList.toggle("active", dir < 0);
+        dbPatDirBtn.disabled = locked;
+        dbPatDirBtn.title = t("Flip breakout target direction (Up / Down)");
+      }
+    }
+    const canExt = d.type === "trend" || d.type === "ray" || d.type === "ptarget" || isPat;
     dbExtBtn.hidden = !canExt;
     if (canExt) {
-      dbExtBtn.classList.toggle("active", d.type === "ray" || Boolean(d.extend));
+      const extOn = d.type === "ray" || (isPat ? d.extend !== false : Boolean(d.extend));
+      dbExtBtn.classList.toggle("active", extOn);
       dbExtBtn.disabled = locked;
-      dbExtBtn.title = t(d.type === "ptarget" ? "Extend neck & target level right" : "Extend line right");
+      dbExtBtn.title = t(
+        d.type === "ptarget" ? "Extend neck & target level right"
+          : isPat ? "Extend dotted target level right to price axis"
+          : "Extend line right"
+      );
     }
     if (dbExtLBtn && dbExtRBtn) {
       dbExtLBtn.hidden = !isChan;
@@ -43258,6 +43419,9 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (g.step >= 3 && d.p4) hs.push({ x: g.xB, y: g.yB });
       return hs;
     }
+    if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      return patternHandles(d, dc);
+    }
     return [];
   }
 
@@ -43302,7 +43466,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     }
     if (!isDrawingLocked(d)) {
       const handles = drawingHandles(d, dc);
-      for (let i = 0; i < handles.length; i++) {
+      for (let i = handles.length - 1; i >= 0; i--) {
         if (Math.hypot(mx - handles[i].x, my - handles[i].y) <= 8) return { kind: "handle", idx: i };
       }
     } else if (d.locked || d.id === selectedDrawId) {
@@ -43365,6 +43529,9 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
       }
       return null;
+    }
+    if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      return hitTestPattern(d, mx, my, dc);
     }
     if (d.type === "text") {
       const x = tx(d.p1.ts), y = py(d.p1.price);
@@ -43438,6 +43605,10 @@ ZYN|PTL LTD (Class A)|Q</script>
       if (!g) return null;
       return { x: (g.xL + g.xR) * 0.5, y: (g.yL + g.yR) * 0.5 };
     }
+    if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      const g = patternGeom(d, priceToY, idxToX, lastDrawCtx && lastDrawCtx.yToPrice, L.plotW);
+      return g ? g.lockAnchor : null;
+    }
     if (d.type === "text") return { x: tx(d.p1.ts) - 8, y: py(d.p1.price) - 6 };
     return null;
   }
@@ -43454,6 +43625,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     const col = d.color || "#0284c7";
     const lw = d.width || 1.5;
     let ptGeom = null;
+    let patGeom = null;
 
     ctx.save();
     ctx.strokeStyle = col;
@@ -43666,6 +43838,8 @@ ZYN|PTL LTD (Class A)|Q</script>
             }
           }
         }
+      } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+        patGeom = renderPatternDrawing(d, L, priceToY, idxToX, isSel, drawSelChrome);
       } else if (d.type === "text") {
         const x = tx(d.p1.ts), y = py(d.p1.price);
         const txt = d.text || "Note";
@@ -43675,7 +43849,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       ctx.restore();
 
-      // Right-axis price tag for hline / hray / extended ptarget
+      // Right-axis price tag for hline / hray / extended ptarget / extended pattern target
       if (d.type === "hline" || d.type === "hray") {
         const y = py(d.p1.price);
         if ((d.type === "hline" || tx(d.p1.ts) <= L.plotW) && y >= L.priceTop && y <= L.priceBottom) {
@@ -43690,6 +43864,8 @@ ZYN|PTL LTD (Class A)|Q</script>
           drawPill(L.axisX + 2, ptGeom.yTarget - 8, RIGHT_AXIS_W - 4, 16, tpStr, col, "#ffffff");
           ctx.restore();
         }
+      } else if (patGeom) {
+        renderPatternRightAxisPill(d, patGeom, L);
       }
     }
 
@@ -43740,6 +43916,14 @@ ZYN|PTL LTD (Class A)|Q</script>
             drawSmallDrawTag("target", g.xB - 22, (g.yB + g.yTarget) * 0.5, col, L);
           }
         }
+        ctx.restore();
+      }
+    } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      const g = patternGeom(d, priceToY, idxToX, lastDrawCtx.yToPrice, L.plotW);
+      if (g) {
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, L.priceTop, L.plotW, L.priceH); ctx.clip();
+        renderPatternSelTags(d, g, L);
         ctx.restore();
       }
     }
@@ -43900,9 +44084,15 @@ ZYN|PTL LTD (Class A)|Q</script>
       renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, true);
     }
     if (draftDraw && draftDraw.type !== "note" && (L.priceH > 0 || draftDraw.type === "vline")) renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
-    if (activeTool === "ptarget" && L.priceH > 0) {
-      const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
-      const hint = t(`Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`);
+    const isPatActive = typeof isPatternType === "function" && isPatternType(activeTool);
+    if ((activeTool === "ptarget" || isPatActive) && L.priceH > 0) {
+      let hint = "";
+      if (activeTool === "ptarget") {
+        const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
+        hint = t(`Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`);
+      } else {
+        hint = patternStepHintText();
+      }
       ctx.save();
       ctx.font = `500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       const pw = Math.ceil(ctx.measureText(hint).width) + 16;
@@ -44032,6 +44222,16 @@ ZYN|PTL LTD (Class A)|Q</script>
             };
           }
         }
+      } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+        const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, L.plotW);
+        const box = patternTargetLabelBox(g, L);
+        if (box && mx >= box.px - 3 && mx <= box.px + box.pw + 3 && my >= box.py - 3 && my <= box.py + box.ph + 3) {
+          return {
+            key: `pat:${d.id}`, text: box.lbl, color: d.color || "#0284c7",
+            mono: true, weight: 600, size: 22, align: "center",
+            x: box.px, y: box.py, w: box.pw, h: box.ph,
+          };
+        }
       } else if (d.type === "text") {
         const x = tx(d.p1.ts), y = py(d.p1.price);
         const txt = d.text || "Note";
@@ -44118,6 +44318,813 @@ ZYN|PTL LTD (Class A)|Q</script>
       c.fillText(mb.line2, mb.bx + mb.bw / 2, mb.by + 23);
     }
     c.restore();
+  };
+
+// === 04-drawings/pattern-geom.js ===
+  // --- Classical Chart Pattern drawings (Wedges, Flags, Pennants, Triangles) with dotted Target Levels ---
+  const PATTERN_SPECS = {
+    fwedge: {
+      id: "fwedge",
+      name: "Falling Wedge",
+      shortName: "Falling Wedge",
+      group: "Wedges",
+      family: "wedge",
+      bias: 1, // Bullish upward breakout
+      clicks: 4,
+      steps: ["upper start", "upper end", "lower start", "lower end"],
+      paths: [
+        { d: "M2 3.2L13.6 9.8M2 8.2L13.6 11.4" },
+        { d: "M11.6 8.7V3.2m0 0l-1.5 1.7m1.5-1.7l1.5 1.7" },
+        { d: "M8.5 3.2h6", dash: "1.4 1.4" },
+      ],
+    },
+    rwedge: {
+      id: "rwedge",
+      name: "Rising Wedge",
+      shortName: "Rising Wedge",
+      group: "Wedges",
+      family: "wedge",
+      bias: -1, // Bearish downward breakout
+      clicks: 4,
+      steps: ["upper start", "upper end", "lower start", "lower end"],
+      paths: [
+        { d: "M2 7.8L13.6 4.6M2 12.8L13.6 6.2" },
+        { d: "M11.6 7.3v5.5m0 0l-1.5-1.7m1.5 1.7l1.5-1.7" },
+        { d: "M8.5 12.8h6", dash: "1.4 1.4" },
+      ],
+    },
+    bflag: {
+      id: "bflag",
+      name: "Bullish Flag",
+      shortName: "Bull Flag",
+      group: "Flags & Pennants",
+      family: "flag",
+      bias: 1,
+      clicks: 4,
+      steps: ["pole base", "pole top", "flag end", "flag width"],
+      paths: [
+        { d: "M2.6 13.8L5.4 5.2", w: "1.9" },
+        { d: "M5.4 5.2L11.4 7.2M4.4 8.6L10.4 10.6" },
+        { d: "M11.8 7.2V2.4m0 0l-1.5 1.6m1.5-1.6l1.5 1.6" },
+        { d: "M8.6 2.4h6", dash: "1.4 1.4" },
+      ],
+    },
+    sflag: {
+      id: "sflag",
+      name: "Bearish Flag",
+      shortName: "Bear Flag",
+      group: "Flags & Pennants",
+      family: "flag",
+      bias: -1,
+      clicks: 4,
+      steps: ["pole top", "pole base", "flag end", "flag width"],
+      paths: [
+        { d: "M2.6 2.2L5.4 10.8", w: "1.9" },
+        { d: "M5.4 10.8L11.4 8.8M4.4 7.4L10.4 5.4" },
+        { d: "M11.8 8.8v4.8m0 0l-1.5-1.6m1.5 1.6l1.5-1.6" },
+        { d: "M8.6 13.6h6", dash: "1.4 1.4" },
+      ],
+    },
+    bpennant: {
+      id: "bpennant",
+      name: "Bullish Pennant",
+      shortName: "Bull Pennant",
+      group: "Flags & Pennants",
+      family: "pennant",
+      bias: 1,
+      clicks: 4,
+      steps: ["pole base", "pole top", "pullback low", "apex"],
+      paths: [
+        { d: "M2.6 13.8L5.4 5.0", w: "1.9" },
+        { d: "M5.4 5.0L12.4 7.8L5.4 10.0" },
+        { d: "M11.4 7.4V2.4m0 0l-1.5 1.6m1.5-1.6l1.5 1.6" },
+        { d: "M8.4 2.4h6.2", dash: "1.4 1.4" },
+      ],
+    },
+    spennant: {
+      id: "spennant",
+      name: "Bearish Pennant",
+      shortName: "Bear Pennant",
+      group: "Flags & Pennants",
+      family: "pennant",
+      bias: -1,
+      clicks: 4,
+      steps: ["pole top", "pole base", "bounce high", "apex"],
+      paths: [
+        { d: "M2.6 2.2L5.4 11.0", w: "1.9" },
+        { d: "M5.4 11.0L12.4 8.2L5.4 6.0" },
+        { d: "M11.4 8.6v5.0m0 0l-1.5-1.6m1.5 1.6l1.5-1.6" },
+        { d: "M8.4 13.6h6.2", dash: "1.4 1.4" },
+      ],
+    },
+    atri: {
+      id: "atri",
+      name: "Ascending Triangle",
+      shortName: "Asc. Triangle",
+      group: "Triangles",
+      family: "atri",
+      bias: 1,
+      clicks: 3,
+      steps: ["resistance", "support low", "apex"],
+      paths: [
+        { d: "M2 6.8h11.6M2.4 13.2L13.6 6.8" },
+        { d: "M10.8 6.8V2.2m0 0l-1.5 1.6m1.5-1.6l1.5 1.6" },
+        { d: "M7.6 2.2h6.6", dash: "1.4 1.4" },
+      ],
+    },
+    dtri: {
+      id: "dtri",
+      name: "Descending Triangle",
+      shortName: "Desc. Triangle",
+      group: "Triangles",
+      family: "dtri",
+      bias: -1,
+      clicks: 3,
+      steps: ["support", "resistance high", "apex"],
+      paths: [
+        { d: "M2 9.2h11.6M2.4 2.8L13.6 9.2" },
+        { d: "M10.8 9.2v4.6m0 0l-1.5-1.6m1.5 1.6l1.5-1.6" },
+        { d: "M7.6 13.8h6.6", dash: "1.4 1.4" },
+      ],
+    },
+    stri: {
+      id: "stri",
+      name: "Symmetrical Triangle",
+      shortName: "Sym. Triangle",
+      group: "Triangles",
+      family: "stri",
+      bias: 0, // Bilateral (default upward +1, flippable to -1)
+      clicks: 3,
+      steps: ["upper start", "lower start", "apex"],
+      paths: [
+        { d: "M2 4.2L13.2 8.2L2 12.2" },
+        { d: "M10.4 7.2V2.4m0 0l-1.4 1.5m1.4-1.5l1.4 1.5" },
+        { d: "M7.4 2.4h6.8", dash: "1.4 1.4" },
+      ],
+    },
+  };
+
+  function populatePatternSvg(svgEl, spec) {
+    if (!svgEl || !spec || !Array.isArray(spec.paths)) return;
+    while (svgEl.firstChild) svgEl.removeChild(svgEl.firstChild);
+    const ns = "http://www.w3.org/2000/svg";
+    for (let i = 0; i < spec.paths.length; i++) {
+      const ps = spec.paths[i];
+      const p = document.createElementNS(ns, "path");
+      p.setAttribute("d", ps.d);
+      if (ps.w) p.setAttribute("stroke-width", ps.w);
+      if (ps.dash) p.setAttribute("stroke-dasharray", ps.dash);
+      svgEl.appendChild(p);
+    }
+  }
+
+  const PATTERN_ORDER = ["fwedge", "rwedge", "bflag", "sflag", "bpennant", "spennant", "atri", "dtri", "stri"];
+  const PATTERN_GROUPS = [
+    { label: "Wedges", ids: ["fwedge", "rwedge"] },
+    { label: "Flags & Pennants", ids: ["bflag", "sflag", "bpennant", "spennant"] },
+    { label: "Triangles", ids: ["atri", "dtri", "stri"] },
+  ];
+
+  function isPatternType(typ) {
+    return Boolean(typ && Object.prototype.hasOwnProperty.call(PATTERN_SPECS, typ));
+  }
+
+  function patternSpec(typ) {
+    return PATTERN_SPECS[typ] || null;
+  }
+
+  function patternEffectiveDir(d) {
+    const spec = patternSpec(d && d.type);
+    if (!spec) return 1;
+    if (spec.bias === 0) return d && d.breakDir === -1 ? -1 : 1;
+    return spec.bias;
+  }
+
+  function _patYOnLine(ax, ay, bx, by, x) {
+    const dx = bx - ax;
+    if (Math.abs(dx) <= 1e-4) return (ay + by) * 0.5;
+    return ay + ((x - ax) / dx) * (by - ay);
+  }
+
+  function _patClampPrice(v) {
+    return scaleMode === "log" ? Math.max(1e-12, v) : v;
+  }
+
+  function patternGeom(d, priceToY, idxToX, yToPrice, plotW) {
+    const spec = patternSpec(d && d.type);
+    if (!spec || !d || !d.p1) return null;
+    const step = Number.isInteger(d.step) ? d.step : spec.clicks;
+    const tx = (p) => idxToX(tsToIdx(p.ts));
+    const py = (p) => priceToY(p.price);
+
+    const p1 = d.p1;
+    const p2 = d.p2 || p1;
+    const p3 = d.p3 || p2;
+    const p4 = d.p4 || p3;
+
+    const x1 = tx(p1), y1 = py(p1);
+    const x2 = tx(p2), y2 = py(p2);
+    const x3 = tx(p3), y3 = py(p3);
+    const x4 = tx(p4), y4 = py(p4);
+    const dir = patternEffectiveDir(d); // +1 bullish (target up -> smaller Y), -1 bearish (target down -> larger Y)
+    const showTarget = d.showTarget !== false;
+    const extRight = d.extend !== false;
+
+    let pole = null;       // { x1, y1, x2, y2 }
+    let railA = null;      // { x1, y1, x2, y2 }
+    let railB = null;      // { x1, y1, x2, y2 }
+    let midLine = null;    // optional dashed channel midline for flags
+    let fillPoly = null;   // array of [x, y]
+    let breakRail = null;  // { x1, y1, x2, y2 }
+    let defaultBreakT = 1; // default parameter along breakRail (0..1)
+    let measureLine = null;// { x, y1, y2 } vertical dashed height reference
+    let heightY = 0;       // positive pixel height to project
+    let ready = false;     // true when pattern body + target are ready to render
+    let lockAnchor = { x: (x1 + x2) * 0.5, y: (y1 + y2) * 0.5 };
+    let flagOffY = 0;
+
+    if (spec.family === "wedge") {
+      // p1->p2: upper line, p3->p4: lower line
+      const uL = x1 <= x2 ? { x: x1, y: y1 } : { x: x2, y: y2 };
+      const uR = x1 <= x2 ? { x: x2, y: y2 } : { x: x1, y: y1 };
+      railA = { x1: uL.x, y1: uL.y, x2: uR.x, y2: uR.y };
+      lockAnchor = { x: (uL.x + uR.x) * 0.5, y: (uL.y + uR.y) * 0.5 };
+      if (step >= 3) {
+        const lL = x3 <= x4 ? { x: x3, y: y3 } : { x: x4, y: y4 };
+        const lR = x3 <= x4 ? { x: x4, y: y4 } : { x: x3, y: y3 };
+        railB = { x1: lL.x, y1: lL.y, x2: lR.x, y2: lR.y };
+        fillPoly = [[uL.x, uL.y], [uR.x, uR.y], [lR.x, lR.y], [lL.x, lL.y]];
+        // Evaluate vertical mouth height at overlap start (keeps dashed height cleanly inside both trendlines)
+        const ovStart = Math.max(uL.x, lL.x);
+        const ovEnd = Math.min(uR.x, lR.x);
+        const xMouth = ovStart <= ovEnd ? ovStart : (uL.x + lL.x) * 0.5;
+        const yUpM = _patYOnLine(uL.x, uL.y, uR.x, uR.y, xMouth);
+        const yLoM = _patYOnLine(lL.x, lL.y, lR.x, lR.y, xMouth);
+        heightY = Math.abs(yLoM - yUpM);
+        measureLine = { x: xMouth, y1: yUpM, y2: yLoM };
+        // Ensure breakRail picks upper line for bullish fwedge and lower line for bearish rwedge even if user drew lower first
+        const midX = (Math.max(uL.x, lL.x) + Math.min(uR.x, lR.x)) * 0.5;
+        const uMidY = _patYOnLine(uL.x, uL.y, uR.x, uR.y, midX);
+        const lMidY = _patYOnLine(lL.x, lL.y, lR.x, lR.y, midX);
+        const upperRail = uMidY <= lMidY ? railA : railB;
+        const lowerRail = uMidY <= lMidY ? railB : railA;
+        breakRail = dir > 0 ? upperRail : lowerRail;
+        defaultBreakT = 0.78;
+        ready = true;
+      }
+    } else if (spec.family === "flag") {
+      // p1->p2: flagpole; p2->p3: rail A; p4 sets parallel rail B offset
+      pole = { x1, y1, x2, y2 };
+      lockAnchor = { x: x2, y: y2 };
+      if (step >= 2) {
+        railA = { x1: x2, y1: y2, x2: x3, y2: y3 };
+        lockAnchor = { x: (x2 + x3) * 0.5, y: (y2 + y3) * 0.5 };
+      }
+      if (step >= 3) {
+        const yOnA = _patYOnLine(x2, y2, x3, y3, x4);
+        flagOffY = y4 - yOnA;
+        railB = { x1: x2, y1: y2 + flagOffY, x2: x3, y2: y3 + flagOffY };
+        fillPoly = [[x2, y2], [x3, y3], [x3, y3 + flagOffY], [x2, y2 + flagOffY]];
+        if (Math.abs(flagOffY) > 6) {
+          midLine = { x1: x2, y1: y2 + flagOffY * 0.5, x2: x3, y2: y3 + flagOffY * 0.5 };
+        }
+        const upperRail = flagOffY >= 0 ? railA : railB;
+        const lowerRail = flagOffY >= 0 ? railB : railA;
+        breakRail = dir > 0 ? upperRail : lowerRail;
+        defaultBreakT = 0.8;
+        heightY = Math.abs(y2 - y1);
+        measureLine = { x: x1, y1: y1, y2: y2 };
+        ready = true;
+      }
+    } else if (spec.family === "pennant") {
+      // p1->p2: flagpole; p2->p4 & p3->p4: converging pennant rails
+      pole = { x1, y1, x2, y2 };
+      lockAnchor = { x: x2, y: y2 };
+      if (step >= 3) {
+        railA = { x1: x2, y1: y2, x2: x4, y2: y4 };
+        railB = { x1: x3, y1: y3, x2: x4, y2: y4 };
+        fillPoly = [[x2, y2], [x3, y3], [x4, y4]];
+        lockAnchor = { x: (x2 + x4) * 0.5, y: (y2 + y4) * 0.5 };
+        const upperRail = y2 <= y3 ? railA : railB;
+        const lowerRail = y2 <= y3 ? railB : railA;
+        breakRail = dir > 0 ? upperRail : lowerRail;
+        defaultBreakT = 0.75;
+        heightY = Math.abs(y2 - y1);
+        measureLine = { x: x1, y1: y1, y2: y2 };
+        ready = true;
+      }
+    } else if (spec.family === "atri" || spec.family === "dtri") {
+      // p1: horizontal rail level & start; p2: sloping rail start; p3: apex (locked to y1)
+      const apexX = step >= 2 ? x3 : Math.max(x1, x2);
+      const horizStartX = Math.min(x1, x2);
+      railA = { x1: horizStartX, y1: y1, x2: apexX, y2: y1 };
+      lockAnchor = { x: (horizStartX + apexX) * 0.5, y: y1 };
+      if (step >= 2) {
+        railB = { x1: x2, y1: y2, x2: apexX, y2: y1 };
+        fillPoly = [[horizStartX, y1], [apexX, y1], [x2, y2]];
+        heightY = Math.abs(y2 - y1);
+        measureLine = { x: x2, y1: y1, y2: y2 };
+        breakRail = railA;
+        defaultBreakT = 0.75;
+        ready = true;
+      }
+    } else if (spec.family === "stri") {
+      // p1: upper start, p2: lower start, p3: apex
+      lockAnchor = { x: (x1 + x3) * 0.5, y: (y1 + y3) * 0.5 };
+      if (step >= 2) {
+        railA = { x1: x1, y1: y1, x2: x3, y2: y3 };
+        railB = { x1: x2, y1: y2, x2: x3, y2: y3 };
+        fillPoly = [[x1, y1], [x3, y3], [x2, y2]];
+        const ovStart = Math.max(Math.min(x1, x3), Math.min(x2, x3));
+        const ovEnd = Math.min(Math.max(x1, x3), Math.max(x2, x3));
+        const xMouth = ovStart <= ovEnd ? ovStart : Math.min(x1, x2);
+        const yUpM = _patYOnLine(x1, y1, x3, y3, xMouth);
+        const yLoM = _patYOnLine(x2, y2, x3, y3, xMouth);
+        heightY = Math.abs(yLoM - yUpM);
+        measureLine = { x: xMouth, y1: yUpM, y2: yLoM };
+        const upperRail = y1 <= y2 ? railA : railB;
+        const lowerRail = y1 <= y2 ? railB : railA;
+        breakRail = dir > 0 ? upperRail : lowerRail;
+        defaultBreakT = 0.75;
+        ready = true;
+      }
+    }
+
+    // Compute breakout anchor (xB, yB) & measured-move target projection
+    let xB = NaN, yB = NaN, breakPrice = NaN;
+    let yTarget = NaN, targetPrice = NaN;
+    let breakGuide = null; // dotted extension from breakRail endpoint to (xB, yB) if dragged beyond rail
+    let targetDotSx = NaN, targetDotEx = NaN;
+
+    if (ready && breakRail) {
+      const bDx = breakRail.x2 - breakRail.x1;
+      const bIsVert = Math.abs(bDx) <= 1e-4;
+      if (d.p5 && Number.isFinite(d.p5.ts)) {
+        const rawXB = tx(d.p5);
+        xB = bIsVert ? breakRail.x1 : rawXB;
+        yB = bIsVert ? py(d.p5) : _patYOnLine(breakRail.x1, breakRail.y1, breakRail.x2, breakRail.y2, xB);
+      } else {
+        xB = breakRail.x1 + defaultBreakT * (breakRail.x2 - breakRail.x1);
+        yB = breakRail.y1 + defaultBreakT * (breakRail.y2 - breakRail.y1);
+      }
+
+      // Check if breakout sits past either endpoint of breakRail -> dotted breakout-line extension
+      const minBx = Math.min(breakRail.x1, breakRail.x2);
+      const maxBx = Math.max(breakRail.x1, breakRail.x2);
+      if (!bIsVert && (xB < minBx - 0.5 || xB > maxBx + 0.5)) {
+        const near1 = Math.abs(xB - breakRail.x1) <= Math.abs(xB - breakRail.x2);
+        breakGuide = { x1: near1 ? breakRail.x1 : breakRail.x2, y1: near1 ? breakRail.y1 : breakRail.y2, x2: xB, y2: yB };
+      }
+
+      yTarget = dir > 0 ? (yB - heightY) : (yB + heightY);
+      if (typeof yToPrice === "function") {
+        if (Number.isFinite(yB)) breakPrice = _patClampPrice(yToPrice(yB));
+        if (Number.isFinite(yTarget)) targetPrice = yToPrice(yTarget);
+      }
+      targetDotSx = xB - 20;
+      targetDotEx = extRight && plotW > 0 ? Math.max(xB + 20, plotW + 20) : (xB + 64);
+    }
+
+    return {
+      spec, step, dir, showTarget, extRight, ready,
+      x1, y1, x2, y2, x3, y3, x4, y4, flagOffY,
+      pole, railA, railB, midLine, fillPoly, breakRail,
+      measureLine, heightY,
+      xB, yB, breakPrice, yTarget, targetPrice,
+      breakGuide, targetDotSx, targetDotEx,
+      lockAnchor,
+    };
+  }
+
+  function patternTargetLabelBox(g, L) {
+    if (!g || !g.ready || !g.showTarget || g.heightY < 1) return null;
+    if (!Number.isFinite(g.xB) || !Number.isFinite(g.yB) || !Number.isFinite(g.yTarget) || !Number.isFinite(g.targetPrice)) return null;
+    const minY = Math.min(g.yB, g.yTarget), maxY = Math.max(g.yB, g.yTarget);
+    if (g.xB < -40 || g.xB > L.plotW + 40 || maxY < L.priceTop || minY > L.priceBottom) return null;
+    const bp = g.breakPrice;
+    const tp = g.targetPrice;
+    const diff = tp - bp;
+    const pct = bp > 0 ? (diff / bp) * 100 : 0;
+    const refP = Math.max(Math.abs(bp), Math.abs(tp));
+    const tpStr = tp < 0 ? `-${fmtPriceFull(-tp)}` : fmtPriceFull(tp);
+    const chgStr = `${fmtPriceSigned(diff, refP)} (${diff >= 0 ? "+" : ""}${pct.toFixed(2)}%)`;
+    const lbl = `${tpStr} \u00b7 ${chgStr}`;
+    ctx.save();
+    ctx.font = `600 11px ${COLORS.mono}`;
+    const pw = Math.ceil(ctx.measureText(lbl).width) + 6;
+    ctx.restore();
+    const ph = 18;
+    const down = g.yTarget >= g.yB;
+    const px = Math.max(4, Math.min(L.plotW - pw - 4, g.xB - pw * 0.5));
+    const pyBox = Math.max(L.priceTop + 4, Math.min(L.priceBottom - ph - 4, down ? g.yTarget + 5 : g.yTarget - ph - 5));
+    return { lbl, tpStr, chgStr, diff, pct, px, py: pyBox, pw, ph };
+  }
+
+  function patternHandles(d, dc) {
+    const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
+    if (!g) return [];
+    const fam = g.spec.family;
+    if (fam === "wedge") {
+      const hs = [{ x: g.x1, y: g.y1 }, { x: g.x2, y: g.y2 }];
+      if (g.step >= 2 && d.p3) hs.push({ x: g.x3, y: g.y3 });
+      if (g.step >= 3 && d.p4) hs.push({ x: g.x4, y: g.y4 });
+      if (g.ready && g.showTarget && Number.isFinite(g.xB)) hs.push({ x: g.xB, y: g.yB });
+      return hs;
+    }
+    if (fam === "flag") {
+      const hs = [{ x: g.x1, y: g.y1 }, { x: g.x2, y: g.y2 }];
+      if (g.step >= 2 && d.p3) hs.push({ x: g.x3, y: g.y3 });
+      if (g.step >= 3 && g.railB) hs.push({ x: (g.railB.x1 + g.railB.x2) * 0.5, y: (g.railB.y1 + g.railB.y2) * 0.5 });
+      if (g.ready && g.showTarget && Number.isFinite(g.xB)) hs.push({ x: g.xB, y: g.yB });
+      return hs;
+    }
+    if (fam === "pennant") {
+      const hs = [{ x: g.x1, y: g.y1 }, { x: g.x2, y: g.y2 }];
+      if (g.step >= 2 && d.p3) hs.push({ x: g.x3, y: g.y3 });
+      if (g.step >= 3 && d.p4) hs.push({ x: g.x4, y: g.y4 });
+      if (g.ready && g.showTarget && Number.isFinite(g.xB)) hs.push({ x: g.xB, y: g.yB });
+      return hs;
+    }
+    if (fam === "atri" || fam === "dtri") {
+      const hs = [{ x: g.x1, y: g.y1 }];
+      if (d.p2) hs.push({ x: g.x2, y: g.y2 });
+      if (g.step >= 2 && d.p3) hs.push({ x: g.x3, y: g.y1 });
+      if (g.ready && g.showTarget && Number.isFinite(g.xB)) hs.push({ x: g.xB, y: g.yB });
+      return hs;
+    }
+    if (fam === "stri") {
+      const hs = [{ x: g.x1, y: g.y1 }];
+      if (d.p2) hs.push({ x: g.x2, y: g.y2 });
+      if (g.step >= 2 && d.p3) hs.push({ x: g.x3, y: g.y3 });
+      if (g.ready && g.showTarget && Number.isFinite(g.xB)) hs.push({ x: g.xB, y: g.yB });
+      return hs;
+    }
+    return [];
+  }
+
+  function dragPatternHandle(d, orig, handleIdx, pt, dc) {
+    const spec = patternSpec(d && d.type);
+    if (!spec || !dc) return;
+    const fam = spec.family;
+    const clampP = _patClampPrice;
+
+    const projectPtOntoRail = (rail, targetPt) => {
+      if (!rail) return clonePt(targetPt);
+      const x = dc.idxToX(tsToIdx(targetPt.ts));
+      const y = _patYOnLine(rail.x1, rail.y1, rail.x2, rail.y2, x);
+      const pr = Number.isFinite(y) ? clampP(dc.yToPrice(y)) : targetPt.price;
+      return { ts: targetPt.ts, price: pr };
+    };
+
+    if (fam === "wedge") {
+      if (handleIdx === 0) d.p1 = clonePt(pt);
+      else if (handleIdx === 1) d.p2 = clonePt(pt);
+      else if (handleIdx === 2) d.p3 = clonePt(pt);
+      else if (handleIdx === 3) d.p4 = clonePt(pt);
+      else if (handleIdx === 4) {
+        const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
+        if (g && g.breakRail) d.p5 = projectPtOntoRail(g.breakRail, pt);
+      }
+      return;
+    }
+
+    if (fam === "flag") {
+      const origG = patternGeom(orig, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
+      const origOffY = origG ? origG.flagOffY : 0;
+      const syncFlagP4 = () => {
+        const midIdx = (tsToIdx(d.p2.ts) + tsToIdx(d.p3.ts)) * 0.5;
+        const midY = (dc.priceToY(d.p2.price) + dc.priceToY(d.p3.price)) * 0.5 + origOffY;
+        d.p4 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice(midY)) };
+      };
+      if (handleIdx === 0) {
+        d.p1 = clonePt(pt);
+      } else if (handleIdx === 1) {
+        d.p2 = clonePt(pt);
+        syncFlagP4();
+      } else if (handleIdx === 2) {
+        d.p3 = clonePt(pt);
+        syncFlagP4();
+      } else if (handleIdx === 3) {
+        // Drag Rail B midpoint -> adjust flag channel width cleanly
+        const x2 = dc.idxToX(tsToIdx(d.p2.ts)), y2 = dc.priceToY(d.p2.price);
+        const x3 = dc.idxToX(tsToIdx(d.p3.ts)), y3 = dc.priceToY(d.p3.price);
+        const ptX = dc.idxToX(tsToIdx(pt.ts)), ptY = dc.priceToY(pt.price);
+        const nextOff = ptY - _patYOnLine(x2, y2, x3, y3, ptX);
+        const midIdx = (tsToIdx(d.p2.ts) + tsToIdx(d.p3.ts)) * 0.5;
+        d.p4 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice((y2 + y3) * 0.5 + nextOff)) };
+      } else if (handleIdx === 4) {
+        const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
+        if (g && g.breakRail) d.p5 = projectPtOntoRail(g.breakRail, pt);
+      }
+      return;
+    }
+
+    if (fam === "pennant") {
+      if (handleIdx === 0) d.p1 = clonePt(pt);
+      else if (handleIdx === 1) d.p2 = clonePt(pt);
+      else if (handleIdx === 2) d.p3 = clonePt(pt);
+      else if (handleIdx === 3) d.p4 = clonePt(pt);
+      else if (handleIdx === 4) {
+        const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
+        if (g && g.breakRail) d.p5 = projectPtOntoRail(g.breakRail, pt);
+      }
+      return;
+    }
+
+    if (fam === "atri" || fam === "dtri") {
+      if (handleIdx === 0) {
+        d.p1 = clonePt(pt);
+        if (d.p3) d.p3 = { ts: d.p3.ts, price: pt.price };
+      } else if (handleIdx === 1) {
+        d.p2 = clonePt(pt);
+      } else if (handleIdx === 2) {
+        d.p3 = clonePt(pt);
+        if (d.p1) d.p1 = { ts: d.p1.ts, price: pt.price };
+      } else if (handleIdx === 3) {
+        d.p5 = { ts: pt.ts, price: d.p1.price };
+      }
+      return;
+    }
+
+    if (fam === "stri") {
+      if (handleIdx === 0) d.p1 = clonePt(pt);
+      else if (handleIdx === 1) d.p2 = clonePt(pt);
+      else if (handleIdx === 2) d.p3 = clonePt(pt);
+      else if (handleIdx === 3) {
+        const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
+        if (g && g.railA && g.railB) {
+          const upper = g.y1 <= g.y2 ? g.railA : g.railB;
+          const lower = g.y1 <= g.y2 ? g.railB : g.railA;
+          const x = dc.idxToX(tsToIdx(pt.ts));
+          const y = dc.priceToY(pt.price);
+          const yUp = _patYOnLine(upper.x1, upper.y1, upper.x2, upper.y2, x);
+          const yLo = _patYOnLine(lower.x1, lower.y1, lower.x2, lower.y2, x);
+          const chooseUp = Math.abs(y - yUp) <= Math.abs(y - yLo);
+          d.breakDir = chooseUp ? 1 : -1;
+          d.p5 = projectPtOntoRail(chooseUp ? upper : lower, pt);
+        }
+      }
+    }
+  }
+
+  function hitTestPattern(d, mx, my, dc) {
+    const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
+    if (!g) return null;
+    const tol = 7;
+    if (g.pole && distToSeg(mx, my, g.pole.x1, g.pole.y1, g.pole.x2, g.pole.y2) <= tol) return { kind: "body" };
+    if (g.railA && distToSeg(mx, my, g.railA.x1, g.railA.y1, g.railA.x2, g.railA.y2) <= tol) return { kind: "body" };
+    if (g.railB && distToSeg(mx, my, g.railB.x1, g.railB.y1, g.railB.x2, g.railB.y2) <= tol) return { kind: "body" };
+    if (g.midLine && distToSeg(mx, my, g.midLine.x1, g.midLine.y1, g.midLine.x2, g.midLine.y2) <= tol) return { kind: "body" };
+    if (g.breakGuide && distToSeg(mx, my, g.breakGuide.x1, g.breakGuide.y1, g.breakGuide.x2, g.breakGuide.y2) <= tol) return { kind: "body" };
+    if (g.ready && g.showTarget && g.heightY >= 1) {
+      if (g.measureLine && !g.pole && distToSeg(mx, my, g.measureLine.x, g.measureLine.y1, g.measureLine.x, g.measureLine.y2) <= tol) return { kind: "body" };
+      if (Number.isFinite(g.xB) && Number.isFinite(g.yB) && Number.isFinite(g.yTarget)) {
+        if (distToSeg(mx, my, g.xB, g.yB, g.xB, g.yTarget) <= tol) return { kind: "body" };
+        if (distToSeg(mx, my, g.targetDotSx, g.yTarget, g.targetDotEx, g.yTarget) <= tol) return { kind: "body" };
+      }
+      const box = patternTargetLabelBox(g, dc.L);
+      if (box && mx >= box.px - 2 && mx <= box.px + box.pw + 2 && my >= box.py - 2 && my <= box.py + box.ph + 2) {
+        return { kind: "body" };
+      }
+    }
+    return null;
+  }
+
+  function renderPatternDrawing(d, L, priceToY, idxToX, isSel, drawSelChrome) {
+    const g = patternGeom(d, priceToY, idxToX, lastDrawCtx && lastDrawCtx.yToPrice, L.plotW);
+    if (!g) return null;
+    const col = d.color || "#0284c7";
+    const lw = d.width || 1.5;
+
+    // 1. Subtle translucent fill inside pattern body
+    if (g.fillPoly && g.fillPoly.length >= 3) {
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.fillStyle = hexAlpha(col, 0.08);
+      ctx.beginPath();
+      ctx.moveTo(g.fillPoly[0][0], g.fillPoly[0][1]);
+      for (let i = 1; i < g.fillPoly.length; i++) ctx.lineTo(g.fillPoly[i][0], g.fillPoly[i][1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2. Draft connector guides on early clicks
+    if (!g.ready) {
+      ctx.save();
+      ctx.strokeStyle = hexAlpha(col, 0.45);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      if (g.spec.family === "wedge" && g.step === 2) {
+        ctx.beginPath(); ctx.moveTo(g.x2, g.y2); ctx.lineTo(g.x3, g.y3); ctx.stroke();
+      } else if (g.spec.family === "pennant" && g.step === 2) {
+        ctx.beginPath(); ctx.moveTo(g.x2, g.y2); ctx.lineTo(g.x3, g.y3); ctx.stroke();
+      } else if ((g.spec.family === "atri" || g.spec.family === "dtri") && g.step === 1) {
+        ctx.beginPath(); ctx.moveTo(g.x2, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke();
+      } else if (g.spec.family === "stri" && g.step === 1) {
+        ctx.beginPath(); ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Flagpole (flags & pennants)
+    if (g.pole) {
+      ctx.save();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(2, lw + 0.8);
+      ctx.beginPath();
+      ctx.moveTo(g.pole.x1, g.pole.y1);
+      ctx.lineTo(g.pole.x2, g.pole.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4. Primary boundary trendlines
+    ctx.beginPath();
+    if (g.railA) { ctx.moveTo(g.railA.x1, g.railA.y1); ctx.lineTo(g.railA.x2, g.railA.y2); }
+    if (g.railB) { ctx.moveTo(g.railB.x1, g.railB.y1); ctx.lineTo(g.railB.x2, g.railB.y2); }
+    ctx.stroke();
+
+    // 5. Subtle channel midline for flags
+    if (g.midLine) {
+      ctx.save();
+      ctx.strokeStyle = hexAlpha(col, 0.55);
+      ctx.lineWidth = Math.max(1, lw * 0.75);
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(g.midLine.x1, g.midLine.y1);
+      ctx.lineTo(g.midLine.x2, g.midLine.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 6. Measured-move height bar + vertical target projection + DOTTED target level line
+    if (g.ready && g.showTarget && g.heightY >= 1) {
+      // Dotted extension from breakout rail to breakout dot if dragged past segment
+      if (g.breakGuide) {
+        ctx.save();
+        ctx.strokeStyle = hexAlpha(col, 0.8);
+        ctx.lineWidth = Math.max(1, lw);
+        ctx.setLineDash([Math.max(1.5, lw), 3]);
+        ctx.beginPath();
+        ctx.moveTo(g.breakGuide.x1, g.breakGuide.y1);
+        ctx.lineTo(g.breakGuide.x2, g.breakGuide.y2);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Dashed vertical height reference for wedges & triangles (flags/pennants already show the bold pole)
+      if (g.measureLine && !g.pole) {
+        const hx = Math.floor(g.measureLine.x) + 0.5;
+        ctx.save();
+        ctx.strokeStyle = hexAlpha(col, 0.75);
+        ctx.lineWidth = Math.max(1, lw * 0.9);
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(hx, g.measureLine.y1);
+        ctx.lineTo(hx, g.measureLine.y2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(g.measureLine.x, g.measureLine.y1, 2.2, 0, Math.PI * 2);
+        ctx.arc(g.measureLine.x, g.measureLine.y2, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Vertical projection arrow from breakout point to target level + DOTTED target horizontal level line
+      if (Number.isFinite(g.xB) && Number.isFinite(g.yB) && Number.isFinite(g.yTarget)) {
+        const bx = Math.floor(g.xB) + 0.5;
+        const ty = Math.floor(g.yTarget) + 0.5;
+        const absH = Math.abs(g.yTarget - g.yB);
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = Math.max(1, lw);
+        ctx.beginPath();
+        ctx.moveTo(bx, g.yB);
+        ctx.lineTo(bx, g.yTarget);
+        if (absH >= 12) {
+          const aDir = g.yTarget >= g.yB ? 1 : -1;
+          ctx.moveTo(bx - 4, g.yTarget - aDir * 5);
+          ctx.lineTo(bx, g.yTarget);
+          ctx.lineTo(bx + 4, g.yTarget - aDir * 5);
+        }
+        ctx.stroke();
+
+        // Dotted horizontal target level line (always dotted; spans right to price axis when extend is on)
+        applyDash("dotted", lw);
+        ctx.beginPath();
+        ctx.moveTo(Math.max(-20, g.targetDotSx), ty);
+        ctx.lineTo(g.targetDotEx, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Breakout anchor dot
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.arc(g.xB, g.yB, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Target price & % change readout
+        const box = patternTargetLabelBox(g, L);
+        if (box) {
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.font = `600 11px ${COLORS.mono}`;
+          ctx.fillStyle = col;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(box.lbl, box.px + box.pw * 0.5, box.py + box.ph * 0.5 + 0.5);
+          ctx.restore();
+        }
+      }
+    }
+
+    if (isSel && drawSelChrome) {
+      renderPatternSelTags(d, g, L);
+    }
+    return g;
+  }
+
+  function renderPatternSelTags(d, g, L) {
+    if (!d || !g) return;
+    const col = d.color || "#0284c7";
+    const fam = g.spec.family;
+    drawSmallDrawTag(t(g.spec.shortName), g.lockAnchor.x, g.lockAnchor.y - 13, col, L);
+    if (g.pole && Math.hypot(g.pole.x2 - g.pole.x1, g.pole.y2 - g.pole.y1) >= 34) {
+      drawSmallDrawTag(t("pole"), (g.pole.x1 + g.pole.x2) * 0.5 - 16, (g.pole.y1 + g.pole.y2) * 0.5, col, L);
+    }
+    if (g.ready && g.showTarget && Number.isFinite(g.xB) && Number.isFinite(g.yB)) {
+      const targetDown = g.yTarget >= g.yB;
+      drawSmallDrawTag(t("break"), g.xB, g.yB + (targetDown ? -13 : 13), col, L);
+      if (Math.abs(g.yTarget - g.yB) >= 28) {
+        drawSmallDrawTag(t("target"), g.xB - 24, (g.yB + g.yTarget) * 0.5, col, L);
+      }
+    }
+    if ((fam === "pennant" || fam === "atri" || fam === "dtri" || fam === "stri") && g.ready) {
+      const ax = fam === "pennant" ? g.x4 : g.x3;
+      const ay = (fam === "atri" || fam === "dtri") ? g.y1 : (fam === "pennant" ? g.y4 : g.y3);
+      if (Math.hypot(ax - (g.xB || 0), ay - (g.yB || 0)) >= 28) {
+        drawSmallDrawTag(t("apex"), ax + 18, ay, col, L);
+      }
+    }
+  }
+
+  function renderPatternRightAxisPill(d, g, L) {
+    if (!d || !g || !g.ready || !g.showTarget || !g.extRight || g.heightY < 1) return;
+    if (!Number.isFinite(g.xB) || g.xB > L.plotW) return;
+    if (!Number.isFinite(g.yTarget) || g.yTarget < L.priceTop || g.yTarget > L.priceBottom) return;
+    if (!Number.isFinite(g.targetPrice)) return;
+    const col = d.color || "#0284c7";
+    const tpStr = g.targetPrice < 0 ? `-${fmtPriceFull(-g.targetPrice)}` : fmtPriceFull(g.targetPrice);
+    ctx.save();
+    ctx.font = `10.5px ${COLORS.mono}`;
+    ctx.textAlign = "center";
+    drawPill(L.axisX + 2, g.yTarget - 8, RIGHT_AXIS_W - 4, 16, tpStr, col, "#ffffff");
+    ctx.restore();
+  }
+
+  function patternStepHintText() {
+    const spec = patternSpec(activeTool);
+    if (!spec) return "";
+    const idx = draftDraw && draftDraw.type === activeTool
+      ? Math.min(spec.clicks - 1, draftDraw.step || 0)
+      : 0;
+    return t(`${spec.name} \u00b7 ${idx + 1}/${spec.clicks}: Click "${spec.steps[idx]}"`);
+  }
+
+  window.__mtgPatternSpecs = () => PATTERN_ORDER.map((id) => ({
+    id,
+    name: PATTERN_SPECS[id].name,
+    group: PATTERN_SPECS[id].group,
+    bias: PATTERN_SPECS[id].bias,
+    clicks: PATTERN_SPECS[id].clicks,
+  }));
+  window.__mtgPatternGeom = (drawId) => {
+    if (!lastDrawCtx) return null;
+    const d = curDrawings().find((x) => x.id === drawId);
+    if (!d || !isPatternType(d.type)) return null;
+    const g = patternGeom(d, lastDrawCtx.priceToY, lastDrawCtx.idxToX, lastDrawCtx.yToPrice, lastDrawCtx.L.plotW);
+    if (!g) return null;
+    return {
+      type: d.type,
+      dir: g.dir,
+      showTarget: g.showTarget,
+      extRight: g.extRight,
+      ready: g.ready,
+      heightY: g.heightY,
+      xB: g.xB,
+      yB: g.yB,
+      breakPrice: g.breakPrice,
+      yTarget: g.yTarget,
+      targetPrice: g.targetPrice,
+      targetDotSx: g.targetDotSx,
+      targetDotEx: g.targetDotEx,
+    };
   };
 
 // === 04-drawings/notes-popover.js ===
@@ -44686,9 +45693,125 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (d.p2) d.p2 = mv(orig.p2);
     if (d.p3 && orig.p3) d.p3 = mv(orig.p3);
     if (d.p4 && orig.p4) d.p4 = mv(orig.p4);
+    if (d.p5 && orig.p5) d.p5 = mv(orig.p5);
   }
 
   for (const b of toolBtns) b.addEventListener("click", () => setActiveTool(b.dataset.tool));
+
+  function syncPatternToolBtn() {
+    if (!patternToolBtn || typeof patternSpec !== "function") return;
+    const isPat = isPatternType(activeTool);
+    const spec = patternSpec(isPat ? activeTool : lastPatternTool) || patternSpec("fwedge");
+    patternToolBtn.classList.toggle("active", isPat);
+    if (patternToolSvg && spec) populatePatternSvg(patternToolSvg, spec);
+    if (spec) {
+      patternToolBtn.title = `${t("Chart Patterns")} (${t(spec.name)})`;
+    }
+    if (patternPop && !patternPop.hidden) {
+      patternPop.querySelectorAll("[data-pat-tool]").forEach((btn) => {
+        const on = activeTool === btn.dataset.patTool;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-checked", String(on));
+      });
+    }
+  }
+
+  function renderPatternPop() {
+    if (!patternPop || typeof PATTERN_GROUPS === "undefined") return;
+    while (patternPop.firstChild) patternPop.removeChild(patternPop.firstChild);
+    const ns = "http://www.w3.org/2000/svg";
+    for (let gi = 0; gi < PATTERN_GROUPS.length; gi++) {
+      const grp = PATTERN_GROUPS[gi];
+      if (gi > 0) {
+        const sep = document.createElement("div");
+        sep.className = "pop-sep";
+        patternPop.appendChild(sep);
+      }
+      const hdr = document.createElement("div");
+      hdr.className = "pat-sec-hdr";
+      hdr.textContent = t(grp.label);
+      patternPop.appendChild(hdr);
+      for (let i = 0; i < grp.ids.length; i++) {
+        const spec = PATTERN_SPECS[grp.ids[i]];
+        if (!spec) continue;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "pat-item" + (activeTool === spec.id ? " active" : "");
+        btn.setAttribute("role", "menuitemradio");
+        btn.setAttribute("aria-checked", String(activeTool === spec.id));
+        btn.dataset.patTool = spec.id;
+
+        const svg = document.createElementNS(ns, "svg");
+        svg.setAttribute("class", "pat-ico");
+        svg.setAttribute("viewBox", "0 0 16 16");
+        svg.setAttribute("aria-hidden", "true");
+        populatePatternSvg(svg, spec);
+
+        const txt = document.createElement("span");
+        txt.className = "pat-txt";
+        const nm = document.createElement("span");
+        nm.className = "pat-name";
+        nm.textContent = t(spec.name);
+        const sub = document.createElement("span");
+        sub.className = "pat-sub";
+        sub.textContent = t(`${spec.clicks} clicks \u00b7 dotted target`);
+        txt.append(nm, sub);
+
+        const bias = document.createElement("span");
+        bias.className = "pat-bias " + (spec.bias > 0 ? "bull" : spec.bias < 0 ? "bear" : "bi");
+        bias.textContent = spec.bias > 0 ? "\u25b2" : spec.bias < 0 ? "\u25bc" : "\u25b2\u25bc";
+
+        btn.append(svg, txt, bias);
+        patternPop.appendChild(btn);
+      }
+    }
+  }
+
+  function openPatternPop() {
+    if (!patternPop || !patternToolBtn) return;
+    const willOpen = patternPop.hidden;
+    if (_closeAllPopovers) _closeAllPopovers();
+    if (!willOpen) return;
+    renderPatternPop();
+    patternPop.hidden = false;
+    const r = patternToolBtn.getBoundingClientRect();
+    const pw = patternPop.offsetWidth || 252;
+    const ph = patternPop.offsetHeight || 360;
+    const left = Math.min(window.innerWidth - pw - 6, r.right + 8);
+    const top = Math.max(6, Math.min(window.innerHeight - ph - 6, r.top - 12));
+    patternPop.style.left = `${Math.round(left)}px`;
+    patternPop.style.top = `${Math.round(top)}px`;
+    patternToolBtn.setAttribute("aria-expanded", "true");
+    if (patternMenuBtn) patternMenuBtn.setAttribute("aria-expanded", "true");
+  }
+
+  if (patternToolBtn) {
+    patternToolBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openPatternPop();
+    });
+    patternToolBtn.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openPatternPop();
+    });
+  }
+  if (patternMenuBtn) {
+    patternMenuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openPatternPop();
+    });
+  }
+  if (patternPop) {
+    patternPop.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-pat-tool]");
+      if (!btn) return;
+      const tid = btn.dataset.patTool;
+      if (_closeAllPopovers) _closeAllPopovers();
+      setActiveTool(tid);
+    });
+  }
+  syncPatternToolBtn();
   function openMagnetPop() {
     if (!magnetPop || !magnetBtn) return;
     const willOpen = magnetPop.hidden;
@@ -44760,6 +45883,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     trend: "Trendline", ray: "Ray", channel: "Parallel Channel",
     hline: "Horizontal Line", hray: "Horizontal Ray", vline: "Vertical Line",
     text: "Text Label", note: "Note Marker", prange: "Price Range", ptarget: "Price Target",
+    fwedge: "Falling Wedge", rwedge: "Rising Wedge",
+    bflag: "Bullish Flag", sflag: "Bearish Flag",
+    bpennant: "Bullish Pennant", spennant: "Bearish Pennant",
+    atri: "Ascending Triangle", dtri: "Descending Triangle", stri: "Symmetrical Triangle",
   };
   function toggleDrawingLayer(d) {
     if (!d) return;
@@ -44939,9 +46066,37 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
     pushUndo();
     if (d.type === "ray") { d.type = "trend"; d.extend = false; }
+    else if (typeof isPatternType === "function" && isPatternType(d.type)) d.extend = !(d.extend !== false);
     else d.extend = !d.extend;
     saveDrawings(); syncDrawBar(); scheduleDraw();
   });
+  function togglePatternTarget(d) {
+    if (!d || typeof isPatternType !== "function" || !isPatternType(d.type)) return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
+    pushUndo();
+    d.showTarget = !(d.showTarget !== false);
+    saveDrawings(); syncDrawBar(); scheduleDraw();
+  }
+  function flipPatternDirection(d) {
+    if (!d || d.type !== "stri") return;
+    if (isDrawingLocked(d)) { lockedReasonToast(d, "edit"); return; }
+    pushUndo();
+    d.breakDir = patternEffectiveDir(d) > 0 ? -1 : 1;
+    delete d.p5;
+    saveDrawings(); syncDrawBar(); scheduleDraw();
+  }
+  if (dbPatTgtBtn) {
+    dbPatTgtBtn.addEventListener("click", () => {
+      const d = curDrawings().find((x) => x.id === selectedDrawId);
+      if (d) togglePatternTarget(d);
+    });
+  }
+  if (dbPatDirBtn) {
+    dbPatDirBtn.addEventListener("click", () => {
+      const d = curDrawings().find((x) => x.id === selectedDrawId);
+      if (d) flipPatternDirection(d);
+    });
+  }
   function toggleChannelExt(side) {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || d.type !== "channel") return;
@@ -45664,6 +46819,62 @@ ZYN|PTL LTD (Class A)|Q</script>
         }
         return;
       }
+      // Classical chart patterns (3-click triangles & 4-click wedges/flags/pennants) with dotted target level
+      if (typeof isPatternType === "function" && isPatternType(activeTool)) {
+        const spec = patternSpec(activeTool);
+        const isHorizTri = activeTool === "atri" || activeTool === "dtri";
+        if (spec.clicks === 3) {
+          if (!draftDraw) {
+            draftDraw = {
+              id: newDrawId(), type: activeTool,
+              p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt),
+              step: 1, showTarget: true, extend: true,
+              color: drawColor, width: drawWidth, style: drawStyle,
+            };
+            if (activeTool === "stri") draftDraw.breakDir = 1;
+            scheduleDraw();
+          } else if (draftDraw.step === 1) {
+            draftDraw.p2 = clonePt(pt);
+            draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : clonePt(pt);
+            draftDraw.step = 2;
+            scheduleDraw();
+          } else {
+            draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : clonePt(pt);
+            delete draftDraw.step;
+            pushUndo();
+            curDrawings().push(draftDraw); selectedDrawId = draftDraw.id; draftDraw = null;
+            saveDrawings(); setActiveTool("select"); syncDrawBar(); scheduleDraw();
+          }
+        } else {
+          if (!draftDraw) {
+            draftDraw = {
+              id: newDrawId(), type: activeTool,
+              p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt),
+              step: 1, showTarget: true, extend: true,
+              color: drawColor, width: drawWidth, style: drawStyle,
+            };
+            scheduleDraw();
+          } else if (draftDraw.step === 1) {
+            draftDraw.p2 = clonePt(pt);
+            draftDraw.p3 = clonePt(pt);
+            draftDraw.p4 = clonePt(pt);
+            draftDraw.step = 2;
+            scheduleDraw();
+          } else if (draftDraw.step === 2) {
+            draftDraw.p3 = clonePt(pt);
+            draftDraw.p4 = clonePt(pt);
+            draftDraw.step = 3;
+            scheduleDraw();
+          } else {
+            draftDraw.p4 = clonePt(pt);
+            delete draftDraw.step;
+            pushUndo();
+            curDrawings().push(draftDraw); selectedDrawId = draftDraw.id; draftDraw = null;
+            saveDrawings(); setActiveTool("select"); syncDrawBar(); scheduleDraw();
+          }
+        }
+        return;
+      }
       // 3-click tool: parallel channel
       if (activeTool === "channel") {
         if (!draftDraw) {
@@ -45831,6 +47042,17 @@ ZYN|PTL LTD (Class A)|Q</script>
         if (draftDraw.step === 1) draftDraw.p2 = pt;
         else if (draftDraw.step === 2) draftDraw.p3 = pt;
         else draftDraw.p4 = projectBreakOntoNeck(draftDraw.p2, draftDraw.p3, pt, dc);
+      } else if (typeof isPatternType === "function" && isPatternType(draftDraw.type)) {
+        const isHorizTri = draftDraw.type === "atri" || draftDraw.type === "dtri";
+        if (draftDraw.step === 1) {
+          draftDraw.p2 = pt;
+          if (draftDraw.p3) draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : clonePt(pt);
+        } else if (draftDraw.step === 2) {
+          draftDraw.p3 = isHorizTri ? { ts: pt.ts, price: draftDraw.p1.price } : pt;
+          if (draftDraw.p4) draftDraw.p4 = clonePt(pt);
+        } else {
+          draftDraw.p4 = pt;
+        }
       } else if (draftDraw.type === "channel" && draftDraw.step === 2) {
         draftDraw.p3 = pt;
       } else {
@@ -46064,6 +47286,8 @@ ZYN|PTL LTD (Class A)|Q</script>
             } else if (dragDrawHandle === 3) {
               d.p4 = projectBreakOntoNeck(d.p2, d.p3, pt, dc);
             }
+          } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+            dragPatternHandle(d, dragDrawOrig, dragDrawHandle, pt, dc);
           } else if (d.type === "channel") {
             const origG = channelGeom(dragDrawOrig, dc.priceToY, dc.idxToX, dc.L.plotW);
             const clampP = (v) => (scaleMode === "log" ? Math.max(1e-12, v) : v);
@@ -56048,7 +57272,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     arrangePop.hidden = false;
   }
 
-  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, morePop, arrangePop];
+  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, patternPop, morePop, arrangePop];
   function closeAllPopovers(except = null) {
     const visWasOpen = dbVisPop && !dbVisPop.hidden && except !== dbVisPop;
     for (const p of allPops) {
@@ -56066,6 +57290,8 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (maCfgBtn && maPop) maCfgBtn.setAttribute("aria-expanded", String(!maPop.hidden));
     if (dbVisBtn && dbVisPop) dbVisBtn.setAttribute("aria-expanded", String(!dbVisPop.hidden));
     if (magnetMenuBtn && magnetPop) magnetMenuBtn.setAttribute("aria-expanded", String(!magnetPop.hidden));
+    if (patternToolBtn && patternPop) patternToolBtn.setAttribute("aria-expanded", String(!patternPop.hidden));
+    if (patternMenuBtn && patternPop) patternMenuBtn.setAttribute("aria-expanded", String(!patternPop.hidden));
     if (moreBtn && morePop) moreBtn.setAttribute("aria-expanded", String(!morePop.hidden));
     if (visWasOpen) onDrawVisPopClosed();
   }
@@ -62517,6 +63743,18 @@ ZYN|PTL LTD (Class A)|Q</script>
           selectedDrawId = hitDraw.id;
           toggleDrawingLayer(hitDraw);
         });
+        if (typeof isPatternType === "function" && isPatternType(hitDraw.type)) {
+          addItem(hitDraw.showTarget === false ? "Show target level" : "Hide target level", () => {
+            selectedDrawId = hitDraw.id;
+            togglePatternTarget(hitDraw);
+          });
+          if (hitDraw.type === "stri") {
+            addItem("Flip target direction", () => {
+              selectedDrawId = hitDraw.id;
+              flipPatternDirection(hitDraw);
+            });
+          }
+        }
       }
       if (hitDraw.type === "note") {
         if (locked) {
@@ -77020,6 +78258,15 @@ ZYN|PTL LTD (Class A)|Q</script>
     vline: "Vert. Line",
     prange: "Price Range",
     ptarget: "Price Target",
+    fwedge: "Falling Wedge",
+    rwedge: "Rising Wedge",
+    bflag: "Bull Flag",
+    sflag: "Bear Flag",
+    bpennant: "Bull Pennant",
+    spennant: "Bear Pennant",
+    atri: "Asc. Triangle",
+    dtri: "Desc. Triangle",
+    stri: "Sym. Triangle",
     text: "Text",
     note: "Note Marker",
     measure: "Measure",
@@ -77493,6 +78740,26 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       sec1.appendChild(grid);
       tvSheetBodyEl.appendChild(sec1);
+
+      if (typeof PATTERN_ORDER !== "undefined" && Array.isArray(PATTERN_ORDER)) {
+        const secPat = makeSheetSection("Chart Patterns");
+        const patGrid = document.createElement("div");
+        patGrid.className = "tv-sh-grid cols-3";
+        for (const pid of PATTERN_ORDER) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "tv-sh-btn" + (activeTool === pid ? " active" : "");
+          b.dataset.patSheetTool = pid;
+          b.textContent = t(TV_TOOL_NAMES[pid] || pid);
+          b.addEventListener("click", () => {
+            setActiveTool(pid);
+            closeTvSheet();
+          });
+          patGrid.appendChild(b);
+        }
+        secPat.appendChild(patGrid);
+        tvSheetBodyEl.appendChild(secPat);
+      }
 
       const sec2 = makeSheetSection("Drawing Controls");
       const g2 = document.createElement("div");
@@ -80244,6 +81511,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       liveLabelEl.textContent = t(liveLabelEl.dataset.rawLabel);
     }
     syncDrawPrefsUi();
+    if (typeof syncPatternToolBtn === "function") syncPatternToolBtn();
     syncDrawBar();
     syncButtons();
     syncFxUi();

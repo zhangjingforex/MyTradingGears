@@ -49,9 +49,11 @@
   function setActiveTool(t) {
     activeTool = t;
     draftDraw = null;
+    if (typeof isPatternType === "function" && isPatternType(t)) lastPatternTool = t;
     if (t !== "select" && openNoteId) closeNotePopover(true);
     if (t !== "measure" && measureState && measureState.dragging) measureState = null;
     for (const b of toolBtns) b.classList.toggle("active", b.dataset.tool === t);
+    if (typeof syncPatternToolBtn === "function") syncPatternToolBtn();
     canvas.style.cursor = t === "select" ? "crosshair" : (t === "text" || t === "note") ? "text" : "crosshair";
     if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
     scheduleDraw();
@@ -252,12 +254,39 @@
       });
     }
     const isChan = d.type === "channel";
-    const canExt = d.type === "trend" || d.type === "ray" || d.type === "ptarget";
+    const isPat = typeof isPatternType === "function" && isPatternType(d.type);
+    if (dbPatTgtBtn) {
+      dbPatTgtBtn.hidden = !isPat;
+      if (isPat) {
+        const showTgt = d.showTarget !== false;
+        dbPatTgtBtn.classList.toggle("active", showTgt);
+        dbPatTgtBtn.disabled = locked;
+        dbPatTgtBtn.textContent = t("Target");
+        dbPatTgtBtn.title = t(showTgt ? "Hide measured-move target level" : "Show measured-move target level (dotted line)");
+      }
+    }
+    if (dbPatDirBtn) {
+      const isSym = d.type === "stri";
+      dbPatDirBtn.hidden = !isSym;
+      if (isSym) {
+        const dir = patternEffectiveDir(d);
+        dbPatDirBtn.textContent = dir > 0 ? `\u25b2 ${t("Up")}` : `\u25bc ${t("Down")}`;
+        dbPatDirBtn.classList.toggle("active", dir < 0);
+        dbPatDirBtn.disabled = locked;
+        dbPatDirBtn.title = t("Flip breakout target direction (Up / Down)");
+      }
+    }
+    const canExt = d.type === "trend" || d.type === "ray" || d.type === "ptarget" || isPat;
     dbExtBtn.hidden = !canExt;
     if (canExt) {
-      dbExtBtn.classList.toggle("active", d.type === "ray" || Boolean(d.extend));
+      const extOn = d.type === "ray" || (isPat ? d.extend !== false : Boolean(d.extend));
+      dbExtBtn.classList.toggle("active", extOn);
       dbExtBtn.disabled = locked;
-      dbExtBtn.title = t(d.type === "ptarget" ? "Extend neck & target level right" : "Extend line right");
+      dbExtBtn.title = t(
+        d.type === "ptarget" ? "Extend neck & target level right"
+          : isPat ? "Extend dotted target level right to price axis"
+          : "Extend line right"
+      );
     }
     if (dbExtLBtn && dbExtRBtn) {
       dbExtLBtn.hidden = !isChan;
@@ -590,6 +619,9 @@
       if (g.step >= 3 && d.p4) hs.push({ x: g.xB, y: g.yB });
       return hs;
     }
+    if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      return patternHandles(d, dc);
+    }
     return [];
   }
 
@@ -634,7 +666,7 @@
     }
     if (!isDrawingLocked(d)) {
       const handles = drawingHandles(d, dc);
-      for (let i = 0; i < handles.length; i++) {
+      for (let i = handles.length - 1; i >= 0; i--) {
         if (Math.hypot(mx - handles[i].x, my - handles[i].y) <= 8) return { kind: "handle", idx: i };
       }
     } else if (d.locked || d.id === selectedDrawId) {
@@ -697,6 +729,9 @@
         }
       }
       return null;
+    }
+    if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      return hitTestPattern(d, mx, my, dc);
     }
     if (d.type === "text") {
       const x = tx(d.p1.ts), y = py(d.p1.price);
@@ -770,6 +805,10 @@
       if (!g) return null;
       return { x: (g.xL + g.xR) * 0.5, y: (g.yL + g.yR) * 0.5 };
     }
+    if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      const g = patternGeom(d, priceToY, idxToX, lastDrawCtx && lastDrawCtx.yToPrice, L.plotW);
+      return g ? g.lockAnchor : null;
+    }
     if (d.type === "text") return { x: tx(d.p1.ts) - 8, y: py(d.p1.price) - 6 };
     return null;
   }
@@ -786,6 +825,7 @@
     const col = d.color || "#0284c7";
     const lw = d.width || 1.5;
     let ptGeom = null;
+    let patGeom = null;
 
     ctx.save();
     ctx.strokeStyle = col;
@@ -998,6 +1038,8 @@
             }
           }
         }
+      } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+        patGeom = renderPatternDrawing(d, L, priceToY, idxToX, isSel, drawSelChrome);
       } else if (d.type === "text") {
         const x = tx(d.p1.ts), y = py(d.p1.price);
         const txt = d.text || "Note";
@@ -1007,7 +1049,7 @@
       }
       ctx.restore();
 
-      // Right-axis price tag for hline / hray / extended ptarget
+      // Right-axis price tag for hline / hray / extended ptarget / extended pattern target
       if (d.type === "hline" || d.type === "hray") {
         const y = py(d.p1.price);
         if ((d.type === "hline" || tx(d.p1.ts) <= L.plotW) && y >= L.priceTop && y <= L.priceBottom) {
@@ -1022,6 +1064,8 @@
           drawPill(L.axisX + 2, ptGeom.yTarget - 8, RIGHT_AXIS_W - 4, 16, tpStr, col, "#ffffff");
           ctx.restore();
         }
+      } else if (patGeom) {
+        renderPatternRightAxisPill(d, patGeom, L);
       }
     }
 
@@ -1072,6 +1116,14 @@
             drawSmallDrawTag("target", g.xB - 22, (g.yB + g.yTarget) * 0.5, col, L);
           }
         }
+        ctx.restore();
+      }
+    } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+      const g = patternGeom(d, priceToY, idxToX, lastDrawCtx.yToPrice, L.plotW);
+      if (g) {
+        ctx.save();
+        ctx.beginPath(); ctx.rect(0, L.priceTop, L.plotW, L.priceH); ctx.clip();
+        renderPatternSelTags(d, g, L);
         ctx.restore();
       }
     }
@@ -1232,9 +1284,15 @@
       renderOneDrawing(d, L, priceToY, idxToX, d.id === selectedDrawId, true);
     }
     if (draftDraw && draftDraw.type !== "note" && (L.priceH > 0 || draftDraw.type === "vline")) renderOneDrawing(draftDraw, L, priceToY, idxToX, true, true);
-    if (activeTool === "ptarget" && L.priceH > 0) {
-      const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
-      const hint = t(`Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`);
+    const isPatActive = typeof isPatternType === "function" && isPatternType(activeTool);
+    if ((activeTool === "ptarget" || isPatActive) && L.priceH > 0) {
+      let hint = "";
+      if (activeTool === "ptarget") {
+        const idx = draftDraw && draftDraw.type === "ptarget" ? Math.min(3, draftDraw.step || 0) : 0;
+        hint = t(`Price Target \u00b7 ${idx + 1}/4: Click "${PTARGET_PT_NAMES[idx]}"`);
+      } else {
+        hint = patternStepHintText();
+      }
       ctx.save();
       ctx.font = `500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
       const pw = Math.ceil(ctx.measureText(hint).width) + 16;
@@ -1363,6 +1421,16 @@
               x: box.px, y: box.py, w: box.pw, h: box.ph,
             };
           }
+        }
+      } else if (typeof isPatternType === "function" && isPatternType(d.type)) {
+        const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, L.plotW);
+        const box = patternTargetLabelBox(g, L);
+        if (box && mx >= box.px - 3 && mx <= box.px + box.pw + 3 && my >= box.py - 3 && my <= box.py + box.ph + 3) {
+          return {
+            key: `pat:${d.id}`, text: box.lbl, color: d.color || "#0284c7",
+            mono: true, weight: 600, size: 22, align: "center",
+            x: box.px, y: box.py, w: box.pw, h: box.ph,
+          };
         }
       } else if (d.type === "text") {
         const x = tx(d.p1.ts), y = py(d.p1.price);

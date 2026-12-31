@@ -111,6 +111,18 @@
           selectedDrawId = hitDraw.id;
           toggleDrawingLayer(hitDraw);
         });
+        if (typeof isPatternType === "function" && isPatternType(hitDraw.type)) {
+          addItem(hitDraw.showTarget === false ? "Show target level" : "Hide target level", () => {
+            selectedDrawId = hitDraw.id;
+            togglePatternTarget(hitDraw);
+          });
+          if (hitDraw.type === "stri") {
+            addItem("Flip target direction", () => {
+              selectedDrawId = hitDraw.id;
+              flipPatternDirection(hitDraw);
+            });
+          }
+        }
       }
       if (hitDraw.type === "note") {
         if (locked) {

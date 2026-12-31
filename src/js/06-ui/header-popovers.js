@@ -358,7 +358,7 @@
     arrangePop.hidden = false;
   }
 
-  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, morePop, arrangePop];
+  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, patternPop, morePop, arrangePop];
   function closeAllPopovers(except = null) {
     const visWasOpen = dbVisPop && !dbVisPop.hidden && except !== dbVisPop;
     for (const p of allPops) {
@@ -376,6 +376,8 @@
     if (maCfgBtn && maPop) maCfgBtn.setAttribute("aria-expanded", String(!maPop.hidden));
     if (dbVisBtn && dbVisPop) dbVisBtn.setAttribute("aria-expanded", String(!dbVisPop.hidden));
     if (magnetMenuBtn && magnetPop) magnetMenuBtn.setAttribute("aria-expanded", String(!magnetPop.hidden));
+    if (patternToolBtn && patternPop) patternToolBtn.setAttribute("aria-expanded", String(!patternPop.hidden));
+    if (patternMenuBtn && patternPop) patternMenuBtn.setAttribute("aria-expanded", String(!patternPop.hidden));
     if (moreBtn && morePop) moreBtn.setAttribute("aria-expanded", String(!morePop.hidden));
     if (visWasOpen) onDrawVisPopClosed();
   }
