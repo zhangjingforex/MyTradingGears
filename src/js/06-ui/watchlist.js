@@ -307,7 +307,7 @@
   let wlMidnightTimer = null;
   let wlRowRefs = new Map();
   const wlHoverPopEl = document.getElementById("wl-hover-pop");
-  const WL_HOVER_DELAY_MS = 220;
+  const WL_HOVER_DELAY_MS = 660;
   let wlHoverTimer = null;
   let wlHoverSymId = null;
   let wlHoverRowEl = null;
@@ -1923,14 +1923,15 @@
           `<span class="wl-px"><span>${escHtml(pxTxt)}</span>${extPxHtml}</span>` +
           `<span class="wl-chg"><span class="${chgCls}">${escHtml(chgTxt)}</span>${extChgHtml}</span>`;
       }
-      row.addEventListener("pointerenter", () => { if (!isEditRow) scheduleWlHoverPop(it.sym, row); });
-      row.addEventListener("pointermove", () => { if (!isEditRow && wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
+      row.addEventListener("pointerenter", (e) => { if (!isEditRow && e.pointerType !== "touch") scheduleWlHoverPop(it.sym, row); });
+      row.addEventListener("pointermove", (e) => { if (!isEditRow && e.pointerType !== "touch" && wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
       let wlLpTimer = null;
       let wlLpFired = false;
       let wlLpStart = null;
       const clearWlLp = () => { if (wlLpTimer) { clearTimeout(wlLpTimer); wlLpTimer = null; } wlLpStart = null; };
       row.addEventListener("pointerdown", (e) => {
         if (e.button !== 0 || e.target.closest("button")) return;
+        hideWlHoverPop();
         wlLpFired = false;
         const gripHit = e.target.closest(".wl-grip");
         if (e.pointerType === "touch") {

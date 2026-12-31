@@ -300,6 +300,23 @@ def run_all(shots_dir=None):
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "02_watchlist.png")
 
+        # Verify watchlist hover popup waits for the 3x longer hover delay (660ms, not old 220ms)
+        wl_hov_pt = cdp.eval("""(() => {
+          const row = Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => !r.classList.contains('active'));
+          if (!row) return null;
+          const r = row.getBoundingClientRect();
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        })()""")
+        assert wl_hov_pt is not None, "Expected a non-active watchlist row for hover delay check"
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": wl_hov_pt["x"], "y": wl_hov_pt["y"]})
+        time.sleep(0.32)
+        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === true"), "Watchlist hover popup opened too early (< 660ms)"
+        time.sleep(0.48)
+        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === false"), "Watchlist hover popup did not open after 660ms dwell"
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 100, "y": 100})
+        time.sleep(0.08)
+        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === true"), "Watchlist hover popup did not hide on pointer leave"
+
         # 3. Fast symbol search check (US, Crypto, HK)
         cdp.eval("document.getElementById('sym-btn').click()")
         time.sleep(0.15)
