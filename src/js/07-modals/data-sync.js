@@ -790,6 +790,16 @@
     const isCloseOnly = Boolean(sym.closeOnly);
     const isReg = isRegularMktStatus(q.status);
 
+    // Self-heal CNBC futures cached bars whose prior day was previously corrupted with next-session Open
+    if (sym.kind === "fut" && !isCloseOnly) {
+      if (prevRow && Number(prevRow[1]) > 0 && Number(lastRow[1]) > 0 && Math.abs(Number(prevRow[1]) - Number(lastRow[1])) / Number(lastRow[1]) <= 1e-4) {
+        return { ok: false };
+      }
+      if (rawDate > lastDate && hasOhlc && Number(lastRow[1]) > 0 && Math.abs(o - Number(lastRow[1])) / o <= 1e-4) {
+        return { ok: false };
+      }
+    }
+
     if (rawDate === lastDate) {
       // Overnight PRE_MKT / CLOSED quote where CNBC clears O/H/L to 0.00 and rolls `pc` to `lastDate`'s close.
       if (!isCloseOnly && !hasOhlc) {

@@ -1312,6 +1312,9 @@
             pc = c;
           }
           rows = sanitizeDailyRows(sym, rows);
+          if (sym.kind === "fut" && rows.length && typeof maybeRepairCnbcFuturesDaily === "function") {
+            rows = await maybeRepairCnbcFuturesDaily(sym, bars, rows);
+          }
         }
         cmp.daily = rows;
       } else if (sym.provider === "qq") {

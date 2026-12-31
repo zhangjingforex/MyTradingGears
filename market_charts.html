@@ -52395,6 +52395,151 @@ ZYN|PTL LTD (Class A)|Q</script>
     return { bars: [], status: "EMPTY" };
   }
 
+  // Roll up CNBC 1H futures bars into CME Globex trading-session daily bars (Sun-Thu >= 18:00 ET -> next date).
+  function rollupCnbcFuturesHourlyByTradeDate(hBars) {
+    const byDay = new Map();
+    if (!Array.isArray(hBars)) return byDay;
+    for (let i = 0; i < hBars.length; i++) {
+      const b = hBars[i];
+      if (!b) continue;
+      const tt = String(b.tradeTime || "");
+      const barMs = Number(b.tradeTimeinMills);
+      if (tt.length < 8 && !(Number.isFinite(barMs) && barMs > 0)) continue;
+      const c = parseCnbcNum(b.close);
+      if (!Number.isFinite(c) || c <= 0) continue;
+      const oRaw = parseCnbcNum(b.open), hRaw = parseCnbcNum(b.high), lRaw = parseCnbcNum(b.low), vRaw = parseCnbcNum(b.volume);
+      const o = Number.isFinite(oRaw) && oRaw > 0 ? oRaw : c;
+      const h = Number.isFinite(hRaw) && hRaw > 0 ? Math.max(hRaw, o, c) : Math.max(o, c);
+      const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
+      const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
+      if (h === l && v <= 5) continue;
+      let dk = tt.length >= 8 ? `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}` : "";
+      if (Number.isFinite(barMs) && barMs > 0) {
+        const et = getUsEtClock(barMs);
+        if (et) {
+          dk = (et.wd >= 0 && et.wd <= 4 && et.mins >= 18 * 60) ? addDaysIso(et.dateIso, 1) : et.dateIso;
+        }
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dk)) continue;
+      const wd = new Date(Date.UTC(Number(dk.slice(0, 4)), Number(dk.slice(5, 7)) - 1, Number(dk.slice(8, 10)))).getUTCDay();
+      if (wd === 0 || wd === 6 || dk.endsWith("-12-25") || dk.endsWith("-01-01")) continue;
+      const cur = byDay.get(dk);
+      if (!cur) {
+        byDay.set(dk, { dateIso: dk, o, h, l, c, v, count: 1 });
+      } else {
+        if (h > cur.h) cur.h = h;
+        if (l < cur.l) cur.l = l;
+        cur.c = c;
+        cur.v += v;
+        cur.count += 1;
+      }
+    }
+    return byDay;
+  }
+
+  // Repair CNBC's nightly futures 1D bug where CNBC's EOD snapshot overwrites yesterday's O/H/L/V
+  // with today's overnight Globex session O/H/L/V (or zeros) while keeping yesterday's settlement close.
+  function repairCnbcFuturesDailyRows(sym, rawBars, parsedRows, hourlyByDay) {
+    if (!sym || sym.kind !== "fut" || sym.closeOnly || !Array.isArray(parsedRows) || !parsedRows.length) return parsedRows;
+    if (!(hourlyByDay instanceof Map) || hourlyByDay.size === 0) return parsedRows;
+    const rawByDate = new Map();
+    if (Array.isArray(rawBars)) {
+      for (let i = Math.max(0, rawBars.length - 6); i < rawBars.length; i++) {
+        const b = rawBars[i];
+        const tt = String(b && b.tradeTime || "");
+        if (tt.length < 8) continue;
+        const dk = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
+        rawByDate.set(dk, {
+          o: parseCnbcNum(b.open),
+          h: parseCnbcNum(b.high),
+          l: parseCnbcNum(b.low),
+          c: parseCnbcNum(b.close),
+          v: parseCnbcNum(b.volume),
+        });
+      }
+    }
+    const hKeys = Array.from(hourlyByDay.keys()).sort();
+    const out = parsedRows.slice();
+    const startIdx = Math.max(0, out.length - 3);
+    for (let i = startIdx; i < out.length; i++) {
+      const r = out[i];
+      if (!r || r.length < 6) continue;
+      const dk = String(r[0] || "");
+      const hDay = hourlyByDay.get(dk);
+      if (!hDay || hDay.count < 4 || !(hDay.h > hDay.l)) continue;
+      const oD = Number(r[1]), hD = Number(r[2]), lD = Number(r[3]), cD = Number(r[4]), vD = Number(r[5]) || 0;
+      if (!(cD > 0)) continue;
+      const closeDiff = Math.abs(hDay.c - cD) / Math.max(cD, 1e-9);
+      if (closeDiff > 0.025) continue; // Different contract month (e.g. roll day) -> do not touch
+
+      const raw = rawByDate.get(dk);
+      const oRaw = raw ? raw.o : oD;
+      const hRaw = raw ? raw.h : hD;
+      const lRaw = raw ? raw.l : lD;
+      let hNext = null;
+      for (let k = 0; k < hKeys.length; k++) {
+        if (hKeys[k] > dk) { hNext = hourlyByDay.get(hKeys[k]); break; }
+      }
+
+      const zeroOhl = !(oRaw > 0) || !(hRaw > 0) || !(lRaw > 0);
+      const closeOutsideRawHl = lRaw > 0 && hRaw > 0 && (cD < lRaw * (1 - 1e-5) || cD > hRaw * (1 + 1e-5));
+      const openMatchesNextDay = Boolean(
+        hNext && hNext.o > 0 && oRaw > 0 &&
+        Math.abs(oRaw - hNext.o) / hNext.o <= 1e-4 &&
+        Math.abs(oRaw - hDay.o) / hDay.o > 1e-4
+      );
+      const openMismatchLowVol = Boolean(
+        oRaw > 0 &&
+        Math.abs(oRaw - hDay.o) / hDay.o > 5e-4 &&
+        (vD <= 0 || (hDay.v > 0 && vD < hDay.v * 0.35)) &&
+        closeDiff <= 0.015 &&
+        cD >= hDay.l * 0.998 && cD <= hDay.h * 1.002 &&
+        (hDay.h > hD * 1.0005 || hDay.l < lD * 0.9995)
+      );
+
+      if (zeroOhl || closeOutsideRawHl || openMatchesNextDay || openMismatchLowVol) {
+        out[i] = [
+          dk,
+          hDay.o,
+          Math.max(hDay.h, cD),
+          Math.min(hDay.l, cD),
+          cD,
+          Math.max(vD, Math.round(hDay.v)),
+        ];
+      }
+    }
+    return out;
+  }
+
+  async function maybeRepairCnbcFuturesDaily(sym, rawBars, parsedRows, signal) {
+    if (!sym || sym.kind !== "fut" || sym.closeOnly || usesAltBars(sym) || !Array.isArray(parsedRows) || !parsedRows.length) {
+      return parsedRows;
+    }
+    const lastDk = String(parsedRows[parsedRows.length - 1][0] || "");
+    const minRecent = addDaysIso(utcTodayIso(), -7);
+    if (!lastDk || lastDk < minRecent) return parsedRows;
+    try {
+      const endTs = nowHourTs() + HOUR_SEC;
+      const startTs = endTs - 6 * DAY_SEC;
+      const { bars: hBars } = await fetchCnbcBars(
+        sym.cnbcSym || sym.ticker,
+        "1H",
+        formatCnbcTs(startTs, true),
+        formatCnbcTs(endTs, true),
+        "UTC",
+        signal
+      );
+      if (signal && signal.aborted) return parsedRows;
+      if (!Array.isArray(hBars) || !hBars.length) return parsedRows;
+      const hourlyByDay = rollupCnbcFuturesHourlyByTradeDate(hBars);
+      return repairCnbcFuturesDailyRows(sym, rawBars, parsedRows, hourlyByDay);
+    } catch (_) {
+      return parsedRows;
+    }
+  }
+  window.__mtgRepairCnbcFutDaily = (sym, rawBars, parsedRows, hBars) =>
+    repairCnbcFuturesDailyRows(sym, rawBars, parsedRows, rollupCnbcFuturesHourlyByTradeDate(hBars));
+
   async function ensureCnbcDaily(symId) {
     const sym = activeSymbol;
     const controller = new AbortController();
@@ -52461,6 +52606,10 @@ ZYN|PTL LTD (Class A)|Q</script>
           return sanitizeDailyRows(sym, out);
         };
         rows = parseCnbcDailyBars(bars);
+        if (sym.kind === "fut" && rows.length) {
+          rows = await maybeRepairCnbcFuturesDaily(sym, bars, rows, controller.signal);
+          if (controller.signal.aborted || activeSymbol.id !== symId) return;
+        }
 
         // Some load-balanced CNBC CDN origin nodes truncate responses at signed 32-bit time_t min (1901-12-13).
         // If a full index fetch lands right after that boundary (e.g. .DJI at 1902-05-26), probe tiny pre-1930 windows.
@@ -58291,6 +58440,9 @@ ZYN|PTL LTD (Class A)|Q</script>
             pc = c;
           }
           rows = sanitizeDailyRows(sym, rows);
+          if (sym.kind === "fut" && rows.length && typeof maybeRepairCnbcFuturesDaily === "function") {
+            rows = await maybeRepairCnbcFuturesDaily(sym, bars, rows);
+          }
         }
         cmp.daily = rows;
       } else if (sym.provider === "qq") {
@@ -67447,7 +67599,10 @@ ZYN|PTL LTD (Class A)|Q</script>
           parsed.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, v]);
           pc = c;
         }
-        const cleanParsed = sanitizeDailyRows(sym, parsed);
+        let cleanParsed = sanitizeDailyRows(sym, parsed);
+        if (sym.kind === "fut" && cleanParsed.length && typeof maybeRepairCnbcFuturesDaily === "function") {
+          cleanParsed = await maybeRepairCnbcFuturesDaily(sym, bars, cleanParsed, signal);
+        }
         if (isDelta) {
           const byDate = new Map();
           for (const r of idbRows) byDate.set(r[0], r);
@@ -71265,6 +71420,16 @@ ZYN|PTL LTD (Class A)|Q</script>
     const hasOhlc = Number.isFinite(o) && o > 0 && Number.isFinite(h) && h > 0 && Number.isFinite(l) && l > 0;
     const isCloseOnly = Boolean(sym.closeOnly);
     const isReg = isRegularMktStatus(q.status);
+
+    // Self-heal CNBC futures cached bars whose prior day was previously corrupted with next-session Open
+    if (sym.kind === "fut" && !isCloseOnly) {
+      if (prevRow && Number(prevRow[1]) > 0 && Number(lastRow[1]) > 0 && Math.abs(Number(prevRow[1]) - Number(lastRow[1])) / Number(lastRow[1]) <= 1e-4) {
+        return { ok: false };
+      }
+      if (rawDate > lastDate && hasOhlc && Number(lastRow[1]) > 0 && Math.abs(o - Number(lastRow[1])) / o <= 1e-4) {
+        return { ok: false };
+      }
+    }
 
     if (rawDate === lastDate) {
       // Overnight PRE_MKT / CLOSED quote where CNBC clears O/H/L to 0.00 and rolls `pc` to `lastDate`'s close.

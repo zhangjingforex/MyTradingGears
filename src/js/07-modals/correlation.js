@@ -463,7 +463,10 @@
           parsed.push([`${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`, o, h, l, c, v]);
           pc = c;
         }
-        const cleanParsed = sanitizeDailyRows(sym, parsed);
+        let cleanParsed = sanitizeDailyRows(sym, parsed);
+        if (sym.kind === "fut" && cleanParsed.length && typeof maybeRepairCnbcFuturesDaily === "function") {
+          cleanParsed = await maybeRepairCnbcFuturesDaily(sym, bars, cleanParsed, signal);
+        }
         if (isDelta) {
           const byDate = new Map();
           for (const r of idbRows) byDate.set(r[0], r);

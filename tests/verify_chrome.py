@@ -4655,11 +4655,73 @@ def run_all(shots_dir=None):
             })()""")
             assert all(rollover_unit.values()), f"Overnight rollover unit tests failed: {rollover_unit}"
 
-            # Live check on RTY1! and NQ1!: switch to both and verify clean 1D candles (and overnight bar when Sun-Thu >= 18:05 ET)
+            # Unit-test CNBC futures 1D overnight-corruption repair (NQ1!, ES1!, CL1!, KC1!, BZ1! contract-roll protection & duplicate-open batch self-heal)
+            fut_repair_unit = cdp.eval("""(() => {
+              const rep = window.__mtgRepairCnbcFutDaily;
+              const abq = window.__mtgApplyBatchQuote;
+              const mk1h = (isoEt, o, h, l, c, v) => ({
+                tradeTimeinMills: Date.parse(isoEt),
+                tradeTime: isoEt.slice(0, 10).replace(/-/g, '') + isoEt.slice(11, 13) + '0000',
+                open: String(o), high: String(h), low: String(l), close: String(c), volume: String(v),
+              });
+              const nqH = [
+                mk1h('2026-12-29T18:00:00-05:00', 28001, 28022, 27977, 28003.75, 5352),
+                mk1h('2026-12-30T07:00:00-05:00', 28147.75, 28196, 28129.25, 28178.75, 120000),
+                mk1h('2026-12-30T14:00:00-05:00', 27740, 27764.75, 27631, 27719.5, 180000),
+                mk1h('2026-12-30T16:00:00-05:00', 27797.5, 27810.5, 27780.25, 27801.5, 121821),
+                mk1h('2026-12-30T18:00:00-05:00', 27810.5, 27884, 27764.5, 27799.75, 7677),
+              ];
+              const nqFixed = rep(
+                { id: 'FUT:NQ1!', kind: 'fut' },
+                [{ tradeTime: '20261230000000', open: '27810.5', high: '27884', low: '27764.5', close: '27819.25', volume: '22064' }],
+                [['2026-12-30', 27810.5, 27884, 27764.5, 27819.25, 22064]],
+                nqH
+              );
+              const esH = [
+                mk1h('2026-12-29T18:00:00-05:00', 7450, 7453.75, 7446.5, 7451.25, 5318),
+                mk1h('2026-12-30T07:00:00-05:00', 7462.75, 7472, 7460, 7469.75, 400000),
+                mk1h('2026-12-30T14:00:00-05:00', 7377, 7383.75, 7359, 7372.75, 500000),
+                mk1h('2026-12-30T16:00:00-05:00', 7385.75, 7390.5, 7383.25, 7386, 214122),
+                mk1h('2026-12-30T18:00:00-05:00', 7387.75, 7393.5, 7380, 7385.25, 6685),
+              ];
+              const esFixed = rep(
+                { id: 'FUT:ES1!', kind: 'fut' },
+                [{ tradeTime: '20261230000000', open: '7387.75', high: '7393.5', low: '7380', close: '7391.5', volume: '22926' }],
+                [['2026-12-30', 7387.75, 7393.5, 7380, 7391.5, 22926]],
+                esH
+              );
+              const bzH = [
+                mk1h('2026-12-29T20:00:00-05:00', 87, 87, 86.38, 86.55, 50000),
+                mk1h('2026-12-30T04:00:00-05:00', 86.22, 86.24, 85.1, 85.19, 50000),
+                mk1h('2026-12-30T14:00:00-05:00', 84.75, 84.76, 84.11, 84.3, 50000),
+                mk1h('2026-12-30T17:00:00-05:00', 85.45, 85.61, 85.38, 85.56, 45482),
+                mk1h('2026-12-30T20:00:00-05:00', 85.57, 87.2, 85.56, 86.35, 12621),
+              ];
+              const bzKept = rep(
+                { id: 'FUT:BZ1!', kind: 'fut' },
+                [{ tradeTime: '20261230000000', open: '88.75', high: '88.92', low: '86.92', close: '87.03', volume: '17482' }],
+                [['2026-12-30', 88.75, 88.92, 86.92, 87.03, 17482]],
+                bzH
+              );
+              const dupFallback = abq(
+                { id: 'FUT:NQ1!', kind: 'fut' },
+                [['2026-12-30', 27810.5, 27884, 27764.5, 27819.25, 22064], ['2026-12-31', 27810.5, 27884, 27726.75, 27741.25, 37808]],
+                { rawDate: '2026-12-31', rawLastTime: '2026-12-31T02:05:00.000-0500', px: 27740, pc: 27819.25, open: 27810.5, high: 27884, low: 27720, vol: 38000, status: 'REG_MKT' }
+              );
+              return {
+                nqOk: nqFixed[0][1] === 28001 && nqFixed[0][2] === 28196 && nqFixed[0][3] === 27631 && nqFixed[0][4] === 27819.25 && nqFixed[0][5] === 427173,
+                esOk: esFixed[0][1] === 7450 && esFixed[0][2] === 7472 && esFixed[0][3] === 7359 && esFixed[0][4] === 7391.5 && esFixed[0][5] === 1119440,
+                bzUntouched: bzKept[0][1] === 88.75 && bzKept[0][2] === 88.92,
+                dupFallbackOk: dupFallback.ok === false,
+              };
+            })()""")
+            assert all(fut_repair_unit.values()), f"CNBC futures 1D repair unit tests failed: {fut_repair_unit}"
+
+            # Live check on RTY1!, NQ1!, and ES1!: verify clean 1D candles (including overnight rollover & non-corrupted prior-day Open)
             import datetime as _dt
             from zoneinfo import ZoneInfo
             live_fut_check = {}
-            for fid, flbl, shot_name in [("FUT:RTY1!", "RTY1!", "36_rty1_rollover_1d.png"), ("FUT:NQ1!", "NQ1!", "37_nq1_rollover_1d.png")]:
+            for fid, flbl, shot_name in [("FUT:RTY1!", "RTY1!", "36_rty1_rollover_1d.png"), ("FUT:NQ1!", "NQ1!", "37_nq1_rollover_1d.png"), ("FUT:ES1!", "ES1!", "38_es1_rollover_1d.png")]:
                 cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#{fid}"})
                 wait_for(cdp, f"document.getElementById('sym-label')?.textContent === {json.dumps(flbl)} && document.getElementById('readout')?.innerText.includes('Vol') && window.__mtgDailyTail(3).length === 3", 25, f"Load {flbl} 1D chart")
                 now_et = _dt.datetime.now(ZoneInfo("America/New_York"))
@@ -4672,12 +4734,14 @@ def run_all(shots_dir=None):
                 tail = cdp.eval("window.__mtgDailyTail(3)")
                 live_fut_check[flbl] = tail
                 assert len(tail) == 3 and tail[-2][0] < tail[-1][0], f"Invalid daily tail for {flbl}: {tail}"
+                # Prior session's Open must NEVER equal today's overnight Open (CNBC midnight EOD corruption bug)
+                assert abs(tail[-2][1] - tail[-1][1]) / max(tail[-1][1], 1e-9) > 1e-4, f"Prior day Open equals current day Open on {flbl}: {tail}"
                 if want_next and want_next[5:] not in ("01-01", "12-25"):
                     assert tail[-1][0] == want_next, f"Expected live overnight {flbl} daily bar {want_next}, got tail={tail}"
                     assert tail[-2][0] < want_next and (tail[-2][1] != tail[-1][1] or tail[-2][4] != tail[-1][4]), f"Prior day bar looks merged with overnight bar for {flbl}: {tail}"
                 if shots_dir:
                     save_shot(cdp, Path(shots_dir) / shot_name)
-            results["overnight_session_rollover"] = {"unit": "PASS", "live": live_fut_check}
+            results["overnight_session_rollover"] = {"unit": "PASS", "fut_1d_repair_unit": "PASS", "live": live_fut_check}
         finally:
             idx_httpd.shutdown()
             idx_httpd.server_close()

@@ -2098,6 +2098,121 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
         self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": ".HSI"}, {"rawLastTime": "2026-12-31T11:28:26.000+0800"}), "2026-12-31")
         self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": "FUT:BRN1!"}, {"rawLastTime": "2026-12-31T04:33:25.000+0100"}), "2026-12-31")
 
+    def test_cnbc_futures_daily_overnight_corruption_repair_from_hourly(self):
+        import datetime
+        from zoneinfo import ZoneInfo
+
+        et = ZoneInfo("America/New_York")
+
+        def mk_1h(y, m, d, hh, o, h, lo, c, v):
+            ms = int(datetime.datetime(y, m, d, hh, 0, tzinfo=et).timestamp() * 1000)
+            return {
+                "tradeTimeinMills": ms,
+                "tradeTime": f"{y:04d}{m:02d}{d:02d}{hh:02d}0000",
+                "open": f"{o:.4f}",
+                "high": f"{h:.4f}",
+                "low": f"{lo:.4f}",
+                "close": f"{c:.4f}",
+                "volume": str(v),
+            }
+
+        # 1. NQ1! corrupted 2026-12-30 bar (catalog dict without 'kind', O=27810.50 matches 2026-12-31 Globex open)
+        nq_1h = [
+            mk_1h(2026, 12, 29, 18, 28001.0, 28022.0, 27977.0, 28003.75, 5352),
+            mk_1h(2026, 12, 30, 7, 28147.75, 28196.0, 28129.25, 28178.75, 120000),
+            mk_1h(2026, 12, 30, 14, 27740.0, 27764.75, 27631.0, 27719.5, 180000),
+            mk_1h(2026, 12, 30, 16, 27797.5, 27810.5, 27780.25, 27801.5, 121821),
+            mk_1h(2026, 12, 30, 18, 27810.5, 27884.0, 27764.5, 27799.75, 7677),
+        ]
+        nq_raw = [
+            {"tradeTime": "20261229000000", "open": "28210.75", "high": "28262.25", "low": "27962.75", "close": "28020.75", "volume": "384932"},
+            {"tradeTime": "20261230000000", "open": "27810.50", "high": "27884.00", "low": "27764.50", "close": "27819.25", "volume": "22064"},
+        ]
+        nq_parsed = [
+            ["2026-12-29", 28210.75, 28262.25, 27962.75, 28020.75, 384932.0],
+            ["2026-12-30", 27810.50, 27884.00, 27764.50, 27819.25, 22064.0],
+        ]
+        nq_fixed = data_sync.repair_cnbc_futures_daily_rows(
+            {"id": "FUT:NQ1!"},
+            nq_raw,
+            nq_parsed,
+            data_sync._rollup_cnbc_futures_hourly_by_trade_date(nq_1h),
+        )
+        self.assertEqual(nq_fixed[0], nq_parsed[0])
+        self.assertEqual(nq_fixed[1], ["2026-12-30", 28001.0, 28196.0, 27631.0, 27819.25, 427173])
+
+        # 2. ES1! corrupted 2026-12-30 bar (O=7387.75 matches 2026-12-31 open)
+        es_1h = [
+            mk_1h(2026, 12, 29, 18, 7450.0, 7453.75, 7446.5, 7451.25, 5318),
+            mk_1h(2026, 12, 30, 7, 7462.75, 7472.0, 7460.0, 7469.75, 400000),
+            mk_1h(2026, 12, 30, 14, 7377.0, 7383.75, 7359.0, 7372.75, 500000),
+            mk_1h(2026, 12, 30, 16, 7385.75, 7390.5, 7383.25, 7386.0, 214122),
+            mk_1h(2026, 12, 30, 18, 7387.75, 7393.5, 7380.0, 7385.25, 6685),
+        ]
+        es_raw = [{"tradeTime": "20261230000000", "open": "7387.75", "high": "7393.50", "low": "7380.00", "close": "7391.50", "volume": "22926"}]
+        es_parsed = [["2026-12-30", 7387.75, 7393.50, 7380.00, 7391.50, 22926.0]]
+        es_fixed = data_sync.repair_cnbc_futures_daily_rows(
+            {"id": "FUT:ES1!", "kind": "fut"},
+            es_raw,
+            es_parsed,
+            data_sync._rollup_cnbc_futures_hourly_by_trade_date(es_1h),
+        )
+        self.assertEqual(es_fixed[0], ["2026-12-30", 7450.0, 7472.0, 7359.0, 7391.50, 1119440])
+
+        # 3. CL1! close outside raw H/L (L=77.19 > C=76.36) & KC1! zero raw O/H/L
+        cl_1h = [
+            mk_1h(2026, 12, 29, 18, 78.77, 78.85, 78.55, 78.57, 30000),
+            mk_1h(2026, 12, 30, 9, 78.0, 78.2, 77.0, 77.2, 40000),
+            mk_1h(2026, 12, 30, 13, 77.2, 77.4, 76.18, 76.5, 45000),
+            mk_1h(2026, 12, 30, 16, 77.1, 77.46, 77.03, 77.43, 28538),
+        ]
+        cl_fixed = data_sync.repair_cnbc_futures_daily_rows(
+            {"id": "FUT:CL1!", "kind": "fut"},
+            [{"tradeTime": "20261230000000", "open": "77.43", "high": "79.05", "low": "77.19", "close": "76.36", "volume": "17902"}],
+            [["2026-12-30", 77.43, 79.05, 76.36, 76.36, 17902.0]],
+            data_sync._rollup_cnbc_futures_hourly_by_trade_date(cl_1h),
+        )
+        self.assertEqual(cl_fixed[0], ["2026-12-30", 78.77, 78.85, 76.18, 76.36, 143538])
+
+        kc_1h = [
+            mk_1h(2026, 12, 30, 5, 283.4, 283.9, 282.0, 282.5, 8000),
+            mk_1h(2026, 12, 30, 8, 282.5, 283.2, 279.0, 281.0, 10000),
+            mk_1h(2026, 12, 30, 11, 281.0, 283.5, 280.5, 283.0, 9000),
+            mk_1h(2026, 12, 30, 13, 283.0, 283.8, 282.8, 283.6, 7507),
+        ]
+        kc_fixed = data_sync.repair_cnbc_futures_daily_rows(
+            {"id": "FUT:KC1!", "kind": "fut"},
+            [{"tradeTime": "20261230000000", "open": "0.00", "high": "0.00", "low": "0.00", "close": "283.75", "volume": "0"}],
+            [["2026-12-30", 282.85, 283.75, 282.85, 283.75, 0.0]],
+            data_sync._rollup_cnbc_futures_hourly_by_trade_date(kc_1h),
+        )
+        self.assertEqual(kc_fixed[0], ["2026-12-30", 283.4, 283.9, 279.0, 283.75, 34507])
+
+        # 4. Contract-roll day (e.g. BZ1! 1D=expiring Feb contract, 1H=new Mar contract) must NOT be overwritten
+        bz_1h = [
+            mk_1h(2026, 12, 29, 20, 87.00, 87.00, 86.38, 86.55, 50000),
+            mk_1h(2026, 12, 30, 4, 86.22, 86.24, 85.10, 85.19, 50000),
+            mk_1h(2026, 12, 30, 14, 84.75, 84.76, 84.11, 84.30, 50000),
+            mk_1h(2026, 12, 30, 17, 85.45, 85.61, 85.38, 85.56, 45482),
+            mk_1h(2026, 12, 30, 20, 85.57, 87.20, 85.56, 86.35, 12621),
+        ]
+        bz_parsed = [["2026-12-30", 88.75, 88.92, 86.92, 87.03, 17482.0]]
+        bz_fixed = data_sync.repair_cnbc_futures_daily_rows(
+            {"id": "FUT:BZ1!", "kind": "fut"},
+            [{"tradeTime": "20261230000000", "open": "88.75", "high": "88.92", "low": "86.92", "close": "87.03", "volume": "17482"}],
+            bz_parsed,
+            data_sync._rollup_cnbc_futures_hourly_by_trade_date(bz_1h),
+        )
+        self.assertEqual(bz_fixed[0], bz_parsed[0])
+
+        # 5. Batch-quote delta refuses shortcut when cached futures rows have duplicate consecutive Opens (triggers full 1D+1H self-heal)
+        ok_dup, _, _ = data_sync.apply_batch_quote_to_daily_rows(
+            {"id": "FUT:NQ1!", "kind": "fut"},
+            [["2026-12-30", 27810.5, 27884.0, 27764.5, 27819.25, 22064.0], ["2026-12-31", 27810.5, 27884.0, 27726.75, 27741.25, 37808.0]],
+            {"rawDate": "2026-12-31", "rawLastTime": "2026-12-31T02:05:00.000-0500", "px": 27740.0, "pc": 27819.25, "open": 27810.5, "high": 27884.0, "low": 27720.0, "vol": 38000.0, "status": "REG_MKT"},
+        )
+        self.assertFalse(ok_dup)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

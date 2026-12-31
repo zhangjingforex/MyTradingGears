@@ -24,6 +24,11 @@ import sys
 import threading
 import time
 from urllib.parse import quote
+try:
+  from zoneinfo import ZoneInfo as _ZoneInfo
+  _US_ET_TZ = _ZoneInfo("America/New_York")
+except Exception:
+  _US_ET_TZ = datetime.timezone(datetime.timedelta(hours=-5))
 
 from py import alt_bars_feeds
 from py import crypto_feeds
@@ -1149,6 +1154,164 @@ def _fetch_alt_bars_hourly(sym: dict[str, object], existing_rows: list[list], fo
   return _fetch_cnbc_hourly(sym, existing_rows, force, exhausted=exhausted)
 
 
+def _rollup_cnbc_futures_hourly_by_trade_date(h_bars: list[dict[str, object]]) -> dict[str, dict[str, float]]:
+  by_day: dict[str, dict[str, float]] = {}
+  if not isinstance(h_bars, list):
+    return by_day
+  for b in h_bars:
+    if not isinstance(b, dict):
+      continue
+    tt = str(b.get("tradeTime") or "")
+    ms = _parse_num(b.get("tradeTimeinMills"))
+    if len(tt) < 8 and not (math.isfinite(ms) and ms > 0):
+      continue
+    c = _parse_num(b.get("close"))
+    if not math.isfinite(c) or c <= 0:
+      continue
+    o_raw = _parse_num(b.get("open"))
+    h_raw = _parse_num(b.get("high"))
+    l_raw = _parse_num(b.get("low"))
+    v_raw = _parse_num(b.get("volume"))
+    o = o_raw if (math.isfinite(o_raw) and o_raw > 0) else c
+    hi = max(h_raw, o, c) if (math.isfinite(h_raw) and h_raw > 0) else max(o, c)
+    lo = min(l_raw, o, c) if (math.isfinite(l_raw) and l_raw > 0) else min(o, c)
+    v = v_raw if (math.isfinite(v_raw) and v_raw > 0) else 0.0
+    if hi == lo and v <= 5:
+      continue
+    dk = f"{tt[:4]}-{tt[4:6]}-{tt[6:8]}" if len(tt) >= 8 else ""
+    if math.isfinite(ms) and ms > 0:
+      dt_et = datetime.datetime.fromtimestamp(ms / 1000.0, tz=_US_ET_TZ)
+      # Sun(6), Mon(0), Tue(1), Wed(2), Thu(3) >= 18:00 ET rolls into next Globex trade date
+      if dt_et.weekday() in (6, 0, 1, 2, 3) and dt_et.hour >= 18:
+        dk = (dt_et.date() + datetime.timedelta(days=1)).isoformat()
+      else:
+        dk = dt_et.date().isoformat()
+    if len(dk) != 10:
+      continue
+    try:
+      wd = datetime.date.fromisoformat(dk).weekday()
+    except ValueError:
+      continue
+    if wd >= 5 or dk.endswith("-12-25") or dk.endswith("-01-01"):
+      continue
+    cur = by_day.get(dk)
+    if cur is None:
+      by_day[dk] = {"o": o, "h": hi, "l": lo, "c": c, "v": v, "count": 1.0}
+    else:
+      if hi > cur["h"]:
+        cur["h"] = hi
+      if lo < cur["l"]:
+        cur["l"] = lo
+      cur["c"] = c
+      cur["v"] += v
+      cur["count"] += 1.0
+  return by_day
+
+
+def _is_fut_sym(sym: dict[str, object]) -> bool:
+  if not isinstance(sym, dict):
+    return False
+  return str(sym.get("kind") or "").lower() == "fut" or str(sym.get("id") or "").upper().startswith("FUT:")
+
+
+def repair_cnbc_futures_daily_rows(
+    sym: dict[str, object],
+    raw_bars: list[dict[str, object]],
+    parsed_rows: list[list],
+    hourly_by_day: dict[str, dict[str, float]],
+) -> list[list]:
+  if not _is_fut_sym(sym) or sym.get("close_only") or not parsed_rows or not hourly_by_day:
+    return parsed_rows
+  raw_by_date: dict[str, tuple[float, float, float, float, float]] = {}
+  if isinstance(raw_bars, list):
+    for b in raw_bars[-6:]:
+      if not isinstance(b, dict):
+        continue
+      tt = str(b.get("tradeTime") or "")
+      if len(tt) < 8:
+        continue
+      dk = f"{tt[:4]}-{tt[4:6]}-{tt[6:8]}"
+      raw_by_date[dk] = (
+          _parse_num(b.get("open")),
+          _parse_num(b.get("high")),
+          _parse_num(b.get("low")),
+          _parse_num(b.get("close")),
+          _parse_num(b.get("volume")),
+      )
+  h_keys = sorted(hourly_by_day.keys())
+  out = [list(r) for r in parsed_rows]
+  start_idx = max(0, len(out) - 3)
+  for i in range(start_idx, len(out)):
+    r = out[i]
+    if len(r) < 6:
+      continue
+    dk = str(r[0] or "")
+    h_day = hourly_by_day.get(dk)
+    if not h_day or h_day["count"] < 4 or not (h_day["h"] > h_day["l"]):
+      continue
+    o_d, h_d, l_d, c_d = float(r[1]), float(r[2]), float(r[3]), float(r[4])
+    v_d = float(r[5] or 0)
+    if c_d <= 0:
+      continue
+    close_diff = abs(h_day["c"] - c_d) / max(c_d, 1e-9)
+    if close_diff > 0.025:
+      continue
+    raw = raw_by_date.get(dk)
+    o_raw = raw[0] if raw else o_d
+    h_raw = raw[1] if raw else h_d
+    l_raw = raw[2] if raw else l_d
+    h_next = None
+    for k in h_keys:
+      if k > dk:
+        h_next = hourly_by_day[k]
+        break
+    zero_ohl = (not math.isfinite(o_raw) or o_raw <= 0) or (not math.isfinite(h_raw) or h_raw <= 0) or (not math.isfinite(l_raw) or l_raw <= 0)
+    close_outside_raw_hl = math.isfinite(l_raw) and math.isfinite(h_raw) and l_raw > 0 and h_raw > 0 and (c_d < l_raw * (1.0 - 1e-5) or c_d > h_raw * (1.0 + 1e-5))
+    open_matches_next_day = bool(
+        h_next and h_next["o"] > 0 and math.isfinite(o_raw) and o_raw > 0
+        and abs(o_raw - h_next["o"]) / h_next["o"] <= 1e-4
+        and abs(o_raw - h_day["o"]) / h_day["o"] > 1e-4
+    )
+    open_mismatch_low_vol = bool(
+        math.isfinite(o_raw) and o_raw > 0
+        and abs(o_raw - h_day["o"]) / h_day["o"] > 5e-4
+        and (v_d <= 0 or (h_day["v"] > 0 and v_d < h_day["v"] * 0.35))
+        and close_diff <= 0.015
+        and c_d >= h_day["l"] * 0.998 and c_d <= h_day["h"] * 1.002
+        and (h_day["h"] > h_d * 1.0005 or h_day["l"] < l_d * 0.9995)
+    )
+    if zero_ohl or close_outside_raw_hl or open_matches_next_day or open_mismatch_low_vol:
+      out[i] = [
+          dk,
+          h_day["o"],
+          max(h_day["h"], c_d),
+          min(h_day["l"], c_d),
+          c_d,
+          max(v_d, round(h_day["v"])),
+      ]
+  return out
+
+
+def _maybe_repair_cnbc_futures_daily(sym: dict[str, object], raw_bars: list[dict[str, object]], parsed_rows: list[list]) -> list[list]:
+  if not _is_fut_sym(sym) or sym.get("close_only") or sym.get("alt_bars_id") or not parsed_rows:
+    return parsed_rows
+  last_dk = str(parsed_rows[-1][0] or "")
+  if not last_dk or last_dk < _add_days_iso(_utc_today_iso(), -7):
+    return parsed_rows
+  try:
+    cnbc_sym = quote(str(sym.get("cnbc_sym") or sym["id"]), safe="")
+    end_ts = (int(time.time()) // HOUR_SEC) * HOUR_SEC + HOUR_SEC
+    start_ts = end_ts - 6 * DAY_SEC
+    url = f"{CNBC_BARS_API}/{cnbc_sym}/1H/{_fmt_cnbc_ts(start_ts)}/{_fmt_cnbc_ts(end_ts)}/adjusted/UTC.json"
+    payload = fetch_json(url, timeout=15, retries=2, user_agent=BROWSER_UA)
+    h_bars = ((payload or {}).get("barData") or {}).get("priceBars") or []
+    if not h_bars:
+      return parsed_rows
+    return repair_cnbc_futures_daily_rows(sym, raw_bars, parsed_rows, _rollup_cnbc_futures_hourly_by_trade_date(h_bars))
+  except Exception:
+    return parsed_rows
+
+
 def _fetch_cnbc_daily(sym: dict[str, object], existing_rows: list[list], force: bool) -> list[list]:
   sid = str(sym.get("id") or "")
   today = _utc_today_iso()
@@ -1182,6 +1345,8 @@ def _fetch_cnbc_daily(sym: dict[str, object], existing_rows: list[list], force: 
     parsed.append([f"{tt[:4]}-{tt[4:6]}-{tt[6:8]}", o, h, lo, c, v])
     pc = c
   parsed = sanitize_daily_rows(sid, parsed)
+  if _is_fut_sym(sym) and parsed:
+    parsed = _maybe_repair_cnbc_futures_daily(sym, bars, parsed)
   if is_delta:
     by_d = {r[0]: r for r in sanitize_daily_rows(sid, existing_rows)}
     for r in parsed:
@@ -2106,6 +2271,14 @@ def apply_batch_quote_to_daily_rows(
   has_ohlc = all(math.isfinite(x) and x > 0 for x in (o, h, lo))
   is_close_only = bool(sym.get("close_only"))
   is_reg = _is_regular_mkt_status(q.get("status"))
+
+  if _is_fut_sym(sym) and not is_close_only:
+    prev_o = _parse_num(prev_row[1]) if len(prev_row) >= 5 else math.nan
+    last_o = _parse_num(last_row[1]) if len(last_row) >= 5 else math.nan
+    if math.isfinite(prev_o) and prev_o > 0 and math.isfinite(last_o) and last_o > 0 and abs(prev_o - last_o) / last_o <= 1e-4:
+      return False, existing_rows, False
+    if raw_date > last_date and has_ohlc and math.isfinite(last_o) and last_o > 0 and abs(o - last_o) / o <= 1e-4:
+      return False, existing_rows, False
 
   if raw_date == last_date:
     if (not is_close_only) and (not has_ohlc):
