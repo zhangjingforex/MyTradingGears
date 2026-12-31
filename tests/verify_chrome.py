@@ -1278,6 +1278,47 @@ def run_all(shots_dir=None):
             time.sleep(0.1)
         results["classical_chart_patterns"] = "PASS"
 
+        # 8e4. Default drawing timeframe visibility scoped to creation TF group (Hourly / Daily / Weekly / Monthly+)
+        tf_group_expectations = [
+            ("2D", ["1D", "2D", "3D", "4D"], "1D\u20134D"),
+            ("4H", ["1H", "2H", "3H", "4H", "6H", "8H", "12H"], "\u226412H"),
+            ("2W", ["1W", "2W", "3W"], "1W\u20133W"),
+            ("3M", ["1M", "2M", "3M", "4M", "6M", "1Y"], "\u22651M"),
+        ]
+        for tf_code, exp_tfs, exp_lbl in tf_group_expectations:
+            cdp.eval(f"document.querySelector('.tf-strip button[data-tf=\"{tf_code}\"]')?.click()")
+            wait_for(cdp, f"document.querySelector('.tf-strip button[data-tf=\"{tf_code}\"]')?.classList.contains('active') && !document.getElementById('stage-overlay')?.classList.contains('visible')", 15, f"Switch to {tf_code} for default drawing TF visibility test")
+            time.sleep(0.15)
+            cdp.eval("document.querySelector('#draw-rail button[data-tool=\"hline\"]')?.click()")
+            time.sleep(0.08)
+            r_tf = cdp.eval("(() => { const r = document.getElementById('chart').getBoundingClientRect(); return { x: Math.round(r.left + r.width * 0.45), y: Math.round(r.top + r.height * 0.35) }; })()")
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": r_tf["x"], "y": r_tf["y"], "button": "left", "clickCount": 1})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": r_tf["x"], "y": r_tf["y"], "button": "left", "clickCount": 1})
+            time.sleep(0.15)
+            d_tf_chk = cdp.eval("""(() => {
+              const list = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || [];
+              const last = list[list.length - 1];
+              return { tfs: last?.tfs, btn: document.getElementById('db-vis')?.textContent?.trim(), barVis: !document.getElementById('draw-bar')?.hidden };
+            })()""")
+            assert d_tf_chk == {"tfs": exp_tfs, "btn": exp_lbl, "barVis": True}, f"Default drawing TF visibility mismatch on {tf_code}: {d_tf_chk}"
+            if tf_code == "2D":
+                # Drawing created on 2D MUST stay visible on 1D/3D/4D and be hidden (deselected) on 1W, 1M, 4H!
+                cdp.eval("document.querySelector('.tf-strip button[data-tf=\"4D\"]')?.click()")
+                time.sleep(0.12)
+                assert cdp.eval("!document.getElementById('draw-bar')?.hidden"), "Drawing created on 2D should remain visible on 4D"
+                cdp.eval("document.querySelector('.tf-strip button[data-tf=\"1W\"]')?.click()")
+                time.sleep(0.12)
+                assert cdp.eval("document.getElementById('draw-bar')?.hidden === true"), "Drawing created on 2D should NOT be visible on 1W"
+                cdp.eval("document.querySelector('.tf-strip button[data-tf=\"2D\"]')?.click()")
+                time.sleep(0.12)
+            # Clean up drawing before next TF group
+            cdp.eval("document.getElementById('undo-btn')?.click()")
+            time.sleep(0.1)
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"1D\"]')?.click()")
+        wait_for(cdp, "document.querySelector('.tf-strip button[data-tf=\"1D\"]')?.classList.contains('active')", 15, "Return to 1D after default drawing TF visibility test")
+        time.sleep(0.15)
+        results["default_drawing_tf_group_vis"] = "PASS"
+
         # 8e2. MACD & Volume pane upper-right maximize / minimize window controls (Desktop)
         pane_base = cdp.eval("""(() => {
           const L = window.__mtgPaneLayout();
@@ -2744,11 +2785,11 @@ def run_all(shots_dir=None):
             time.sleep(0.15)
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim().includes('Horiz. Line'))?.click()")
             time.sleep(0.15)
-            # Place horizontal line via real CDP touch tap on chart -> #draw-bar appears with #db-vis ('All TF')
+            # Place horizontal line via real CDP touch tap on chart -> #draw-bar appears with default Daily group visibility ('1D–4D')
             cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 180, "y": 340, "id": 50}]})
             cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
             time.sleep(0.2)
-            assert cdp.eval("!document.getElementById('draw-bar')?.hidden && document.getElementById('db-vis')?.textContent?.trim() === 'All TF'"), "Android draw-bar or All TF button did not appear after placing drawing"
+            assert cdp.eval("!document.getElementById('draw-bar')?.hidden && document.getElementById('db-vis')?.textContent?.trim() === '1D\u20134D'"), "Android draw-bar or default 1D–4D visibility button did not appear after placing drawing on 1D"
 
             # Tap #db-vis via real CDP touch -> #db-vis-pop MUST open visibly on screen, unclipped, and hit-testable!
             vis_btn_pt = cdp.eval("(() => { const r = document.getElementById('db-vis').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")

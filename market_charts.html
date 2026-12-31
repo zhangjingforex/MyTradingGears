@@ -42950,6 +42950,13 @@ ZYN|PTL LTD (Class A)|Q</script>
     return DEFAULT_TIMEFRAME;
   }
 
+  function defaultDrawingTfsFor(tf = timeframe) {
+    const grp = typeof maGroupForTf === "function"
+      ? maGroupForTf(tf)
+      : (MA_TF_GROUPS.find((g) => g.tfs.includes(tf)) || MA_TF_GROUPS[1]);
+    return grp && Array.isArray(grp.tfs) ? grp.tfs.slice() : ["1D", "2D", "3D", "4D"];
+  }
+
   function isDrawingVisibleOn(d, tf = timeframe) {
     if (!d) return false;
     if (d.type === "note") return noteTimeframe(d) === tf;
@@ -47116,7 +47123,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       const pt = snapPoint(x, y);
       if (activeTool === "hline" || activeTool === "hray" || activeTool === "vline") {
         pushUndo();
-        const d = { id: newDrawId(), type: activeTool, p1: clonePt(pt), color: drawColor, width: drawWidth, style: drawStyle };
+        const d = { id: newDrawId(), type: activeTool, p1: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), color: drawColor, width: drawWidth, style: drawStyle };
         curDrawings().push(d); selectedDrawId = d.id;
         saveDrawings(); setActiveTool("select"); syncDrawBar(); scheduleDraw();
         return;
@@ -47144,7 +47151,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       if (activeTool === "text") {
         e.preventDefault();
-        const d = { id: newDrawId(), type: "text", p1: clonePt(pt), text: "", color: drawColor, width: drawWidth, style: "solid" };
+        const d = { id: newDrawId(), type: "text", p1: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), text: "", color: drawColor, width: drawWidth, style: "solid" };
         setActiveTool("select");
         requestAnimationFrame(() => openTextEditor(d, x, y));
         return;
@@ -47152,7 +47159,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       // 4-click tool: price target (top, left, right, break)
       if (activeTool === "ptarget") {
         if (!draftDraw) {
-          draftDraw = { id: newDrawId(), type: "ptarget", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: false };
+          draftDraw = { id: newDrawId(), type: "ptarget", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: false };
           scheduleDraw();
         } else if (draftDraw.step === 1) {
           draftDraw.p2 = clonePt(pt);
@@ -47182,6 +47189,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             draftDraw = {
               id: newDrawId(), type: activeTool,
               p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt),
+              tfs: defaultDrawingTfsFor(timeframe),
               step: 1, showTarget: true, extend: true,
               color: drawColor, width: drawWidth, style: drawStyle,
             };
@@ -47204,6 +47212,7 @@ ZYN|PTL LTD (Class A)|Q</script>
             draftDraw = {
               id: newDrawId(), type: activeTool,
               p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt),
+              tfs: defaultDrawingTfsFor(timeframe),
               step: 1, showTarget: true, extend: true,
               color: drawColor, width: drawWidth, style: drawStyle,
             };
@@ -47232,7 +47241,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       // 3-click tool: parallel channel
       if (activeTool === "channel") {
         if (!draftDraw) {
-          draftDraw = { id: newDrawId(), type: "channel", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: true, extendLeft: true, extendRight: true };
+          draftDraw = { id: newDrawId(), type: "channel", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: true, extendLeft: true, extendRight: true };
           scheduleDraw();
         } else if (draftDraw.step === 1) {
           draftDraw.p2 = clonePt(pt);
@@ -47250,7 +47259,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
       // 2-click tools: trend, ray, prange
       if (!draftDraw) {
-        draftDraw = { id: newDrawId(), type: activeTool, p1: clonePt(pt), p2: clonePt(pt), color: drawColor, width: drawWidth, style: drawStyle };
+        draftDraw = { id: newDrawId(), type: activeTool, p1: clonePt(pt), p2: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), color: drawColor, width: drawWidth, style: drawStyle };
         scheduleDraw();
       } else {
         draftDraw.p2 = clonePt(pt);
@@ -64348,7 +64357,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       const pTxt = fmtPriceFull(p);
       addItem(`Add horizontal line at ${pTxt}`, () => {
         pushUndo();
-        const d = { id: newDrawId(), type: "hline", p1: { ts: idxToTs(Math.max(0, hoverIdx || 0)), price: p }, color: drawColor, width: drawWidth, style: drawStyle };
+        const d = { id: newDrawId(), type: "hline", p1: { ts: idxToTs(Math.max(0, hoverIdx || 0)), price: p }, tfs: defaultDrawingTfsFor(timeframe), color: drawColor, width: drawWidth, style: drawStyle };
         curDrawings().push(d); selectedDrawId = d.id; saveDrawings(); syncDrawBar(); scheduleDraw();
       });
       if (!IS_EMBED && !replayBlind) {

@@ -64,6 +64,13 @@
     return DEFAULT_TIMEFRAME;
   }
 
+  function defaultDrawingTfsFor(tf = timeframe) {
+    const grp = typeof maGroupForTf === "function"
+      ? maGroupForTf(tf)
+      : (MA_TF_GROUPS.find((g) => g.tfs.includes(tf)) || MA_TF_GROUPS[1]);
+    return grp && Array.isArray(grp.tfs) ? grp.tfs.slice() : ["1D", "2D", "3D", "4D"];
+  }
+
   function isDrawingVisibleOn(d, tf = timeframe) {
     if (!d) return false;
     if (d.type === "note") return noteTimeframe(d) === tf;

@@ -368,7 +368,7 @@
       const pt = snapPoint(x, y);
       if (activeTool === "hline" || activeTool === "hray" || activeTool === "vline") {
         pushUndo();
-        const d = { id: newDrawId(), type: activeTool, p1: clonePt(pt), color: drawColor, width: drawWidth, style: drawStyle };
+        const d = { id: newDrawId(), type: activeTool, p1: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), color: drawColor, width: drawWidth, style: drawStyle };
         curDrawings().push(d); selectedDrawId = d.id;
         saveDrawings(); setActiveTool("select"); syncDrawBar(); scheduleDraw();
         return;
@@ -396,7 +396,7 @@
       }
       if (activeTool === "text") {
         e.preventDefault();
-        const d = { id: newDrawId(), type: "text", p1: clonePt(pt), text: "", color: drawColor, width: drawWidth, style: "solid" };
+        const d = { id: newDrawId(), type: "text", p1: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), text: "", color: drawColor, width: drawWidth, style: "solid" };
         setActiveTool("select");
         requestAnimationFrame(() => openTextEditor(d, x, y));
         return;
@@ -404,7 +404,7 @@
       // 4-click tool: price target (top, left, right, break)
       if (activeTool === "ptarget") {
         if (!draftDraw) {
-          draftDraw = { id: newDrawId(), type: "ptarget", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: false };
+          draftDraw = { id: newDrawId(), type: "ptarget", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: false };
           scheduleDraw();
         } else if (draftDraw.step === 1) {
           draftDraw.p2 = clonePt(pt);
@@ -434,6 +434,7 @@
             draftDraw = {
               id: newDrawId(), type: activeTool,
               p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt),
+              tfs: defaultDrawingTfsFor(timeframe),
               step: 1, showTarget: true, extend: true,
               color: drawColor, width: drawWidth, style: drawStyle,
             };
@@ -456,6 +457,7 @@
             draftDraw = {
               id: newDrawId(), type: activeTool,
               p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), p4: clonePt(pt),
+              tfs: defaultDrawingTfsFor(timeframe),
               step: 1, showTarget: true, extend: true,
               color: drawColor, width: drawWidth, style: drawStyle,
             };
@@ -484,7 +486,7 @@
       // 3-click tool: parallel channel
       if (activeTool === "channel") {
         if (!draftDraw) {
-          draftDraw = { id: newDrawId(), type: "channel", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: true, extendLeft: true, extendRight: true };
+          draftDraw = { id: newDrawId(), type: "channel", p1: clonePt(pt), p2: clonePt(pt), p3: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), step: 1, color: drawColor, width: drawWidth, style: drawStyle, extend: true, extendLeft: true, extendRight: true };
           scheduleDraw();
         } else if (draftDraw.step === 1) {
           draftDraw.p2 = clonePt(pt);
@@ -502,7 +504,7 @@
       }
       // 2-click tools: trend, ray, prange
       if (!draftDraw) {
-        draftDraw = { id: newDrawId(), type: activeTool, p1: clonePt(pt), p2: clonePt(pt), color: drawColor, width: drawWidth, style: drawStyle };
+        draftDraw = { id: newDrawId(), type: activeTool, p1: clonePt(pt), p2: clonePt(pt), tfs: defaultDrawingTfsFor(timeframe), color: drawColor, width: drawWidth, style: drawStyle };
         scheduleDraw();
       } else {
         draftDraw.p2 = clonePt(pt);

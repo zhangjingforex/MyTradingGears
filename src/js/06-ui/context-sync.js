@@ -53,7 +53,7 @@
       const pTxt = fmtPriceFull(p);
       addItem(`Add horizontal line at ${pTxt}`, () => {
         pushUndo();
-        const d = { id: newDrawId(), type: "hline", p1: { ts: idxToTs(Math.max(0, hoverIdx || 0)), price: p }, color: drawColor, width: drawWidth, style: drawStyle };
+        const d = { id: newDrawId(), type: "hline", p1: { ts: idxToTs(Math.max(0, hoverIdx || 0)), price: p }, tfs: defaultDrawingTfsFor(timeframe), color: drawColor, width: drawWidth, style: drawStyle };
         curDrawings().push(d); selectedDrawId = d.id; saveDrawings(); syncDrawBar(); scheduleDraw();
       });
       if (!IS_EMBED && !replayBlind) {
