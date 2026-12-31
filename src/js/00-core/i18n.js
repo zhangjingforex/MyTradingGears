@@ -581,7 +581,7 @@
     "Show measured-move target level (dotted line)": "显示等幅目标位（虚线）",
     "Hide measured-move target level": "隐藏等幅目标位",
     "Flip breakout target direction (Up / Down)": "翻转突破目标方向（向上 / 向下）",
-    "Extend dotted target level right to price axis": "将目标位虚线向右延伸至价格轴",
+    "Extend pattern lines & dotted target level right": "向右延伸形态线条与目标位虚线",
     "3 clicks \u00b7 dotted target": "3 次点击 · 虚线目标位",
     "4 clicks \u00b7 dotted target": "4 次点击 · 虚线目标位",
     "pole": "旗杆",

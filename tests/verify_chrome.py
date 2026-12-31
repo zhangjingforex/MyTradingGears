@@ -1027,10 +1027,13 @@ def run_all(shots_dir=None):
               return {{ d, geom: d ? window.__mtgPatternGeom(d.id) : null }};
             }})()""")
 
-        # 1) Falling Wedge (4 clicks, bullish upward target + pixel-verified dotted target line & right-axis pill)
+        # 1) Falling Wedge (4 clicks, bullish upward target + pixel-verified dotted target line, extended rails, NO interior fill & right-axis pill)
         fw = draw_pattern("fwedge", [(0.08, 0.25), (0.21, 0.34), (0.08, 0.38), (0.21, 0.38)], "#d92d20")
         assert fw["d"] and fw["geom"] and fw["geom"]["ready"] and fw["geom"]["dir"] == 1 and fw["geom"]["targetPrice"] > fw["geom"]["breakPrice"] and fw["geom"]["yTarget"] < fw["geom"]["yB"], (
             f"Falling Wedge geometry mismatch: {fw}"
+        )
+        assert fw["geom"]["railAExt"]["x2"] > fw["geom"]["plotW"] and fw["geom"]["railBExt"]["x2"] > fw["geom"]["plotW"], (
+            f"Falling Wedge rails did not extend right when Ext is enabled: {fw['geom']}"
         )
         fw_px = cdp.eval(f"""(() => {{
           const c = document.getElementById('chart');
@@ -1040,6 +1043,10 @@ def run_all(shots_dir=None):
           const isRed = (x, y) => {{
             const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
             return p[0] > 180 && p[1] < 85 && p[2] < 75;
+          }};
+          const isPureWhite = (x, y) => {{
+            const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
+            return p[0] === 255 && p[1] === 255 && p[2] === 255;
           }};
           const ty = Math.round({fw['geom']['yTarget']});
           const testXs = [Math.round(r.width * 0.42), Math.round(r.width * 0.60), Math.round(r.width * 0.78)];
@@ -1051,9 +1058,27 @@ def run_all(shots_dir=None):
             }}
             return hits >= 3 && gaps >= 3;
           }});
+          // Verify extended lower horizontal rail (y = 0.38h) draws solid red past p4 (x = 0.21w) at 0.35w & 0.55w!
+          const rbY = Math.round({fw['geom']['railB']['y2']});
+          const extRailOk = [Math.round(r.width * 0.35), Math.round(r.width * 0.55)].every(
+            cx => [-1, 0, 1].some(dy => isRed(cx, rbY + dy))
+          );
+          // Verify NO interior fill tint inside the wedge polygon (must find pure white #ffffff background pixels inside!)
+          const inLx = Math.round({fw['geom']['railA']['x1']} + 18);
+          const inRx = Math.round({fw['geom']['railA']['x2']} - 18);
+          const inTy = Math.round({fw['geom']['railA']['y2']} + 6);
+          const inBy = Math.round({fw['geom']['railB']['y2']} - 6);
+          let pureWhiteInside = 0;
+          for (let px = inLx; px <= inRx; px += 4) {{
+            for (let py = inTy; py <= inBy; py += 4) {{
+              if (isPureWhite(px, py)) pureWhiteInside++;
+            }}
+          }}
           const axisPill = isRed(Math.round(r.width - 28), ty - 5) || isRed(Math.round(r.width - 28), ty + 5);
           return {{
             dottedOk,
+            extRailOk,
+            pureWhiteInside,
             axisPill,
             tgtBtnVis: !document.getElementById('db-pat-tgt')?.hidden,
             tgtBtnAct: document.getElementById('db-pat-tgt')?.classList.contains('active'),
@@ -1061,10 +1086,10 @@ def run_all(shots_dir=None):
             extBtnAct: document.getElementById('db-ext')?.classList.contains('active'),
           }};
         }})()""")
-        assert fw_px["dottedOk"] and fw_px["axisPill"] and fw_px["tgtBtnVis"] and fw_px["tgtBtnAct"] and fw_px["dirBtnHidden"] and fw_px["extBtnAct"], (
-            f"Falling Wedge dotted target pixel/UI check failed: {fw_px}"
+        assert fw_px["dottedOk"] and fw_px["extRailOk"] and fw_px["pureWhiteInside"] >= 5 and fw_px["axisPill"] and fw_px["tgtBtnVis"] and fw_px["tgtBtnAct"] and fw_px["dirBtnHidden"] and fw_px["extBtnAct"], (
+            f"Falling Wedge dotted target / extended rail / unfilled pixel check failed: {fw_px}"
         )
-        # Toggle Target off -> on and Ext off -> on
+        # Toggle Target off -> on and Ext off -> on (verify rails ALSO retract when Ext is toggled off!)
         cdp.eval("document.getElementById('db-pat-tgt')?.click()")
         time.sleep(0.12)
         assert cdp.eval(f"window.__mtgPatternGeom({json.dumps(fw['d']['id'])})?.showTarget === false"), "Target toggle off failed"
@@ -1074,7 +1099,9 @@ def run_all(shots_dir=None):
         cdp.eval("document.getElementById('db-ext')?.click()")
         time.sleep(0.12)
         fw_no_ext = cdp.eval(f"window.__mtgPatternGeom({json.dumps(fw['d']['id'])})")
-        assert fw_no_ext["extRight"] is False and fw_no_ext["targetDotEx"] < fw_no_ext["xB"] + 80, f"Pattern Ext off failed: {fw_no_ext}"
+        assert fw_no_ext["extRight"] is False and fw_no_ext["targetDotEx"] < fw_no_ext["xB"] + 80 and abs(fw_no_ext["railAExt"]["x2"] - fw_no_ext["railA"]["x2"]) < 1 and abs(fw_no_ext["railBExt"]["x2"] - fw_no_ext["railB"]["x2"]) < 1, (
+            f"Pattern Ext off did not retract rails & target: {fw_no_ext}"
+        )
         cdp.eval("document.getElementById('db-ext')?.click()")
         time.sleep(0.12)
         # Drag breakout handle left slightly -> verify p5 updates & breakout anchor shifts
@@ -1095,23 +1122,23 @@ def run_all(shots_dir=None):
         }})()""")
         assert fw_drag["hasP5"] and fw_drag["geom"]["xB"] < fw["geom"]["xB"] - 8, f"Breakout handle drag failed: {fw_drag}"
 
-        # 2) Bullish Flag (4 clicks, green)
+        # 2) Bullish Flag (4 clicks, green; rails extend right)
         bf = draw_pattern("bflag", [(0.25, 0.44), (0.29, 0.28), (0.37, 0.31), (0.33, 0.35)], "#089981")
-        assert bf["geom"] and bf["geom"]["dir"] == 1 and bf["geom"]["targetPrice"] > bf["geom"]["breakPrice"], f"Bullish Flag mismatch: {bf}"
+        assert bf["geom"] and bf["geom"]["dir"] == 1 and bf["geom"]["targetPrice"] > bf["geom"]["breakPrice"] and bf["geom"]["railAExt"]["x2"] > bf["geom"]["plotW"] and bf["geom"]["railBExt"]["x2"] > bf["geom"]["plotW"], f"Bullish Flag mismatch: {bf}"
 
-        # 3) Bearish Pennant (4 clicks, pink)
+        # 3) Bearish Pennant (4 clicks, pink; rails extend right)
         sp = draw_pattern("spennant", [(0.41, 0.16), (0.45, 0.30), (0.46, 0.24), (0.53, 0.27)], "#db2777")
-        assert sp["geom"] and sp["geom"]["dir"] == -1 and sp["geom"]["targetPrice"] < sp["geom"]["breakPrice"], f"Bearish Pennant mismatch: {sp}"
+        assert sp["geom"] and sp["geom"]["dir"] == -1 and sp["geom"]["targetPrice"] < sp["geom"]["breakPrice"] and sp["geom"]["railAExt"]["x2"] > sp["geom"]["plotW"] and sp["geom"]["railBExt"]["x2"] > sp["geom"]["plotW"], f"Bearish Pennant mismatch: {sp}"
 
-        # 4) Ascending Triangle (3 clicks, amber; top locked horizontal)
+        # 4) Ascending Triangle (3 clicks, amber; top locked horizontal & both rails extend right)
         at = draw_pattern("atri", [(0.56, 0.28), (0.56, 0.39), (0.68, 0.34)], "#d97706")
-        assert at["d"] and at["geom"] and abs(at["d"]["p3"]["price"] - at["d"]["p1"]["price"]) < 1e-6 and at["geom"]["dir"] == 1 and at["geom"]["targetPrice"] > at["geom"]["breakPrice"], (
+        assert at["d"] and at["geom"] and abs(at["d"]["p3"]["price"] - at["d"]["p1"]["price"]) < 1e-6 and at["geom"]["dir"] == 1 and at["geom"]["targetPrice"] > at["geom"]["breakPrice"] and at["geom"]["railAExt"]["x2"] > at["geom"]["plotW"] and at["geom"]["railBExt"]["x2"] > at["geom"]["plotW"], (
             f"Ascending Triangle mismatch: {at}"
         )
 
-        # 5) Symmetrical Triangle (3 clicks, blue; bilateral flip Up -> Down + context menu items)
+        # 5) Symmetrical Triangle (3 clicks, blue; bilateral flip Up -> Down, both rails extend right + context menu items)
         st = draw_pattern("stri", [(0.71, 0.24), (0.71, 0.38), (0.83, 0.31)], "#0284c7")
-        assert st["geom"] and st["geom"]["dir"] == 1 and st["geom"]["targetPrice"] > st["geom"]["breakPrice"], f"Symmetrical Triangle default up mismatch: {st}"
+        assert st["geom"] and st["geom"]["dir"] == 1 and st["geom"]["targetPrice"] > st["geom"]["breakPrice"] and st["geom"]["railAExt"]["x2"] > st["geom"]["plotW"] and st["geom"]["railBExt"]["x2"] > st["geom"]["plotW"], f"Symmetrical Triangle default up mismatch: {st}"
         assert cdp.eval("document.getElementById('db-pat-dir')?.hidden === false"), "Expected #db-pat-dir visible for Symmetrical Triangle"
         cdp.eval("document.getElementById('db-pat-dir')?.click()")
         time.sleep(0.15)

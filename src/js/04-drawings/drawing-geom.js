@@ -284,7 +284,7 @@
       dbExtBtn.disabled = locked;
       dbExtBtn.title = t(
         d.type === "ptarget" ? "Extend neck & target level right"
-          : isPat ? "Extend dotted target level right to price axis"
+          : isPat ? "Extend pattern lines & dotted target level right"
           : "Extend line right"
       );
     }

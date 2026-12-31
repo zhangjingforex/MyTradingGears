@@ -187,6 +187,16 @@
     return scaleMode === "log" ? Math.max(1e-12, v) : v;
   }
 
+  function _patExtendRail(rail, plotW) {
+    if (!rail || !(plotW > 0)) return rail;
+    const dx = rail.x2 - rail.x1;
+    if (Math.abs(dx) <= 1e-4) return rail;
+    const ex = dx >= 0 ? plotW + 20 : -20;
+    if ((dx >= 0 && ex <= rail.x2) || (dx < 0 && ex >= rail.x2)) return rail;
+    const ey = rail.y1 + ((ex - rail.x1) / dx) * (rail.y2 - rail.y1);
+    return { x1: rail.x1, y1: rail.y1, x2: ex, y2: ey };
+  }
+
   function patternGeom(d, priceToY, idxToX, yToPrice, plotW) {
     const spec = patternSpec(d && d.type);
     if (!spec || !d || !d.p1) return null;
@@ -211,7 +221,6 @@
     let railA = null;      // { x1, y1, x2, y2 }
     let railB = null;      // { x1, y1, x2, y2 }
     let midLine = null;    // optional dashed channel midline for flags
-    let fillPoly = null;   // array of [x, y]
     let breakRail = null;  // { x1, y1, x2, y2 }
     let defaultBreakT = 1; // default parameter along breakRail (0..1)
     let measureLine = null;// { x, y1, y2 } vertical dashed height reference
@@ -230,7 +239,6 @@
         const lL = x3 <= x4 ? { x: x3, y: y3 } : { x: x4, y: y4 };
         const lR = x3 <= x4 ? { x: x4, y: y4 } : { x: x3, y: y3 };
         railB = { x1: lL.x, y1: lL.y, x2: lR.x, y2: lR.y };
-        fillPoly = [[uL.x, uL.y], [uR.x, uR.y], [lR.x, lR.y], [lL.x, lL.y]];
         // Evaluate vertical mouth height at overlap start (keeps dashed height cleanly inside both trendlines)
         const ovStart = Math.max(uL.x, lL.x);
         const ovEnd = Math.min(uR.x, lR.x);
@@ -261,7 +269,6 @@
         const yOnA = _patYOnLine(x2, y2, x3, y3, x4);
         flagOffY = y4 - yOnA;
         railB = { x1: x2, y1: y2 + flagOffY, x2: x3, y2: y3 + flagOffY };
-        fillPoly = [[x2, y2], [x3, y3], [x3, y3 + flagOffY], [x2, y2 + flagOffY]];
         if (Math.abs(flagOffY) > 6) {
           midLine = { x1: x2, y1: y2 + flagOffY * 0.5, x2: x3, y2: y3 + flagOffY * 0.5 };
         }
@@ -280,7 +287,6 @@
       if (step >= 3) {
         railA = { x1: x2, y1: y2, x2: x4, y2: y4 };
         railB = { x1: x3, y1: y3, x2: x4, y2: y4 };
-        fillPoly = [[x2, y2], [x3, y3], [x4, y4]];
         lockAnchor = { x: (x2 + x4) * 0.5, y: (y2 + y4) * 0.5 };
         const upperRail = y2 <= y3 ? railA : railB;
         const lowerRail = y2 <= y3 ? railB : railA;
@@ -298,7 +304,6 @@
       lockAnchor = { x: (horizStartX + apexX) * 0.5, y: y1 };
       if (step >= 2) {
         railB = { x1: x2, y1: y2, x2: apexX, y2: y1 };
-        fillPoly = [[horizStartX, y1], [apexX, y1], [x2, y2]];
         heightY = Math.abs(y2 - y1);
         measureLine = { x: x2, y1: y1, y2: y2 };
         breakRail = railA;
@@ -311,7 +316,6 @@
       if (step >= 2) {
         railA = { x1: x1, y1: y1, x2: x3, y2: y3 };
         railB = { x1: x2, y1: y2, x2: x3, y2: y3 };
-        fillPoly = [[x1, y1], [x3, y3], [x2, y2]];
         const ovStart = Math.max(Math.min(x1, x3), Math.min(x2, x3));
         const ovEnd = Math.min(Math.max(x1, x3), Math.max(x2, x3));
         const xMouth = ovStart <= ovEnd ? ovStart : Math.min(x1, x2);
@@ -326,6 +330,11 @@
         ready = true;
       }
     }
+
+    const railAExt = extRight ? _patExtendRail(railA, plotW) : railA;
+    const railBExt = extRight ? _patExtendRail(railB, plotW) : railB;
+    const midLineExt = extRight ? _patExtendRail(midLine, plotW) : midLine;
+    const breakRailExt = breakRail === railA ? railAExt : (breakRail === railB ? railBExt : breakRail);
 
     // Compute breakout anchor (xB, yB) & measured-move target projection
     let xB = NaN, yB = NaN, breakPrice = NaN;
@@ -345,12 +354,13 @@
         yB = breakRail.y1 + defaultBreakT * (breakRail.y2 - breakRail.y1);
       }
 
-      // Check if breakout sits past either endpoint of breakRail -> dotted breakout-line extension
-      const minBx = Math.min(breakRail.x1, breakRail.x2);
-      const maxBx = Math.max(breakRail.x1, breakRail.x2);
+      // Check if breakout sits past either endpoint of the rendered (possibly extended) breakout rail
+      const bSpan = breakRailExt || breakRail;
+      const minBx = Math.min(bSpan.x1, bSpan.x2);
+      const maxBx = Math.max(bSpan.x1, bSpan.x2);
       if (!bIsVert && (xB < minBx - 0.5 || xB > maxBx + 0.5)) {
-        const near1 = Math.abs(xB - breakRail.x1) <= Math.abs(xB - breakRail.x2);
-        breakGuide = { x1: near1 ? breakRail.x1 : breakRail.x2, y1: near1 ? breakRail.y1 : breakRail.y2, x2: xB, y2: yB };
+        const near1 = Math.abs(xB - bSpan.x1) <= Math.abs(xB - bSpan.x2);
+        breakGuide = { x1: near1 ? bSpan.x1 : bSpan.x2, y1: near1 ? bSpan.y1 : bSpan.y2, x2: xB, y2: yB };
       }
 
       yTarget = dir > 0 ? (yB - heightY) : (yB + heightY);
@@ -365,7 +375,7 @@
     return {
       spec, step, dir, showTarget, extRight, ready,
       x1, y1, x2, y2, x3, y3, x4, y4, flagOffY,
-      pole, railA, railB, midLine, fillPoly, breakRail,
+      pole, railA, railB, midLine, railAExt, railBExt, midLineExt, breakRail,
       measureLine, heightY,
       xB, yB, breakPrice, yTarget, targetPrice,
       breakGuide, targetDotSx, targetDotEx,
@@ -548,10 +558,13 @@
     const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
     if (!g) return null;
     const tol = 7;
+    const rA = g.railAExt || g.railA;
+    const rB = g.railBExt || g.railB;
+    const mL = g.midLineExt || g.midLine;
     if (g.pole && distToSeg(mx, my, g.pole.x1, g.pole.y1, g.pole.x2, g.pole.y2) <= tol) return { kind: "body" };
-    if (g.railA && distToSeg(mx, my, g.railA.x1, g.railA.y1, g.railA.x2, g.railA.y2) <= tol) return { kind: "body" };
-    if (g.railB && distToSeg(mx, my, g.railB.x1, g.railB.y1, g.railB.x2, g.railB.y2) <= tol) return { kind: "body" };
-    if (g.midLine && distToSeg(mx, my, g.midLine.x1, g.midLine.y1, g.midLine.x2, g.midLine.y2) <= tol) return { kind: "body" };
+    if (rA && distToSeg(mx, my, rA.x1, rA.y1, rA.x2, rA.y2) <= tol) return { kind: "body" };
+    if (rB && distToSeg(mx, my, rB.x1, rB.y1, rB.x2, rB.y2) <= tol) return { kind: "body" };
+    if (mL && distToSeg(mx, my, mL.x1, mL.y1, mL.x2, mL.y2) <= tol) return { kind: "body" };
     if (g.breakGuide && distToSeg(mx, my, g.breakGuide.x1, g.breakGuide.y1, g.breakGuide.x2, g.breakGuide.y2) <= tol) return { kind: "body" };
     if (g.ready && g.showTarget && g.heightY >= 1) {
       if (g.measureLine && !g.pole && distToSeg(mx, my, g.measureLine.x, g.measureLine.y1, g.measureLine.x, g.measureLine.y2) <= tol) return { kind: "body" };
@@ -573,20 +586,7 @@
     const col = d.color || "#0284c7";
     const lw = d.width || 1.5;
 
-    // 1. Subtle translucent fill inside pattern body
-    if (g.fillPoly && g.fillPoly.length >= 3) {
-      ctx.save();
-      ctx.setLineDash([]);
-      ctx.fillStyle = hexAlpha(col, 0.08);
-      ctx.beginPath();
-      ctx.moveTo(g.fillPoly[0][0], g.fillPoly[0][1]);
-      for (let i = 1; i < g.fillPoly.length; i++) ctx.lineTo(g.fillPoly[i][0], g.fillPoly[i][1]);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 2. Draft connector guides on early clicks
+    // 1. Draft connector guides on early clicks (unfilled wireframe patterns)
     if (!g.ready) {
       ctx.save();
       ctx.strokeStyle = hexAlpha(col, 0.45);
@@ -604,7 +604,7 @@
       ctx.restore();
     }
 
-    // 3. Flagpole (flags & pennants)
+    // 2. Flagpole (flags & pennants)
     if (g.pole) {
       ctx.save();
       ctx.setLineDash([]);
@@ -617,21 +617,24 @@
       ctx.restore();
     }
 
-    // 4. Primary boundary trendlines
+    // 3. Primary boundary trendlines (extended right when d.extend !== false)
+    const rA = g.railAExt || g.railA;
+    const rB = g.railBExt || g.railB;
     ctx.beginPath();
-    if (g.railA) { ctx.moveTo(g.railA.x1, g.railA.y1); ctx.lineTo(g.railA.x2, g.railA.y2); }
-    if (g.railB) { ctx.moveTo(g.railB.x1, g.railB.y1); ctx.lineTo(g.railB.x2, g.railB.y2); }
+    if (rA) { ctx.moveTo(rA.x1, rA.y1); ctx.lineTo(rA.x2, rA.y2); }
+    if (rB) { ctx.moveTo(rB.x1, rB.y1); ctx.lineTo(rB.x2, rB.y2); }
     ctx.stroke();
 
-    // 5. Subtle channel midline for flags
-    if (g.midLine) {
+    // 4. Subtle channel midline for flags (extended right when d.extend !== false)
+    const mL = g.midLineExt || g.midLine;
+    if (mL) {
       ctx.save();
       ctx.strokeStyle = hexAlpha(col, 0.55);
       ctx.lineWidth = Math.max(1, lw * 0.75);
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(g.midLine.x1, g.midLine.y1);
-      ctx.lineTo(g.midLine.x2, g.midLine.y2);
+      ctx.moveTo(mL.x1, mL.y1);
+      ctx.lineTo(mL.x2, mL.y2);
       ctx.stroke();
       ctx.restore();
     }
@@ -801,5 +804,10 @@
       targetPrice: g.targetPrice,
       targetDotSx: g.targetDotSx,
       targetDotEx: g.targetDotEx,
+      railA: g.railA,
+      railB: g.railB,
+      railAExt: g.railAExt,
+      railBExt: g.railBExt,
+      plotW: lastDrawCtx.L.plotW,
     };
   };
