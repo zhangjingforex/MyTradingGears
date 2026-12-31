@@ -62,6 +62,7 @@
     if (typeof syncSymbolInfoLangUi === "function") syncSymbolInfoLangUi();
     lastHintText = "";
     if (typeof syncAndroidLangUi === "function") syncAndroidLangUi();
+    if (typeof arrangePop !== "undefined" && arrangePop && !arrangePop.hidden && typeof renderArrangeToolbarList === "function") renderArrangeToolbarList();
     scheduleHeaderOverflow(true);
     scheduleDraw(true);
   };

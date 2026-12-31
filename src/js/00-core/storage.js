@@ -350,7 +350,7 @@
       }
     }
   }
-  const LOCAL_FALLBACK_KEYS = new Set(["tv.theme", "tv.lang"]);
+  const LOCAL_FALLBACK_KEYS = new Set(["tv.theme", "tv.lang", "tv.toolbarOrder"]);
 
   function flushServerQueueBeacon() {
     if (!serverSyncEnabled) return;

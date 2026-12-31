@@ -15,11 +15,129 @@
   const moreWrap = document.getElementById("more-wrap");
   const moreBtn = document.getElementById("more-btn");
   const morePop = document.getElementById("more-pop");
+  const morePopFooter = document.getElementById("more-pop-footer");
+  const moreArrangeBtn = document.getElementById("more-arrange-btn");
+  const arrangePop = document.getElementById("arrange-pop");
+  const arrangeListEl = document.getElementById("arrange-list");
+  const arrangeResetBtn = document.getElementById("arrange-reset-btn");
+  const arrangeCloseBtn = document.getElementById("arrange-close-btn");
   const ctrlItemsOrdered = ctrlBarEl ? Array.from(ctrlBarEl.querySelectorAll(":scope > .ctrl-item")) : [];
+  const DEFAULT_CTRL_ORDER = ctrlItemsOrdered.map((el) => el.dataset.ctrlId).filter(Boolean);
+  const CTRL_ITEM_BY_ID = new Map(ctrlItemsOrdered.map((el) => [el.dataset.ctrlId, el]));
+  const CTRL_DISPLAY_LABELS = {
+    proj: "Projected Candles",
+    corr: "Correlation",
+    replay: "Bar Replay",
+    ma: "MA / MACD",
+    trades: "Trading History",
+    cmp: "Compare / Overlay",
+    vol: "Volatility Chart",
+    scan: "Signal Screener",
+    fx: "Indicators (Fx)",
+    panel: "Watchlist",
+    notes: "Notes",
+    sig: "Strategy Signals",
+    layout: "Chart Layout",
+    snap: "Save Snapshot",
+    state: "Data & Backup",
+    fs: "Fullscreen",
+    guide: "User Guide",
+    theme: "Theme",
+    lang: "Language",
+  };
   const ctrlBarWidthCache = new WeakMap();
   const dockedPops = new Map();
   let lastHeaderOverflowKey = null;
   let headerOverflowRaf = 0;
+
+  function normalizeToolbarOrder(raw) {
+    if (!Array.isArray(raw) || !raw.length) return DEFAULT_CTRL_ORDER.slice();
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < raw.length; i++) {
+      const id = typeof raw[i] === "string" ? raw[i].trim() : "";
+      if (id && CTRL_ITEM_BY_ID.has(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    for (let i = 0; i < DEFAULT_CTRL_ORDER.length; i++) {
+      const id = DEFAULT_CTRL_ORDER[i];
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
+  function currentToolbarOrderIds() {
+    return ctrlItemsOrdered.map((el) => el.dataset.ctrlId).filter(Boolean);
+  }
+
+  function isDefaultToolbarOrder() {
+    if (ctrlItemsOrdered.length !== DEFAULT_CTRL_ORDER.length) return false;
+    for (let i = 0; i < DEFAULT_CTRL_ORDER.length; i++) {
+      if (ctrlItemsOrdered[i].dataset.ctrlId !== DEFAULT_CTRL_ORDER[i]) return false;
+    }
+    return true;
+  }
+
+  function applyToolbarOrder(rawOrder, persist = false) {
+    if (!ctrlItemsOrdered.length) return;
+    const norm = normalizeToolbarOrder(rawOrder);
+    ctrlItemsOrdered.length = 0;
+    for (let i = 0; i < norm.length; i++) {
+      const el = CTRL_ITEM_BY_ID.get(norm[i]);
+      if (el) ctrlItemsOrdered.push(el);
+    }
+    lastHeaderOverflowKey = null;
+    if (persist) {
+      lsSet("tv.toolbarOrder", norm);
+    }
+    layoutHeaderOverflow(true);
+    if (arrangePop && !arrangePop.hidden) renderArrangeToolbarList();
+  }
+
+  function reloadToolbarOrderFromStorage() {
+    applyToolbarOrder(lsGet("tv.toolbarOrder", null), false);
+  }
+
+  function moveToolbarItem(srcId, dstId, placeAfter = false) {
+    const ids = currentToolbarOrderIds();
+    const fromIdx = ids.indexOf(srcId);
+    const targetIdx = ids.indexOf(dstId);
+    if (fromIdx < 0 || targetIdx < 0 || srcId === dstId) return false;
+    ids.splice(fromIdx, 1);
+    let insIdx = ids.indexOf(dstId);
+    if (insIdx < 0) return false;
+    if (placeAfter) insIdx += 1;
+    ids.splice(insIdx, 0, srcId);
+    applyToolbarOrder(ids, true);
+    return true;
+  }
+
+  function moveToolbarItemByDelta(id, delta) {
+    const ids = currentToolbarOrderIds();
+    const idx = ids.indexOf(id);
+    if (idx < 0) return false;
+    const nextIdx = Math.max(0, Math.min(ids.length - 1, idx + delta));
+    if (nextIdx === idx) return false;
+    ids.splice(idx, 1);
+    ids.splice(nextIdx, 0, id);
+    applyToolbarOrder(ids, true);
+    return true;
+  }
+
+  function moveToolbarItemToFront(id) {
+    const ids = currentToolbarOrderIds();
+    const idx = ids.indexOf(id);
+    if (idx <= 0) return false;
+    ids.splice(idx, 1);
+    ids.unshift(id);
+    applyToolbarOrder(ids, true);
+    return true;
+  }
 
   function undockPopovers(except = null) {
     for (const [pop, origParent] of Array.from(dockedPops.entries())) {
@@ -58,7 +176,7 @@
     if (needMeasure) {
       undockPopovers();
       for (const el of ctrlItemsOrdered) {
-        if (el.parentNode !== ctrlBarEl) ctrlBarEl.insertBefore(el, moreWrap);
+        ctrlBarEl.insertBefore(el, moreWrap);
       }
       for (const el of activeItems) {
         const w = Math.ceil(el.getBoundingClientRect().width);
@@ -104,7 +222,8 @@
       }
     }
 
-    const overflowKey = `${isSplit ? 1 : 0}:${isEmbed ? 1 : 0}:${keepCount}/${activeItems.length}`;
+    const orderSig = activeItems.map((el) => el.dataset.ctrlId || "").join(",");
+    const overflowKey = `${isSplit ? 1 : 0}:${isEmbed ? 1 : 0}:${keepCount}/${activeItems.length}:${orderSig}`;
     if (overflowKey === lastHeaderOverflowKey) {
       syncMoreBtnIndicator();
       return;
@@ -115,13 +234,14 @@
     undockPopovers();
     for (const el of ctrlItemsOrdered) {
       if (overflowSet.has(el)) {
-        morePop.appendChild(el);
-      } else if (el.parentNode !== ctrlBarEl) {
+        morePop.insertBefore(el, morePopFooter || null);
+      } else {
         ctrlBarEl.insertBefore(el, moreWrap);
       }
     }
     const overflowCnt = overflowSet.size;
     moreWrap.hidden = overflowCnt === 0;
+    if (morePopFooter) morePopFooter.hidden = isEmbed || isSplit;
     if (overflowCnt === 0) {
       morePop.hidden = true;
       if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
@@ -129,6 +249,7 @@
       moreBtn.title = t(`More tools (${overflowCnt})`);
     }
     syncMoreBtnIndicator();
+    if (arrangePop && !arrangePop.hidden) renderArrangeToolbarList();
   }
 
   function scheduleHeaderOverflow(forceRemeasure = false) {
@@ -144,7 +265,100 @@
     });
   }
 
-  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, morePop];
+  function buildArrangeIconEl(ctrlEl, id) {
+    const wrap = document.createElement("span");
+    wrap.className = "arrange-ico";
+    wrap.setAttribute("aria-hidden", "true");
+    const svg = ctrlEl ? ctrlEl.querySelector("svg") : null;
+    if (svg) {
+      const clone = svg.cloneNode(true);
+      clone.removeAttribute("id");
+      wrap.appendChild(clone);
+    } else if (id === "ma") {
+      wrap.textContent = "MA";
+    } else if (id === "lang") {
+      wrap.textContent = isZh() ? "\u4e2d" : "EN";
+    } else if (id === "sig") {
+      wrap.textContent = "S";
+    } else {
+      wrap.textContent = "\u2022";
+    }
+    return wrap;
+  }
+
+  function renderArrangeToolbarList() {
+    if (!arrangeListEl) return;
+    const isSplit = document.body.classList.contains("split-mode");
+    const isEmbed = document.body.classList.contains("embed");
+    const visibleItems = ctrlItemsOrdered.filter((el) => {
+      if (isSplit && el.classList.contains("hide-split")) return false;
+      if (isEmbed && (el.classList.contains("hide-embed") || el.id === "sig-select")) return false;
+      return true;
+    });
+    if (arrangeResetBtn) {
+      arrangeResetBtn.disabled = isDefaultToolbarOrder();
+      arrangeResetBtn.textContent = t("Reset");
+    }
+    arrangeListEl.textContent = "";
+    for (let i = 0; i < visibleItems.length; i++) {
+      const ctrlEl = visibleItems[i];
+      const id = ctrlEl.dataset.ctrlId;
+      const onBar = ctrlEl.parentNode === ctrlBarEl;
+      const row = document.createElement("div");
+      row.className = "arrange-row";
+      row.dataset.ctrlId = id;
+
+      const grip = document.createElement("span");
+      grip.className = "arrange-grip";
+      grip.textContent = "\u22ee\u22ee";
+      grip.setAttribute("aria-hidden", "true");
+
+      const ico = buildArrangeIconEl(ctrlEl, id);
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "arrange-name";
+      nameEl.textContent = t(CTRL_DISPLAY_LABELS[id] || id);
+
+      const pill = document.createElement("span");
+      pill.className = "arrange-pill" + (onBar ? " on-bar" : "");
+      pill.textContent = t(onBar ? "On bar" : "In \u22ef");
+
+      const btns = document.createElement("span");
+      btns.className = "arrange-btns";
+      const mkBtn = (txt, title, disabled, onClick) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "arrange-mv";
+        b.textContent = txt;
+        b.title = t(title);
+        b.setAttribute("aria-label", t(title));
+        b.disabled = Boolean(disabled);
+        b.addEventListener("pointerdown", (e) => e.stopPropagation());
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          onClick();
+        });
+        return b;
+      };
+      btns.append(
+        mkBtn("\u2912", "Move to front", i === 0, () => moveToolbarItemToFront(id)),
+        mkBtn("\u2191", "Move up", i === 0, () => moveToolbarItemByDelta(id, -1)),
+        mkBtn("\u2193", "Move down", i === visibleItems.length - 1, () => moveToolbarItemByDelta(id, 1))
+      );
+
+      row.append(grip, ico, nameEl, pill, btns);
+      arrangeListEl.appendChild(row);
+    }
+  }
+
+  function openArrangeToolbarPop() {
+    if (!arrangePop || IS_EMBED || (typeof isAndroidApp === "function" && isAndroidApp())) return;
+    closeAllPopovers(arrangePop);
+    renderArrangeToolbarList();
+    arrangePop.hidden = false;
+  }
+
+  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, morePop, arrangePop];
   function closeAllPopovers(except = null) {
     const visWasOpen = dbVisPop && !dbVisPop.hidden && except !== dbVisPop;
     for (const p of allPops) {
@@ -179,6 +393,11 @@
     morePop.addEventListener("click", (e) => {
       const btn = e.target.closest("button");
       if (!btn) return;
+      if (btn === moreArrangeBtn) {
+        e.stopPropagation();
+        openArrangeToolbarPop();
+        return;
+      }
       if (btn === cmpBtn || btn === fxBtn || btn === layoutBtn || btn === stateBtn || btn === maCfgBtn || btn === projCfgBtn) return;
       morePop.hidden = true;
       moreBtn.setAttribute("aria-expanded", "false");
@@ -190,6 +409,164 @@
       }
     });
   }
+  if (arrangePop) {
+    arrangePop.addEventListener("click", (e) => e.stopPropagation());
+    if (arrangeCloseBtn) arrangeCloseBtn.addEventListener("click", () => { arrangePop.hidden = true; });
+    if (arrangeResetBtn) {
+      arrangeResetBtn.addEventListener("click", () => {
+        applyToolbarOrder(DEFAULT_CTRL_ORDER, true);
+        showToast("Toolbar order reset to default");
+      });
+    }
+  }
+
+  // Direct pointer drag-and-drop reordering on #ctrl-bar (horizontal), #more-pop (vertical), and #arrange-list (vertical)
+  let ctrlDragSuppressClickUntil = 0;
+  let ctrlDragSuppressEl = null;
+  function attachToolbarDrag(containerEl, itemSelector, horizontal) {
+    if (!containerEl) return;
+    let st = null;
+    const clearDropIndicators = () => {
+      containerEl.querySelectorAll(".ctrl-drop-before, .ctrl-drop-after, .drop-before, .drop-after").forEach((el) => {
+        el.classList.remove("ctrl-drop-before", "ctrl-drop-after", "drop-before", "drop-after");
+      });
+    };
+    const beforeCls = horizontal || containerEl === morePop ? "ctrl-drop-before" : "drop-before";
+    const afterCls = horizontal || containerEl === morePop ? "ctrl-drop-after" : "drop-after";
+    const dragCls = containerEl === arrangeListEl ? "dragging" : "ctrl-dragging";
+
+    const cleanup = () => {
+      if (!st) return;
+      st.itemEl.classList.remove(dragCls);
+      clearDropIndicators();
+      document.body.classList.remove("ctrl-reordering");
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      st = null;
+    };
+
+    const onMove = (e) => {
+      if (!st || e.pointerId !== st.pointerId) return;
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      if (!st.active) {
+        if (Math.hypot(dx, dy) < 6) return;
+        st.active = true;
+        st.itemEl.classList.add(dragCls);
+        document.body.classList.add("ctrl-reordering");
+        if (containerEl === ctrlBarEl) closeAllPopovers();
+      }
+      e.preventDefault();
+      clearDropIndicators();
+      const siblings = Array.from(containerEl.querySelectorAll(`:scope > ${itemSelector}`)).filter((el) => {
+        if (el === st.itemEl) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (!siblings.length) { st.targetId = null; return; }
+      let bestEl = null;
+      let bestAfter = false;
+      let bestDist = Infinity;
+      for (let i = 0; i < siblings.length; i++) {
+        const el = siblings[i];
+        const r = el.getBoundingClientRect();
+        const mid = horizontal ? (r.left + r.width / 2) : (r.top + r.height / 2);
+        const pos = horizontal ? e.clientX : e.clientY;
+        const dist = Math.abs(pos - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestEl = el;
+          bestAfter = pos > mid;
+        }
+      }
+      if (bestEl && bestEl.dataset.ctrlId) {
+        st.targetId = bestEl.dataset.ctrlId;
+        st.placeAfter = bestAfter;
+        bestEl.classList.add(bestAfter ? afterCls : beforeCls);
+      } else {
+        st.targetId = null;
+      }
+    };
+
+    const onUp = (e) => {
+      if (!st || e.pointerId !== st.pointerId) return;
+      const wasActive = st.active;
+      const dragItemEl = st.itemEl;
+      const srcId = st.srcId;
+      const targetId = st.targetId;
+      const placeAfter = st.placeAfter;
+      cleanup();
+      if (wasActive) {
+        ctrlDragSuppressClickUntil = performance.now() + 350;
+        ctrlDragSuppressEl = dragItemEl;
+        if (srcId && targetId && srcId !== targetId) {
+          moveToolbarItem(srcId, targetId, placeAfter);
+        }
+      }
+    };
+
+    const onCancel = (e) => {
+      if (!st || e.pointerId !== st.pointerId) return;
+      cleanup();
+    };
+
+    containerEl.addEventListener("pointerdown", (e) => {
+      ctrlDragSuppressClickUntil = 0;
+      ctrlDragSuppressEl = null;
+      if (e.button !== 0 || IS_EMBED || (typeof isAndroidApp === "function" && isAndroidApp())) return;
+      if (containerEl === ctrlBarEl && e.target.closest(".pop-menu")) return;
+      if (containerEl === morePop && e.target.closest("#more-pop-footer")) return;
+      if (e.target.closest("select, input, textarea")) return;
+      const itemEl = e.target.closest(itemSelector);
+      if (!itemEl || itemEl.parentNode !== containerEl || !itemEl.dataset.ctrlId) return;
+      st = {
+        pointerId: e.pointerId,
+        itemEl,
+        srcId: itemEl.dataset.ctrlId,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+        targetId: null,
+        placeAfter: false,
+      };
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onUp, true);
+      window.addEventListener("pointercancel", onCancel, true);
+    });
+
+    containerEl.addEventListener("click", (e) => {
+      if (ctrlDragSuppressEl && performance.now() < ctrlDragSuppressClickUntil && ctrlDragSuppressEl.contains(e.target)) {
+        ctrlDragSuppressEl = null;
+        ctrlDragSuppressClickUntil = 0;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
+
+  attachToolbarDrag(ctrlBarEl, ".ctrl-item", true);
+  attachToolbarDrag(morePop, ".ctrl-item", false);
+  attachToolbarDrag(arrangeListEl, ".arrange-row", false);
+
+  if (ctrlBarEl) {
+    ctrlBarEl.addEventListener("contextmenu", (e) => {
+      if (IS_EMBED || (typeof isAndroidApp === "function" && isAndroidApp())) return;
+      if (e.target.closest(".pop-menu")) return;
+      if (!e.target.closest(".ctrl-item, #more-btn")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openArrangeToolbarPop();
+    });
+  }
+
+  window.__mtgToolbarOrder = () => ({
+    order: currentToolbarOrderIds(),
+    onBar: ctrlBarEl ? Array.from(ctrlBarEl.querySelectorAll(":scope > .ctrl-item")).map((el) => el.dataset.ctrlId) : [],
+    inMore: morePop ? Array.from(morePop.querySelectorAll(":scope > .ctrl-item")).map((el) => el.dataset.ctrlId) : [],
+    isCustom: !isDefaultToolbarOrder(),
+  });
+
   if (typeof ResizeObserver !== "undefined" && headerTopEl) {
     const hdrRo = new ResizeObserver(() => scheduleHeaderOverflow(false));
     hdrRo.observe(headerTopEl);
@@ -197,10 +574,10 @@
     if (liveBtn) hdrRo.observe(liveBtn);
   }
   window.addEventListener("resize", () => scheduleHeaderOverflow(false));
-  layoutHeaderOverflow(true);
+  applyToolbarOrder(lsGet("tv.toolbarOrder", null), false);
 
   document.addEventListener("pointerdown", (e) => {
-    if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop")) closeAllPopovers();
+    if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop") && !e.target.closest("#arrange-pop")) closeAllPopovers();
     if (openNoteId && !e.target.closest("#note-pop") && !e.target.closest("#draw-bar") && !e.target.closest("#db-vis-pop") && !e.target.closest("#chart") && !e.target.closest("#nl-confirm-modal")) {
       closeNotePopover(true);
     }

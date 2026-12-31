@@ -4211,6 +4211,75 @@ def run_all(shots_dir=None):
             cdp.eval("document.getElementById('state-gh-disconnect')?.click()")
             wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === false", 10, "Desktop disconnect GitHub Repo Sync")
             results["option_a_github_sync"] = "PASS"
+
+            # 8u. Top-right toolbar icon reordering (direct drag-and-drop, Arrange Toolbar popover, persistence & reset)
+            tb_init = cdp.eval("window.__mtgToolbarOrder()")
+            assert tb_init["order"][0] == "proj" and not tb_init["isCustom"] and len(tb_init["inMore"]) >= 1, f"Unexpected initial toolbar state: {tb_init}"
+            # 1) Direct drag-and-drop on #ctrl-bar: drag 'replay' before 'proj' without triggering Bar Replay click
+            cdp.eval("""(() => {
+              const src = document.querySelector('#ctrl-bar > [data-ctrl-id="replay"]');
+              const dst = document.querySelector('#ctrl-bar > [data-ctrl-id="proj"]');
+              const sr = src.getBoundingClientRect();
+              const dr = dst.getBoundingClientRect();
+              const sx = sr.left + sr.width / 2, sy = sr.top + sr.height / 2;
+              const dx = dr.left + 4, dy = dr.top + dr.height / 2;
+              src.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 31, clientX: sx, clientY: sy }));
+              window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, button: 0, pointerId: 31, clientX: sx - 12, clientY: sy }));
+              window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, button: 0, pointerId: 31, clientX: dx, clientY: dy }));
+              window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, button: 0, pointerId: 31, clientX: dx, clientY: dy }));
+            })()""")
+            time.sleep(0.15)
+            tb_drag = cdp.eval("({ tb: window.__mtgToolbarOrder(), replayActive: document.getElementById('replay-btn')?.classList.contains('active') })")
+            assert tb_drag["tb"]["order"][0] == "replay" and tb_drag["tb"]["onBar"][0] == "replay" and tb_drag["tb"]["isCustom"] and not tb_drag["replayActive"], f"Direct toolbar drag failed: {tb_drag}"
+
+            # 2) Open More menu -> Arrange Toolbar... -> pin an overflowed item ('theme') to front -> verify it moves onto the bar!
+            cdp.eval("document.getElementById('more-btn')?.click()")
+            time.sleep(0.15)
+            cdp.eval("document.getElementById('more-arrange-btn')?.click()")
+            time.sleep(0.2)
+            assert cdp.eval("document.getElementById('arrange-pop')?.hidden === false && document.querySelectorAll('#arrange-list .arrange-row').length >= 15"), "Arrange Toolbar popover failed to open"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "35_arrange_toolbar_pop.png")
+            cdp.eval("document.querySelector('#arrange-list .arrange-row[data-ctrl-id=\"theme\"] .arrange-mv')?.click()")
+            time.sleep(0.2)
+            tb_pin = cdp.eval("window.__mtgToolbarOrder()")
+            assert tb_pin["order"][0] == "theme" and tb_pin["onBar"][0] == "theme" and "theme" not in tb_pin["inMore"], f"Pinning overflowed icon to front failed: {tb_pin}"
+
+            # 3) Full page reload -> custom toolbar order persists via server user_state.json & localStorage!
+            time.sleep(0.35)
+            cdp.call("Page.navigate", {"url": "about:blank"})
+            time.sleep(0.1)
+            cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#BTC-USD"})
+            wait_for(cdp, "typeof window.__mtgToolbarOrder === 'function' && document.getElementById('readout')?.innerText.includes('Vol')", 25, "Toolbar order persisted across reload")
+            tb_reloaded = cdp.eval("window.__mtgToolbarOrder()")
+            assert tb_reloaded["order"][:2] == ["theme", "replay"] and tb_reloaded["onBar"][0] == "theme", f"Reloaded toolbar order mismatch: {tb_reloaded}"
+            # Also verify LOCAL_FALLBACK_KEYS persistence if server user_state.json lacks tv.toolbarOrder (e.g. un-restarted server)
+            idx_state_obj = json.loads(idx_state.read_text(encoding="utf-8"))
+            assert idx_state_obj["state"]["tv.toolbarOrder"][:2] == ["theme", "replay"], f"Server user_state.json did not persist tv.toolbarOrder: {idx_state_obj['state'].get('tv.toolbarOrder')}"
+            del idx_state_obj["state"]["tv.toolbarOrder"]
+            idx_state.write_text(json.dumps(idx_state_obj), encoding="utf-8")
+            cdp.call("Page.navigate", {"url": "about:blank"})
+            time.sleep(0.1)
+            cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#BTC-USD"})
+            wait_for(cdp, "typeof window.__mtgToolbarOrder === 'function' && document.getElementById('readout')?.innerText.includes('Vol')", 25, "Toolbar order preserved via LOCAL_FALLBACK_KEYS")
+            tb_fallback = cdp.eval("window.__mtgToolbarOrder()")
+            assert tb_fallback["order"][:2] == ["theme", "replay"] and tb_fallback["onBar"][0] == "theme", f"LOCAL_FALLBACK_KEYS toolbar order mismatch: {tb_fallback}"
+            time.sleep(0.4)
+            assert json.loads(idx_state.read_text(encoding="utf-8"))["state"]["tv.toolbarOrder"][:2] == ["theme", "replay"], "LOCAL_FALLBACK_KEYS did not backfill tv.toolbarOrder to server"
+
+            # 4) Right-click on toolbar opens Arrange Toolbar directly -> Reset restores default order
+            cdp.eval("""(() => {
+              const el = document.querySelector('#ctrl-bar > [data-ctrl-id="theme"]');
+              el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+            })()""")
+            time.sleep(0.15)
+            assert cdp.eval("document.getElementById('arrange-pop')?.hidden === false"), "Right-click on toolbar did not open Arrange Toolbar popover"
+            cdp.eval("document.getElementById('arrange-reset-btn')?.click()")
+            time.sleep(0.2)
+            tb_reset = cdp.eval("window.__mtgToolbarOrder()")
+            assert tb_reset["order"][0] == "proj" and not tb_reset["isCustom"], f"Toolbar reset failed: {tb_reset}"
+            cdp.eval("document.getElementById('arrange-close-btn')?.click()")
+            results["toolbar_reorder"] = "PASS"
         finally:
             idx_httpd.shutdown()
             idx_httpd.server_close()

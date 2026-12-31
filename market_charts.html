@@ -361,6 +361,228 @@
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
+    position: relative;
+  }
+
+  .ctrl-item.ctrl-dragging {
+    opacity: 0.35;
+  }
+
+  .ctrl-bar > .ctrl-item.ctrl-drop-before {
+    box-shadow: -3px 0 0 0 #0284c7;
+  }
+
+  .ctrl-bar > .ctrl-item.ctrl-drop-after {
+    box-shadow: 3px 0 0 0 #0284c7;
+  }
+
+  .more-pop > .ctrl-item.ctrl-drop-before {
+    box-shadow: 0 -2px 0 0 #0284c7;
+  }
+
+  .more-pop > .ctrl-item.ctrl-drop-after {
+    box-shadow: 0 2px 0 0 #0284c7;
+  }
+
+  body.ctrl-reordering,
+  body.ctrl-reordering * {
+    cursor: grabbing !important;
+    user-select: none !important;
+  }
+
+  .more-pop-footer {
+    margin-top: 1px;
+  }
+
+  .arrange-pop {
+    width: 288px;
+    max-height: calc(100vh - 60px);
+    display: flex;
+    flex-direction: column;
+    padding: 0;
+    right: 0;
+    left: auto;
+  }
+
+  .arrange-pop[hidden] {
+    display: none;
+  }
+
+  .arrange-hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 8px 10px 4px;
+    flex-shrink: 0;
+  }
+
+  .arrange-hdr-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .arrange-close-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: 16px;
+    line-height: 1;
+    width: 22px;
+    height: 22px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .arrange-close-btn:hover {
+    background: var(--btn-hover);
+    color: var(--text);
+  }
+
+  .arrange-hint {
+    font-size: 10.5px;
+    line-height: 1.35;
+    color: var(--muted);
+    padding: 0 10px 7px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+
+  .arrange-list {
+    overflow-y: auto;
+    padding: 4px 6px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+  }
+
+  .arrange-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: var(--bg);
+    cursor: grab;
+    user-select: none;
+    min-height: 28px;
+  }
+
+  .arrange-row:hover {
+    background: var(--btn-hover);
+    border-color: var(--border);
+  }
+
+  .arrange-row.dragging {
+    opacity: 0.35;
+    cursor: grabbing;
+  }
+
+  .arrange-row.drop-before {
+    border-top: 2px solid #0284c7;
+  }
+
+  .arrange-row.drop-after {
+    border-bottom: 2px solid #0284c7;
+  }
+
+  .arrange-grip {
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: -1px;
+    flex-shrink: 0;
+    opacity: 0.7;
+  }
+
+  .arrange-ico {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text);
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  .arrange-ico svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.45;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .arrange-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  .arrange-pill {
+    font-size: 9.5px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    background: var(--surface);
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .arrange-pill.on-bar {
+    color: #0369a1;
+    border-color: rgba(2, 132, 199, 0.35);
+    background: rgba(2, 132, 199, 0.08);
+  }
+
+  .arrange-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+  }
+
+  .arrange-mv {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--muted);
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-radius: 4px;
+    font-size: 11px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .arrange-mv:hover:not(:disabled) {
+    color: var(--text);
+    border-color: #0284c7;
+    background: var(--surface);
+  }
+
+  .arrange-mv:disabled {
+    opacity: 0.32;
+    cursor: default;
   }
 
   .ctrl-lbl,
@@ -6117,7 +6339,25 @@
               <svg viewBox="0 0 16 16"><circle cx="3.2" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="12.8" cy="8" r="1.25" fill="currentColor" stroke="none"/></svg>
               <span class="more-dot" id="more-dot" aria-hidden="true"></span>
             </button>
-            <div id="more-pop" class="pop-menu right more-pop" hidden></div>
+            <div id="more-pop" class="pop-menu right more-pop" hidden>
+              <div id="more-pop-footer" class="more-pop-footer">
+                <div class="pop-sep" style="margin:3px -5px;"></div>
+                <button type="button" id="more-arrange-btn" class="pop-item" title="Reorder top-right toolbar icons">
+                  <span>Arrange Toolbar&hellip;</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="arrange-pop" class="pop-menu right arrange-pop" hidden role="dialog" aria-label="Arrange toolbar icons">
+            <div class="arrange-hdr">
+              <span class="pop-hdr" style="padding:0;">Arrange Toolbar</span>
+              <div class="arrange-hdr-acts">
+                <button type="button" class="db-btn" id="arrange-reset-btn" title="Restore default icon order">Reset</button>
+                <button type="button" class="arrange-close-btn" id="arrange-close-btn" aria-label="Close">&times;</button>
+              </div>
+            </div>
+            <div class="arrange-hint">Drag icons (here or on the toolbar) or use arrows. Top items stay visible on the bar.</div>
+            <div class="arrange-list" id="arrange-list"></div>
           </div>
         </div>
         <button type="button" class="live-btn syncing hide-split" id="live-btn" aria-pressed="true" title="Connecting to Coinbase...">
@@ -32067,7 +32307,7 @@ ZYN|PTL LTD (Class A)|Q</script>
 
 // === 00-core/storage.js ===
 
-  const SERVER_PERSISTED_KEYS = new Set(["tv.watchlists","tv.drawings","tv.alerts","tv.alertMuted","tv.maPeriods","tv.showMa","tv.maEnabled","tv.showMacd","tv.ind","tv.chartType","tv.proj","tv.paneFracs","tv.paneMin","tv.drawPrefs","tv.scaleMode","tv.signalMode","tv.wlFontSize","tv.wlDetails","tv.showAlerts","tv.sidePanel","tv.splitPanes","tv.adjDiv","tv.noteList","tv.fixAnomalies","tv.tradeHistory","tv.lang","tv.theme"]);
+  const SERVER_PERSISTED_KEYS = new Set(["tv.watchlists","tv.drawings","tv.alerts","tv.alertMuted","tv.maPeriods","tv.showMa","tv.maEnabled","tv.showMacd","tv.ind","tv.chartType","tv.proj","tv.paneFracs","tv.paneMin","tv.drawPrefs","tv.scaleMode","tv.signalMode","tv.wlFontSize","tv.wlDetails","tv.showAlerts","tv.sidePanel","tv.splitPanes","tv.adjDiv","tv.noteList","tv.fixAnomalies","tv.tradeHistory","tv.lang","tv.theme","tv.toolbarOrder"]);
   const _srvInit = window.__SERVER_STATE__ && typeof window.__SERVER_STATE__ === "object" ? window.__SERVER_STATE__ : null;
   try { delete window.__SERVER_STATE__; } catch (_) {}
   const serverSyncEnabled = Boolean(_srvInit);
@@ -32418,7 +32658,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     }
   }
-  const LOCAL_FALLBACK_KEYS = new Set(["tv.theme", "tv.lang"]);
+  const LOCAL_FALLBACK_KEYS = new Set(["tv.theme", "tv.lang", "tv.toolbarOrder"]);
 
   function flushServerQueueBeacon() {
     if (!serverSyncEnabled) return;
@@ -33395,6 +33635,21 @@ ZYN|PTL LTD (Class A)|Q</script>
     "What's New": "更新内容",
     "Downloading\u2026": "正在下载…",
     "Download & Install": "下载并安装",
+    "Arrange Toolbar": "排列工具栏图标",
+    "Arrange Toolbar\u2026": "排列工具栏图标…",
+    "Drag icons (here or on the toolbar) or use arrows. Top items stay visible on the bar.": "拖动图标（此处或右上角工具栏）或点击箭头调整顺序，排在前面的图标将优先显示在顶部栏。",
+    "On bar": "顶部栏",
+    "In \u22ef": "在 ⋯ 中",
+    "MA / MACD": "MA / MACD 指标",
+    "Strategy Signals": "策略信号",
+    "Theme": "主题",
+    "Language": "语言",
+    "Reset": "重置",
+    "Restore default icon order": "恢复默认图标顺序",
+    "Toolbar order reset to default": "已恢复默认工具栏顺序",
+    "Move up": "上移（靠左）",
+    "Move down": "下移（靠右）",
+    "Move to front": "置顶（最左）",
   };
 
   const ZH_RULES = [
@@ -55328,11 +55583,129 @@ ZYN|PTL LTD (Class A)|Q</script>
   const moreWrap = document.getElementById("more-wrap");
   const moreBtn = document.getElementById("more-btn");
   const morePop = document.getElementById("more-pop");
+  const morePopFooter = document.getElementById("more-pop-footer");
+  const moreArrangeBtn = document.getElementById("more-arrange-btn");
+  const arrangePop = document.getElementById("arrange-pop");
+  const arrangeListEl = document.getElementById("arrange-list");
+  const arrangeResetBtn = document.getElementById("arrange-reset-btn");
+  const arrangeCloseBtn = document.getElementById("arrange-close-btn");
   const ctrlItemsOrdered = ctrlBarEl ? Array.from(ctrlBarEl.querySelectorAll(":scope > .ctrl-item")) : [];
+  const DEFAULT_CTRL_ORDER = ctrlItemsOrdered.map((el) => el.dataset.ctrlId).filter(Boolean);
+  const CTRL_ITEM_BY_ID = new Map(ctrlItemsOrdered.map((el) => [el.dataset.ctrlId, el]));
+  const CTRL_DISPLAY_LABELS = {
+    proj: "Projected Candles",
+    corr: "Correlation",
+    replay: "Bar Replay",
+    ma: "MA / MACD",
+    trades: "Trading History",
+    cmp: "Compare / Overlay",
+    vol: "Volatility Chart",
+    scan: "Signal Screener",
+    fx: "Indicators (Fx)",
+    panel: "Watchlist",
+    notes: "Notes",
+    sig: "Strategy Signals",
+    layout: "Chart Layout",
+    snap: "Save Snapshot",
+    state: "Data & Backup",
+    fs: "Fullscreen",
+    guide: "User Guide",
+    theme: "Theme",
+    lang: "Language",
+  };
   const ctrlBarWidthCache = new WeakMap();
   const dockedPops = new Map();
   let lastHeaderOverflowKey = null;
   let headerOverflowRaf = 0;
+
+  function normalizeToolbarOrder(raw) {
+    if (!Array.isArray(raw) || !raw.length) return DEFAULT_CTRL_ORDER.slice();
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < raw.length; i++) {
+      const id = typeof raw[i] === "string" ? raw[i].trim() : "";
+      if (id && CTRL_ITEM_BY_ID.has(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    for (let i = 0; i < DEFAULT_CTRL_ORDER.length; i++) {
+      const id = DEFAULT_CTRL_ORDER[i];
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
+  function currentToolbarOrderIds() {
+    return ctrlItemsOrdered.map((el) => el.dataset.ctrlId).filter(Boolean);
+  }
+
+  function isDefaultToolbarOrder() {
+    if (ctrlItemsOrdered.length !== DEFAULT_CTRL_ORDER.length) return false;
+    for (let i = 0; i < DEFAULT_CTRL_ORDER.length; i++) {
+      if (ctrlItemsOrdered[i].dataset.ctrlId !== DEFAULT_CTRL_ORDER[i]) return false;
+    }
+    return true;
+  }
+
+  function applyToolbarOrder(rawOrder, persist = false) {
+    if (!ctrlItemsOrdered.length) return;
+    const norm = normalizeToolbarOrder(rawOrder);
+    ctrlItemsOrdered.length = 0;
+    for (let i = 0; i < norm.length; i++) {
+      const el = CTRL_ITEM_BY_ID.get(norm[i]);
+      if (el) ctrlItemsOrdered.push(el);
+    }
+    lastHeaderOverflowKey = null;
+    if (persist) {
+      lsSet("tv.toolbarOrder", norm);
+    }
+    layoutHeaderOverflow(true);
+    if (arrangePop && !arrangePop.hidden) renderArrangeToolbarList();
+  }
+
+  function reloadToolbarOrderFromStorage() {
+    applyToolbarOrder(lsGet("tv.toolbarOrder", null), false);
+  }
+
+  function moveToolbarItem(srcId, dstId, placeAfter = false) {
+    const ids = currentToolbarOrderIds();
+    const fromIdx = ids.indexOf(srcId);
+    const targetIdx = ids.indexOf(dstId);
+    if (fromIdx < 0 || targetIdx < 0 || srcId === dstId) return false;
+    ids.splice(fromIdx, 1);
+    let insIdx = ids.indexOf(dstId);
+    if (insIdx < 0) return false;
+    if (placeAfter) insIdx += 1;
+    ids.splice(insIdx, 0, srcId);
+    applyToolbarOrder(ids, true);
+    return true;
+  }
+
+  function moveToolbarItemByDelta(id, delta) {
+    const ids = currentToolbarOrderIds();
+    const idx = ids.indexOf(id);
+    if (idx < 0) return false;
+    const nextIdx = Math.max(0, Math.min(ids.length - 1, idx + delta));
+    if (nextIdx === idx) return false;
+    ids.splice(idx, 1);
+    ids.splice(nextIdx, 0, id);
+    applyToolbarOrder(ids, true);
+    return true;
+  }
+
+  function moveToolbarItemToFront(id) {
+    const ids = currentToolbarOrderIds();
+    const idx = ids.indexOf(id);
+    if (idx <= 0) return false;
+    ids.splice(idx, 1);
+    ids.unshift(id);
+    applyToolbarOrder(ids, true);
+    return true;
+  }
 
   function undockPopovers(except = null) {
     for (const [pop, origParent] of Array.from(dockedPops.entries())) {
@@ -55371,7 +55744,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (needMeasure) {
       undockPopovers();
       for (const el of ctrlItemsOrdered) {
-        if (el.parentNode !== ctrlBarEl) ctrlBarEl.insertBefore(el, moreWrap);
+        ctrlBarEl.insertBefore(el, moreWrap);
       }
       for (const el of activeItems) {
         const w = Math.ceil(el.getBoundingClientRect().width);
@@ -55417,7 +55790,8 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     }
 
-    const overflowKey = `${isSplit ? 1 : 0}:${isEmbed ? 1 : 0}:${keepCount}/${activeItems.length}`;
+    const orderSig = activeItems.map((el) => el.dataset.ctrlId || "").join(",");
+    const overflowKey = `${isSplit ? 1 : 0}:${isEmbed ? 1 : 0}:${keepCount}/${activeItems.length}:${orderSig}`;
     if (overflowKey === lastHeaderOverflowKey) {
       syncMoreBtnIndicator();
       return;
@@ -55428,13 +55802,14 @@ ZYN|PTL LTD (Class A)|Q</script>
     undockPopovers();
     for (const el of ctrlItemsOrdered) {
       if (overflowSet.has(el)) {
-        morePop.appendChild(el);
-      } else if (el.parentNode !== ctrlBarEl) {
+        morePop.insertBefore(el, morePopFooter || null);
+      } else {
         ctrlBarEl.insertBefore(el, moreWrap);
       }
     }
     const overflowCnt = overflowSet.size;
     moreWrap.hidden = overflowCnt === 0;
+    if (morePopFooter) morePopFooter.hidden = isEmbed || isSplit;
     if (overflowCnt === 0) {
       morePop.hidden = true;
       if (moreBtn) moreBtn.setAttribute("aria-expanded", "false");
@@ -55442,6 +55817,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       moreBtn.title = t(`More tools (${overflowCnt})`);
     }
     syncMoreBtnIndicator();
+    if (arrangePop && !arrangePop.hidden) renderArrangeToolbarList();
   }
 
   function scheduleHeaderOverflow(forceRemeasure = false) {
@@ -55457,7 +55833,100 @@ ZYN|PTL LTD (Class A)|Q</script>
     });
   }
 
-  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, morePop];
+  function buildArrangeIconEl(ctrlEl, id) {
+    const wrap = document.createElement("span");
+    wrap.className = "arrange-ico";
+    wrap.setAttribute("aria-hidden", "true");
+    const svg = ctrlEl ? ctrlEl.querySelector("svg") : null;
+    if (svg) {
+      const clone = svg.cloneNode(true);
+      clone.removeAttribute("id");
+      wrap.appendChild(clone);
+    } else if (id === "ma") {
+      wrap.textContent = "MA";
+    } else if (id === "lang") {
+      wrap.textContent = isZh() ? "\u4e2d" : "EN";
+    } else if (id === "sig") {
+      wrap.textContent = "S";
+    } else {
+      wrap.textContent = "\u2022";
+    }
+    return wrap;
+  }
+
+  function renderArrangeToolbarList() {
+    if (!arrangeListEl) return;
+    const isSplit = document.body.classList.contains("split-mode");
+    const isEmbed = document.body.classList.contains("embed");
+    const visibleItems = ctrlItemsOrdered.filter((el) => {
+      if (isSplit && el.classList.contains("hide-split")) return false;
+      if (isEmbed && (el.classList.contains("hide-embed") || el.id === "sig-select")) return false;
+      return true;
+    });
+    if (arrangeResetBtn) {
+      arrangeResetBtn.disabled = isDefaultToolbarOrder();
+      arrangeResetBtn.textContent = t("Reset");
+    }
+    arrangeListEl.textContent = "";
+    for (let i = 0; i < visibleItems.length; i++) {
+      const ctrlEl = visibleItems[i];
+      const id = ctrlEl.dataset.ctrlId;
+      const onBar = ctrlEl.parentNode === ctrlBarEl;
+      const row = document.createElement("div");
+      row.className = "arrange-row";
+      row.dataset.ctrlId = id;
+
+      const grip = document.createElement("span");
+      grip.className = "arrange-grip";
+      grip.textContent = "\u22ee\u22ee";
+      grip.setAttribute("aria-hidden", "true");
+
+      const ico = buildArrangeIconEl(ctrlEl, id);
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "arrange-name";
+      nameEl.textContent = t(CTRL_DISPLAY_LABELS[id] || id);
+
+      const pill = document.createElement("span");
+      pill.className = "arrange-pill" + (onBar ? " on-bar" : "");
+      pill.textContent = t(onBar ? "On bar" : "In \u22ef");
+
+      const btns = document.createElement("span");
+      btns.className = "arrange-btns";
+      const mkBtn = (txt, title, disabled, onClick) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "arrange-mv";
+        b.textContent = txt;
+        b.title = t(title);
+        b.setAttribute("aria-label", t(title));
+        b.disabled = Boolean(disabled);
+        b.addEventListener("pointerdown", (e) => e.stopPropagation());
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          onClick();
+        });
+        return b;
+      };
+      btns.append(
+        mkBtn("\u2912", "Move to front", i === 0, () => moveToolbarItemToFront(id)),
+        mkBtn("\u2191", "Move up", i === 0, () => moveToolbarItemByDelta(id, -1)),
+        mkBtn("\u2193", "Move down", i === visibleItems.length - 1, () => moveToolbarItemByDelta(id, 1))
+      );
+
+      row.append(grip, ico, nameEl, pill, btns);
+      arrangeListEl.appendChild(row);
+    }
+  }
+
+  function openArrangeToolbarPop() {
+    if (!arrangePop || IS_EMBED || (typeof isAndroidApp === "function" && isAndroidApp())) return;
+    closeAllPopovers(arrangePop);
+    renderArrangeToolbarList();
+    arrangePop.hidden = false;
+  }
+
+  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, morePop, arrangePop];
   function closeAllPopovers(except = null) {
     const visWasOpen = dbVisPop && !dbVisPop.hidden && except !== dbVisPop;
     for (const p of allPops) {
@@ -55492,6 +55961,11 @@ ZYN|PTL LTD (Class A)|Q</script>
     morePop.addEventListener("click", (e) => {
       const btn = e.target.closest("button");
       if (!btn) return;
+      if (btn === moreArrangeBtn) {
+        e.stopPropagation();
+        openArrangeToolbarPop();
+        return;
+      }
       if (btn === cmpBtn || btn === fxBtn || btn === layoutBtn || btn === stateBtn || btn === maCfgBtn || btn === projCfgBtn) return;
       morePop.hidden = true;
       moreBtn.setAttribute("aria-expanded", "false");
@@ -55503,6 +55977,164 @@ ZYN|PTL LTD (Class A)|Q</script>
       }
     });
   }
+  if (arrangePop) {
+    arrangePop.addEventListener("click", (e) => e.stopPropagation());
+    if (arrangeCloseBtn) arrangeCloseBtn.addEventListener("click", () => { arrangePop.hidden = true; });
+    if (arrangeResetBtn) {
+      arrangeResetBtn.addEventListener("click", () => {
+        applyToolbarOrder(DEFAULT_CTRL_ORDER, true);
+        showToast("Toolbar order reset to default");
+      });
+    }
+  }
+
+  // Direct pointer drag-and-drop reordering on #ctrl-bar (horizontal), #more-pop (vertical), and #arrange-list (vertical)
+  let ctrlDragSuppressClickUntil = 0;
+  let ctrlDragSuppressEl = null;
+  function attachToolbarDrag(containerEl, itemSelector, horizontal) {
+    if (!containerEl) return;
+    let st = null;
+    const clearDropIndicators = () => {
+      containerEl.querySelectorAll(".ctrl-drop-before, .ctrl-drop-after, .drop-before, .drop-after").forEach((el) => {
+        el.classList.remove("ctrl-drop-before", "ctrl-drop-after", "drop-before", "drop-after");
+      });
+    };
+    const beforeCls = horizontal || containerEl === morePop ? "ctrl-drop-before" : "drop-before";
+    const afterCls = horizontal || containerEl === morePop ? "ctrl-drop-after" : "drop-after";
+    const dragCls = containerEl === arrangeListEl ? "dragging" : "ctrl-dragging";
+
+    const cleanup = () => {
+      if (!st) return;
+      st.itemEl.classList.remove(dragCls);
+      clearDropIndicators();
+      document.body.classList.remove("ctrl-reordering");
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      st = null;
+    };
+
+    const onMove = (e) => {
+      if (!st || e.pointerId !== st.pointerId) return;
+      const dx = e.clientX - st.startX;
+      const dy = e.clientY - st.startY;
+      if (!st.active) {
+        if (Math.hypot(dx, dy) < 6) return;
+        st.active = true;
+        st.itemEl.classList.add(dragCls);
+        document.body.classList.add("ctrl-reordering");
+        if (containerEl === ctrlBarEl) closeAllPopovers();
+      }
+      e.preventDefault();
+      clearDropIndicators();
+      const siblings = Array.from(containerEl.querySelectorAll(`:scope > ${itemSelector}`)).filter((el) => {
+        if (el === st.itemEl) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (!siblings.length) { st.targetId = null; return; }
+      let bestEl = null;
+      let bestAfter = false;
+      let bestDist = Infinity;
+      for (let i = 0; i < siblings.length; i++) {
+        const el = siblings[i];
+        const r = el.getBoundingClientRect();
+        const mid = horizontal ? (r.left + r.width / 2) : (r.top + r.height / 2);
+        const pos = horizontal ? e.clientX : e.clientY;
+        const dist = Math.abs(pos - mid);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestEl = el;
+          bestAfter = pos > mid;
+        }
+      }
+      if (bestEl && bestEl.dataset.ctrlId) {
+        st.targetId = bestEl.dataset.ctrlId;
+        st.placeAfter = bestAfter;
+        bestEl.classList.add(bestAfter ? afterCls : beforeCls);
+      } else {
+        st.targetId = null;
+      }
+    };
+
+    const onUp = (e) => {
+      if (!st || e.pointerId !== st.pointerId) return;
+      const wasActive = st.active;
+      const dragItemEl = st.itemEl;
+      const srcId = st.srcId;
+      const targetId = st.targetId;
+      const placeAfter = st.placeAfter;
+      cleanup();
+      if (wasActive) {
+        ctrlDragSuppressClickUntil = performance.now() + 350;
+        ctrlDragSuppressEl = dragItemEl;
+        if (srcId && targetId && srcId !== targetId) {
+          moveToolbarItem(srcId, targetId, placeAfter);
+        }
+      }
+    };
+
+    const onCancel = (e) => {
+      if (!st || e.pointerId !== st.pointerId) return;
+      cleanup();
+    };
+
+    containerEl.addEventListener("pointerdown", (e) => {
+      ctrlDragSuppressClickUntil = 0;
+      ctrlDragSuppressEl = null;
+      if (e.button !== 0 || IS_EMBED || (typeof isAndroidApp === "function" && isAndroidApp())) return;
+      if (containerEl === ctrlBarEl && e.target.closest(".pop-menu")) return;
+      if (containerEl === morePop && e.target.closest("#more-pop-footer")) return;
+      if (e.target.closest("select, input, textarea")) return;
+      const itemEl = e.target.closest(itemSelector);
+      if (!itemEl || itemEl.parentNode !== containerEl || !itemEl.dataset.ctrlId) return;
+      st = {
+        pointerId: e.pointerId,
+        itemEl,
+        srcId: itemEl.dataset.ctrlId,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+        targetId: null,
+        placeAfter: false,
+      };
+      window.addEventListener("pointermove", onMove, true);
+      window.addEventListener("pointerup", onUp, true);
+      window.addEventListener("pointercancel", onCancel, true);
+    });
+
+    containerEl.addEventListener("click", (e) => {
+      if (ctrlDragSuppressEl && performance.now() < ctrlDragSuppressClickUntil && ctrlDragSuppressEl.contains(e.target)) {
+        ctrlDragSuppressEl = null;
+        ctrlDragSuppressClickUntil = 0;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+  }
+
+  attachToolbarDrag(ctrlBarEl, ".ctrl-item", true);
+  attachToolbarDrag(morePop, ".ctrl-item", false);
+  attachToolbarDrag(arrangeListEl, ".arrange-row", false);
+
+  if (ctrlBarEl) {
+    ctrlBarEl.addEventListener("contextmenu", (e) => {
+      if (IS_EMBED || (typeof isAndroidApp === "function" && isAndroidApp())) return;
+      if (e.target.closest(".pop-menu")) return;
+      if (!e.target.closest(".ctrl-item, #more-btn")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openArrangeToolbarPop();
+    });
+  }
+
+  window.__mtgToolbarOrder = () => ({
+    order: currentToolbarOrderIds(),
+    onBar: ctrlBarEl ? Array.from(ctrlBarEl.querySelectorAll(":scope > .ctrl-item")).map((el) => el.dataset.ctrlId) : [],
+    inMore: morePop ? Array.from(morePop.querySelectorAll(":scope > .ctrl-item")).map((el) => el.dataset.ctrlId) : [],
+    isCustom: !isDefaultToolbarOrder(),
+  });
+
   if (typeof ResizeObserver !== "undefined" && headerTopEl) {
     const hdrRo = new ResizeObserver(() => scheduleHeaderOverflow(false));
     hdrRo.observe(headerTopEl);
@@ -55510,10 +56142,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (liveBtn) hdrRo.observe(liveBtn);
   }
   window.addEventListener("resize", () => scheduleHeaderOverflow(false));
-  layoutHeaderOverflow(true);
+  applyToolbarOrder(lsGet("tv.toolbarOrder", null), false);
 
   document.addEventListener("pointerdown", (e) => {
-    if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop")) closeAllPopovers();
+    if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop") && !e.target.closest("#arrange-pop")) closeAllPopovers();
     if (openNoteId && !e.target.closest("#note-pop") && !e.target.closest("#draw-bar") && !e.target.closest("#db-vis-pop") && !e.target.closest("#chart") && !e.target.closest("#nl-confirm-modal")) {
       closeNotePopover(true);
     }
@@ -61853,7 +62485,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     "tv.maPeriods", "tv.showMa", "tv.maEnabled", "tv.showMacd",
     "tv.ind", "tv.chartType", "tv.proj", "tv.paneFracs", "tv.paneMin",
     "tv.drawPrefs", "tv.scaleMode", "tv.signalMode",
-    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang", "tv.theme",
+    "tv.wlFontSize", "tv.wlDetails", "tv.showAlerts", "tv.adjDiv", "tv.noteList", "tv.fixAnomalies", "tv.tradeHistory", "tv.lang", "tv.theme", "tv.toolbarOrder",
   ];
   function snapshotLsKeys() {
     for (const k of SYNCED_LS_KEYS) lastSeenLsRaw.set(k, readLsRaw(k));
@@ -61954,6 +62586,9 @@ ZYN|PTL LTD (Class A)|Q</script>
         break;
       case "tv.theme":
         setThemeMode(lsGet("tv.theme", "system"), false, false);
+        break;
+      case "tv.toolbarOrder":
+        if (typeof reloadToolbarOrderFromStorage === "function") reloadToolbarOrderFromStorage();
         break;
       case "tv.scaleMode":
         if (compareList.length === 0) setScale(loadSavedScaleMode(), false);
@@ -79496,6 +80131,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (typeof syncSymbolInfoLangUi === "function") syncSymbolInfoLangUi();
     lastHintText = "";
     if (typeof syncAndroidLangUi === "function") syncAndroidLangUi();
+    if (typeof arrangePop !== "undefined" && arrangePop && !arrangePop.hidden && typeof renderArrangeToolbarList === "function") renderArrangeToolbarList();
     scheduleHeaderOverflow(true);
     scheduleDraw(true);
   };

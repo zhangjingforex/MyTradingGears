@@ -348,7 +348,25 @@
               <svg viewBox="0 0 16 16"><circle cx="3.2" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="12.8" cy="8" r="1.25" fill="currentColor" stroke="none"/></svg>
               <span class="more-dot" id="more-dot" aria-hidden="true"></span>
             </button>
-            <div id="more-pop" class="pop-menu right more-pop" hidden></div>
+            <div id="more-pop" class="pop-menu right more-pop" hidden>
+              <div id="more-pop-footer" class="more-pop-footer">
+                <div class="pop-sep" style="margin:3px -5px;"></div>
+                <button type="button" id="more-arrange-btn" class="pop-item" title="Reorder top-right toolbar icons">
+                  <span>Arrange Toolbar&hellip;</span>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="arrange-pop" class="pop-menu right arrange-pop" hidden role="dialog" aria-label="Arrange toolbar icons">
+            <div class="arrange-hdr">
+              <span class="pop-hdr" style="padding:0;">Arrange Toolbar</span>
+              <div class="arrange-hdr-acts">
+                <button type="button" class="db-btn" id="arrange-reset-btn" title="Restore default icon order">Reset</button>
+                <button type="button" class="arrange-close-btn" id="arrange-close-btn" aria-label="Close">&times;</button>
+              </div>
+            </div>
+            <div class="arrange-hint">Drag icons (here or on the toolbar) or use arrows. Top items stay visible on the bar.</div>
+            <div class="arrange-list" id="arrange-list"></div>
           </div>
         </div>
         <button type="button" class="live-btn syncing hide-split" id="live-btn" aria-pressed="true" title="Connecting to Coinbase...">

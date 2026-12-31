@@ -780,6 +780,21 @@
     "What's New": "更新内容",
     "Downloading\u2026": "正在下载…",
     "Download & Install": "下载并安装",
+    "Arrange Toolbar": "排列工具栏图标",
+    "Arrange Toolbar\u2026": "排列工具栏图标…",
+    "Drag icons (here or on the toolbar) or use arrows. Top items stay visible on the bar.": "拖动图标（此处或右上角工具栏）或点击箭头调整顺序，排在前面的图标将优先显示在顶部栏。",
+    "On bar": "顶部栏",
+    "In \u22ef": "在 ⋯ 中",
+    "MA / MACD": "MA / MACD 指标",
+    "Strategy Signals": "策略信号",
+    "Theme": "主题",
+    "Language": "语言",
+    "Reset": "重置",
+    "Restore default icon order": "恢复默认图标顺序",
+    "Toolbar order reset to default": "已恢复默认工具栏顺序",
+    "Move up": "上移（靠左）",
+    "Move down": "下移（靠右）",
+    "Move to front": "置顶（最左）",
   };
 
   const ZH_RULES = [
