@@ -1170,19 +1170,19 @@
       tvSheetTitleEl.textContent = t("Chart Actions");
       const secStyle = makeSheetSection("Chart Type");
       const gStyle = document.createElement("div");
-      gStyle.className = "tv-sh-grid cols-3";
+      gStyle.className = "tv-sh-grid cols-2";
       const ctypes = [
-        ["hollow", "Hollow"], ["candles", "Candles"], ["ha", "Heikin-Ashi"],
-        ["bars", "Bars"], ["line", "Line"], ["area", "Area"],
+        ["hollow", "Hollow Candles"],
+        ["line", "Line"],
       ];
       for (const [cid, clbl] of ctypes) {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "tv-sh-btn" + (chartType === cid ? " active" : "");
+        b.dataset.ctype = cid;
         b.textContent = t(clbl);
         b.addEventListener("click", () => {
-          const item = document.querySelector(`#ctype-pop [data-ctype="${cid}"]`);
-          if (item) item.click();
+          if (typeof setChartType === "function") setChartType(cid);
           closeTvSheet();
         });
         gStyle.appendChild(b);
@@ -1298,7 +1298,7 @@
 
     addSection("Chart Display", [
       { label: "Indicators", val: "\u203a", onClick: () => { setAndroidTab("chart"); openTvSheet("ind"); } },
-      { label: "Chart Type & Scale", val: `${scaleMode.toUpperCase()}`, onClick: () => { setAndroidTab("chart"); openTvSheet("more"); } },
+      { label: "Chart Type & Scale", val: `${t(chartType === "line" ? "Line" : "Hollow Candles")} · ${scaleMode.toUpperCase()}`, onClick: () => { setAndroidTab("chart"); openTvSheet("more"); } },
       { label: "Anomaly Fix", val: anomalyFixEnabled ? "ON" : "OFF", on: anomalyFixEnabled, onClick: () => { if (typeof toggleAllAnomalyFixes === "function") toggleAllAnomalyFixes(); renderTvMenuView(); } },
       { label: "Save Snapshot (PNG)", val: "\u203a", onClick: () => { setAndroidTab("chart"); if (snapBtn) snapBtn.click(); } },
     ]);

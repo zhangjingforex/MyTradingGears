@@ -888,69 +888,15 @@
       }
     }
 
-    const useHa = chartType === "ha";
-
-    if (chartType === "line" || chartType === "area" || chartType === "baseline") {
-      if (chartType === "area") {
-        const grad = ctx.createLinearGradient(0, L.priceTop, 0, L.priceBottom);
-        grad.addColorStop(0, "rgba(2, 132, 199, 0.22)");
-        grad.addColorStop(1, "rgba(2, 132, 199, 0.0)");
-        ctx.beginPath();
-        let firstX = null, lastX = null;
-        for (let i = i0; i <= realEnd; i++) {
-          const x = idxToX(i), y = priceToY(DATA[i][4]);
-          if (firstX === null) { ctx.moveTo(x, y); firstX = x; } else ctx.lineTo(x, y);
-          lastX = x;
-        }
-        if (firstX !== null) {
-          ctx.lineTo(lastX, L.priceBottom);
-          ctx.lineTo(firstX, L.priceBottom);
-          ctx.closePath();
-          ctx.fillStyle = grad;
-          ctx.fill();
-        }
+    if (chartType === "line") {
+      ctx.beginPath();
+      for (let i = i0; i <= realEnd; i++) {
+        const x = idxToX(i), y = priceToY(DATA[i][4]);
+        if (i === i0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
-      if (chartType === "baseline") {
-        const baseP = pctBase;
-        const baseY = priceToY(baseP);
-        ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = COLORS.zero;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(0, Math.floor(baseY) + 0.5);
-        ctx.lineTo(L.plotW, Math.floor(baseY) + 0.5);
-        ctx.stroke();
-        ctx.restore();
-        const drawHalf = (clipTop, clipH, strokeCol, fillCol) => {
-          ctx.save();
-          ctx.beginPath(); ctx.rect(0, clipTop, L.plotW, clipH); ctx.clip();
-          ctx.beginPath();
-          let fx = null, lx = null;
-          for (let i = i0; i <= realEnd; i++) {
-            const x = idxToX(i), y = priceToY(DATA[i][4]);
-            if (fx === null) { ctx.moveTo(x, y); fx = x; } else ctx.lineTo(x, y);
-            lx = x;
-          }
-          if (fx !== null) {
-            ctx.strokeStyle = strokeCol; ctx.lineWidth = 1.6; ctx.stroke();
-            ctx.lineTo(lx, baseY); ctx.lineTo(fx, baseY); ctx.closePath();
-            ctx.fillStyle = fillCol; ctx.fill();
-          }
-          ctx.restore();
-        };
-        drawHalf(L.priceTop, Math.max(0, baseY - L.priceTop), COLORS.up, "rgba(8, 153, 129, 0.14)");
-        drawHalf(baseY, Math.max(0, L.priceBottom - baseY), COLORS.down, "rgba(217, 45, 32, 0.14)");
-      } else {
-        ctx.beginPath();
-        for (let i = i0; i <= realEnd; i++) {
-          const x = idxToX(i), y = priceToY(DATA[i][4]);
-          if (i === i0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-        }
-        ctx.strokeStyle = "#0284c7";
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      }
+      ctx.strokeStyle = "#0284c7";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
       if (i1 >= REAL_N && REAL_N > 0) {
         const ep = projForTf(timeframe).pct;
         ctx.save();
@@ -970,136 +916,105 @@
       let bodyW = Math.max(1, Math.min(56, Math.round(barW * 0.72)));
       if (bodyW >= 3 && bodyW <= 9 && bodyW % 2 === 0 && bodyW + 1 < barW) bodyW += 1;
       const borderW = bodyW >= 16 ? 0.75 : 0.5;
-      const wickW = chartType === "bars" ? Math.max(1, borderW * 1.4) : 0.5;
+      const wickW = 0.5;
       const inset = borderW / 2;
-      const solidMode = chartType === "candles" || chartType === "ha";
       const halfBodyW = bodyW * 0.5;
 
-      // Batched real candles (i0..realEnd): 2 wick strokes + up to 4 body fill/stroke calls total!
-      if (chartType === "bars") {
-        const tick = Math.max(1.5, bodyW * 0.5);
-        ctx.lineWidth = wickW;
-        for (let pass = 0; pass < 2; pass++) {
-          const wantUp = pass === 0;
-          ctx.strokeStyle = wantUp ? COLORS.up : COLORS.down;
+      // Batched real hollow candles (i0..realEnd): 2 wick strokes + up to 4 body fill/stroke calls total!
+      ctx.lineWidth = wickW;
+      for (let pass = 0; pass < 2; pass++) {
+        const wantUp = pass === 0;
+        ctx.strokeStyle = wantUp ? COLORS.up : COLORS.down;
+        ctx.beginPath();
+        for (let i = i0; i <= realEnd; i++) {
+          const b = DATA[i];
+          const o = b[1], h = b[2], l = b[3], c = b[4];
+          if ((c >= o) !== wantUp) continue;
+          const cx = Math.floor(idxToX(i)) + 0.5;
+          ctx.moveTo(cx, priceToY(h));
+          ctx.lineTo(cx, priceToY(l));
+        }
+        ctx.stroke();
+      }
+      // Bodies: batched fills + batched hollow borders
+      for (let pass = 0; pass < 2; pass++) {
+        const wantUp = pass === 0;
+        const color = wantUp ? COLORS.up : COLORS.down;
+        const fillCol = wantUp ? COLORS.bg : COLORS.downFill;
+        // Normal bodies (bodyW >= 3 && hPx >= 2)
+        if (bodyW >= 3) {
+          ctx.fillStyle = fillCol;
           ctx.beginPath();
+          let hasBox = false, hasThin = false;
           for (let i = i0; i <= realEnd; i++) {
-            const ha = useHa && haData[i];
             const b = DATA[i];
-            const o = ha ? ha[0] : b[1], h = ha ? ha[1] : b[2], l = ha ? ha[2] : b[3], c = ha ? ha[3] : b[4];
+            const o = b[1], c = b[4];
             if ((c >= o) !== wantUp) continue;
-            const cx = Math.floor(idxToX(i)) + 0.5;
             const yO = priceToY(o), yC = priceToY(c);
-            ctx.moveTo(cx, priceToY(h)); ctx.lineTo(cx, priceToY(l));
-            ctx.moveTo(cx - tick, yO); ctx.lineTo(cx, yO);
-            ctx.moveTo(cx, yC); ctx.lineTo(cx + tick, yC);
+            const top = Math.round(Math.min(yO, yC));
+            const bottom = Math.round(Math.max(yO, yC));
+            const hPx = Math.max(1, bottom - top);
+            if (hPx >= 2) {
+              hasBox = true;
+              const cx = Math.floor(idxToX(i)) + 0.5;
+              ctx.rect(Math.floor(cx - halfBodyW), top, bodyW, hPx);
+            } else {
+              hasThin = true;
+            }
           }
-          ctx.stroke();
-        }
-      } else {
-        // Wicks: 2 batched strokes (up, down)
-        ctx.lineWidth = wickW;
-        for (let pass = 0; pass < 2; pass++) {
-          const wantUp = pass === 0;
-          ctx.strokeStyle = wantUp ? COLORS.up : COLORS.down;
-          ctx.beginPath();
-          for (let i = i0; i <= realEnd; i++) {
-            const ha = useHa && haData[i];
-            const b = DATA[i];
-            const o = ha ? ha[0] : b[1], h = ha ? ha[1] : b[2], l = ha ? ha[2] : b[3], c = ha ? ha[3] : b[4];
-            if ((c >= o) !== wantUp) continue;
-            const cx = Math.floor(idxToX(i)) + 0.5;
-            ctx.moveTo(cx, priceToY(h));
-            ctx.lineTo(cx, priceToY(l));
-          }
-          ctx.stroke();
-        }
-        // Bodies: batched fills + batched hollow borders
-        for (let pass = 0; pass < 2; pass++) {
-          const wantUp = pass === 0;
-          const color = wantUp ? COLORS.up : COLORS.down;
-          const fillCol = solidMode ? color : (wantUp ? COLORS.bg : COLORS.downFill);
-          // Normal bodies (bodyW >= 3 && hPx >= 2)
-          if (bodyW >= 3) {
-            ctx.fillStyle = fillCol;
+          if (hasBox) {
+            ctx.fill();
+            ctx.strokeStyle = color;
+            ctx.lineWidth = borderW;
             ctx.beginPath();
-            let hasBox = false, hasThin = false;
+            const bwIn = bodyW - borderW;
             for (let i = i0; i <= realEnd; i++) {
-              const ha = useHa && haData[i];
               const b = DATA[i];
-              const o = ha ? ha[0] : b[1], c = ha ? ha[3] : b[4];
+              const o = b[1], c = b[4];
               if ((c >= o) !== wantUp) continue;
               const yO = priceToY(o), yC = priceToY(c);
               const top = Math.round(Math.min(yO, yC));
               const bottom = Math.round(Math.max(yO, yC));
               const hPx = Math.max(1, bottom - top);
               if (hPx >= 2) {
-                hasBox = true;
                 const cx = Math.floor(idxToX(i)) + 0.5;
-                ctx.rect(Math.floor(cx - halfBodyW), top, bodyW, hPx);
-              } else {
-                hasThin = true;
+                ctx.rect(Math.floor(cx - halfBodyW) + inset, top + inset, bwIn, hPx - borderW);
               }
             }
-            if (hasBox) {
-              ctx.fill();
-              if (!solidMode || borderW > 0) {
-                ctx.strokeStyle = color;
-                ctx.lineWidth = borderW;
-                ctx.beginPath();
-                const bwIn = bodyW - borderW;
-                for (let i = i0; i <= realEnd; i++) {
-                  const ha = useHa && haData[i];
-                  const b = DATA[i];
-                  const o = ha ? ha[0] : b[1], c = ha ? ha[3] : b[4];
-                  if ((c >= o) !== wantUp) continue;
-                  const yO = priceToY(o), yC = priceToY(c);
-                  const top = Math.round(Math.min(yO, yC));
-                  const bottom = Math.round(Math.max(yO, yC));
-                  const hPx = Math.max(1, bottom - top);
-                  if (hPx >= 2) {
-                    const cx = Math.floor(idxToX(i)) + 0.5;
-                    ctx.rect(Math.floor(cx - halfBodyW) + inset, top + inset, bwIn, hPx - borderW);
-                  }
-                }
-                ctx.stroke();
-              }
-            }
-            if (hasThin) {
-              ctx.fillStyle = color;
-              ctx.beginPath();
-              for (let i = i0; i <= realEnd; i++) {
-                const ha = useHa && haData[i];
-                const b = DATA[i];
-                const o = ha ? ha[0] : b[1], c = ha ? ha[3] : b[4];
-                if ((c >= o) !== wantUp) continue;
-                const yO = priceToY(o), yC = priceToY(c);
-                const top = Math.round(Math.min(yO, yC));
-                const bottom = Math.round(Math.max(yO, yC));
-                if (bottom - top < 2) {
-                  const cx = Math.floor(idxToX(i)) + 0.5;
-                  ctx.rect(Math.floor(cx - halfBodyW), (top + bottom - borderW) * 0.5, bodyW, borderW);
-                }
-              }
-              ctx.fill();
-            }
-          } else {
+            ctx.stroke();
+          }
+          if (hasThin) {
             ctx.fillStyle = color;
             ctx.beginPath();
-            const nw = bodyW * 0.5, nOff = bodyW * 0.25;
             for (let i = i0; i <= realEnd; i++) {
-              const ha = useHa && haData[i];
               const b = DATA[i];
-              const o = ha ? ha[0] : b[1], c = ha ? ha[3] : b[4];
+              const o = b[1], c = b[4];
               if ((c >= o) !== wantUp) continue;
-              const cx = Math.floor(idxToX(i)) + 0.5;
               const yO = priceToY(o), yC = priceToY(c);
               const top = Math.round(Math.min(yO, yC));
-              const hPx = Math.max(borderW, Math.round(Math.max(yO, yC)) - top);
-              ctx.rect(cx - nOff, top, nw, hPx);
+              const bottom = Math.round(Math.max(yO, yC));
+              if (bottom - top < 2) {
+                const cx = Math.floor(idxToX(i)) + 0.5;
+                ctx.rect(Math.floor(cx - halfBodyW), (top + bottom - borderW) * 0.5, bodyW, borderW);
+              }
             }
             ctx.fill();
           }
+        } else {
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          const nw = bodyW * 0.5, nOff = bodyW * 0.25;
+          for (let i = i0; i <= realEnd; i++) {
+            const b = DATA[i];
+            const o = b[1], c = b[4];
+            if ((c >= o) !== wantUp) continue;
+            const cx = Math.floor(idxToX(i)) + 0.5;
+            const yO = priceToY(o), yC = priceToY(c);
+            const top = Math.round(Math.min(yO, yC));
+            const hPx = Math.max(borderW, Math.round(Math.max(yO, yC)) - top);
+            ctx.rect(cx - nOff, top, nw, hPx);
+          }
+          ctx.fill();
         }
       }
 
@@ -1129,35 +1044,25 @@
           ctx.globalAlpha = 0.58;
           ctx.strokeStyle = pCol;
           ctx.setLineDash([]);
-          if (chartType === "bars") {
-            const tick = Math.max(1.5, bodyW * 0.5);
-            ctx.lineWidth = wickW;
-            ctx.beginPath();
-            ctx.moveTo(cx, yH); ctx.lineTo(cx, yL);
-            ctx.moveTo(cx - tick, yO); ctx.lineTo(cx, yO);
-            ctx.moveTo(cx, yC); ctx.lineTo(cx + tick, yC);
-            ctx.stroke();
+          if (hasWick) {
+            ctx.lineWidth = Math.max(wickW, 0.75);
+            ctx.beginPath(); ctx.moveTo(cx, yH); ctx.lineTo(cx, yL); ctx.stroke();
+          }
+          const top = Math.round(Math.min(yO, yC));
+          const bottom = Math.round(Math.max(yO, yC));
+          const hPx = Math.max(1.5, bottom - top);
+          if (bodyW >= 3 && hPx >= 2) {
+            ctx.fillStyle = pUp ? COLORS.bg : COLORS.downFill;
+            ctx.fillRect(bx, top, bodyW, hPx);
+            ctx.lineWidth = Math.max(borderW, 0.75);
+            if (bodyW >= 5 && hPx >= 6) ctx.setLineDash([2, 1.5]);
+            ctx.strokeRect(bx + inset, top + inset, bodyW - borderW, hPx - borderW);
+          } else if (bodyW >= 3) {
+            ctx.fillStyle = pCol;
+            ctx.fillRect(bx, (top + bottom - borderW) / 2, bodyW, Math.max(1, borderW));
           } else {
-            if (hasWick) {
-              ctx.lineWidth = Math.max(wickW, 0.75);
-              ctx.beginPath(); ctx.moveTo(cx, yH); ctx.lineTo(cx, yL); ctx.stroke();
-            }
-            const top = Math.round(Math.min(yO, yC));
-            const bottom = Math.round(Math.max(yO, yC));
-            const hPx = Math.max(1.5, bottom - top);
-            if (bodyW >= 3 && hPx >= 2) {
-              ctx.fillStyle = solidMode ? pCol : (pUp ? COLORS.bg : COLORS.downFill);
-              ctx.fillRect(bx, top, bodyW, hPx);
-              ctx.lineWidth = Math.max(borderW, 0.75);
-              if (bodyW >= 5 && hPx >= 6) ctx.setLineDash([2, 1.5]);
-              ctx.strokeRect(bx + inset, top + inset, bodyW - borderW, hPx - borderW);
-            } else if (bodyW >= 3) {
-              ctx.fillStyle = pCol;
-              ctx.fillRect(bx, (top + bottom - borderW) / 2, bodyW, Math.max(1, borderW));
-            } else {
-              ctx.fillStyle = pCol;
-              ctx.fillRect(cx - bodyW / 4, top, Math.max(1, bodyW / 2), hPx);
-            }
+            ctx.fillStyle = pCol;
+            ctx.fillRect(cx - bodyW / 4, top, Math.max(1, bodyW / 2), hPx);
           }
         }
         ctx.restore();
@@ -1368,7 +1273,7 @@
           ? dragProjPivot.pi
           : (!isDragging ? hoverProjPivotIdx : -1);
         ctx.save();
-        if (isInteracting || (chartType !== "line" && chartType !== "area" && chartType !== "baseline" && barW >= 1.2)) {
+        if (isInteracting || (chartType !== "line" && barW >= 1.2)) {
           ctx.strokeStyle = "#0284c7";
           ctx.globalAlpha = isInteracting ? 0.62 : 0.38;
           ctx.lineWidth = isInteracting ? 1.25 : 1;

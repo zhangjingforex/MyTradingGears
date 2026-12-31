@@ -40,7 +40,6 @@
 
   // Declarative indicator catalog (single place to register new overlays or sub-panes)
   const INDICATOR_REGISTRY = [
-    { id: "ha", label: "Heikin Ashi", placement: "candles" },
     { id: "bb", label: "Bollinger Bands (20, 2)", placement: "overlay" },
     { id: "ema", label: "EMA 12 / 26", placement: "overlay" },
     { id: "vwap", label: "Anchored VWAP", placement: "overlay" },

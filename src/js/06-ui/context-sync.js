@@ -275,11 +275,10 @@
         scheduleDraw();
         break;
       case "tv.chartType": {
-        const v = lsGet("tv.chartType", "hollow");
-        chartType = ["hollow", "candles", "ha", "bars", "line", "area", "baseline"].includes(v) ? v : "hollow";
+        chartType = normalizeChartType(lsGet("tv.chartType", "hollow"));
         syncChartTypeUi();
-        recomputeExtraIndicators();
-        scheduleDraw();
+        scheduleDraw(true);
+        if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
         break;
       }
       case "tv.proj": {

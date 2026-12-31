@@ -50,7 +50,6 @@
   const liveBtn = document.getElementById("live-btn");
   const liveLabelEl = document.getElementById("live-label");
   const ctypeBtn = document.getElementById("ctype-btn");
-  const ctypePop = document.getElementById("ctype-pop");
   const fxBtn = document.getElementById("fx-btn");
   const fxPop = document.getElementById("fx-pop");
   const projBtn = document.getElementById("proj-btn");

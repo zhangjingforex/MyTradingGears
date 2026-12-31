@@ -373,16 +373,6 @@
     atrData = [];
     if (rn === 0) return;
 
-    if (chartType === "ha") {
-      haData = new Array(n);
-      for (let i = 0; i < n; i++) {
-        const [, o, h, l, c] = DATA[i];
-        const hc = (o + h + l + c) / 4;
-        const ho = i === 0 ? (o + c) / 2 : (haData[i - 1][0] + haData[i - 1][3]) / 2;
-        haData[i] = [ho, Math.max(h, ho, hc), Math.min(l, ho, hc), hc];
-      }
-    }
-
     if (ind.bb) {
       const p = 20, mult = 2;
       const up = new Array(n).fill(null), mid = new Array(n).fill(null), lo = new Array(n).fill(null);
@@ -547,7 +537,7 @@
     }
     updateMacdCrossesLast();
     const needExtra = Boolean(
-      chartType === "ha" || ind.bb || ind.ema || ind.vwap || ind.st || ind.rsi || ind.stoch || ind.atr ||
+      ind.bb || ind.ema || ind.vwap || ind.st || ind.rsi || ind.stoch || ind.atr ||
       (sidePanel && !sidePanel.hidden && typeof showWlDetails !== "undefined" && showWlDetails)
     );
     if (needExtra) {

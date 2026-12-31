@@ -14,9 +14,7 @@
   const cpMetaEl = document.getElementById("cp-meta");
 
   function candleDisplayOhlc(i) {
-    return (i < REAL_N && chartType === "ha" && haData[i])
-      ? haData[i]
-      : [DATA[i][1], DATA[i][2], DATA[i][3], DATA[i][4]];
+    return [DATA[i][1], DATA[i][2], DATA[i][3], DATA[i][4]];
   }
 
   function hitTestCandleBar(x, y, dc) {
@@ -24,7 +22,7 @@
     const { L, priceToY, idxToX, xToFracIdx, barW } = dc;
     if (L.priceH <= 0 || x < 0 || x > L.plotW || y < L.priceTop || y > L.priceBottom) return null;
     const centerIdx = Math.round(xToFracIdx(x));
-    const isLine = chartType === "line" || chartType === "area" || chartType === "baseline";
+    const isLine = chartType === "line";
     let bodyW = Math.max(1, Math.min(56, Math.round(barW * 0.72)));
     if (bodyW >= 3 && bodyW <= 9 && bodyW % 2 === 0 && bodyW + 1 < barW) bodyW += 1;
     const wickTol = Math.max(3.5, Math.min(5, barW * 0.45));
@@ -49,17 +47,10 @@
         const top = Math.min(yO, yC);
         const bot = Math.max(yO, yC);
         const inWick = Math.abs(x - cx) <= wickTol && y >= hiY - 3 && y <= loY + 3;
-        if (chartType === "bars") {
-          const tick = Math.max(1.5, bodyW * 0.5);
-          const inOpenTick = x >= cx - tick - 2 && x <= cx + 2 && Math.abs(y - yO) <= 3.5;
-          const inCloseTick = x >= cx - 2 && x <= cx + tick + 2 && Math.abs(y - yC) <= 3.5;
-          hit = inWick || inOpenTick || inCloseTick;
-        } else {
-          const inBody = x >= bx - 1.5 && x <= bx + bodyW + 1.5 && y >= top - 2.5 && y <= bot + 2.5;
-          const isFlatEst = cand >= REAL_N && Math.abs(c - o) <= 1e-12 && Math.abs(h - l) <= 1e-12;
-          const inFlat = isFlatEst && x >= bx - 1.5 && x <= bx + bodyW + 1.5 && Math.abs(y - yC) <= 4;
-          hit = inBody || inWick || inFlat;
-        }
+        const inBody = x >= bx - 1.5 && x <= bx + bodyW + 1.5 && y >= top - 2.5 && y <= bot + 2.5;
+        const isFlatEst = cand >= REAL_N && Math.abs(c - o) <= 1e-12 && Math.abs(h - l) <= 1e-12;
+        const inFlat = isFlatEst && x >= bx - 1.5 && x <= bx + bodyW + 1.5 && Math.abs(y - yC) <= 4;
+        hit = inBody || inWick || inFlat;
       } else {
         hit = Math.abs(x - cx) <= 3.5 && y >= hiY - 3 && y <= loY + 3;
       }

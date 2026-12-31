@@ -1031,7 +1031,7 @@
     const withTitle = root.querySelectorAll("[title]");
     for (let i = 0; i < withTitle.length; i++) {
       const wid = withTitle[i].id;
-      if (wid === "lang-btn" || wid === "theme-btn" || wid === "pattern-tool-btn") continue;
+      if (wid === "lang-btn" || wid === "theme-btn" || wid === "pattern-tool-btn" || wid === "ctype-btn") continue;
       translateAttr(withTitle[i], "title", "i18nTitleEn");
     }
     const withPh = root.querySelectorAll("[placeholder]");

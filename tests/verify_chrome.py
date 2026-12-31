@@ -722,44 +722,65 @@ def run_all(shots_dir=None):
         time.sleep(0.2)
         results["per_drawing_lock"] = "PASS"
 
-        # 8e. Drawing layer (Front vs Behind candle bars) with pixel-level verification
+        # 8d2. Chart Type 1-click toggle switch (only Hollow Candles <-> Line, no dropdown popover)
+        ctype_init = cdp.eval("""(() => ({
+          noPop: document.getElementById('ctype-pop') === null,
+          pressed: document.getElementById('ctype-btn')?.getAttribute('aria-pressed'),
+          isLine: document.getElementById('ctype-btn')?.classList.contains('is-line'),
+        }))()""")
+        assert ctype_init == {"noPop": True, "pressed": "false", "isLine": False}, f"Unexpected initial chart type switch state: {ctype_init}"
+        cdp.eval("document.getElementById('ctype-btn')?.click()")
+        time.sleep(0.2)
+        ctype_line = cdp.eval("""(() => ({
+          stored: localStorage.getItem('tv.chartType'),
+          pressed: document.getElementById('ctype-btn')?.getAttribute('aria-pressed'),
+          isLine: document.getElementById('ctype-btn')?.classList.contains('is-line'),
+          active: document.getElementById('ctype-btn')?.classList.contains('active'),
+        }))()""")
+        assert ctype_line == {"stored": '"line"', "pressed": "true", "isLine": True, "active": True}, f"Chart type switch to Line failed: {ctype_line}"
+        cdp.eval("document.getElementById('ctype-btn')?.click()")
+        time.sleep(0.2)
+        ctype_hollow = cdp.eval("""(() => ({
+          stored: localStorage.getItem('tv.chartType'),
+          pressed: document.getElementById('ctype-btn')?.getAttribute('aria-pressed'),
+          isLine: document.getElementById('ctype-btn')?.classList.contains('is-line'),
+        }))()""")
+        assert ctype_hollow == {"stored": '"hollow"', "pressed": "false", "isLine": False}, f"Chart type switch back to Hollow Candles failed: {ctype_hollow}"
+        results["chart_type_switch"] = "PASS"
+
+        # 8e. Drawing layer (Front vs Behind candle bars) with pixel-level verification on Hollow Candles
         cdp.eval("document.getElementById('side-close')?.click();")
         time.sleep(0.2)
-        # Switch to solid candles and zoom in so candle bodies are wide and unmistakable
+        # Zoom in on Hollow Candles so filled down-candle bodies (#f8d4d1) are wide and unmistakable
         cdp.eval("""(() => {
-          document.getElementById('ctype-btn')?.click();
-          document.querySelector('#ctype-pop [data-ctype="candles"]')?.click();
           for (let k = 0; k < 5; k++) {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
           }
         })()""")
         time.sleep(0.35)
-        # Find a tall, opaque red/green candle pixel inside the price plot area
+        # Find a tall, filled down-candle body pixel (#f8d4d1 soft red) inside the price plot area
         probe = cdp.eval("""(() => {
           const c = document.getElementById('chart');
           const r = c.getBoundingClientRect();
           const ctx = c.getContext('2d');
           const dpr = c.width / r.width;
-          // Scan right-half price area for a thick solid red or green candle interior (at least 5px wide & 10px tall)
-          const isCandle = (x, y) => {
+          // Scan right-half price area for a thick filled hollow-mode down-candle interior (#f8d4d1)
+          const isDownFill = (x, y) => {
             const p = ctx.getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data;
-            const red = p[0] > 180 && p[1] < 90 && p[2] < 80;
-            const grn = p[1] > 120 && p[0] < 60 && p[2] > 90 && p[2] < 160;
-            return red ? 'red' : (grn ? 'grn' : null);
+            return p[0] > 235 && p[1] > 195 && p[1] < 228 && p[2] > 195 && p[2] < 222;
           };
           for (let x = Math.round(r.width * 0.55); x < Math.round(r.width * 0.86); x += 2) {
             for (let y = Math.round(r.height * 0.14); y < Math.round(r.height * 0.58); y += 2) {
-              const kind = isCandle(x, y);
-              if (!kind) continue;
-              if (isCandle(x - 2, y) === kind && isCandle(x + 2, y) === kind &&
-                  isCandle(x, y - 4) === kind && isCandle(x, y + 4) === kind) {
-                return { x, y, clientX: r.left + x, clientY: r.top + y, kind };
+              if (!isDownFill(x, y)) continue;
+              if (isDownFill(x - 2, y) && isDownFill(x + 2, y) &&
+                  isDownFill(x, y - 4) && isDownFill(x, y + 4)) {
+                return { x, y, clientX: r.left + x, clientY: r.top + y, kind: 'downFill' };
               }
             }
           }
           return null;
         })()""")
-        assert probe is not None, "Could not locate a solid candle body pixel for layer test"
+        assert probe is not None, "Could not locate a filled down-candle body pixel for layer test"
         # Draw a thick 2.5px bright-blue (#0284c7) hline right through that candle pixel
         cdp.eval("document.querySelector('#draw-rail button[data-tool=\"hline\"]')?.click()")
         cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": probe["clientX"], "y": probe["clientY"], "button": "left", "clickCount": 1})
@@ -807,10 +828,7 @@ def run_all(shots_dir=None):
           const dpr = c.width / c.getBoundingClientRect().width;
           return Array.from(c.getContext('2d').getImageData(Math.round({probe["x"]} * dpr), Math.round({probe["y"]} * dpr), 1, 1).data);
         }})()""")
-        if probe["kind"] == "red":
-            assert px_behind[0] > 180 and px_behind[2] < 80, f"Expected red candle on top of behind drawing, got RGBA {px_behind}"
-        else:
-            assert px_behind[1] > 120 and px_behind[0] < 60 and px_behind[2] < 160, f"Expected green candle on top of behind drawing, got RGBA {px_behind}"
+        assert px_behind[0] > 235 and 195 < px_behind[1] < 228 and 195 < px_behind[2] < 222, f"Expected hollow-mode filled down-candle (#f8d4d1) on top of behind drawing, got RGBA {px_behind}"
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "11_layer_behind.png")
 
@@ -861,12 +879,10 @@ def run_all(shots_dir=None):
         cdp.eval("Array.from(document.querySelectorAll('#ctx-menu .pop-item')).find(el => el.textContent.trim() === 'Bring on top of bars')?.click()")
         time.sleep(0.2)
         assert cdp.eval("(JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD'] || [])[0]?.layer") is None, "Bringing back to front should clear layer='behind'"
-        # Clean up drawing & restore hollow candles
+        # Clean up drawing
         cdp.eval("document.getElementById('db-del')?.click()")
         time.sleep(0.15)
         cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
-        time.sleep(0.15)
-        cdp.eval("document.getElementById('ctype-btn')?.click(); document.querySelector('#ctype-pop [data-ctype=\"hollow\"]')?.click();")
         time.sleep(0.15)
         results["drawing_layer_front_behind"] = "PASS"
 
@@ -2900,6 +2916,23 @@ def run_all(shots_dir=None):
             cdp.eval("document.getElementById('tv-draw-banner-done')?.click()")
             time.sleep(0.15)
             assert cdp.eval("document.getElementById('tv-draw-banner')?.hidden === true"), "Drawing mode banner did not dismiss"
+
+            # Android Chart Actions sheet -> verify ONLY 2 chart types (Hollow Candles & Line) and switching works cleanly
+            cdp.eval("document.getElementById('tv-cb-more')?.click()")
+            time.sleep(0.2)
+            and_ct_chk = cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body [data-ctype]')).map(b => ({ id: b.dataset.ctype, lbl: b.textContent.trim(), act: b.classList.contains('active') }))")
+            assert and_ct_chk == [
+                {"id": "hollow", "lbl": "Hollow Candles", "act": True},
+                {"id": "line", "lbl": "Line", "act": False},
+            ], f"Expected only Hollow Candles & Line in Android Chart Actions sheet: {and_ct_chk}"
+            cdp.eval("document.querySelector('#tv-sheet-body [data-ctype=\"line\"]')?.click()")
+            time.sleep(0.15)
+            assert cdp.eval("localStorage.getItem('tv.chartType') === '\"line\"'"), "Android switch to Line chart type failed"
+            cdp.eval("document.getElementById('tv-cb-more')?.click()")
+            time.sleep(0.15)
+            cdp.eval("document.querySelector('#tv-sheet-body [data-ctype=\"hollow\"]')?.click()")
+            time.sleep(0.15)
+            assert cdp.eval("localStorage.getItem('tv.chartType') === '\"hollow\"'"), "Android switch back to Hollow Candles failed"
 
             # 4) Menu tab -> screenshot + verify User Guide & Snapshot native bridge calls
             cdp.eval("document.getElementById('tv-nav-menu')?.click()")

@@ -458,8 +458,10 @@
     return base;
   }
 
-  let chartType = lsGet("tv.chartType", "hollow");
-  if (!["hollow", "candles", "ha", "bars", "line", "area", "baseline"].includes(chartType)) chartType = "hollow";
+  function normalizeChartType(v) {
+    return (v === "line" || v === "area" || v === "baseline") ? "line" : "hollow";
+  }
+  let chartType = normalizeChartType(lsGet("tv.chartType", "hollow"));
   const DEFAULT_IND = { bb: false, ema: false, vwap: false, st: false, vol: true, rsi: false, stoch: false, atr: false };
   const ind = Object.assign({}, DEFAULT_IND, lsGet("tv.ind", {}));
   const DEFAULT_PANE_FRACS = { vol: 0.14, macd: 0.22, rsi: 0.16, stoch: 0.16, atr: 0.14 };

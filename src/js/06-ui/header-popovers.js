@@ -358,7 +358,7 @@
     arrangePop.hidden = false;
   }
 
-  const allPops = [ctypePop, fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, patternPop, morePop, arrangePop];
+  const allPops = [fxPop, projPop, cmpPop, layoutPop, statePop, gotoPop, wlPop, maPop, dbVisPop, magnetPop, patternPop, morePop, arrangePop];
   function closeAllPopovers(except = null) {
     const visWasOpen = dbVisPop && !dbVisPop.hidden && except !== dbVisPop;
     for (const p of allPops) {
@@ -366,7 +366,6 @@
     }
     undockPopovers(except);
     if (ctxMenu && ctxMenu !== except) ctxMenu.hidden = true;
-    ctypeBtn.setAttribute("aria-expanded", String(!ctypePop.hidden));
     fxBtn.setAttribute("aria-expanded", String(!fxPop.hidden));
     projCfgBtn.setAttribute("aria-expanded", String(!projPop.hidden));
     cmpBtn.setAttribute("aria-expanded", String(!cmpPop.hidden));
@@ -586,27 +585,39 @@
     }
   });
 
-  // Chart Type popover
-  const CTYPE_NAMES = { hollow: "Hollow Candles", candles: "Candles", ha: "Heikin-Ashi", bars: "Bars (OHLC)", line: "Line", area: "Area", baseline: "Baseline" };
+  // Chart Type 1-click toggle switch (Hollow Candles <-> Line)
+  const CTYPE_NAMES = { hollow: "Hollow Candles", line: "Line" };
   function syncChartTypeUi() {
-    ctypeBtn.title = `Chart style (${CTYPE_NAMES[chartType] || chartType})`;
-    ctypePop.querySelectorAll("[data-ctype]").forEach((b) => b.classList.toggle("active", b.dataset.ctype === chartType));
+    if (!ctypeBtn) return;
+    const isLine = chartType === "line";
+    ctypeBtn.classList.toggle("active", isLine);
+    ctypeBtn.classList.toggle("is-line", isLine);
+    ctypeBtn.setAttribute("aria-pressed", String(isLine));
+    const curLbl = t(CTYPE_NAMES[chartType] || "Hollow Candles");
+    const nextLbl = t(isLine ? "Hollow Candles" : "Line");
+    ctypeBtn.title = isZh()
+      ? `图表类型：${curLbl} \u00b7 点击切换到${nextLbl}`
+      : `Chart style: ${curLbl} \u00b7 Click to switch to ${nextLbl}`;
   }
-  ctypeBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    const open = ctypePop.hidden;
-    closeAllPopovers();
-    ctypePop.hidden = !open;
-    ctypeBtn.setAttribute("aria-expanded", String(open));
-  });
-  ctypePop.querySelectorAll("[data-ctype]").forEach((b) => b.addEventListener("click", () => {
-    chartType = b.dataset.ctype;
+  function setChartType(nextType) {
+    const norm = normalizeChartType(nextType);
+    if (chartType === norm) { syncChartTypeUi(); return; }
+    chartType = norm;
     lsSet("tv.chartType", chartType);
     syncChartTypeUi();
-    closeAllPopovers();
-    recomputeExtraIndicators();
-    scheduleDraw();
-  }));
+    scheduleDraw(true);
+    if (typeof syncAndroidChartBar === "function") syncAndroidChartBar();
+  }
+  function toggleChartType() {
+    setChartType(chartType === "line" ? "hollow" : "line");
+  }
+  if (ctypeBtn) {
+    ctypeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeAllPopovers();
+      toggleChartType();
+    });
+  }
   syncChartTypeUi();
 
   // Indicators (Fx) popover

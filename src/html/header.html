@@ -28,21 +28,10 @@
             <div id="sym-list" class="sym-list" role="listbox" aria-label="Symbols and indices"></div>
           </div>
         </div>
-        <div class="pop-wrap">
-          <button type="button" id="ctype-btn" class="icon-btn" title="Chart style (Hollow Candles)" aria-haspopup="true" aria-expanded="false">
-            <svg viewBox="0 0 16 16"><path d="M4 2v3m0 6v3M3 5h2v6H3zM12 3v2m0 5v3M11 5h2v5h-2z"/></svg>
-          </button>
-          <div id="ctype-pop" class="pop-menu" hidden>
-            <div class="pop-hdr">Chart Type</div>
-            <button type="button" class="pop-item active" data-ctype="hollow"><span>Hollow Candles</span></button>
-            <button type="button" class="pop-item" data-ctype="candles"><span>Candles</span></button>
-            <button type="button" class="pop-item" data-ctype="ha"><span>Heikin-Ashi</span></button>
-            <button type="button" class="pop-item" data-ctype="bars"><span>Bars (OHLC)</span></button>
-            <button type="button" class="pop-item" data-ctype="line"><span>Line</span></button>
-            <button type="button" class="pop-item" data-ctype="area"><span>Area</span></button>
-            <button type="button" class="pop-item" data-ctype="baseline"><span>Baseline</span></button>
-          </div>
-        </div>
+        <button type="button" id="ctype-btn" class="icon-btn" title="Chart style: Hollow Candles · Click to switch to Line" aria-pressed="false">
+          <svg class="ctype-ico-hollow" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2v3m0 6v3M3 5h2v6H3zM12 3v2m0 5v3M11 5h2v5h-2z"/></svg>
+          <svg class="ctype-ico-line" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 11.5l3.5-4 3 2.5L14 4"/></svg>
+        </button>
         <div class="tf-strip" aria-label="Candle timeframes">
           <div class="btn-group tf-group" role="group" aria-label="Hourly timeframes">
             <button type="button" data-tf="1H" title="1-hour candles (local time, fetched on demand)">1H</button>
