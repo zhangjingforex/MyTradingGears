@@ -1013,13 +1013,21 @@ def run_all(shots_dir=None):
         time.sleep(0.35)
         pt_hov = cdp.eval("""(() => {
           const el = document.getElementById('draw-lbl-pop');
+          const txt = el ? el.textContent : '';
+          const m = txt.match(/From now:\\s*([+-][\\d,.]+)\\s*\\(([+-][\\d.]+)%\\)/);
           return {
             open: Boolean(el && !el.hidden),
-            txt: el ? el.textContent : '',
+            txt,
             fontSize: el ? parseFloat(getComputedStyle(el).fontSize) : 0,
+            fromNowPct: m ? parseFloat(m[2]) : null,
           };
         })()""")
-        assert pt_hov["open"] and pt_hov["fontSize"] >= 20 and pt_lb["line1"] in pt_hov["txt"] and pt_lb["line2"] in pt_hov["txt"], (
+        assert (
+            pt_hov["open"] and pt_hov["fontSize"] >= 20
+            and pt_lb["line1"] in pt_hov["txt"]
+            and pt_hov["fromNowPct"] is not None
+            and abs(pt_hov["fromNowPct"] - pt_lb["curPct"]) < 0.5
+        ), (
             f"Price Target hover popup did not show large-font 'From now' change: {pt_hov}, expected={pt_lb}"
         )
         if shots_dir:
@@ -1500,7 +1508,7 @@ def run_all(shots_dir=None):
         cdp.call("Page.navigate", {"url": "about:blank"})
         time.sleep(0.1)
         cdp.call("Page.navigate", {"url": guide_url})
-        wait_for(cdp, "document.querySelectorAll('.guide-fig img').length >= 18", 10, "user_guide.html render")
+        wait_for(cdp, "document.querySelectorAll('.guide-fig img').length >= 24", 10, "user_guide.html render")
         # Force eager load of lazy images and check all guide figure images load cleanly
         cdp.eval("document.querySelectorAll('.guide-fig img').forEach(im => { im.loading = 'eager'; });")
         wait_for(cdp, "Array.from(document.querySelectorAll('.guide-fig img')).every(im => im.complete && im.naturalWidth > 0)", 15, "all guide images loaded")
@@ -1509,9 +1517,10 @@ def run_all(shots_dir=None):
           tocCount: document.querySelectorAll('#toc-nav .toc-link').length,
           imgCount: document.querySelectorAll('.guide-fig img').length,
           brokenImgs: Array.from(document.querySelectorAll('.guide-fig img')).filter(im => !im.complete || im.naturalWidth === 0).map(im => im.getAttribute('src')),
+          hasNewTopics: ['Signal Screener', 'Classical Chart Patterns', 'GitHub Sync', 'Android Mobile App'].every(s => document.body.textContent.includes(s)),
           errs: window.__ERRS || [],
         }))()""")
-        assert guide_chk["tocCount"] >= 15 and guide_chk["imgCount"] >= 18 and not guide_chk["brokenImgs"] and not guide_chk["errs"], f"user_guide.html check failed: {guide_chk}"
+        assert guide_chk["tocCount"] >= 19 and guide_chk["imgCount"] >= 24 and guide_chk["hasNewTopics"] and not guide_chk["brokenImgs"] and not guide_chk["errs"], f"user_guide.html check failed: {guide_chk}"
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "13_user_guide_html.png")
         results["user_guide_ui_and_html"] = "PASS"
@@ -1561,7 +1570,7 @@ def run_all(shots_dir=None):
         cdp.call("Page.navigate", {"url": "about:blank"})
         time.sleep(0.1)
         cdp.call("Page.navigate", {"url": zh_guide_url})
-        wait_for(cdp, "document.querySelectorAll('.guide-fig img').length >= 18", 10, "user_guide_zh.html render")
+        wait_for(cdp, "document.querySelectorAll('.guide-fig img').length >= 24", 10, "user_guide_zh.html render")
         cdp.eval("document.querySelectorAll('.guide-fig img').forEach(im => { im.loading = 'eager'; });")
         wait_for(cdp, "Array.from(document.querySelectorAll('.guide-fig img')).every(im => im.complete && im.naturalWidth > 0)", 15, "all zh guide images loaded")
         zh_guide_chk = cdp.eval("""(() => ({
@@ -1569,9 +1578,10 @@ def run_all(shots_dir=None):
           tocCount: document.querySelectorAll('#toc-nav .toc-link').length,
           imgCount: document.querySelectorAll('.guide-fig img').length,
           brokenImgs: Array.from(document.querySelectorAll('.guide-fig img')).filter(im => !im.complete || im.naturalWidth === 0).map(im => im.getAttribute('src')),
+          hasNewTopics: ['信号筛选器', '经典图表形态', 'GitHub 仓库同步', 'Android 移动端应用'].every(s => document.body.textContent.includes(s)),
           errs: window.__ERRS || [],
         }))()""")
-        assert zh_guide_chk["lang"] == "zh-CN" and zh_guide_chk["tocCount"] >= 15 and zh_guide_chk["imgCount"] >= 18 and not zh_guide_chk["brokenImgs"] and not zh_guide_chk["errs"], f"user_guide_zh.html check failed: {zh_guide_chk}"
+        assert zh_guide_chk["lang"] == "zh-CN" and zh_guide_chk["tocCount"] >= 19 and zh_guide_chk["imgCount"] >= 24 and zh_guide_chk["hasNewTopics"] and not zh_guide_chk["brokenImgs"] and not zh_guide_chk["errs"], f"user_guide_zh.html check failed: {zh_guide_chk}"
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "15_user_guide_zh_html.png")
         results["zh_cn_i18n_and_guide"] = "PASS"
