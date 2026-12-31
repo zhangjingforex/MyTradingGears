@@ -107,11 +107,19 @@
     border-radius: 10px;
     padding: 5px 8px;
     box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
-    overflow-x: auto;
-    scrollbar-width: none;
+    overflow: visible;
     justify-content: flex-start;
   }
-  body.android-app .draw-bar::-webkit-scrollbar { display: none; }
+  body.android-app .draw-bar.vis-open {
+    z-index: 78 !important;
+  }
+  body.android-app:not(.tv-tab-chart) .draw-bar {
+    display: none !important;
+  }
+  body.android-app .draw-bar .db-btn {
+    padding: 2px 6px;
+    font-size: 11px;
+  }
 
   /* Full-screen Symbol Search (TradingView mobile style) */
   body.android-app .sym-pop {
@@ -167,9 +175,10 @@
     padding: 8px 14px;
   }
 
-  /* Popovers triggered from Bottom Sheets (MA config, Projected bars, Compare) appear as clean bottom cards */
+  /* Popovers triggered from Bottom Sheets (MA config, Projected bars, Compare) and Drawing Visibility appear as clean bottom cards */
   body.android-app .header-top .ind-pop,
-  body.android-app .header-top .pop-menu {
+  body.android-app .header-top .pop-menu,
+  body.android-app #db-vis-pop {
     position: fixed !important;
     left: 10px !important;
     right: 10px !important;
@@ -182,6 +191,49 @@
     border-radius: 14px !important;
     z-index: 78 !important;
     box-shadow: 0 16px 40px rgba(15, 23, 42, 0.26) !important;
+  }
+  body.android-app #db-vis-pop .db-vis-hdr {
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  body.android-app #db-vis-pop .db-vis-close {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 18px;
+    line-height: 1;
+    padding: 0;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  body.android-app #db-vis-pop .pop-pad {
+    padding: 10px 12px 12px;
+  }
+  body.android-app #db-vis-pop .proj-chip {
+    min-height: 32px;
+    font-size: 12px;
+    padding: 5px 4px;
+    touch-action: manipulation;
+  }
+  body.android-app #db-vis-pop .vis-grp-toggle {
+    font-size: 12.5px;
+    padding: 3px 0;
+    gap: 7px;
+    touch-action: manipulation;
+  }
+  body.android-app #db-vis-pop .vis-grp-toggle input {
+    width: 17px;
+    height: 17px;
+  }
+  body.android-app #db-vis-pop .proj-meta {
+    font-size: 11.5px;
   }
 
   /* Side panel (Watchlist / Notes / Trades) fills screen above the persistent 5-tab Bottom Nav */
@@ -1459,6 +1511,19 @@
     }
   }
 
+  body.android-app .stage,
+  body.android-app .stage canvas,
+  body.android-app .ma-item,
+  body.android-app .pane-win-ctrls,
+  body.android-app .pane-win-btn,
+  body.android-app .anom-pill {
+    touch-action: none;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
   body.android-app .pane-win-ctrls {
     opacity: 0.94;
     border-radius: 6px;

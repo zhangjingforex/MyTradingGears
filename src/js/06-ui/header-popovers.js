@@ -375,13 +375,14 @@
     if (wlSelBtn && wlPop) wlSelBtn.setAttribute("aria-expanded", String(!wlPop.hidden));
     if (maCfgBtn && maPop) maCfgBtn.setAttribute("aria-expanded", String(!maPop.hidden));
     if (dbVisBtn && dbVisPop) dbVisBtn.setAttribute("aria-expanded", String(!dbVisPop.hidden));
+    if (typeof syncDrawVisOpenState === "function") syncDrawVisOpenState();
     if (magnetMenuBtn && magnetPop) magnetMenuBtn.setAttribute("aria-expanded", String(!magnetPop.hidden));
     if (patternToolBtn && patternPop) patternToolBtn.setAttribute("aria-expanded", String(!patternPop.hidden));
     if (patternMenuBtn && patternPop) patternMenuBtn.setAttribute("aria-expanded", String(!patternPop.hidden));
     if (moreBtn && morePop) moreBtn.setAttribute("aria-expanded", String(!morePop.hidden));
     if (visWasOpen) onDrawVisPopClosed();
   }
-  _closeAllPopovers = () => closeAllPopovers();
+  _closeAllPopovers = (except = null) => closeAllPopovers(except);
 
   if (moreBtn && morePop) {
     moreBtn.addEventListener("click", (e) => {
@@ -579,7 +580,7 @@
   applyToolbarOrder(lsGet("tv.toolbarOrder", null), false);
 
   document.addEventListener("pointerdown", (e) => {
-    if (!e.target.closest(".pop-wrap") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop") && !e.target.closest("#pattern-pop") && !e.target.closest("#arrange-pop")) closeAllPopovers();
+    if (!e.target.closest(".pop-wrap") && !e.target.closest("#db-vis-pop") && !e.target.closest(".ctx-menu") && !e.target.closest("#magnet-pop") && !e.target.closest("#pattern-pop") && !e.target.closest("#arrange-pop")) closeAllPopovers();
     if (openNoteId && !e.target.closest("#note-pop") && !e.target.closest("#draw-bar") && !e.target.closest("#db-vis-pop") && !e.target.closest("#chart") && !e.target.closest("#nl-confirm-modal")) {
       closeNotePopover(true);
     }

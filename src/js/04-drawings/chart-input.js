@@ -1,11 +1,24 @@
   const touchPts = new Map();
+  let touchSeq = 0;
   let pinchState = null;
+  let activeDragPointerId = null;
+  let activeDragIsTouch = false;
+  let dragTouchMoved = false;
   let touchLpTimer = null;
   let touchLpStart = null;
+  let _osTouchCount = 0;
+  let _zeroTouchTimer = null;
+  const TOUCH_STALE_MS = 20000;
+
+  function hasActiveMultiTouch() {
+    return touchPts.size >= 2 || dragMode === "pinch";
+  }
+
   function clearTouchLongPress() {
     if (touchLpTimer) { clearTimeout(touchLpTimer); touchLpTimer = null; }
     touchLpStart = null;
   }
+
   function scheduleTouchLongPress(e) {
     clearTouchLongPress();
     if (e.pointerType !== "touch" || touchPts.size !== 1) return;
@@ -15,8 +28,12 @@
       touchLpTimer = null;
       if (!touchLpStart || touchLpStart.id !== pid || touchPts.size !== 1) return;
       touchLpStart = null;
+      touchPts.delete(pid);
       isDragging = false;
       dragMode = null;
+      activeDragPointerId = null;
+      activeDragIsTouch = false;
+      dragTouchMoved = false;
       panClickCand = null;
       noteClickCand = null;
       dragDrawOrig = null;
@@ -28,56 +45,219 @@
   }
 
   let dragWasAutoScale = false;
-  function cancelActiveChartDrag() {
-    clearTouchLongPress();
-    touchPts.clear();
-    pinchState = null;
-    if (!isDragging) return;
+
+  function revertPrePinchDrag() {
+    if (!isDragging || dragMode === "pinch") return;
     const mode = dragMode;
-    isDragging = false;
-    dragMode = null;
-    panClickCand = null;
-    noteClickCand = null;
-    dragDrawOrig = null;
-    dragUndoPushed = false;
-    canvas.classList.remove("dragging");
-    if (mode === "yaxis" && dragWasAutoScale) {
+    if (mode === "yaxis" && dragWasAutoScale && !dragTouchMoved) {
       autoScale = true;
       manualLo = dragOrigLo;
       manualHi = dragOrigHi;
       syncButtons();
-    } else if (mode === "pan") {
-      [viewStart, viewEnd] = clampView(dragOrigStart, dragOrigEnd);
+    } else if (mode === "cmp_yaxis" && dragCmpRef && dragCmpRef.wasAutoScale && !dragTouchMoved) {
+      dragCmpRef.cmp.autoScale = true;
+      dragCmpRef.cmp.manualLo = dragCmpRef.origLo;
+      dragCmpRef.cmp.manualHi = dragCmpRef.origHi;
+    } else if (mode === "divider" && dragDivInfo && !dragTouchMoved) {
+      paneFracs = { ...dragDivInfo.origFracs };
+    } else if (mode === "measure") {
+      measureState = null;
+    } else if (mode === "proj_pivot" && dragProjPivot && !dragTouchMoved) {
+      projWavePts = dragProjPivot.origPts;
+      if (REAL_N > 0) {
+        syncFutureBarsPrice(DATA[REAL_N - 1][4]);
+        recomputeMas();
+        recomputeMacd();
+      }
+      syncProjUi(true);
+    } else if ((mode === "draw_move" || mode === "draw_handle") && dragDrawOrig && !dragTouchMoved) {
+      const list = curDrawings();
+      const idx = list.findIndex((x) => x.id === dragDrawOrig.id);
+      if (idx >= 0) list[idx] = cloneDraw(dragDrawOrig);
+      if (dragUndoPushed) {
+        const u = undoStacks.get(drawStoreKey());
+        if (u && u.length) u.pop();
+        syncUndoBtns();
+      }
     }
+    panClickCand = null;
+    noteClickCand = null;
+    dragDrawOrig = null;
+    dragUndoPushed = false;
+    dragDivInfo = null;
+    dragCmpRef = null;
+    dragProjPivot = null;
     dragWasAutoScale = false;
+    dragTouchMoved = false;
+  }
+
+  function initPinchFromTouchPts() {
+    if (touchPts.size < 2 || N === 0 || !lastDrawCtx) return false;
+    const entries = Array.from(touchPts.entries());
+    const [idA, ptA] = entries[0];
+    const [idB, ptB] = entries[1];
+    const d0 = Math.max(24, Math.hypot(ptB.x - ptA.x, ptB.y - ptA.y));
+    const midX0 = (ptA.x + ptB.x) * 0.5;
+    const r = getCanvasRect();
+    pinchState = {
+      ids: [idA, idB],
+      d0,
+      midX0,
+      origStart: viewStart,
+      origEnd: viewEnd,
+      plotW: Math.max(40, lastDrawCtx.L.plotW),
+      rectLeft: r.left,
+    };
+    dragMode = "pinch";
+    isDragging = true;
+    activeDragPointerId = null;
+    activeDragIsTouch = true;
+    canvas.classList.add("dragging");
+    for (const pid of touchPts.keys()) {
+      try { canvas.setPointerCapture(pid); } catch (_) {}
+    }
+    return true;
+  }
+
+  function beginTouchPanFromRemainingFinger(remId, remPt) {
+    pinchState = null;
+    clearTouchLongPress();
+    panClickCand = null;
+    noteClickCand = null;
+    dragDrawOrig = null;
+    dragUndoPushed = false;
+    dragDivInfo = null;
+    dragCmpRef = null;
+    dragProjPivot = null;
+    dragWasAutoScale = false;
+    dragTouchMoved = true;
+    dragMode = "pan";
+    isDragging = true;
+    activeDragPointerId = remId;
+    activeDragIsTouch = true;
+    dragStartX = remPt.x;
+    dragStartY = remPt.y;
+    dragOrigStart = viewStart;
+    dragOrigEnd = viewEnd;
+    dragOrigLo = manualLo;
+    dragOrigHi = manualHi;
+    canvas.classList.add("dragging");
+    try { canvas.setPointerCapture(remId); } catch (_) {}
     scheduleDraw(true);
+  }
+
+  function cancelActiveChartDrag(revert = true) {
+    clearTouchLongPress();
+    if (_zeroTouchTimer) { clearTimeout(_zeroTouchTimer); _zeroTouchTimer = null; }
+    const wasPinch = dragMode === "pinch";
+    const pids = Array.from(touchPts.keys());
+    if (activeDragPointerId !== null && !touchPts.has(activeDragPointerId)) pids.push(activeDragPointerId);
+    touchPts.clear();
+    pinchState = null;
+    if (wasPinch && typeof saveAndroidZoomBars === "function") {
+      saveAndroidZoomBars(userZoomBars, true);
+    }
+    const mode = dragMode;
+    const wasDragging = isDragging;
+    isDragging = false;
+    dragMode = null;
+    activeDragPointerId = null;
+    activeDragIsTouch = false;
+    panClickCand = null;
+    noteClickCand = null;
+    const origDraw = dragDrawOrig;
+    const undoPushed = dragUndoPushed;
+    const divInfo = dragDivInfo;
+    const cmpRef = dragCmpRef;
+    const projRef = dragProjPivot;
+    const wasAuto = dragWasAutoScale;
+    const moved = dragTouchMoved;
+    dragDrawOrig = null;
+    dragUndoPushed = false;
+    dragDivInfo = null;
+    dragCmpRef = null;
+    dragProjPivot = null;
+    dragWasAutoScale = false;
+    dragTouchMoved = false;
+    canvas.classList.remove("dragging");
+    for (const pid of pids) {
+      try { canvas.releasePointerCapture(pid); } catch (_) {}
+    }
+    if (!wasDragging) return;
+    if (mode === "yaxis" && wasAuto && (revert || !moved)) {
+      autoScale = true;
+      manualLo = dragOrigLo;
+      manualHi = dragOrigHi;
+      syncButtons();
+    } else if (mode === "cmp_yaxis" && cmpRef && cmpRef.wasAutoScale && (revert || !moved)) {
+      cmpRef.cmp.autoScale = true;
+      cmpRef.cmp.manualLo = cmpRef.origLo;
+      cmpRef.cmp.manualHi = cmpRef.origHi;
+    } else if (mode === "pan" && revert) {
+      [viewStart, viewEnd] = clampView(dragOrigStart, dragOrigEnd);
+    } else if (mode === "divider" && divInfo && revert) {
+      paneFracs = { ...divInfo.origFracs };
+    } else if (mode === "proj_pivot" && projRef && revert) {
+      projWavePts = projRef.origPts;
+      if (REAL_N > 0) {
+        syncFutureBarsPrice(DATA[REAL_N - 1][4]);
+        recomputeMas();
+        recomputeMacd();
+      }
+      syncProjUi(true);
+    } else if ((mode === "draw_move" || mode === "draw_handle") && origDraw && revert) {
+      const list = curDrawings();
+      const idx = list.findIndex((x) => x.id === origDraw.id);
+      if (idx >= 0) list[idx] = cloneDraw(origDraw);
+      if (undoPushed) {
+        const u = undoStacks.get(drawStoreKey());
+        if (u && u.length) u.pop();
+        syncUndoBtns();
+      }
+    } else if (mode === "measure" && revert) {
+      measureState = null;
+    }
+    scheduleDraw(true);
+  }
+
+  if (stage) {
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch" || e.target === canvas || touchPts.size < 1) return;
+      if (!e.target || !e.target.closest || !e.target.closest("#ma-legend, .pane-win-ctrls, .anom-pill")) return;
+      if (N === 0 || !lastDrawCtx) return;
+      const now = performance.now();
+      for (const [k, v] of touchPts.entries()) {
+        if (now - v.ts > TOUCH_STALE_MS) touchPts.delete(k);
+      }
+      if (touchPts.size < 1) return;
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY, ts: now, seq: ++touchSeq });
+      e.preventDefault();
+      e.stopPropagation();
+      if (dragMode === "pinch" && pinchState && touchPts.has(pinchState.ids[0]) && touchPts.has(pinchState.ids[1])) {
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        return;
+      }
+      clearTouchLongPress();
+      revertPrePinchDrag();
+      initPinchFromTouchPts();
+    }, true);
   }
 
   canvas.addEventListener("pointerdown", (e) => {
     if (e.pointerType === "touch") {
-      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const now = performance.now();
+      for (const [k, v] of touchPts.entries()) {
+        if (now - v.ts > TOUCH_STALE_MS) touchPts.delete(k);
+      }
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY, ts: now, seq: ++touchSeq });
       if (touchPts.size >= 2 && N > 0 && lastDrawCtx) {
+        if (dragMode === "pinch" && pinchState && touchPts.has(pinchState.ids[0]) && touchPts.has(pinchState.ids[1])) {
+          try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+          return;
+        }
         clearTouchLongPress();
-        panClickCand = null;
-        noteClickCand = null;
-        dragDrawOrig = null;
-        dragUndoPushed = false;
-        const pts = Array.from(touchPts.values());
-        const d0 = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-        const midX0 = (pts[0].x + pts[1].x) * 0.5;
-        const r = getCanvasRect();
-        pinchState = {
-          d0,
-          midX0,
-          origStart: viewStart,
-          origEnd: viewEnd,
-          plotW: Math.max(40, lastDrawCtx.L.plotW),
-          rectLeft: r.left,
-        };
-        dragMode = "pinch";
-        isDragging = true;
-        canvas.classList.add("dragging");
-        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        revertPrePinchDrag();
+        initPinchFromTouchPts();
         return;
       }
     }
@@ -115,6 +295,9 @@
     if (div) {
       dragMode = "divider";
       isDragging = true;
+      activeDragPointerId = e.pointerId;
+      activeDragIsTouch = e.pointerType === "touch";
+      dragTouchMoved = false;
       dragStartY = e.clientY;
       dragDivInfo = { above: div.above, below: div.below, origFracs: { ...paneFracs }, avail: L.avail };
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
@@ -125,22 +308,32 @@
     if (L.priceH > 0 && L.cmpAxisW > 0 && x >= L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom && dc.axisCompare) {
       const ac = dc.axisCompare;
       const cmp = ac.cmp;
+      const wasCmpAuto = cmp.autoScale !== false;
       dragMode = "cmp_yaxis";
       isDragging = true;
+      activeDragPointerId = e.pointerId;
+      activeDragIsTouch = e.pointerType === "touch";
+      dragTouchMoved = false;
       dragStartY = e.clientY;
-      if (cmp.autoScale !== false) {
+      if (wasCmpAuto) {
         cmp.manualLo = ac.bounds.lo;
         cmp.manualHi = ac.bounds.hi;
         cmp.autoScale = false;
       }
-      dragCmpRef = { cmp, useLog: ac.useLog, origLo: cmp.manualLo, origHi: cmp.manualHi };
+      dragCmpRef = { cmp, useLog: ac.useLog, origLo: cmp.manualLo, origHi: cmp.manualHi, wasAutoScale: wasCmpAuto };
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
     if (L.priceH > 0 && x >= L.axisX && x < L.cmpAxisX && y >= L.priceTop && y <= L.priceBottom) {
       dragMode = "yaxis";
       isDragging = true;
+      activeDragPointerId = e.pointerId;
+      activeDragIsTouch = e.pointerType === "touch";
+      dragTouchMoved = false;
+      dragStartX = e.clientX;
       dragStartY = e.clientY;
+      dragOrigStart = viewStart;
+      dragOrigEnd = viewEnd;
       dragWasAutoScale = autoScale;
       if (autoScale) { manualLo = dc.bounds.lo; manualHi = dc.bounds.hi; autoScale = false; syncButtons(); }
       dragOrigLo = manualLo;
@@ -160,6 +353,9 @@
       measureState = { a: pt, b: pt, dragging: true };
       dragMode = "measure";
       isDragging = true;
+      activeDragPointerId = e.pointerId;
+      activeDragIsTouch = e.pointerType === "touch";
+      dragTouchMoved = false;
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
       scheduleDraw();
       return;
@@ -331,6 +527,9 @@
           const curPts = eff.pivots.slice(0, m - 1).map((pv) => [pv.u, pv.p]);
           dragMode = "proj_pivot";
           isDragging = true;
+          activeDragPointerId = e.pointerId;
+          activeDragIsTouch = e.pointerType === "touch";
+          dragTouchMoved = false;
           hoverProjPivotIdx = hitPi;
           dragProjPivot = {
             pi: hitPi,
@@ -385,6 +584,9 @@
             dragMode = "draw_move";
             dragDrawHandle = -1;
             isDragging = true;
+            activeDragPointerId = e.pointerId;
+            activeDragIsTouch = e.pointerType === "touch";
+            dragTouchMoved = false;
             try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
             scheduleDraw();
             return;
@@ -400,6 +602,9 @@
             dragMode = hit.kind === "handle" ? "draw_handle" : "draw_move";
             dragDrawHandle = hit.idx !== undefined ? hit.idx : -1;
             isDragging = true;
+            activeDragPointerId = e.pointerId;
+            activeDragIsTouch = e.pointerType === "touch";
+            dragTouchMoved = false;
             try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
           }
           scheduleDraw();
@@ -414,6 +619,9 @@
     panClickCand = activeTool === "select" ? { x, y, clientX: e.clientX, clientY: e.clientY, moved: false } : null;
     dragMode = "pan";
     isDragging = true;
+    activeDragPointerId = e.pointerId;
+    activeDragIsTouch = e.pointerType === "touch";
+    dragTouchMoved = false;
     dragStartX = e.clientX;
     dragStartY = e.clientY;
     dragOrigStart = viewStart;
@@ -506,14 +714,21 @@
 
   canvas.addEventListener("pointermove", (e) => {
     if (e.pointerType === "touch" && touchPts.has(e.pointerId)) {
-      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touchLpStart && touchLpStart.id === e.pointerId && Math.hypot(e.clientX - touchLpStart.x, e.clientY - touchLpStart.y) > 8) {
+      const prevPt = touchPts.get(e.pointerId);
+      touchPts.set(e.pointerId, { x: e.clientX, y: e.clientY, ts: performance.now(), seq: prevPt ? prevPt.seq : ++touchSeq });
+      if (touchLpStart && touchLpStart.id === e.pointerId && Math.hypot(e.clientX - touchLpStart.x, e.clientY - touchLpStart.y) > 6) {
         clearTouchLongPress();
       }
       if (dragMode === "pinch" && pinchState && touchPts.size >= 2) {
-        const pts = Array.from(touchPts.values());
-        const d1 = Math.max(12, Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y));
-        const midX1 = (pts[0].x + pts[1].x) * 0.5;
+        const pA = touchPts.get(pinchState.ids[0]);
+        const pB = touchPts.get(pinchState.ids[1]);
+        if (!pA || !pB) {
+          initPinchFromTouchPts();
+          return;
+        }
+        if (e.pointerId !== pinchState.ids[0] && e.pointerId !== pinchState.ids[1]) return;
+        const d1 = Math.max(24, Math.hypot(pB.x - pA.x, pB.y - pA.y));
+        const midX1 = (pA.x + pB.x) * 0.5;
         const origSpan = pinchState.origEnd - pinchState.origStart;
         const loadedMax = maxViewSpan();
         const tfHours = TF_META[timeframe].hours;
@@ -544,7 +759,7 @@
           userZoomBars = barsFromView();
           maybeBackfillHourlyLeft();
         }
-        if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(userZoomBars);
+        if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(userZoomBars, false);
         scheduleDraw(true);
         return;
       }
@@ -561,6 +776,7 @@
       }
       return;
     }
+    if (activeDragPointerId !== null && e.pointerId !== activeDragPointerId) return;
     const rect = getCanvasRect();
     mouseX = e.clientX - rect.left;
     mouseY = e.clientY - rect.top;
@@ -568,6 +784,7 @@
     const L = dc ? dc.L : layout();
 
     if (dragMode === "divider" && dragDivInfo) {
+      if (Math.abs(e.clientY - dragStartY) > 10) dragTouchMoved = true;
       const dyFrac = (e.clientY - dragStartY) / Math.max(80, dragDivInfo.avail);
       const { above, below, origFracs } = dragDivInfo;
       if (above === "price") {
@@ -582,6 +799,7 @@
     }
 
     if (dragMode === "cmp_yaxis" && dragCmpRef) {
+      if (Math.abs(e.clientY - dragStartY) > 12) dragTouchMoved = true;
       const { cmp, useLog, origLo, origHi } = dragCmpRef;
       const factor = Math.exp((e.clientY - dragStartY) * 0.005);
       if (useLog) {
@@ -597,7 +815,28 @@
     }
 
     if (dragMode === "yaxis") {
-      const factor = Math.exp((e.clientY - dragStartY) * 0.005);
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (activeDragIsTouch && !dragTouchMoved && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+        if (dragWasAutoScale) {
+          autoScale = true;
+          manualLo = dragOrigLo;
+          manualHi = dragOrigHi;
+          syncButtons();
+        }
+        dragWasAutoScale = false;
+        dragTouchMoved = true;
+        panClickCand = null;
+        dragMode = "pan";
+        const shift = -(dx / L.plotW) * (dragOrigEnd - dragOrigStart);
+        pendingZoomSpan = null;
+        [viewStart, viewEnd] = clampView(dragOrigStart + shift, dragOrigEnd + shift);
+        maybeBackfillHourlyLeft();
+        scheduleDraw(true);
+        return;
+      }
+      if (Math.abs(dy) > 10) dragTouchMoved = true;
+      const factor = Math.exp(dy * 0.005);
       if (scaleMode === "log") {
         const l0 = Math.log10(Math.max(dragOrigLo, 1e-12)), l1 = Math.log10(Math.max(dragOrigHi, 1e-11));
         const mid = (l0 + l1) / 2, half = Math.max(0.005, ((l1 - l0) / 2) * factor);
@@ -618,6 +857,7 @@
     }
 
     if (dragMode === "proj_pivot" && dragProjPivot) {
+      dragTouchMoved = true;
       const dp = dragProjPivot;
       const clampedY = Math.max(L.priceTop + 4, Math.min(L.priceBottom - 4, mouseY));
       const rawK = Math.round(dp.xToFracIdx(mouseX) - (REAL_N - 1));
@@ -641,6 +881,7 @@
     }
 
     if ((dragMode === "draw_handle" || dragMode === "draw_move") && dragDrawOrig && dc) {
+      if (Math.hypot(mouseX - dragStartX, mouseY - dragStartY) > 8) dragTouchMoved = true;
       const d = curDrawings().find((x) => x.id === selectedDrawId);
       if (d) {
         if (d.type === "note") {
@@ -748,7 +989,9 @@
       if (panClickCand && !panClickCand.moved) {
         if (Math.hypot(dx, dy) <= 4) return;
         panClickCand.moved = true;
+        clearTouchLongPress();
       }
+      dragTouchMoved = true;
       const shift = -(dx / L.plotW) * (dragOrigEnd - dragOrigStart);
       pendingZoomSpan = null;
       [viewStart, viewEnd] = clampView(dragOrigStart + shift, dragOrigEnd + shift);
@@ -787,24 +1030,59 @@
       if (touchLpStart && touchLpStart.id === e.pointerId) clearTouchLongPress();
       if (dragMode === "pinch") {
         try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
-        if (touchPts.size < 2) {
-          pinchState = null;
-          isDragging = false;
-          dragMode = null;
-          canvas.classList.remove("dragging");
-          scheduleDraw(true);
+        if (touchPts.size >= 2) {
+          if (pinchState && (pinchState.ids[0] === e.pointerId || pinchState.ids[1] === e.pointerId)) {
+            initPinchFromTouchPts();
+          }
+          return;
         }
+        if (typeof saveAndroidZoomBars === "function") saveAndroidZoomBars(userZoomBars, true);
+        if (touchPts.size === 1 && e.type !== "pointercancel") {
+          const [remId, remPt] = touchPts.entries().next().value;
+          beginTouchPanFromRemainingFinger(remId, remPt);
+          return;
+        }
+        pinchState = null;
+        isDragging = false;
+        dragMode = null;
+        activeDragPointerId = null;
+        activeDragIsTouch = false;
+        dragTouchMoved = false;
+        if (e.type === "pointercancel") touchPts.clear();
+        canvas.classList.remove("dragging");
+        scheduleDraw(true);
         return;
       }
     }
     if (!isDragging) return;
+    if (activeDragPointerId !== null && e.pointerId !== activeDragPointerId) return;
     const mode = dragMode;
+    const wasTouchDrag = activeDragIsTouch;
     isDragging = false;
     dragMode = null;
+    activeDragPointerId = null;
+    activeDragIsTouch = false;
+    const wasAutoScale = dragWasAutoScale;
+    const moved = dragTouchMoved;
+    dragWasAutoScale = false;
+    dragTouchMoved = false;
     canvas.classList.remove("dragging");
     try { canvas.releasePointerCapture(e.pointerId); } catch (_) {}
     if (mode === "divider") { saveDraggedPaneFracs(); dragDivInfo = null; }
-    if (mode === "cmp_yaxis") { dragCmpRef = null; }
+    if (mode === "cmp_yaxis") {
+      if ((e.type === "pointercancel" || wasTouchDrag) && dragCmpRef && dragCmpRef.wasAutoScale && !moved) {
+        dragCmpRef.cmp.autoScale = true;
+        dragCmpRef.cmp.manualLo = dragCmpRef.origLo;
+        dragCmpRef.cmp.manualHi = dragCmpRef.origHi;
+      }
+      dragCmpRef = null;
+    }
+    if (mode === "yaxis" && (e.type === "pointercancel" || wasTouchDrag) && wasAutoScale && !moved) {
+      autoScale = true;
+      manualLo = dragOrigLo;
+      manualHi = dragOrigHi;
+      syncButtons();
+    }
     if (mode === "proj_pivot" && dragProjPivot) {
       const dp = dragProjPivot;
       dragProjPivot = null;
@@ -830,11 +1108,11 @@
     if (mode === "draw_handle" || mode === "draw_move") {
       const cand = noteClickCand;
       noteClickCand = null;
-      const moved = cand ? cand.moved : true;
+      const noteMoved = cand ? cand.moved : true;
       const dirty = cand ? (cand.moved && dragUndoPushed) : true;
       dragDrawOrig = null;
       dragUndoPushed = false;
-      if (cand && !moved && e.type !== "pointercancel") {
+      if (cand && !noteMoved && e.type !== "pointercancel") {
         const d = curDrawings().find((x) => x.id === cand.id && x.type === "note");
         if (d) {
           if (openNoteId === d.id && !editingNoteDraw) closeNotePopover(false);
@@ -853,13 +1131,89 @@
     } else {
       panClickCand = null;
     }
-    const rect = getCanvasRect();
-    hoverIdx = xToIdx(e.clientX - rect.left);
+    if (Number.isFinite(e.clientX)) {
+      const rect = getCanvasRect();
+      hoverIdx = xToIdx(e.clientX - rect.left);
+    }
     scheduleDraw(mode !== "measure");
   }
 
   canvas.addEventListener("pointerup", endDrag);
   canvas.addEventListener("pointercancel", endDrag);
+
+  function onWindowPointerEnd(e) {
+    if (e.target === canvas) return;
+    if ((e.pointerType === "touch" && touchPts.has(e.pointerId)) || (isDragging && activeDragPointerId === e.pointerId)) {
+      endDrag(e);
+    }
+  }
+  window.addEventListener("pointerup", onWindowPointerEnd, true);
+  window.addEventListener("pointercancel", onWindowPointerEnd, true);
+
+  canvas.addEventListener("lostpointercapture", (e) => {
+    if ((e.pointerType === "touch" && touchPts.has(e.pointerId)) || (isDragging && activeDragPointerId === e.pointerId)) {
+      endDrag({
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        type: "pointercancel",
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+    }
+  });
+
+  window.addEventListener("touchstart", (e) => {
+    _osTouchCount = e.touches ? e.touches.length : 0;
+    if (_zeroTouchTimer) { clearTimeout(_zeroTouchTimer); _zeroTouchTimer = null; }
+    if (_osTouchCount > 0 && touchPts.size > _osTouchCount) {
+      const keep = Array.from(touchPts.entries())
+        .sort((a, b) => b[1].seq - a[1].seq)
+        .slice(0, _osTouchCount);
+      touchPts.clear();
+      for (const [k, v] of keep) touchPts.set(k, v);
+      if (dragMode === "pinch" && touchPts.size < 2) {
+        const first = touchPts.entries().next();
+        if (!first.done) beginTouchPanFromRemainingFinger(first.value[0], first.value[1]);
+        else cancelActiveChartDrag(false);
+      } else if (dragMode === "pinch" && pinchState && (!touchPts.has(pinchState.ids[0]) || !touchPts.has(pinchState.ids[1]))) {
+        initPinchFromTouchPts();
+      }
+    }
+  }, { capture: true, passive: true });
+
+  function onOsTouchEnd(e) {
+    _osTouchCount = e.touches ? e.touches.length : 0;
+    if (_osTouchCount === 0 && (touchPts.size > 0 || (isDragging && activeDragIsTouch))) {
+      if (_zeroTouchTimer) clearTimeout(_zeroTouchTimer);
+      _zeroTouchTimer = setTimeout(() => {
+        _zeroTouchTimer = null;
+        if (_osTouchCount !== 0) return;
+        if (touchPts.size > 0 || (isDragging && activeDragIsTouch)) {
+          cancelActiveChartDrag(false);
+        }
+      }, 0);
+    }
+  }
+  window.addEventListener("touchend", onOsTouchEnd, { capture: true, passive: true });
+  window.addEventListener("touchcancel", onOsTouchEnd, { capture: true, passive: true });
+  window.addEventListener("blur", () => {
+    if (touchPts.size > 0 || isDragging) cancelActiveChartDrag(false);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && (touchPts.size > 0 || isDragging)) cancelActiveChartDrag(false);
+  });
+
+  window.__mtgTouchDiag = () => ({
+    touchCount: touchPts.size,
+    dragMode,
+    isDragging,
+    activeDragPointerId,
+    activeDragIsTouch,
+    hasPinch: Boolean(pinchState),
+    autoScale,
+    viewStart,
+    viewEnd,
+  });
 
   canvas.addEventListener("pointerleave", () => {
     _pendingHoverEv = null;

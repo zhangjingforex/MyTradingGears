@@ -194,6 +194,7 @@
       else updateNoteTabCount();
       return;
     }
+    if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag(false);
     if (!replaySwitchingSym && (replayActive || replayPicking || replayLoading || replayBlind)) {
       replayRandGen++;
       stopReplayTimer(); replayActive = false; replayPicking = false; replayLoading = false; replayCutoffTs = null; replayCutoffHourly = false;

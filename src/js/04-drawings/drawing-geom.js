@@ -183,6 +183,12 @@
     scheduleDraw();
   }
 
+  function syncDrawVisOpenState() {
+    const isOpen = Boolean(dbVisPop && !dbVisPop.hidden);
+    if (dbVisBtn) dbVisBtn.setAttribute("aria-expanded", String(isOpen));
+    if (drawBar) drawBar.classList.toggle("vis-open", isOpen);
+  }
+
   function openDrawVisPop() {
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (!d || d.type === "note" || drawHidden || !dbVisPop) return;
@@ -194,10 +200,11 @@
     dbVisPop.hidden = false;
     const r = dbVisBtn.getBoundingClientRect();
     dbVisPop.classList.toggle("right", r.right >= 272 && (r.left > window.innerWidth - 272 || r.right > window.innerWidth * 0.55));
-    dbVisBtn.setAttribute("aria-expanded", "true");
+    syncDrawVisOpenState();
   }
 
   function onDrawVisPopClosed() {
+    syncDrawVisOpenState();
     const d = curDrawings().find((x) => x.id === selectedDrawId);
     if (d && !isDrawingVisibleOn(d)) {
       const tip = fmtDrawingVis(d).tip;
@@ -217,8 +224,8 @@
       drawBar.hidden = true;
       if (dbVisPop && !dbVisPop.hidden) {
         dbVisPop.hidden = true;
-        dbVisBtn.setAttribute("aria-expanded", "false");
       }
+      syncDrawVisOpenState();
       return;
     }
     const isNote = d.type === "note";
@@ -304,7 +311,7 @@
         const ntf = noteTimeframe(d);
         if (dbVisPop && !dbVisPop.hidden) {
           dbVisPop.hidden = true;
-          dbVisBtn.setAttribute("aria-expanded", "false");
+          syncDrawVisOpenState();
         }
         dbVisBtn.textContent = ntf;
         dbVisBtn.title = `Notes are only visible on the timeframe where they were added (${ntf})`;
@@ -321,7 +328,7 @@
         if (locked) {
           if (dbVisPop && !dbVisPop.hidden) {
             dbVisPop.hidden = true;
-            dbVisBtn.setAttribute("aria-expanded", "false");
+            syncDrawVisOpenState();
           }
           dbVisBtn.title = `${t(vis.tip)} \u00b7 ${t("Unlock to change")}`;
           dbVisBtn.setAttribute("aria-disabled", "true");

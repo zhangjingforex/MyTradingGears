@@ -161,6 +161,8 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    touch-action: none;
+    overscroll-behavior: none;
   }
 
   .draw-bar {
@@ -181,6 +183,8 @@
   .draw-bar .db-sep { height: 13px; margin: 0 2px; }
   .draw-bar .pop-wrap { display: inline-flex; align-items: center; }
   .db-vis-btn { white-space: nowrap; }
+  .db-vis-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .db-vis-close { display: none; }
   .vis-grp { display: flex; flex-direction: column; gap: 3px; }
   .vis-grp-toggle {
     display: inline-flex; align-items: center; gap: 5px; align-self: flex-start;

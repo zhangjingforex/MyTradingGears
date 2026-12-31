@@ -787,7 +787,8 @@
     else d.locked = true;
     if (d.locked && dbVisPop && !dbVisPop.hidden) {
       dbVisPop.hidden = true;
-      if (dbVisBtn) dbVisBtn.setAttribute("aria-expanded", "false");
+      if (typeof syncDrawVisOpenState === "function") syncDrawVisOpenState();
+      else if (dbVisBtn) dbVisBtn.setAttribute("aria-expanded", "false");
     }
     saveDrawings();
     if (d.type === "note" && openNoteId === d.id && !editingNoteDraw) syncNotePopoverStyle(d);
@@ -982,6 +983,18 @@
   if (dbExtRBtn) dbExtRBtn.addEventListener("click", () => toggleChannelExt("right"));
   if (dbVisBtn && dbVisPop) {
     dbVisBtn.addEventListener("click", (e) => { e.stopPropagation(); openDrawVisPop(); });
+    const dbVisCloseBtn = document.getElementById("db-vis-close");
+    if (dbVisCloseBtn) {
+      dbVisCloseBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (_closeAllPopovers) _closeAllPopovers();
+        else {
+          dbVisPop.hidden = true;
+          if (typeof syncDrawVisOpenState === "function") syncDrawVisOpenState();
+          onDrawVisPopClosed();
+        }
+      });
+    }
     dbVisPop.querySelectorAll("[data-vp]").forEach((b) => b.addEventListener("click", () => {
       const vp = b.dataset.vp;
       const curIdx = ALL_TFS.indexOf(timeframe);

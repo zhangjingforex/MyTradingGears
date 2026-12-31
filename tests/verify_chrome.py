@@ -2527,6 +2527,278 @@ def run_all(shots_dir=None):
             time.sleep(0.2)
             cdp.eval("localStorage.removeItem('tv.androidZoomBars')")
 
+            # 3b) Comprehensive Android bar-chart touch gestures (real CDP touch pan, pinch-in/out, pinch->pan handoff, phantom-finger leak guards, right-axis pinch, 3-finger brush, right-side pan)
+            touch_css = cdp.eval("""(() => ({
+              stageTa: getComputedStyle(document.getElementById('stage')).touchAction,
+              canvasTa: getComputedStyle(document.getElementById('chart')).touchAction,
+              maItemTa: document.querySelector('#ma-legend .ma-item') ? getComputedStyle(document.querySelector('#ma-legend .ma-item')).touchAction : 'none',
+              paneBtnTa: getComputedStyle(document.querySelector('#pane-ctrl-macd .pane-win-btn')).touchAction,
+            }))()""")
+            assert all(v == "none" for v in touch_css.values()), f"Expected touch-action: none on Android chart stage & overlays: {touch_css}"
+
+            # Real CDP single-finger pan right (into history) then left (back toward latest)
+            d_before_pan = cdp.eval("window.__mtgTouchDiag()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 110, "y": 360, "id": 10}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 190, "y": 360, "id": 10}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 270, "y": 360, "id": 10}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.1)
+            d_after_pan_r = cdp.eval("window.__mtgTouchDiag()")
+            assert d_after_pan_r["viewStart"] < d_before_pan["viewStart"] - 3 and d_after_pan_r["touchCount"] == 0 and not d_after_pan_r["isDragging"], (
+                f"Real CDP single-finger pan right failed: before={d_before_pan}, after={d_after_pan_r}"
+            )
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 260, "y": 360, "id": 11}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 140, "y": 360, "id": 11}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.1)
+            d_after_pan_l = cdp.eval("window.__mtgTouchDiag()")
+            assert d_after_pan_l["viewStart"] > d_after_pan_r["viewStart"] + 2 and d_after_pan_l["touchCount"] == 0 and not d_after_pan_l["isDragging"], (
+                f"Real CDP single-finger pan left failed: prev={d_after_pan_r}, after={d_after_pan_l}"
+            )
+
+            # Real CDP two-finger pinch-in (zoom in) -> lift 1 finger -> seamless single-finger pan -> lift last finger (no candle popup!) -> two-finger pinch-out (zoom out)
+            bars_pre_cdp_pinch = cdp.eval("window.__mtgVisibleBars()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 130, "y": 350, "id": 20}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 130, "y": 350, "id": 20}, {"x": 240, "y": 350, "id": 21}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 55, "y": 350, "id": 20}, {"x": 315, "y": 350, "id": 21}]})
+            time.sleep(0.08)
+            bars_mid_pinch = cdp.eval("window.__mtgVisibleBars()")
+            diag_mid_pinch = cdp.eval("window.__mtgTouchDiag()")
+            assert bars_mid_pinch < bars_pre_cdp_pinch * 0.65 and diag_mid_pinch["dragMode"] == "pinch" and diag_mid_pinch["touchCount"] == 2, (
+                f"Real CDP two-finger pinch-in failed: before={bars_pre_cdp_pinch}, mid={bars_mid_pinch}, diag={diag_mid_pinch}"
+            )
+            # Lift Finger 21 while Finger 20 remains down -> MUST transition smoothly into single-finger pan!
+            # (In CDP Input.dispatchTouchEvent, touchEnd's touchPoints specifies the finger being lifted.)
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": [{"x": 315, "y": 350, "id": 21}]})
+            time.sleep(0.05)
+            diag_handoff = cdp.eval("window.__mtgTouchDiag()")
+            assert diag_handoff["dragMode"] == "pan" and diag_handoff["isDragging"] and diag_handoff["touchCount"] == 1, (
+                f"Pinch -> single-finger pan handoff failed: {diag_handoff}"
+            )
+            # Continue sliding remaining Finger 20 right -> chart pans without lifting Finger 20!
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 185, "y": 350, "id": 20}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.08)
+            diag_post_handoff = cdp.eval("({ diag: window.__mtgTouchDiag(), cpHidden: Boolean(document.getElementById('candle-pop')?.hidden) })")
+            assert diag_post_handoff["diag"]["viewStart"] < diag_handoff["viewStart"] - 2 and diag_post_handoff["diag"]["touchCount"] == 0 and not diag_post_handoff["diag"]["isDragging"] and diag_post_handoff["cpHidden"], (
+                f"Remaining-finger pan after pinch failed or opened candle popup: handoff={diag_handoff}, post={diag_post_handoff}"
+            )
+
+            # Real CDP two-finger pinch-out (squeeze fingers closer -> zoom OUT / more visible bars)
+            bars_pre_zoom_out = cdp.eval("window.__mtgVisibleBars()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 50, "y": 360, "id": 22}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 50, "y": 360, "id": 22}, {"x": 320, "y": 360, "id": 23}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": 145, "y": 360, "id": 22}, {"x": 225, "y": 360, "id": 23}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": [{"x": 145, "y": 360, "id": 22}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.08)
+            bars_post_zoom_out = cdp.eval("window.__mtgVisibleBars()")
+            diag_post_zoom_out = cdp.eval("window.__mtgTouchDiag()")
+            assert bars_post_zoom_out > bars_pre_zoom_out * 1.4 and diag_post_zoom_out["touchCount"] == 0 and not diag_post_zoom_out["isDragging"], (
+                f"Real CDP two-finger pinch-out (zoom out) failed: pre={bars_pre_zoom_out}, post={bars_post_zoom_out}, diag={diag_post_zoom_out}"
+            )
+
+            # Phantom-finger leak regression #1: long-press opens #ctx-menu, finger lifts on #ctx-menu (off-canvas) -> touchCount MUST be 0 & next 1-finger pan MUST NOT enter pinch!
+            cdp.eval("""(() => {
+              const cv = document.getElementById('chart');
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 301, pointerType: 'touch', isPrimary: true, clientX: 180, clientY: 360 }));
+            })()""")
+            time.sleep(0.62)
+            lp_chk = cdp.eval("""(() => {
+              const cm = document.getElementById('ctx-menu');
+              const wasOpen = Boolean(cm && !cm.hidden);
+              // Finger lifts on #ctx-menu rather than #chart
+              (cm || document.body).dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 301, pointerType: 'touch', isPrimary: true, clientX: 180, clientY: 360 }));
+              if (cm) cm.hidden = true;
+              const diagAfterLp = window.__mtgTouchDiag();
+              // Now verify next single-finger drag pans normally (dragMode === 'pan', NOT 'pinch')
+              const cv = document.getElementById('chart');
+              const vs0 = diagAfterLp.viewStart;
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 302, pointerType: 'touch', isPrimary: true, clientX: 140, clientY: 360 }));
+              const modeMid = window.__mtgTouchDiag().dragMode;
+              cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 302, pointerType: 'touch', isPrimary: true, clientX: 250, clientY: 360 }));
+              cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 302, pointerType: 'touch', isPrimary: true, clientX: 250, clientY: 360 }));
+              const diagAfterPan = window.__mtgTouchDiag();
+              return { wasOpen, diagAfterLp, modeMid, vs0, diagAfterPan };
+            })()""")
+            assert lp_chk["wasOpen"] and lp_chk["diagAfterLp"]["touchCount"] == 0 and lp_chk["modeMid"] == "pan" and lp_chk["diagAfterPan"]["viewStart"] < lp_chk["vs0"] - 2 and lp_chk["diagAfterPan"]["touchCount"] == 0, (
+                f"Long-press off-canvas lift leaked phantom pointer or broke subsequent pan: {lp_chk}"
+            )
+
+            # Phantom-finger leak regression #2: early-return drawing tap (hline) with off-canvas pointerup on document.body -> touchCount MUST be 0!
+            cdp.eval("document.getElementById('tv-cb-draw')?.click()")
+            time.sleep(0.15)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim().includes('Horiz. Line'))?.click()")
+            time.sleep(0.15)
+            early_ret_chk = cdp.eval("""(() => {
+              const cv = document.getElementById('chart');
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 305, pointerType: 'touch', isPrimary: true, clientX: 180, clientY: 340 }));
+              document.body.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 305, pointerType: 'touch', isPrimary: true, clientX: 180, clientY: 10 }));
+              return window.__mtgTouchDiag();
+            })()""")
+            assert early_ret_chk["touchCount"] == 0 and not early_ret_chk["isDragging"], f"Early-return drawing tap leaked phantom pointer: {early_ret_chk}"
+            cdp.eval("document.getElementById('tv-cb-undo')?.click()")
+            time.sleep(0.1)
+
+            # Right-price-axis Finger 1 + chart Finger 2 pinch -> MUST restore autoScale=true and zoom cleanly; plus 3-finger brush stability!
+            axis_pinch_chk = cdp.eval("""(() => {
+              const cv = document.getElementById('chart');
+              const r = cv.getBoundingClientRect();
+              const bars0 = window.__mtgVisibleBars();
+              // Finger 1 lands on right price axis (26px from right edge, outside 20px back-swipe zone)
+              const xAxis = Math.round(r.right - 26);
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 401, pointerType: 'touch', isPrimary: true, clientX: xAxis, clientY: 350 }));
+              const afterF1 = window.__mtgTouchDiag();
+              // Finger 2 lands in chart plot -> enters pinch & restores autoScale=true
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 402, pointerType: 'touch', isPrimary: false, clientX: 180, clientY: 350 }));
+              const afterF2 = window.__mtgTouchDiag();
+              cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 402, pointerType: 'touch', isPrimary: false, clientX: 60, clientY: 350 }));
+              const barsMid = window.__mtgVisibleBars();
+              // 3rd finger brushes screen & moves wildly -> MUST NOT cause zoom jump!
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 403, pointerType: 'touch', isPrimary: false, clientX: 210, clientY: 220 }));
+              cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 403, pointerType: 'touch', isPrimary: false, clientX: 350, clientY: 120 }));
+              const barsWith3 = window.__mtgVisibleBars();
+              cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 403, pointerType: 'touch', isPrimary: false, clientX: 350, clientY: 120 }));
+              const barsAfter3Up = window.__mtgVisibleBars();
+              cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 401, pointerType: 'touch', isPrimary: true, clientX: xAxis, clientY: 350 }));
+              cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 402, pointerType: 'touch', isPrimary: false, clientX: 60, clientY: 350 }));
+              return { bars0, afterF1, afterF2, barsMid, barsWith3, barsAfter3Up, afterAll: window.__mtgTouchDiag() };
+            })()""")
+            assert axis_pinch_chk["afterF1"]["dragMode"] == "yaxis" and axis_pinch_chk["afterF2"]["dragMode"] == "pinch" and axis_pinch_chk["afterF2"]["autoScale"] is True, (
+                f"Right-axis Finger 1 -> 2-finger pinch failed to restore autoScale: {axis_pinch_chk}"
+            )
+            assert axis_pinch_chk["barsMid"] < axis_pinch_chk["bars0"] * 0.8 and abs(axis_pinch_chk["barsWith3"] - axis_pinch_chk["barsMid"]) < 0.5 and abs(axis_pinch_chk["barsAfter3Up"] - axis_pinch_chk["barsMid"]) < 0.5 and axis_pinch_chk["afterAll"]["touchCount"] == 0, (
+                f"3-finger brush disrupted pinch or leaked pointers: {axis_pinch_chk}"
+            )
+
+            # Right-side horizontal drag at x = vw - 34 (inside old 48px edge-swipe zone AND on price axis) MUST stay on bar chart, hand off to horizontal pan, AND preserve autoScale=true!
+            right_side_chk = cdp.eval("""(() => {
+              const cv = document.getElementById('chart');
+              const vw = window.innerWidth;
+              const x0 = vw - 34;
+              const vs0 = window.__mtgTouchDiag().viewStart;
+              cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerId: 420, pointerType: 'touch', isPrimary: true, clientX: x0, clientY: 360 }));
+              cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, pointerId: 420, pointerType: 'touch', isPrimary: true, clientX: x0 - 70, clientY: 362 }));
+              const modeMid = window.__mtgTouchDiag().dragMode;
+              cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerId: 420, pointerType: 'touch', isPrimary: true, clientX: x0 - 70, clientY: 362 }));
+              return {
+                ovHidden: Boolean(document.getElementById('tv-ov-view')?.hidden),
+                panelHidden: Boolean(document.getElementById('side-panel')?.hidden),
+                modeMid,
+                vs0,
+                diag: window.__mtgTouchDiag(),
+              };
+            })()""")
+            assert (
+                right_side_chk["ovHidden"] and right_side_chk["panelHidden"]
+                and right_side_chk["modeMid"] == "pan"
+                and right_side_chk["diag"]["autoScale"] is True
+                and right_side_chk["diag"]["touchCount"] == 0
+            ), f"Right-side horizontal drag at vw-34 failed handoff or killed autoScale: {right_side_chk}"
+            cdp.eval("localStorage.removeItem('tv.androidZoomBars')")
+
+            # 3c) Android Drawings Timeframe Visibility popover (#db-vis -> #db-vis-pop): MUST NOT be clipped by .draw-bar or buried behind bottom nav/chart bar!
+            cdp.eval("document.getElementById('tv-cb-draw')?.click()")
+            time.sleep(0.15)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-btn')).find(b => b.textContent.trim().includes('Horiz. Line'))?.click()")
+            time.sleep(0.15)
+            # Place horizontal line via real CDP touch tap on chart -> #draw-bar appears with #db-vis ('All TF')
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": 180, "y": 340, "id": 50}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.2)
+            assert cdp.eval("!document.getElementById('draw-bar')?.hidden && document.getElementById('db-vis')?.textContent?.trim() === 'All TF'"), "Android draw-bar or All TF button did not appear after placing drawing"
+
+            # Tap #db-vis via real CDP touch -> #db-vis-pop MUST open visibly on screen, unclipped, and hit-testable!
+            vis_btn_pt = cdp.eval("(() => { const r = document.getElementById('db-vis').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": vis_btn_pt["x"], "y": vis_btn_pt["y"], "id": 51}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.25)
+            vis_pop_chk = cdp.eval("""(() => {
+              const pop = document.getElementById('db-vis-pop');
+              const bar = document.getElementById('draw-bar');
+              const onlyBtn = document.getElementById('db-vp-only');
+              const chip1w = pop?.querySelector('[data-vtf="1W"]');
+              const r = pop.getBoundingClientRect();
+              const ro = onlyBtn.getBoundingClientRect();
+              const r1w = chip1w.getBoundingClientRect();
+              const hitOnly = document.elementFromPoint(ro.left + ro.width / 2, ro.top + ro.height / 2);
+              const hit1w = document.elementFromPoint(r1w.left + r1w.width / 2, r1w.top + r1w.height / 2);
+              return {
+                open: !pop.hidden,
+                hasVisOpenClass: bar.classList.contains('vis-open'),
+                w: Math.round(r.width),
+                h: Math.round(r.height),
+                top: Math.round(r.top),
+                bottom: Math.round(r.bottom),
+                vh: window.innerHeight,
+                hitOnlyOk: Boolean(hitOnly && hitOnly.closest('#db-vp-only')),
+                hit1wOk: Boolean(hit1w && hit1w.closest('[data-vtf="1W"]')),
+                closeVis: getComputedStyle(document.getElementById('db-vis-close')).display !== 'none',
+              };
+            })()""")
+            assert (
+                vis_pop_chk["open"] and vis_pop_chk["hasVisOpenClass"]
+                and vis_pop_chk["w"] >= 300 and vis_pop_chk["h"] >= 200
+                and 0 <= vis_pop_chk["top"] and vis_pop_chk["bottom"] <= vis_pop_chk["vh"]
+                and vis_pop_chk["hitOnlyOk"] and vis_pop_chk["hit1wOk"] and vis_pop_chk["closeVis"]
+            ), f"Android #db-vis-pop clipped, obscured, or failed to open: {vis_pop_chk}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "21b_android_tv_draw_vis.png")
+
+            # Real CDP touch tap on 'Only 1D' -> updates button label to '1D' & persists tfs=['1D']
+            only_pt = cdp.eval("(() => { const r = document.getElementById('db-vp-only').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": only_pt["x"], "y": only_pt["y"], "id": 52}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.15)
+            vis_after_only = cdp.eval("""(() => {
+              const raw = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+              const list = raw['US:AAPL'] || [];
+              const last = list[list.length - 1];
+              return { btn: document.getElementById('db-vis')?.textContent?.trim(), popOpen: !document.getElementById('db-vis-pop')?.hidden, tfs: last?.tfs };
+            })()""")
+            assert vis_after_only == {"btn": "1D", "popOpen": True, "tfs": ["1D"]}, f"Android 'Only 1D' visibility selection failed: {vis_after_only}"
+
+            # Real CDP touch tap on '1W' chip -> adds 1W so tfs=['1D', '1W']
+            chip1w_pt = cdp.eval("(() => { const r = document.querySelector('#db-vis-pop [data-vtf=\"1W\"]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": chip1w_pt["x"], "y": chip1w_pt["y"], "id": 53}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.15)
+            vis_after_1w = cdp.eval("""(() => {
+              const raw = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+              const list = raw['US:AAPL'] || [];
+              const last = list[list.length - 1];
+              return { btn: document.getElementById('db-vis')?.textContent?.trim(), tfs: last?.tfs };
+            })()""")
+            assert vis_after_1w["tfs"] == ["1D", "1W"] and vis_after_1w["btn"] == "2 TF", f"Android individual TF chip toggle ('1W') failed: {vis_after_1w}"
+
+            # Real CDP touch tap on Daily group checkbox -> adds 1D..4D
+            grp_pt = cdp.eval("(() => { const r = document.querySelector('#db-vis-groups [data-vgrp=\"daily\"]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": grp_pt["x"], "y": grp_pt["y"], "id": 54}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.15)
+            vis_after_grp = cdp.eval("(() => { const l = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:AAPL'] || []); return l[l.length - 1]?.tfs; })()")
+            assert vis_after_grp == ["1D", "2D", "3D", "4D", "1W"], f"Android TF group checkbox toggle failed: {vis_after_grp}"
+
+            # Close via #db-vis-close button -> closes popover cleanly
+            close_pt = cdp.eval("(() => { const r = document.getElementById('db-vis-close').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()")
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": close_pt["x"], "y": close_pt["y"], "id": 55}]})
+            cdp.call("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            time.sleep(0.15)
+            assert cdp.eval("document.getElementById('db-vis-pop')?.hidden === true && !document.getElementById('draw-bar')?.classList.contains('vis-open')"), "Android #db-vis-close did not close #db-vis-pop cleanly"
+
+            # Re-open #db-vis-pop -> verify Android Back closes #db-vis-pop WITHOUT leaving the bar chart!
+            cdp.eval("document.getElementById('db-vis')?.click()")
+            time.sleep(0.15)
+            assert cdp.eval("!document.getElementById('db-vis-pop')?.hidden"), "Failed to re-open #db-vis-pop"
+            back_vis = cdp.eval("({ handled: window.__mtgHandleBack(), popHidden: Boolean(document.getElementById('db-vis-pop')?.hidden), onChart: !document.getElementById('tv-chart-bar')?.hidden })")
+            assert back_vis == {"handled": True, "popHidden": True, "onChart": True}, f"Android Back should dismiss #db-vis-pop while staying on chart: {back_vis}"
+
+            # Clean up test drawing and visibility undo entries so AAPL chart remains spotless
+            for _ in range(4):
+                cdp.eval("document.getElementById('tv-cb-undo')?.click()")
+            time.sleep(0.1)
+            assert cdp.eval("document.getElementById('draw-bar')?.hidden === true && (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:AAPL'] || []).length === 0"), "Undo did not remove test horizontal line"
+
             # Drawing sheet -> verify all 9 Chart Patterns + Trendline -> top drawing banner -> Done
             cdp.eval("document.getElementById('tv-cb-draw')?.click()")
             time.sleep(0.2)

@@ -86,7 +86,8 @@
 
     if (dbVisPop && !dbVisPop.hidden) {
       dbVisPop.hidden = true;
-      dbVisBtn.setAttribute("aria-expanded", "false");
+      if (typeof syncDrawVisOpenState === "function") syncDrawVisOpenState();
+      else dbVisBtn.setAttribute("aria-expanded", "false");
     }
     if (openNoteId) {
       const nd = activeNoteDraw();

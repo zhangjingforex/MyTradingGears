@@ -150,6 +150,7 @@
 
   function setAndroidTab(tab) {
     if (!isAndroidApp() || IS_EMBED) return;
+    if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag(false);
     closeTvSheet();
     closeAllPopovers();
     if (tab !== "wl" && typeof setWatchlistEditMode === "function") setWatchlistEditMode(false);
@@ -1524,6 +1525,8 @@
   if (symCloseBtn) symCloseBtn.addEventListener("click", () => closeSymbolPicker());
 
   const ANDROID_ZOOM_KEY = "tv.androidZoomBars";
+  let _androidZoomSaveTimer = null;
+  let _androidZoomPendingVal = undefined;
   function loadAndroidZoomBars() {
     if (!isAndroidApp()) return null;
     try {
@@ -1535,16 +1538,32 @@
       return null;
     }
   }
-  function saveAndroidZoomBars(bars) {
-    if (!isAndroidApp()) return;
+  function _flushAndroidZoomBars() {
+    if (_androidZoomSaveTimer) { clearTimeout(_androidZoomSaveTimer); _androidZoomSaveTimer = null; }
+    if (_androidZoomPendingVal === undefined) return;
+    const val = _androidZoomPendingVal;
+    _androidZoomPendingVal = undefined;
     try {
-      if (bars === null || !Number.isFinite(Number(bars)) || Number(bars) < 5) {
+      if (val === null || !Number.isFinite(Number(val)) || Number(val) < 5) {
         window.localStorage.removeItem(ANDROID_ZOOM_KEY);
       } else {
-        window.localStorage.setItem(ANDROID_ZOOM_KEY, String(Math.round(Number(bars) * 100) / 100));
+        window.localStorage.setItem(ANDROID_ZOOM_KEY, String(Math.round(Number(val) * 100) / 100));
       }
     } catch (_) {}
   }
+  function saveAndroidZoomBars(bars, immediate = true) {
+    if (!isAndroidApp()) return;
+    _androidZoomPendingVal = bars;
+    if (immediate || bars === null || !Number.isFinite(Number(bars)) || Number(bars) < 5) {
+      _flushAndroidZoomBars();
+      return;
+    }
+    if (!_androidZoomSaveTimer) {
+      _androidZoomSaveTimer = setTimeout(_flushAndroidZoomBars, 180);
+    }
+  }
+  window.addEventListener("pagehide", _flushAndroidZoomBars);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) _flushAndroidZoomBars(); });
 
   function initAndroidAppUi() {
     if (!isAndroidApp()) return;
@@ -1643,13 +1662,15 @@
     }
   }
 
-  // Right-edge swipe-left gesture to return from bar charts back to the Watchlist panel
-  const ANDROID_EDGE_SWIPE_ZONE_PX = 48;
-  const ANDROID_EDGE_SWIPE_TRIGGER_PX = 42;
+  // Right-edge swipe-left gesture to return from bar charts back to the Watchlist panel.
+  // Keep zone narrow (20px) so right-side chart panning, price-axis scaling, and two-finger pinch never trigger it accidentally.
+  const ANDROID_EDGE_SWIPE_ZONE_PX = 20;
+  const ANDROID_EDGE_SWIPE_TRIGGER_PX = 56;
   let androidEdgeSwipe = null;
 
   function canStartAndroidEdgeSwipe() {
     if (!isAndroidApp() || IS_EMBED || (androidActiveTab !== "chart" && androidActiveTab !== "overview")) return false;
+    if (typeof hasActiveMultiTouch === "function" && hasActiveMultiTouch()) return false;
     if (tvSheetBackdropEl && !tvSheetBackdropEl.hidden) return false;
     if (nlConfirmModal && !nlConfirmModal.hidden) return false;
     if (corrModal && !corrModal.hidden) return false;
@@ -1658,16 +1679,23 @@
     if (syncModal && !syncModal.hidden) return false;
     if (symInfoModal && !symInfoModal.hidden) return false;
     if (symPop && !symPop.hidden) return false;
+    if (dbVisPop && !dbVisPop.hidden) return false;
     if (ctxMenu && !ctxMenu.hidden) return false;
     return true;
   }
 
   function onAndroidEdgePointerDown(e) {
-    if (!canStartAndroidEdgeSwipe()) { androidEdgeSwipe = null; return; }
     if (e.pointerType !== "touch") return;
-    if (e.isPrimary === false) { androidEdgeSwipe = null; return; }
+    if (e.isPrimary === false || (typeof hasActiveMultiTouch === "function" && hasActiveMultiTouch())) {
+      androidEdgeSwipe = null;
+      return;
+    }
+    if (!canStartAndroidEdgeSwipe()) { androidEdgeSwipe = null; return; }
     const vw = window.innerWidth || document.documentElement.clientWidth || 0;
-    if (vw <= 0 || e.clientX < vw - ANDROID_EDGE_SWIPE_ZONE_PX) return;
+    if (vw <= 0 || e.clientX < vw - ANDROID_EDGE_SWIPE_ZONE_PX) {
+      androidEdgeSwipe = null;
+      return;
+    }
     androidEdgeSwipe = {
       id: e.pointerId,
       startX: e.clientX,
@@ -1678,17 +1706,22 @@
 
   function onAndroidEdgePointerMove(e) {
     const sw = androidEdgeSwipe;
-    if (!sw || e.pointerId !== sw.id || sw.triggered) return;
-    const dx = e.clientX - sw.startX;
-    const dy = e.clientY - sw.startY;
-    if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) {
+    if (!sw || sw.triggered) return;
+    if (typeof hasActiveMultiTouch === "function" && hasActiveMultiTouch()) {
       androidEdgeSwipe = null;
       return;
     }
-    if (dx <= -ANDROID_EDGE_SWIPE_TRIGGER_PX && Math.abs(dx) > Math.abs(dy) * 1.35) {
+    if (e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.startX;
+    const dy = e.clientY - sw.startY;
+    if (Math.abs(dy) > 24 && Math.abs(dy) > Math.abs(dx)) {
+      androidEdgeSwipe = null;
+      return;
+    }
+    if (dx <= -ANDROID_EDGE_SWIPE_TRIGGER_PX && Math.abs(dx) > Math.abs(dy) * 1.8) {
       sw.triggered = true;
       androidEdgeSwipe = null;
-      if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag();
+      if (typeof cancelActiveChartDrag === "function") cancelActiveChartDrag(true);
       if (androidActiveTab === "chart" && androidChartFromOverview && activeSymbol && typeof openAndroidOverview === "function") {
         androidChartFromOverview = false;
         openAndroidOverview(activeSymbol);
