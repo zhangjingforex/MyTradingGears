@@ -4280,6 +4280,104 @@ def run_all(shots_dir=None):
             assert tb_reset["order"][0] == "proj" and not tb_reset["isCustom"], f"Toolbar reset failed: {tb_reset}"
             cdp.eval("document.getElementById('arrange-close-btn')?.click()")
             results["toolbar_reorder"] = "PASS"
+
+            # 8v. Overnight session rollover trade-date resolution across all asset classes (unit + live RTY1!/NQ1! check)
+            rollover_unit = cdp.eval("""(() => {
+              const rtd = window.__mtgResolveCnbcQuoteTradeDate;
+              const unop = window.__mtgIsUnopenedCnbcQuote;
+              const abq = window.__mtgApplyBatchQuote;
+              const nqSym = { id: 'FUT:NQ1!', kind: 'fut', provider: 'cnbc', volUnit: 'ct' };
+              const rtySym = { id: 'FUT:RTY1!', kind: 'fut', provider: 'cnbc', volUnit: 'ct' };
+              const brnSym = { id: 'FUT:BRN1!', kind: 'fut', provider: 'cnbc', volUnit: 'ct' };
+              const kcSym = { id: 'FUT:KC1!', kind: 'fut', provider: 'cnbc', volUnit: 'ct' };
+              const xauSym = { id: 'FX:XAUUSD', kind: 'fx', provider: 'cnbc' };
+              const xagSym = { id: 'FX:XAGUSD', kind: 'fx', provider: 'cnbc' };
+              const dxySym = { id: '.DXY', kind: 'stock_idx', provider: 'cnbc' };
+              const bcomSym = { id: '.BCOM', kind: 'stock_idx', provider: 'cnbc' };
+              const gsciSym = { id: '.SPGSCI', kind: 'stock_idx', provider: 'cnbc' };
+              const spxSym = { id: '.SPX', kind: 'stock_idx', provider: 'cnbc' };
+              const ndxSym = { id: '.NDX', kind: 'stock_idx', provider: 'cnbc' };
+              const rutSym = { id: '.RUT', kind: 'stock_idx', provider: 'cnbc' };
+              const cd20Sym = { id: '.CD20', kind: 'stock_idx', crypto7d: true, provider: 'cnbc' };
+              const hsiSym = { id: '.HSI', kind: 'stock_idx', market: 'hk', provider: 'cnbc' };
+              const aaplSym = { id: 'US:AAPL', kind: 'stock', market: 'us', provider: 'cnbc' };
+
+              const nqPrev = ['2026-12-29', 28210.75, 28262.25, 27962.75, 28020.75, 384932];
+              const nqLast = ['2026-12-30', 28001.00, 28196.00, 27631.00, 27819.25, 350000];
+              const nqFq = { last_time: '2026-12-30T22:33:16.000-0500', curmktstatus: 'REG_MKT', open: '27,810.50', high: '27,884.00', low: '27,764.50', last: '27,824.75', previous_day_closing: '27,819.25', volume: '24,875' };
+              const nqStale = { ...nqFq, last_time: '2026-12-30T18:02:00.000-0500', previous_day_closing: '28,020.75' };
+              const nqEarly = { ...nqFq, last_time: '2026-12-30T17:55:00.000-0500' };
+              const nqBatch = abq(nqSym, [nqPrev, nqLast], {
+                rawDate: '2026-12-30', rawLastTime: nqFq.last_time,
+                px: 27824.75, pc: 27819.25, open: 27810.50, high: 27884.00, low: 27764.50, vol: 24875, status: 'REG_MKT',
+              });
+
+              const rtyBatch = abq(rtySym, [
+                ['2026-12-29', 2713.3, 2716.3, 2696.2, 2704.9, 105645],
+                ['2026-12-30', 2705.1, 2712.1, 2653.3, 2663.5, 105645],
+              ], {
+                rawDate: '2026-12-30', rawLastTime: '2026-12-30T22:33:02.000-0500',
+                px: 2657.0, pc: 2663.5, open: 2663.5, high: 2664.5, low: 2656.7, vol: 3266, status: 'REG_MKT',
+              });
+
+              const kcBatch = abq(kcSym, [
+                ['2026-12-29', 289.95, 290.30, 281.60, 282.85, 12059],
+                ['2026-12-30', 283.40, 283.90, 279.00, 283.75, 9614],
+              ], {
+                rawDate: '2026-12-30', rawLastTime: '2026-12-30T22:33:17.000-0500',
+                px: 283.75, pc: 283.75, open: 0, high: 0, low: 0, vol: 0, status: 'REG_MKT',
+              });
+
+              return {
+                nqThu: rtd(nqSym, nqFq, nqLast, nqPrev) === '2026-12-31',
+                nqStaleWed: rtd(nqSym, nqStale, nqLast, nqPrev) === '2026-12-30',
+                nqEarlyThu: rtd(nqSym, nqEarly, nqLast, nqPrev) === '2026-12-31',
+                nqSunToMon: rtd(nqSym, { last_time: '2026-12-27T18:05:00.000-0500', curmktstatus: 'REG_MKT', open: '28000', previous_day_closing: '27990' }) === '2026-12-28',
+                nqFriStaysFri: rtd(nqSym, { last_time: '2026-12-25T18:15:00.000-0500', curmktstatus: 'REG_MKT' }) === '2026-12-25',
+                nqAfterMidnightSameDay: rtd(nqSym, { last_time: '2026-12-31T00:05:00.000-0500', curmktstatus: 'REG_MKT' }) === '2026-12-31',
+                nqBatchClean: nqBatch.ok && nqBatch.changed && nqBatch.rows.length === 3 && nqBatch.rows[1][1] === 28001.00 && nqBatch.rows[1][4] === 27819.25 && nqBatch.rows[2][0] === '2026-12-31' && nqBatch.rows[2][4] === 27824.75,
+                rtyBatchClean: rtyBatch.ok && rtyBatch.changed && rtyBatch.rows.length === 3 && rtyBatch.rows[1][1] === 2705.1 && rtyBatch.rows[1][4] === 2663.5 && rtyBatch.rows[2][0] === '2026-12-31' && rtyBatch.rows[2][4] === 2657.0,
+                xau1705Thu: rtd(xauSym, { last_time: '2026-12-30T17:05:00.000-0500', curmktstatus: 'REG_MKT', open: '3565.12', previous_day_closing: '3525.19' }) === '2026-12-31',
+                xauSunToMon: rtd(xauSym, { last_time: '2026-12-27T17:10:00.000-0500', curmktstatus: 'REG_MKT' }) === '2026-12-28',
+                xagNotUnopened: unop(xagSym, 40.4733, 0, 0, 41.7911, 0, 40.4733) === false,
+                kcUnopened: unop(kcSym, 0, 0, 0, 283.75, 0, 283.75) === true && kcBatch.ok && !kcBatch.changed && kcBatch.rows.length === 2,
+                dxyThu: rtd(dxySym, { last_time: '2026-12-30T22:43:27.000-0500', curmktstatus: 'REG_MKT', open: '106.951', previous_day_closing: '107.00' }) === '2026-12-31',
+                bcomThu: rtd(bcomSym, { last_time: '2026-12-30T22:43:19.000-0500', curmktstatus: 'REG_MKT', open: '124.741', previous_day_closing: '122.226' }) === '2026-12-31',
+                gsciThu: rtd(gsciSym, { last_time: '2026-12-30T22:43:25.000-0500', curmktstatus: 'REG_MKT', open: '609.454', previous_day_closing: '609.454' }) === '2026-12-31',
+                spxNoRoll: rtd(spxSym, { last_time: '2026-12-30T16:31:57.000-0500', curmktstatus: 'REG_MKT' }) === '2026-12-30',
+                ndx1715NoRoll: rtd(ndxSym, { last_time: '2026-12-30T17:15:59.000-0500', curmktstatus: 'REG_MKT' }) === '2026-12-30',
+                rut1630NoRoll: rtd(rutSym, { last_time: '2026-12-30T16:30:00.000-0500', curmktstatus: 'REG_MKT', open: '2685.455', previous_day_closing: '2645.175' }) === '2026-12-30',
+                cd20NoRoll: rtd(cd20Sym, { last_time: '2026-12-30T22:44:14.000-0500', curmktstatus: 'REG_MKT' }) === '2026-12-30',
+                hsiLocalTz: rtd(hsiSym, { last_time: '2026-12-31T11:28:26.000+0800', curmktstatus: 'REG_MKT' }) === '2026-12-31',
+                brnLocalTz: rtd(brnSym, { last_time: '2026-12-31T04:33:25.000+0100', curmktstatus: 'REG_MKT' }) === '2026-12-31',
+                aaplNoRoll: rtd(aaplSym, { last_time: '2026-12-30T20:15:00.000-0500', curmktstatus: 'PRE_MKT' }) === '2026-12-30',
+              };
+            })()""")
+            assert all(rollover_unit.values()), f"Overnight rollover unit tests failed: {rollover_unit}"
+
+            # Live check on RTY1! and NQ1!: switch to both and verify clean 1D candles (and overnight bar when Sun-Thu >= 18:05 ET)
+            import datetime as _dt
+            from zoneinfo import ZoneInfo
+            live_fut_check = {}
+            for fid, flbl, shot_name in [("FUT:RTY1!", "RTY1!", "36_rty1_rollover_1d.png"), ("FUT:NQ1!", "NQ1!", "37_nq1_rollover_1d.png")]:
+                cdp.call("Page.navigate", {"url": f"{idx_base}/market_charts.html#{fid}"})
+                wait_for(cdp, f"document.getElementById('sym-label')?.textContent === {json.dumps(flbl)} && document.getElementById('readout')?.innerText.includes('Vol') && window.__mtgDailyTail(3).length === 3", 25, f"Load {flbl} 1D chart")
+                now_et = _dt.datetime.now(ZoneInfo("America/New_York"))
+                in_overnight = now_et.weekday() in (6, 0, 1, 2, 3) and (now_et.hour > 18 or (now_et.hour == 18 and now_et.minute >= 5))
+                want_next = (now_et.date() + _dt.timedelta(days=1)).isoformat() if in_overnight else ""
+                if want_next and want_next[5:] not in ("01-01", "12-25"):
+                    wait_for(cdp, f"(window.__mtgDailyTail(1)[0] || [])[0] === {json.dumps(want_next)}", 20, f"Wait for live overnight bar {want_next} on {flbl}")
+                else:
+                    time.sleep(1.0)
+                tail = cdp.eval("window.__mtgDailyTail(3)")
+                live_fut_check[flbl] = tail
+                assert len(tail) == 3 and tail[-2][0] < tail[-1][0], f"Invalid daily tail for {flbl}: {tail}"
+                if want_next and want_next[5:] not in ("01-01", "12-25"):
+                    assert tail[-1][0] == want_next, f"Expected live overnight {flbl} daily bar {want_next}, got tail={tail}"
+                    assert tail[-2][0] < want_next and (tail[-2][1] != tail[-1][1] or tail[-2][4] != tail[-1][4]), f"Prior day bar looks merged with overnight bar for {flbl}: {tail}"
+                if shots_dir:
+                    save_shot(cdp, Path(shots_dir) / shot_name)
+            results["overnight_session_rollover"] = {"unit": "PASS", "live": live_fut_check}
         finally:
             idx_httpd.shutdown()
             idx_httpd.server_close()

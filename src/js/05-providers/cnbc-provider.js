@@ -45,7 +45,9 @@
     const v = Number.isFinite(qVol) && qVol > 0 ? qVol : 0;
     if (isDailyGhostRow(sym, [rawDate, o, h, l, last, v])) return true;
     if (sym.kind === "fut") {
-      if (lastDaily && lastDaily[5] >= 5000 && v > 0 && v <= 50) {
+      // Only reject low-volume flat futures ticks on US holidays/weekends (normal Globex opens start with small volume)
+      const isClosedDay = typeof usNyseRegCloseMins === "function" && usNyseRegCloseMins(rawDate) === 0;
+      if (isClosedDay && lastDaily && lastDaily[5] >= 5000 && v <= 50) {
         if (lastDaily[4] > 0 && Math.abs(last - lastDaily[4]) / lastDaily[4] < 0.001) return true;
       }
     }
@@ -184,7 +186,14 @@
               const l = Number.isFinite(lRaw) && lRaw > 0 ? Math.min(lRaw, o, c) : Math.min(o, c);
               const v = Number.isFinite(vRaw) && vRaw > 0 ? vRaw : 0;
               if (h === l && v <= 5) continue;
-              const dk = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
+              let dk = `${tt.slice(0, 4)}-${tt.slice(4, 6)}-${tt.slice(6, 8)}`;
+              const barMs = Number(b && b.tradeTimeinMills);
+              if (Number.isFinite(barMs) && barMs > 0) {
+                const et = getUsEtClock(barMs);
+                if (et) {
+                  dk = (et.wd >= 0 && et.wd <= 4 && et.mins >= 18 * 60) ? addDaysIso(et.dateIso, 1) : et.dateIso;
+                }
+              }
               const wd = new Date(Date.UTC(Number(dk.slice(0, 4)), Number(dk.slice(5, 7)) - 1, Number(dk.slice(8, 10)))).getUTCDay();
               if (wd === 0 || wd === 6 || dk.endsWith("-12-25") || dk.endsWith("-01-01")) continue;
               const cur = byDay.get(dk);
@@ -213,8 +222,12 @@
       }
 
       if (rows.length) {
-        if (usedAlt) replaceDailyCandles(rows, true, false);
-        else upsertDailyCandles(rows, true, false);
+        if (usedAlt) {
+          replaceDailyCandles(rows, true, false);
+          lastCnbcQuoteTsMs = 0; // Ensure immediate live quote sync re-attaches active session bar after alt-bars replace
+        } else {
+          upsertDailyCandles(rows, true, false);
+        }
       }
       dailyFullyLoaded = true;
       if (needsDivAdjust(sym)) syncAdjBtn();
@@ -484,57 +497,61 @@
     const qVol = (activeSymbol.kind === "stock_idx" && activeSymbol.market === "kr" && Number.isFinite(qVolRaw) && qVolRaw > 0 && qVolRaw < 1e7)
       ? qVolRaw * 1000
       : qVolRaw;
-    const rawDate = String(fq.last_time || "").slice(0, 10);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate) && DAILY.length > 0) {
-      const lastDaily = DAILY[DAILY.length - 1];
-      if (rawDate === lastDaily[0]) {
-        const prevO = lastDaily[1], prevH = lastDaily[2], prevL = lastDaily[3], prevC = lastDaily[4], prevV = lastDaily[5];
-        if (!activeSymbol.closeOnly && Number.isFinite(qOpen) && qOpen > 0) lastDaily[1] = qOpen;
-        if (!activeSymbol.closeOnly && Number.isFinite(qHigh) && qHigh > 0) lastDaily[2] = Math.max(qHigh, last, lastDaily[2]);
-        else lastDaily[2] = Math.max(lastDaily[1], lastDaily[2], last);
-        if (!activeSymbol.closeOnly && Number.isFinite(qLow) && qLow > 0) lastDaily[3] = Math.min(qLow, last, lastDaily[3]);
-        else lastDaily[3] = Math.min(lastDaily[1], lastDaily[3], last);
-        lastDaily[4] = last;
-        if (Number.isFinite(qVol) && qVol > 0 && qVol >= lastDaily[5]) lastDaily[5] = qVol;
-        const dChanged = lastDaily[1] !== prevO || lastDaily[2] !== prevH || lastDaily[3] !== prevL || lastDaily[4] !== prevC || lastDaily[5] !== prevV;
-        if (dChanged) {
-          if (reconcileLiveTailAnomaly(false)) {
-            // Rebuilt cleanly with anomaly detection & repair
-          } else if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(rawDate, timeframe)) {
-            const bar = DATA[REAL_N - 1];
-            if (timeframe === "1D") {
-              bar[1] = lastDaily[1]; bar[2] = lastDaily[2]; bar[3] = lastDaily[3]; bar[4] = lastDaily[4]; bar[5] = lastDaily[5];
-            } else {
-              bar[2] = Math.max(bar[2], lastDaily[2]);
-              bar[3] = Math.min(bar[3], lastDaily[3]);
-              bar[4] = lastDaily[4];
-              bar[5] += Math.max(0, lastDaily[5] - prevV);
-            }
-            bumpGranularityVer(false, true);
-            if (bar[5] > 0 && !activeDataHasVol) {
-              activeDataHasVol = true;
+    const lastDaily = DAILY.length > 0 ? DAILY[DAILY.length - 1] : null;
+    const prevDaily = DAILY.length >= 2 ? DAILY[DAILY.length - 2] : null;
+    const tradeDate = resolveCnbcQuoteTradeDate(activeSymbol, fq, lastDaily, prevDaily);
+    const unopened = isUnopenedCnbcQuote(activeSymbol, qOpen, qHigh, qLow, last, qVol, pc, lastDaily);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(tradeDate) && lastDaily) {
+      if (tradeDate === lastDaily[0]) {
+        if (!unopened) {
+          const prevO = lastDaily[1], prevH = lastDaily[2], prevL = lastDaily[3], prevC = lastDaily[4], prevV = lastDaily[5];
+          if (!activeSymbol.closeOnly && Number.isFinite(qOpen) && qOpen > 0) lastDaily[1] = qOpen;
+          if (!activeSymbol.closeOnly && Number.isFinite(qHigh) && qHigh > 0) lastDaily[2] = Math.max(qHigh, last, lastDaily[2]);
+          else lastDaily[2] = Math.max(lastDaily[1], lastDaily[2], last);
+          if (!activeSymbol.closeOnly && Number.isFinite(qLow) && qLow > 0) lastDaily[3] = Math.min(qLow, last, lastDaily[3]);
+          else lastDaily[3] = Math.min(lastDaily[1], lastDaily[3], last);
+          lastDaily[4] = last;
+          if (Number.isFinite(qVol) && qVol > 0 && qVol >= lastDaily[5]) lastDaily[5] = qVol;
+          const dChanged = lastDaily[1] !== prevO || lastDaily[2] !== prevH || lastDaily[3] !== prevL || lastDaily[4] !== prevC || lastDaily[5] !== prevV;
+          if (dChanged) {
+            if (reconcileLiveTailAnomaly(false)) {
+              // Rebuilt cleanly with anomaly detection & repair
+            } else if (!isHourly(timeframe) && REAL_N > 0 && DATA[REAL_N - 1][0] === bucketKey(tradeDate, timeframe)) {
+              const bar = DATA[REAL_N - 1];
+              if (timeframe === "1D") {
+                bar[1] = lastDaily[1]; bar[2] = lastDaily[2]; bar[3] = lastDaily[3]; bar[4] = lastDaily[4]; bar[5] = lastDaily[5];
+              } else {
+                bar[2] = Math.max(bar[2], lastDaily[2]);
+                bar[3] = Math.min(bar[3], lastDaily[3]);
+                bar[4] = lastDaily[4];
+                bar[5] += Math.max(0, lastDaily[5] - prevV);
+              }
+              bumpGranularityVer(false, true);
+              if (bar[5] > 0 && !activeDataHasVol) {
+                activeDataHasVol = true;
+                rebuildTimeframe();
+              } else {
+                patchTailIndicators(last);
+              }
+            } else if (!isHourly(timeframe)) {
+              bumpGranularityVer(false, false);
               rebuildTimeframe();
             } else {
-              patchTailIndicators(last);
+              bumpGranularityVer(false, false);
             }
-          } else if (!isHourly(timeframe)) {
-            bumpGranularityVer(false, false);
-            rebuildTimeframe();
-          } else {
-            bumpGranularityVer(false, false);
           }
         }
-      } else if (rawDate > lastDaily[0] && status === "REG_MKT") {
+      } else if (tradeDate > lastDaily[0] && isRegularMktStatus(status) && !unopened) {
         const o = activeSymbol.closeOnly ? lastDaily[4] : (Number.isFinite(qOpen) && qOpen > 0 ? qOpen : last);
         const h = activeSymbol.closeOnly ? Math.max(o, last) : Math.max(o, last, Number.isFinite(qHigh) && qHigh > 0 ? qHigh : last);
         const l = activeSymbol.closeOnly ? Math.min(o, last) : Math.min(o, last, Number.isFinite(qLow) && qLow > 0 ? qLow : last);
         const v = Number.isFinite(qVol) && qVol > 0 ? qVol : 0;
-        if (!isGhostDailyQuoteBar(activeSymbol, rawDate, o, h, l, last, v, lastDaily)) {
-          upsertDailyCandles([[rawDate, o, h, l, last, v]]);
+        if (!isGhostDailyQuoteBar(activeSymbol, tradeDate, o, h, l, last, v, lastDaily)) {
+          upsertDailyCandles([[tradeDate, o, h, l, last, v]]);
         }
       }
       if (!(Number.isFinite(qVol) && qVol > 0) && typeof syncAltLiveVolumeIfNeeded === "function") {
-        syncAltLiveVolumeIfNeeded(symId, status === "REG_MKT");
+        syncAltLiveVolumeIfNeeded(symId, isRegularMktStatus(status));
       }
     }
 

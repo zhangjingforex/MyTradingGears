@@ -131,7 +131,15 @@ def parse_yahoo_chart_payload(
   cur_ts = int(now_ts if now_ts is not None else time.time())
 
   if gran == "daily":
-    today_exch = dt.datetime.fromtimestamp(cur_ts, tz=tz).strftime("%Y-%m-%d")
+    is_future = (
+        str(meta.get("instrumentType") or "").upper() == "FUTURE"
+        or str(meta.get("symbol") or "").upper().endswith("=F")
+    )
+    now_exch_dt = dt.datetime.fromtimestamp(cur_ts, tz=tz)
+    max_exch_date = now_exch_dt.date()
+    if is_future and now_exch_dt.weekday() in (6, 0, 1, 2, 3) and now_exch_dt.hour >= 18:
+      max_exch_date += dt.timedelta(days=1)
+    max_exch_iso = max_exch_date.isoformat()
     by_date: dict[str, list] = {}
     n = min(len(timestamps), len(opens), len(highs), len(lows), len(closes))
     for i in range(n):
@@ -147,10 +155,14 @@ def parse_yahoo_chart_payload(
         continue
       if not all(math.isfinite(x) and x > 0 for x in (o, h, lo, c)):
         continue
-      if d_dt.weekday() >= 5:
+      # CME/US futures evening Globex bars (Sun-Thu >= 18:00 ET) belong to the next trading weekday
+      bar_date = d_dt.date()
+      if is_future and d_dt.weekday() in (6, 0, 1, 2, 3) and d_dt.hour >= 18:
+        bar_date += dt.timedelta(days=1)
+      if bar_date.weekday() >= 5:
         continue
-      d_iso = d_dt.strftime("%Y-%m-%d")
-      if d_iso > today_exch:
+      d_iso = bar_date.isoformat()
+      if d_iso > max_exch_iso:
         continue
       hi = max(o, h, lo, c)
       lw = min(o, h, lo, c)

@@ -775,6 +775,10 @@ def _fetch_yahoo_volumes(symbol: str) -> dict[str, object]:
   timestamps = res.get("timestamp") if isinstance(res.get("timestamp"), list) else []
   quotes = ((res.get("indicators") or {}).get("quote") or [{}])
   raw_vols = quotes[0].get("volume") if (isinstance(quotes, list) and quotes and isinstance(quotes[0], dict)) else []
+  is_future = (
+      str(meta.get("instrumentType") or "").upper() == "FUTURE"
+      or str(symbol or "").upper().endswith("=F")
+  )
   by_date: dict[str, float] = {}
   for ts, vol in zip(timestamps, raw_vols or []):
     if ts is None or vol is None:
@@ -783,7 +787,13 @@ def _fetch_yahoo_volumes(symbol: str) -> dict[str, object]:
       v = float(vol)
       if not math.isfinite(v) or v <= 0:
         continue
-      d_str = datetime.datetime.fromtimestamp(float(ts), tz=tz).strftime("%Y-%m-%d")
+      d_dt = datetime.datetime.fromtimestamp(float(ts), tz=tz)
+      bar_date = d_dt.date()
+      if is_future and d_dt.weekday() in (6, 0, 1, 2, 3) and d_dt.hour >= 18:
+        bar_date += datetime.timedelta(days=1)
+      if bar_date.weekday() >= 5:
+        continue
+      d_str = bar_date.isoformat()
       by_date[d_str] = max(by_date.get(d_str, 0.0), v)
     except (TypeError, ValueError, OverflowError, OSError):
       continue

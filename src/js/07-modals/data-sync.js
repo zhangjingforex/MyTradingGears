@@ -767,14 +767,16 @@
   // otherwise returns { ok: false } so the caller falls back to full /bars delta sync cleanly.
   function applyBatchQuoteToDailyRows(sym, existingRows, q) {
     if (!sym || !Array.isArray(existingRows) || existingRows.length < 2 || !q) return { ok: false };
-    const rawDate = String(q.rawDate || "").slice(0, 10);
+    const lastIdx = existingRows.length - 1;
+    const lastRow = existingRows[lastIdx];
+    const prevRow = existingRows[lastIdx - 1];
+    const rawDate = (q.rawLastTime && typeof resolveCnbcQuoteTradeDate === "function")
+      ? resolveCnbcQuoteTradeDate(sym, { last_time: q.rawLastTime, previous_day_closing: q.pc, open: q.open, volume: q.vol, curmktstatus: q.status }, lastRow, prevRow)
+      : String(q.rawDate || "").slice(0, 10);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return { ok: false };
     const c = Number(q.px);
     if (!Number.isFinite(c) || c <= 0) return { ok: false };
 
-    const lastIdx = existingRows.length - 1;
-    const lastRow = existingRows[lastIdx];
-    const prevRow = existingRows[lastIdx - 1];
     const lastDate = String(lastRow[0] || "");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(lastDate) || rawDate < lastDate) return { ok: false };
 
@@ -827,13 +829,25 @@
     if (!Number.isFinite(pc) || pc <= 0 || !Number.isFinite(lastRow[4]) || lastRow[4] <= 0) return { ok: false };
     if (Math.abs(pc - lastRow[4]) / lastRow[4] > 0.002) return { ok: false };
 
+    if (typeof isUnopenedCnbcQuote === "function" && isUnopenedCnbcQuote(sym, o, h, l, c, v, pc, lastRow)) {
+      return { ok: true, rows: existingRows, changed: false };
+    }
+
     if (isCloseOnly) {
       const no = lastRow[4];
-      const nextRows = existingRows.concat([[rawDate, no, Math.max(no, c), Math.min(no, c), c, 0]]);
+      const candRow = [rawDate, no, Math.max(no, c), Math.min(no, c), c, 0];
+      if (typeof isDailyGhostRow === "function" && isDailyGhostRow(sym, candRow)) {
+        return { ok: true, rows: existingRows, changed: false };
+      }
+      const nextRows = existingRows.concat([candRow]);
       return { ok: true, rows: nextRows, changed: true };
     }
     if (!hasOhlc) return { ok: false };
-    const nextRows = existingRows.concat([[rawDate, o, Math.max(o, h, c), Math.min(o, l, c), c, v]]);
+    const candRow = [rawDate, o, Math.max(o, h, c), Math.min(o, l, c), c, v];
+    if (typeof isDailyGhostRow === "function" && isDailyGhostRow(sym, candRow)) {
+      return { ok: true, rows: existingRows, changed: false };
+    }
+    const nextRows = existingRows.concat([candRow]);
     return { ok: true, rows: nextRows, changed: true };
   }
 
@@ -864,6 +878,7 @@
             : vRaw;
           out.set(sym.id, {
             rawDate: parsed.regDate || String(fq.last_time || "").slice(0, 10),
+            rawLastTime: String(fq.last_time || ""),
             px: parsed.px,
             pc: parsed.pc,
             open: parseCnbcNum(fq.open),

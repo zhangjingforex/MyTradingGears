@@ -1030,6 +1030,7 @@
   }
   window.__mtgSanitizeDailyRows = sanitizeDailyRows;
   window.__mtgSanitizeHourlyRows = sanitizeHourlyRows;
+  window.__mtgDailyTail = (n = 5) => DAILY.slice(-Math.max(1, Number(n) || 5));
 
   function flushIdbSave(storeName, symId) {
     const key = `${storeName}:${symId}`;

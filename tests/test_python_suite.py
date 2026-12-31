@@ -1998,6 +1998,106 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
             finally:
                 st.close()
 
+    def test_overnight_session_rollover_trade_dates(self):
+        from py import alt_bars_feeds as abf
+        from zoneinfo import ZoneInfo
+
+        et = ZoneInfo("America/New_York")
+
+        # 1. Yahoo Finance RTY=F (FUTURE) overnight Globex rollover:
+        # Wed 00:00 EST stays 2026-12-30; Wed 22:04 EST rolls to 2026-12-31 (never overwrites Wed);
+        # Sun 18:05 EST rolls to Mon 2026-12-28 (never dropped as weekend); Sat/Sun daytime still dropped.
+        ts_sat_noon = int(dt.datetime(2026, 12, 26, 12, 0, tzinfo=et).timestamp())
+        ts_sun_noon = int(dt.datetime(2026, 12, 27, 12, 0, tzinfo=et).timestamp())
+        ts_sun_open = int(dt.datetime(2026, 12, 27, 18, 5, tzinfo=et).timestamp())
+        ts_wed_settle = int(dt.datetime(2026, 12, 30, 0, 0, tzinfo=et).timestamp())
+        ts_wed_night = int(dt.datetime(2026, 12, 30, 22, 4, tzinfo=et).timestamp())
+        now_wed_night = int(dt.datetime(2026, 12, 30, 22, 30, tzinfo=et).timestamp())
+
+        yahoo_fut_payload = {
+            "chart": {
+                "result": [{
+                    "meta": {"symbol": "RTY=F", "instrumentType": "FUTURE", "exchangeTimezoneName": "America/New_York", "gmtoffset": -18000},
+                    "timestamp": [ts_sat_noon, ts_sun_noon, ts_sun_open, ts_wed_settle, ts_wed_night],
+                    "indicators": {
+                        "quote": [{
+                            "open": [2710.0, 2710.0, 2714.1, 2705.1, 2663.5],
+                            "high": [2710.0, 2710.0, 2722.3, 2712.1, 2664.5],
+                            "low": [2710.0, 2710.0, 2703.9, 2653.3, 2656.7],
+                            "close": [2710.0, 2710.0, 2712.0, 2663.5, 2657.0],
+                            "volume": [0, 0, 103503, 105645, 3266],
+                        }]
+                    },
+                }]
+            }
+        }
+        fut_rows = abf.parse_yahoo_chart_payload(yahoo_fut_payload, "daily", now_ts=now_wed_night)
+        self.assertEqual([r[0] for r in fut_rows], ["2026-12-28", "2026-12-30", "2026-12-31"])
+        self.assertEqual(fut_rows[1][1], 2705.1)  # Wed open intact
+        self.assertEqual(fut_rows[1][4], 2663.5)  # Wed close intact
+        self.assertEqual(fut_rows[2][1], 2663.5)  # Thu open clean
+        self.assertEqual(fut_rows[2][4], 2657.0)  # Thu close clean
+
+        # 2. CNBC quote trade-date resolution across all asset classes
+        nq_rows = [
+            ["2026-12-29", 28210.75, 28262.25, 27962.75, 28020.75, 384932.0],
+            ["2026-12-30", 28001.00, 28196.00, 27631.00, 27819.25, 350000.0],
+        ]
+        nq_sym = {"id": "FUT:NQ1!", "provider": "cnbc"}
+        nq_q_thu = {
+            "rawDate": "2026-12-30",
+            "rawLastTime": "2026-12-30T22:33:16.000-0500",
+            "px": 27824.75,
+            "pc": 27819.25,
+            "open": 27810.50,
+            "high": 27884.00,
+            "low": 27764.50,
+            "vol": 24875.0,
+            "status": "REG_MKT",
+        }
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date(nq_sym, nq_q_thu, nq_rows[-1], nq_rows[-2]), "2026-12-31")
+        ok, next_nq, chg = data_sync.apply_batch_quote_to_daily_rows(nq_sym, nq_rows, nq_q_thu)
+        self.assertTrue(ok and chg and len(next_nq) == 3)
+        self.assertEqual(next_nq[1], nq_rows[1])  # Wed untouched!
+        self.assertEqual(next_nq[2], ["2026-12-31", 27810.50, 27884.00, 27764.50, 27824.75, 24875.0])
+
+        # Late settlement print at 18:02 ET before CNBC resets `pc` (still Tue close) -> stays Wed
+        nq_q_stale = {**nq_q_thu, "rawLastTime": "2026-12-30T18:02:00.000-0500", "pc": 28020.75}
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date(nq_sym, nq_q_stale, nq_rows[-1], nq_rows[-2]), "2026-12-30")
+
+        # Sun 18:05 ET rolls to Mon; Fri 18:15 ET stays Fri (never rolls to Sat)
+        self.assertEqual(
+            data_sync.resolve_cnbc_quote_trade_date(nq_sym, {"rawLastTime": "2026-12-27T18:05:00.000-0500", "pc": 28100.0, "open": 28110.0, "status": "REG_MKT"}),
+            "2026-12-28",
+        )
+        self.assertEqual(
+            data_sync.resolve_cnbc_quote_trade_date(nq_sym, {"rawLastTime": "2026-12-25T18:15:00.000-0500", "pc": 28100.0, "open": 28110.0, "status": "REG_MKT"}),
+            "2026-12-25",
+        )
+
+        # Spot FX / Metals roll at 17:00 ET Sun-Thu; overnight indices (.DXY, .BCOM, .SPGSCI) roll at 18:00 ET
+        xau_rows = [["2026-12-29", 3593.9, 3623.1, 3537.8, 3541.49, 0.0], ["2026-12-30", 3542.77, 3567.79, 3514.28, 3524.89, 0.0]]
+        xau_q = {"rawDate": "2026-12-30", "rawLastTime": "2026-12-30T17:15:00.000-0500", "px": 3571.89, "pc": 3525.19, "open": 3565.12, "high": 3575.26, "low": 3563.25, "vol": 0.0, "status": "REG_MKT"}
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": "FX:XAUUSD"}, xau_q, xau_rows[-1], xau_rows[-2]), "2026-12-31")
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": ".DXY"}, {"rawLastTime": "2026-12-30T22:43:27.000-0500", "pc": 107.0, "open": 106.951, "status": "REG_MKT"}), "2026-12-31")
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": ".BCOM"}, {"rawLastTime": "2026-12-30T22:43:19.000-0500", "pc": 122.226, "open": 124.741, "status": "REG_MKT"}), "2026-12-31")
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": ".SPGSCI"}, {"rawLastTime": "2026-12-30T22:43:25.000-0500", "pc": 609.454, "open": 609.454, "status": "REG_MKT"}), "2026-12-31")
+
+        # Unopened futures quote (O=H=L=V=0, px==pc like @KC.1/@LC.1) must NOT create a fake flat bar
+        kc_rows = [["2026-12-29", 289.95, 290.30, 281.60, 282.85, 12059.0], ["2026-12-30", 283.40, 283.90, 279.00, 283.75, 9614.0]]
+        ok_kc, rows_kc, chg_kc = data_sync.apply_batch_quote_to_daily_rows(
+            {"id": "FUT:KC1!"}, kc_rows,
+            {"rawDate": "2026-12-30", "rawLastTime": "2026-12-30T22:33:17.000-0500", "px": 283.75, "pc": 283.75, "open": 0.0, "high": 0.0, "low": 0.0, "vol": 0.0, "status": "REG_MKT"},
+        )
+        self.assertTrue(ok_kc and (not chg_kc) and len(rows_kc) == 2)
+
+        # US stocks, cash equity indices (.NDX 17:15 ET, .RUT 16:30 ET), 24/7 crypto indices (.CD20), and non-ET local TZ (.HSI +0800, @LCO.1 +0100) NEVER shift
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": "US:AAPL"}, {"rawLastTime": "2026-12-30T20:15:00.000-0500"}), "2026-12-30")
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": ".NDX"}, {"rawLastTime": "2026-12-30T17:15:59.000-0500"}), "2026-12-30")
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": ".CD20"}, {"rawLastTime": "2026-12-30T22:44:14.000-0500"}), "2026-12-30")
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": ".HSI"}, {"rawLastTime": "2026-12-31T11:28:26.000+0800"}), "2026-12-31")
+        self.assertEqual(data_sync.resolve_cnbc_quote_trade_date({"id": "FUT:BRN1!"}, {"rawLastTime": "2026-12-31T04:33:25.000+0100"}), "2026-12-31")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

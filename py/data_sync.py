@@ -1961,6 +1961,116 @@ def _is_cn_market_hours() -> bool:
   return (9 * 60 + 15 <= mins <= 11 * 60 + 35) or (12 * 60 + 55 <= mins <= 15 * 60 + 5)
 
 
+_US_ET_ISO_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?(?:-05:?00|-04:?00)$")
+
+
+def _cnbc_overnight_rollover_cutoff_mins(sym: dict[str, object]) -> int | None:
+  sid = str(sym.get("id") or "").strip().upper()
+  if not sid or is_crypto7d_sym_id(sid):
+    return None
+  kind = str(sym.get("kind") or "").strip().lower()
+  if not kind:
+    kind, _ = _sym_kind_market(sid)
+  if kind == "fx":
+    return 17 * 60
+  if kind == "fut":
+    return 18 * 60
+  if kind == "stock_idx" and (sid == ".DXY" or sid.startswith((".BCOM", ".SPGS"))):
+    return 18 * 60
+  return None
+
+
+def resolve_cnbc_quote_trade_date(
+    sym: dict[str, object],
+    q: dict[str, object],
+    last_row: list | None = None,
+    prev_row: list | None = None,
+) -> str:
+  """Resolve true trading-session date for a CNBC quote (rolls Sun-Thu overnight FX/futures/commodity indices)."""
+  raw_last = str(q.get("rawLastTime") or q.get("last_time") or "").strip()
+  raw_date = raw_last[:10] if ISO_DATE_RE.match(raw_last[:10]) else str(q.get("rawDate") or "")[:10]
+  if not ISO_DATE_RE.match(raw_date):
+    return ""
+  cutoff = _cnbc_overnight_rollover_cutoff_mins(sym)
+  if cutoff is None:
+    return raw_date
+  m = _US_ET_ISO_RE.match(raw_last)
+  if not m:
+    return raw_date
+  et_date = m.group(1)
+  et_mins = int(m.group(2)) * 60 + int(m.group(3))
+  py_wd = _cached_iso_weekday(et_date)  # 0=Mon..4=Fri, 5=Sat, 6=Sun
+  if py_wd not in (6, 0, 1, 2, 3):  # Only Sun..Thu evenings roll to Mon..Fri
+    return et_date
+
+  next_date = _add_days_iso(et_date, 1)
+  pc = _parse_num(q.get("pc") if q.get("pc") is not None else q.get("previous_day_closing"))
+  q_open = _parse_num(q.get("open"))
+  q_vol = _parse_num(q.get("vol") if q.get("vol") is not None else q.get("volume"))
+  status = q.get("status") if q.get("status") is not None else q.get("curmktstatus")
+  same_last = bool(last_row and len(last_row) >= 5 and str(last_row[0]) == et_date)
+  last_c = _parse_num(last_row[4]) if same_last else math.nan
+  last_o = _parse_num(last_row[1]) if same_last else math.nan
+  last_v = _parse_num(last_row[5]) if (same_last and len(last_row) > 5) else 0.0
+  prev_c = _parse_num(prev_row[4]) if (prev_row and len(prev_row) >= 5) else math.nan
+  d_last = abs(pc - last_c) / last_c if (math.isfinite(pc) and pc > 0 and math.isfinite(last_c) and last_c > 0) else math.nan
+  d_prev = abs(pc - prev_c) / prev_c if (math.isfinite(pc) and pc > 0 and math.isfinite(prev_c) and prev_c > 0) else math.nan
+
+  if et_mins >= cutoff:
+    if same_last and math.isfinite(d_prev) and d_prev <= 0.0025:
+      if math.isfinite(d_last) and d_last > 0.0025 and d_prev < d_last * 0.5:
+        return et_date
+      if (
+          math.isfinite(d_last)
+          and d_last <= 0.0025
+          and math.isfinite(q_open)
+          and q_open > 0
+          and math.isfinite(last_o)
+          and last_o > 0
+          and abs(q_open - last_o) / last_o <= 1e-5
+          and ((not math.isfinite(q_vol)) or last_v <= 0 or q_vol >= last_v * 0.8)
+      ):
+        return et_date
+    return next_date
+
+  if (
+      et_mins >= cutoff - 30
+      and _is_regular_mkt_status(status)
+      and same_last
+      and math.isfinite(d_last)
+      and d_last <= 0.0015
+      and ((not math.isfinite(d_prev)) or d_prev > 0.0025)
+      and math.isfinite(q_open)
+      and q_open > 0
+      and math.isfinite(last_o)
+      and last_o > 0
+      and abs(q_open - last_o) / last_o > 0.0005
+  ):
+    return next_date
+
+  return et_date
+
+
+def _is_unopened_cnbc_quote(
+    sym: dict[str, object],
+    o: float,
+    h: float,
+    lo: float,
+    c: float,
+    v: float,
+    pc: float,
+    last_row: list | None = None,
+) -> bool:
+  if bool(sym.get("close_only")):
+    return False
+  if any(math.isfinite(x) and x > 0 for x in (o, h, lo, v)):
+    return False
+  ref = pc if (math.isfinite(pc) and pc > 0) else (_parse_num(last_row[4]) if (last_row and len(last_row) >= 5) else math.nan)
+  if not math.isfinite(ref) or not math.isfinite(c):
+    return False
+  return abs(c - ref) <= 1e-9 * max(1.0, abs(c))
+
+
 def apply_batch_quote_to_daily_rows(
     sym: dict[str, object],
     existing_rows: list[list],
@@ -1974,15 +2084,15 @@ def apply_batch_quote_to_daily_rows(
   """
   if not sym or not isinstance(existing_rows, list) or len(existing_rows) < 2 or not isinstance(q, dict):
     return False, existing_rows, False
-  raw_date = str(q.get("rawDate") or "")[:10]
+  last_row = existing_rows[-1]
+  prev_row = existing_rows[-2]
+  raw_date = resolve_cnbc_quote_trade_date(sym, q, last_row, prev_row)
   if not ISO_DATE_RE.match(raw_date):
     return False, existing_rows, False
   c = _parse_num(q.get("px"))
   if not math.isfinite(c) or c <= 0:
     return False, existing_rows, False
 
-  last_row = existing_rows[-1]
-  prev_row = existing_rows[-2]
   last_date = str(last_row[0] or "")
   if not ISO_DATE_RE.match(last_date) or raw_date < last_date:
     return False, existing_rows, False
@@ -2048,6 +2158,9 @@ def apply_batch_quote_to_daily_rows(
   if abs(pc - last_c) / last_c > 0.002:
     return False, existing_rows, False
 
+  if _is_unopened_cnbc_quote(sym, o, h, lo, c, v, pc, last_row):
+    return True, existing_rows, False
+
   sid = str(sym.get("id") or "")
   if is_close_only:
     no = last_c
@@ -2102,6 +2215,7 @@ def _fetch_cnbc_batch_quotes(syms: list[dict[str, object]]) -> dict[str, dict[st
       v_raw *= 1000.0
     out[str(sym["id"])] = {
         "rawDate": raw_date,
+        "rawLastTime": raw_last,
         "px": px,
         "pc": _parse_num(fq.get("previous_day_closing")),
         "open": _parse_num(fq.get("open")),

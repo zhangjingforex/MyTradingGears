@@ -15,6 +15,7 @@
     return Number(String(v).replace(/,/g, ""));
   }
 
+  const _ET_WD_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   let _usEtFmt = null;
   function getUsEtClock(nowMs = Date.now()) {
     try {
@@ -31,24 +32,125 @@
         });
       }
       const parts = _usEtFmt.formatToParts(new Date(nowMs));
-      let wd = "", y = "", m = "", d = "", hh = 0, mi = 0;
+      let wdStr = "", y = "", m = "", d = "", hh = 0, mi = 0;
       for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
-        if (p.type === "weekday") wd = p.value;
+        if (p.type === "weekday") wdStr = p.value;
         else if (p.type === "year") y = p.value;
         else if (p.type === "month") m = p.value;
         else if (p.type === "day") d = p.value;
         else if (p.type === "hour") hh = Number(p.value) % 24;
         else if (p.type === "minute") mi = Number(p.value);
       }
+      const wd = Object.prototype.hasOwnProperty.call(_ET_WD_MAP, wdStr) ? _ET_WD_MAP[wdStr] : -1;
       return {
-        isWeekday: wd !== "Sat" && wd !== "Sun",
+        wd,
+        isWeekday: wd >= 1 && wd <= 5,
         mins: hh * 60 + mi,
         dateIso: `${y}-${m}-${d}`,
       };
     } catch (_) {
       return null;
     }
+  }
+
+  // Cutoff minute (ET) on Sun-Thu evenings when CNBC's US-Eastern-stamped quote rolls into the next trading day.
+  // - Spot FX & Spot Metals: 17:00 ET (NY 5:00 PM close -> next global FX day)
+  // - Futures (CME/CBOT/NYMEX/COMEX/CFE/ICE/LME-in-ET) & overnight futures-based indices (.DXY, .BCOM*, .SPGS*): 18:00 ET
+  // - US/global equities, cash equity indices (.SPX/.NDX/.VIX/.RUT/.HUI), and 24/7 crypto indices (.CD20/.SPCM*): null (no evening roll)
+  function cnbcOvernightRolloverCutoffMins(sym) {
+    if (!sym || (typeof isCrypto7dSym === "function" && isCrypto7dSym(sym))) return null;
+    if (sym.kind === "fx") return 17 * 60;
+    if (sym.kind === "fut") return 18 * 60;
+    if (sym.kind === "stock_idx") {
+      const id = String(sym.id || "").toUpperCase();
+      if (id === ".DXY" || id.startsWith(".BCOM") || id.startsWith(".SPGS")) return 18 * 60;
+    }
+    return null;
+  }
+
+  function isUsEtOffsetIso(tsStr) {
+    return /T\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:-05:?00|-04:?00)$/.test(String(tsStr || "").trim());
+  }
+
+  // True when CNBC reports a reset/unopened next-session placeholder quote (O=H=L=0, V=0, last == prevClose),
+  // e.g. ag/livestock/softs futures (@KC.1, @SB.1, @CC.1, @LC.1, @LH.1, @BP.1) outside their active trading window.
+  function isUnopenedCnbcQuote(sym, o, h, l, last, vol, pc, lastDaily = null) {
+    if (!sym || sym.closeOnly) return false;
+    const hasO = Number.isFinite(o) && o > 0;
+    const hasH = Number.isFinite(h) && h > 0;
+    const hasL = Number.isFinite(l) && l > 0;
+    const hasV = Number.isFinite(vol) && vol > 0;
+    if (hasO || hasH || hasL || hasV) return false;
+    const ref = Number.isFinite(pc) && pc > 0
+      ? pc
+      : (lastDaily && Number.isFinite(lastDaily[4]) && lastDaily[4] > 0 ? lastDaily[4] : NaN);
+    if (!Number.isFinite(ref) || !Number.isFinite(last)) return false;
+    return Math.abs(last - ref) <= 1e-9 * Math.max(1, Math.abs(last));
+  }
+
+  // Resolve the true trading-session date ("YYYY-MM-DD") for a CNBC quote.
+  // Prevents overnight Globex/FX/commodity-index sessions (stamped in US Eastern e.g. Wed 22:30-0500)
+  // from overwriting Wednesday's settled bar instead of forming Thursday's live candle.
+  function resolveCnbcQuoteTradeDate(sym, fq, lastDaily = null, prevDaily = null) {
+    if (!fq) return "";
+    const rawLastTime = String(fq.last_time || fq.rawLastTime || "").trim();
+    const rawDate = /^\d{4}-\d{2}-\d{2}/.test(rawLastTime)
+      ? rawLastTime.slice(0, 10)
+      : String(fq.rawDate || fq.regDate || "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return "";
+
+    const cutoffMins = cnbcOvernightRolloverCutoffMins(sym);
+    if (cutoffMins === null || !isUsEtOffsetIso(rawLastTime)) return rawDate;
+
+    const ms = Date.parse(rawLastTime);
+    if (!Number.isFinite(ms)) return rawDate;
+    const et = getUsEtClock(ms);
+    if (!et || et.wd < 0 || et.wd > 4) return rawDate; // Only Sun(0)..Thu(4) evenings roll to Mon..Fri
+
+    const nextDate = addDaysIso(et.dateIso, 1);
+    const pc = parseCnbcNum(fq.previous_day_closing !== undefined ? fq.previous_day_closing : fq.pc);
+    const qOpen = parseCnbcNum(fq.open);
+    const qVol = parseCnbcNum(fq.volume !== undefined ? fq.volume : fq.vol);
+    const status = String(fq.curmktstatus !== undefined ? fq.curmktstatus : (fq.status || "")).toUpperCase();
+
+    const sameAsLast = Boolean(lastDaily && lastDaily[0] === et.dateIso && Number.isFinite(lastDaily[4]) && lastDaily[4] > 0);
+    const hasPrev = Boolean(prevDaily && Number.isFinite(prevDaily[4]) && prevDaily[4] > 0);
+    const dLast = sameAsLast && Number.isFinite(pc) && pc > 0 ? Math.abs(pc - lastDaily[4]) / lastDaily[4] : NaN;
+    const dPrev = hasPrev && Number.isFinite(pc) && pc > 0 ? Math.abs(pc - prevDaily[4]) / prevDaily[4] : NaN;
+
+    if (et.mins >= cutoffMins) {
+      // Guard against late-arriving closing/settlement prints right after cutoff before CNBC resets `pc` to et.dateIso's close
+      if (sameAsLast && hasPrev && Number.isFinite(dPrev) && dPrev <= 0.0025) {
+        if (Number.isFinite(dLast) && dLast > 0.0025 && dPrev < dLast * 0.5) {
+          return et.dateIso;
+        }
+        if (
+          Number.isFinite(dLast) && dLast <= 0.0025 &&
+          Number.isFinite(qOpen) && qOpen > 0 && lastDaily[1] > 0 &&
+          Math.abs(qOpen - lastDaily[1]) / lastDaily[1] <= 1e-5 &&
+          (!Number.isFinite(qVol) || lastDaily[5] <= 0 || qVol >= lastDaily[5] * 0.8)
+        ) {
+          return et.dateIso;
+        }
+      }
+      return nextDate;
+    }
+
+    // Early-rollover guard (within 30m before nominal cutoff): roll forward if CNBC already reset `pc` to et.dateIso's close
+    if (
+      et.mins >= cutoffMins - 30 &&
+      isRegularMktStatus(status) &&
+      sameAsLast &&
+      Number.isFinite(dLast) && dLast <= 0.0015 &&
+      (!Number.isFinite(dPrev) || dPrev > 0.0025) &&
+      Number.isFinite(qOpen) && qOpen > 0 && lastDaily[1] > 0 &&
+      Math.abs(qOpen - lastDaily[1]) / lastDaily[1] > 0.0005
+    ) {
+      return nextDate;
+    }
+
+    return et.dateIso;
   }
 
   function isRegularMktStatus(status) {
@@ -412,3 +514,5 @@
   window.__mtgUsNyseRegCloseMins = usNyseRegCloseMins;
   window.__mtgEffectiveUsMktStatus = effectiveUsMktStatus;
   window.__mtgIsUsMarketOpenLive = () => isUsRegularMarketOpen(lastUsQuoteMeta);
+  window.__mtgResolveCnbcQuoteTradeDate = resolveCnbcQuoteTradeDate;
+  window.__mtgIsUnopenedCnbcQuote = isUnopenedCnbcQuote;

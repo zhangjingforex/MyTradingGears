@@ -243,7 +243,14 @@ object AltBarsFetcher {
         val n = minOf(timestamps.length(), opens.length(), highs.length(), lows.length(), closes.length())
 
         if (gran == "daily") {
-            val todayExch = DATE_FMT.format(Instant.ofEpochSecond(nowSec).atZone(zone))
+            val isFuture = (meta?.optString("instrumentType")?.equals("FUTURE", ignoreCase = true) == true) ||
+                yahooSym.uppercase(Locale.US).endsWith("=F")
+            val nowZdt = Instant.ofEpochSecond(nowSec).atZone(zone)
+            val nowDow = nowZdt.dayOfWeek
+            val rollNow = isFuture && nowZdt.hour >= 18 &&
+                (nowDow == DayOfWeek.SUNDAY || nowDow == DayOfWeek.MONDAY || nowDow == DayOfWeek.TUESDAY ||
+                    nowDow == DayOfWeek.WEDNESDAY || nowDow == DayOfWeek.THURSDAY)
+            val maxExchIso = DATE_FMT.format(if (rollNow) nowZdt.toLocalDate().plusDays(1) else nowZdt.toLocalDate())
             val byDate = TreeMap<String, JSONArray>()
             for (i in 0 until n) {
                 if (timestamps.isNull(i) || opens.isNull(i) || highs.isNull(i) || lows.isNull(i) || closes.isNull(i)) continue
@@ -255,9 +262,14 @@ object AltBarsFetcher {
                 if (!ts.isFinite() || !o.isFinite() || !h.isFinite() || !l.isFinite() || !c.isFinite()) continue
                 if (o <= 0.0 || h <= 0.0 || l <= 0.0 || c <= 0.0) continue
                 val zdt = Instant.ofEpochSecond(ts.roundToLong()).atZone(zone)
-                if (zdt.dayOfWeek == DayOfWeek.SATURDAY || zdt.dayOfWeek == DayOfWeek.SUNDAY) continue
-                val dIso = DATE_FMT.format(zdt)
-                if (dIso > todayExch) continue
+                val zDow = zdt.dayOfWeek
+                val rollBar = isFuture && zdt.hour >= 18 &&
+                    (zDow == DayOfWeek.SUNDAY || zDow == DayOfWeek.MONDAY || zDow == DayOfWeek.TUESDAY ||
+                        zDow == DayOfWeek.WEDNESDAY || zDow == DayOfWeek.THURSDAY)
+                val barDate = if (rollBar) zdt.toLocalDate().plusDays(1) else zdt.toLocalDate()
+                if (barDate.dayOfWeek == DayOfWeek.SATURDAY || barDate.dayOfWeek == DayOfWeek.SUNDAY) continue
+                val dIso = DATE_FMT.format(barDate)
+                if (dIso > maxExchIso) continue
                 val hi = max(max(o, c), max(h, l))
                 val lo = min(min(o, c), min(h, l))
                 val vRaw = if (!dropVolume && vols != null && i < vols.length() && !vols.isNull(i)) vols.optDouble(i, 0.0) else 0.0
