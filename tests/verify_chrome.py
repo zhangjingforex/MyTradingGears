@@ -300,19 +300,27 @@ def run_all(shots_dir=None):
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "02_watchlist.png")
 
-        # Verify watchlist hover popup waits for the 3x longer hover delay (660ms, not old 220ms)
-        wl_hov_pt = cdp.eval("""(() => {
-          const row = Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => !r.classList.contains('active'));
-          if (!row) return null;
-          const r = row.getBoundingClientRect();
-          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        # Verify watchlist hover popup waits a full 1s per individual item (including when moving directly from one item to another)
+        wl_hov_pts = cdp.eval("""(() => {
+          const rows = Array.from(document.querySelectorAll('#wl-list .wl-row')).filter(r => !r.classList.contains('active'));
+          if (rows.length < 2) return null;
+          return rows.slice(0, 2).map(row => {
+            const r = row.getBoundingClientRect();
+            return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2), sym: row.querySelector('.wl-sym')?.textContent?.trim() };
+          });
         })()""")
-        assert wl_hov_pt is not None, "Expected a non-active watchlist row for hover delay check"
-        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": wl_hov_pt["x"], "y": wl_hov_pt["y"]})
-        time.sleep(0.32)
-        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === true"), "Watchlist hover popup opened too early (< 660ms)"
-        time.sleep(0.48)
-        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === false"), "Watchlist hover popup did not open after 660ms dwell"
+        assert wl_hov_pts is not None and len(wl_hov_pts) == 2, f"Expected >=2 non-active watchlist rows for hover delay check: {wl_hov_pts}"
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": wl_hov_pts[0]["x"], "y": wl_hov_pts[0]["y"]})
+        time.sleep(0.55)
+        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === true"), "Watchlist hover popup opened too early (< 1000ms) on item 1"
+        time.sleep(0.6)
+        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === false && document.querySelector('#wl-hover-pop .wl-hover-sym')?.textContent?.trim()") == wl_hov_pts[0]["sym"], "Watchlist hover popup did not open for item 1 after 1000ms dwell"
+        # Moving to item 2 MUST immediately hide item 1's popup and wait a fresh 1000ms before showing item 2's popup!
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": wl_hov_pts[1]["x"], "y": wl_hov_pts[1]["y"]})
+        time.sleep(0.55)
+        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === true"), "Watchlist hover popup did not reset 1000ms delay when moving to item 2"
+        time.sleep(0.6)
+        assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === false && document.querySelector('#wl-hover-pop .wl-hover-sym')?.textContent?.trim()") == wl_hov_pts[1]["sym"], "Watchlist hover popup did not open for item 2 after fresh 1000ms dwell"
         cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 100, "y": 100})
         time.sleep(0.08)
         assert cdp.eval("document.getElementById('wl-hover-pop')?.hidden === true"), "Watchlist hover popup did not hide on pointer leave"

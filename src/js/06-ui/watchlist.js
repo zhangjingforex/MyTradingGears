@@ -307,7 +307,7 @@
   let wlMidnightTimer = null;
   let wlRowRefs = new Map();
   const wlHoverPopEl = document.getElementById("wl-hover-pop");
-  const WL_HOVER_DELAY_MS = 660;
+  const WL_HOVER_DELAY_MS = 1000;
   let wlHoverTimer = null;
   let wlHoverSymId = null;
   let wlHoverRowEl = null;
@@ -1801,19 +1801,15 @@
   function scheduleWlHoverPop(sym, rowEl) {
     if (!wlHoverPopEl || !sym || !rowEl || wlDrag || (ctxMenu && !ctxMenu.hidden)) return;
     if (isSelectedChartSym(sym)) { hideWlHoverPop(); return; }
-    if (wlHoverSymId === sym.id && wlHoverRowEl === rowEl && !wlHoverPopEl.hidden) return;
+    if (wlHoverSymId === sym.id && wlHoverRowEl === rowEl && (wlHoverTimer || !wlHoverPopEl.hidden)) return;
     if (wlHoverTimer) { clearTimeout(wlHoverTimer); wlHoverTimer = null; }
-    const alreadyOpen = !wlHoverPopEl.hidden;
+    if (!wlHoverPopEl.hidden) wlHoverPopEl.hidden = true;
     wlHoverSymId = sym.id;
     wlHoverRowEl = rowEl;
-    if (alreadyOpen) {
-      renderWlHoverPop(sym, rowEl);
-    } else {
-      wlHoverTimer = setTimeout(() => {
-        wlHoverTimer = null;
-        if (wlHoverSymId === sym.id && wlHoverRowEl === rowEl) renderWlHoverPop(sym, rowEl);
-      }, WL_HOVER_DELAY_MS);
-    }
+    wlHoverTimer = setTimeout(() => {
+      wlHoverTimer = null;
+      if (wlHoverSymId === sym.id && wlHoverRowEl === rowEl) renderWlHoverPop(sym, rowEl);
+    }, WL_HOVER_DELAY_MS);
   }
 
   if (wlListEl) {
@@ -1925,6 +1921,7 @@
       }
       row.addEventListener("pointerenter", (e) => { if (!isEditRow && e.pointerType !== "touch") scheduleWlHoverPop(it.sym, row); });
       row.addEventListener("pointermove", (e) => { if (!isEditRow && e.pointerType !== "touch" && wlHoverSymId !== it.sym.id) scheduleWlHoverPop(it.sym, row); });
+      row.addEventListener("pointerleave", () => { if (wlHoverRowEl === row) hideWlHoverPop(); });
       let wlLpTimer = null;
       let wlLpFired = false;
       let wlLpStart = null;
