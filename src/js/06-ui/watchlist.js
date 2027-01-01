@@ -62,6 +62,17 @@
     { id: STOCK_INDICES_WL_ID, name: "Stock Indices", items: DEFAULT_STOCK_INDICES_WATCHLIST },
     { id: COMMODITIES_WL_ID, name: "Commodities", items: DEFAULT_COMMODITIES_WATCHLIST },
   ];
+  const BUILTIN_WATCHLIST_IDS = BUILTIN_EXTRA_WATCHLISTS.map((d) => d.id);
+  function buildFactoryDefaultWatchlistsState() {
+    return {
+      activeId: "wl_default",
+      seeded: BUILTIN_WATCHLIST_IDS.slice(),
+      lists: [
+        { id: "wl_default", name: "Watchlist", items: DEFAULT_WATCHLIST.slice() },
+        ...BUILTIN_EXTRA_WATCHLISTS.map((d) => ({ id: d.id, name: d.name, items: d.items.slice() })),
+      ],
+    };
+  }
   function newWlId() {
     return "wl_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
   }
@@ -79,7 +90,11 @@
         lists.push({ id, name, items });
       }
       if (lists.length) {
-        const seeded = Array.isArray(saved.seeded) ? saved.seeded.filter((x) => typeof x === "string" && x) : [];
+        // Guard against legacy/corrupted boolean `seeded: true` (treat as all built-ins already seeded
+        // so deleted built-in watchlists are never silently resurrected).
+        const seeded = saved.seeded === true
+          ? BUILTIN_WATCHLIST_IDS.slice()
+          : (Array.isArray(saved.seeded) ? saved.seeded.filter((x) => typeof x === "string" && x) : []);
         let didSeed = false;
         for (const def of BUILTIN_EXTRA_WATCHLISTS) {
           if (!seeded.includes(def.id)) {

@@ -707,6 +707,193 @@ class TestServerStateStore(unittest.TestCase):
                 gh_srv.shutdown()
                 gh_srv.server_close()
 
+    def test_github_sync_fresh_install_defaults_first_connect_choice_and_watchlist_merge(self):
+        import base64
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from py import github_sync
+
+        VALID_TOK = "ghp_fresh_sync_tok_0123456789abcdef"
+        default_wls = {
+            "activeId": "wl_default",
+            "seeded": ["wl_crypto", "wl_stock_indices", "wl_commodities"],
+            "lists": [
+                {"id": "wl_default", "name": "Watchlist", "items": ["BTC-USD", "ETH-USD", "SOL-USD", "DOGE-USD", "US:AAPL"]},
+                {"id": "wl_crypto", "name": "Crypto", "items": ["BTC-USD", "ETH-USD"]},
+                {"id": "wl_stock_indices", "name": "Stock Indices", "items": [".SPX", ".NDX"]},
+                {"id": "wl_commodities", "name": "Commodities", "items": ["FUT:GC1!"]},
+            ],
+        }
+        factory_defaults = {
+            "tv.watchlists": default_wls,
+            "tv.theme": "system",
+            "tv.lang": "en",
+            "tv.scaleMode": "log",
+            "tv.fixAnomalies": True,
+        }
+        # Desktop customized watchlists: deleted SOL-USD, DOGE-USD, US:AAPL; reordered NVDA & MSFT above BTC;
+        # deleted entire built-in Commodities & Stock Indices lists!
+        desktop_state = {
+            "tv.watchlists": {
+                "activeId": "wl_default",
+                "seeded": ["wl_crypto", "wl_stock_indices", "wl_commodities"],
+                "lists": [
+                    {"id": "wl_default", "name": "Watchlist", "items": ["US:NVDA", "US:MSFT", "BTC-USD"]},
+                    {"id": "wl_crypto", "name": "Crypto", "items": ["BTC-USD"]},
+                ],
+            },
+            "tv.theme": "dark",
+            "tv.drawings": {"BTC-USD": [{"id": "d_desk_only", "type": "hline"}]},
+        }
+        desktop_payload_str = json.dumps(
+            {"version": 1, "updatedMs": int(time.time() * 1000) - 60000, "state": desktop_state},
+            sort_keys=True,
+        )
+        mock_repo = {
+            "content": desktop_payload_str,
+            "sha": "sha_desk_001",
+            "etag": '"v_desk_001"',
+            "puts": 0,
+            "seq": 2,
+        }
+
+        class MockFreshGhHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def _send(self, code, obj, hdrs=None):
+                data = json.dumps(obj).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                if hdrs:
+                    for k, v in hdrs.items():
+                        self.send_header(k, v)
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):
+                p = self.path.split("?", 1)[0]
+                if p == "/user":
+                    self._send(200, {"login": "octo"})
+                elif p == "/repos/octo/sync":
+                    self._send(200, {"full_name": "octo/sync", "private": True})
+                elif p == "/repos/octo/sync/contents/user_state.json":
+                    b64 = base64.b64encode(mock_repo["content"].encode("utf-8")).decode("ascii")
+                    self._send(
+                        200,
+                        {"path": "user_state.json", "sha": mock_repo["sha"], "size": len(mock_repo["content"]), "encoding": "base64", "content": b64},
+                        {"ETag": mock_repo["etag"]},
+                    )
+                else:
+                    self._send(404, {"message": "Not Found"})
+
+            def do_PUT(self):
+                n = int(self.headers.get("Content-Length") or "0")
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+                mock_repo["puts"] += 1
+                mock_repo["content"] = base64.b64decode(str(body.get("content") or "").encode("ascii")).decode("utf-8")
+                mock_repo["sha"] = f"sha_put_{mock_repo['seq']}"
+                mock_repo["etag"] = f'"v_{mock_repo["seq"]}"'
+                mock_repo["seq"] += 1
+                self._send(200, {"content": {"path": "user_state.json", "sha": mock_repo["sha"]}})
+
+        gh_srv = ThreadingHTTPServer(("127.0.0.1", 0), MockFreshGhHandler)
+        gh_base = f"http://127.0.0.1:{gh_srv.server_address[1]}"
+        threading.Thread(target=gh_srv.serve_forever, daemon=True).start()
+
+        try:
+            # 1) Pure unit tests for 3-way merge: seeded stays array, reorder preserved, factory-default baseline never resurrects defaults
+            m_reord = github_sync.merge_synced_states(
+                {"tv.watchlists": {"activeId": "w1", "seeded": ["wl_crypto"], "lists": [{"id": "w1", "name": "Main", "items": ["A", "B", "C"]}]}},
+                {"tv.watchlists": {"activeId": "w1", "seeded": True, "lists": [{"id": "w1", "name": "Main", "items": ["A", "B", "C", "D"]}]}},
+                {"tv.watchlists": {"activeId": "w1", "seeded": ["wl_crypto", "wl_commodities"], "lists": [{"id": "w1", "name": "Main", "items": ["C", "B", "A"]}]}},
+                local_ms=999999,
+                remote_ms=100,
+            )
+            self.assertEqual(m_reord["tv.watchlists"]["lists"][0]["items"], ["C", "B", "A", "D"])
+            self.assertIsInstance(m_reord["tv.watchlists"]["seeded"], list)
+            self.assertIn("wl_commodities", m_reord["tv.watchlists"]["seeded"])
+
+            # Factory-default baseline merge when local has default watchlists + 1 newly added ticker US:TSLA
+            local_plus_tsla = json.loads(json.dumps(default_wls))
+            local_plus_tsla["lists"][0]["items"].append("US:TSLA")
+            m_def = github_sync.merge_synced_states(
+                None,
+                {"tv.watchlists": local_plus_tsla, "tv.theme": "system"},
+                desktop_state,
+                local_ms=0,
+                remote_ms=1000,
+                default_base=factory_defaults,
+                force_prefer_remote=True,
+            )
+            self.assertEqual(m_def["tv.watchlists"]["lists"][0]["items"], ["US:NVDA", "US:MSFT", "BTC-USD", "US:TSLA"])
+            self.assertEqual([x["id"] for x in m_def["tv.watchlists"]["lists"]], ["wl_default", "wl_crypto"])
+            self.assertEqual(m_def["tv.theme"], "dark")
+            self.assertIsInstance(m_def["tv.watchlists"]["seeded"], list)
+
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                # 2) Pristine fresh install (even if factory defaults were saved locally) -> auto-pulls cleanly with 0 PUTs!
+                st_fresh = server.StateStore(root / "fresh.json", default_path=root / "fresh.json")
+                st_fresh.apply({"replace": {"tv.watchlists": default_wls, "tv.theme": "system", "tv.sidePanel": {"open": True, "tab": "wl"}}})
+                mgr_fresh = github_sync.GitHubSyncManager(st_fresh, config_path=root / "fresh_gh.json", api_base=gh_base, auto_start=False)
+                try:
+                    r_fresh = mgr_fresh.connect(VALID_TOK, "octo/sync", interactive=True, factory_defaults=factory_defaults)
+                    self.assertTrue(r_fresh["ok"])
+                    self.assertEqual(r_fresh["action"], "pulled")
+                    self.assertEqual(mock_repo["puts"], 0)
+                    self.assertEqual(mock_repo["content"], desktop_payload_str)
+                    got_wl = st_fresh.snapshot()["state"]["tv.watchlists"]
+                    self.assertEqual(got_wl["lists"][0]["items"], ["US:NVDA", "US:MSFT", "BTC-USD"])
+                    self.assertEqual([x["id"] for x in got_wl["lists"]], ["wl_default", "wl_crypto"])
+                    self.assertNotIn("tv.sidePanel", st_fresh.snapshot()["state"])
+                finally:
+                    mgr_fresh.stop()
+
+                # 3) Device with genuine custom data -> interactive connect pauses for explicit user choice (0 PUTs, not enabled yet!)
+                st_cust = server.StateStore(root / "cust.json", default_path=root / "cust.json")
+                st_cust.apply({"replace": {"tv.watchlists": default_wls, "tv.drawings": {"ETH-USD": [{"id": "d_local_pre", "type": "hline"}]}}})
+                gh_cust_cfg = root / "cust_gh.json"
+                mgr_cust = github_sync.GitHubSyncManager(st_cust, config_path=gh_cust_cfg, api_base=gh_base, auto_start=False)
+                try:
+                    r_choice = mgr_cust.connect(VALID_TOK, "octo/sync", interactive=True, factory_defaults=factory_defaults)
+                    self.assertTrue(r_choice["ok"])
+                    self.assertTrue(r_choice.get("needsChoice"))
+                    self.assertEqual(r_choice["action"], "needs_choice")
+                    self.assertEqual(mock_repo["puts"], 0)
+                    self.assertFalse(mgr_cust.status()["enabled"])
+                    self.assertFalse(gh_cust_cfg.exists())
+
+                    # Choosing 'pull' replaces local cleanly with 0 PUTs to GitHub
+                    r_pull = mgr_cust.connect(VALID_TOK, "octo/sync", initial_mode="pull", interactive=False, factory_defaults=factory_defaults)
+                    self.assertTrue(r_pull["ok"])
+                    self.assertEqual(r_pull["action"], "pulled")
+                    self.assertEqual(mock_repo["puts"], 0)
+                    self.assertEqual(st_cust.snapshot()["state"]["tv.watchlists"]["lists"][0]["items"], ["US:NVDA", "US:MSFT", "BTC-USD"])
+                    self.assertNotIn("ETH-USD", st_cust.snapshot()["state"].get("tv.drawings", {}))
+                finally:
+                    mgr_cust.stop()
+
+                # 4) Choosing 'merge' keeps Desktop watchlist order/deletions intact while merging only real local drawings!
+                st_m = server.StateStore(root / "merge.json", default_path=root / "merge.json")
+                st_m.apply({"replace": {"tv.watchlists": default_wls, "tv.drawings": {"ETH-USD": [{"id": "d_local_pre", "type": "hline"}]}}})
+                mgr_m = github_sync.GitHubSyncManager(st_m, config_path=root / "merge_gh.json", api_base=gh_base, auto_start=False)
+                try:
+                    r_m = mgr_m.connect(VALID_TOK, "octo/sync", initial_mode="merge", interactive=False, factory_defaults=factory_defaults)
+                    self.assertTrue(r_m["ok"])
+                    self.assertEqual(r_m["action"], "merged")
+                    self.assertEqual(mock_repo["puts"], 1)
+                    merged_repo_state = json.loads(mock_repo["content"])["state"]
+                    self.assertEqual(merged_repo_state["tv.watchlists"]["lists"][0]["items"], ["US:NVDA", "US:MSFT", "BTC-USD"])
+                    self.assertEqual([x["id"] for x in merged_repo_state["tv.watchlists"]["lists"]], ["wl_default", "wl_crypto"])
+                    self.assertIsInstance(merged_repo_state["tv.watchlists"]["seeded"], list)
+                    self.assertEqual(set(merged_repo_state["tv.drawings"].keys()), {"BTC-USD", "ETH-USD"})
+                finally:
+                    mgr_m.stop()
+        finally:
+            gh_srv.shutdown()
+            gh_srv.server_close()
+
 
 class TestIndicators(unittest.TestCase):
     def test_sma_and_macd_basic(self):

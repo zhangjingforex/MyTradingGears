@@ -1308,10 +1308,14 @@ class MarketChartsHandler(BaseHTTPRequestHandler):
       action = str(body.get("action") or "").strip().lower()
       try:
         if action == "connect":
+          raw_fd = body.get("factoryDefaults")
           res = self.server.github_sync.connect(
               str(body.get("token") or ""),
               str(body.get("repo") or ""),
               str(body.get("path") or "user_state.json"),
+              initial_mode=str(body.get("initialMode") or "auto"),
+              interactive=bool(body.get("interactive", False)),
+              factory_defaults=raw_fd if isinstance(raw_fd, dict) else None,
           )
           self._send_json(HTTPStatus.OK if res.get("ok") else HTTPStatus.BAD_REQUEST, res)
           return

@@ -3283,21 +3283,41 @@ def run_all(shots_dir=None):
             wait_for(cdp, "window.__mtgLanSyncState()?.lanSyncEnabled === false", 8, "Android LAN disconnect")
             cdp.eval("document.getElementById('tv-sheet-close')?.click()")
 
-            # 11) Option A: Android GitHub Repository + PAT Sync + 1-paste pairing code + 3-way merge E2E
+            # 11) Option A: Android GitHub Repository + PAT Sync:
+            # 11a) Brand-new pristine Android install (zero user edits, default watchlists in memory) connecting to
+            #      Desktop's customized repo (custom order, deleted defaults, deleted built-in lists, legacy seeded: true):
+            #      MUST auto-pull cleanly with ZERO prompt and ZERO pushes, preserving Desktop's exact watchlist order!
+            orig_wl_android = cdp.eval("localStorage.getItem('tv.watchlists')")
             cdp.eval("""(() => {
-              const curDraw = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
-              const curWl = JSON.parse(localStorage.getItem('tv.watchlists') || '{}');
+              for (const k of Object.keys(localStorage)) {
+                if (k.startsWith('tv.') && k !== 'tv.idxBars' && k !== 'tv.cbPrevClose' && k !== 'tv.wlExtCache') {
+                  localStorage.removeItem(k);
+                }
+              }
+              window.dispatchEvent(new StorageEvent('storage', { key: 'tv.watchlists' }));
+              window.dispatchEvent(new StorageEvent('storage', { key: 'tv.drawings' }));
+              const deskState = {
+                'tv.watchlists': {
+                  activeId: 'wl_default',
+                  seeded: true,
+                  lists: [
+                    { id: 'wl_default', name: 'Watchlist', items: ['US:NVDA', 'US:MSFT', 'BTC-USD'] },
+                    { id: 'wl_crypto', name: 'Crypto', items: ['BTC-USD', 'ETH-USD'] },
+                  ],
+                },
+                'tv.drawings': { 'US:MSFT': [{ id: 'gh_desk_1', type: 'hline', p1: { ts: 1700000000, price: 420 }, color: '#0284c7', width: 1.5, style: 'solid' }] },
+                'tv.scaleMode': 'log',
+                'tv.theme': 'dark',
+              };
               window.__ANDROID_GH.content = JSON.stringify({
                 version: 1,
-                updatedMs: Date.now() - 3000,
-                state: {
-                  'tv.watchlists': curWl,
-                  'tv.drawings': { ...curDraw, 'US:MSFT': [{ id: 'gh_desk_1', type: 'hline', p1: { ts: 1700000000, price: 420 }, color: '#0284c7', width: 1.5, style: 'solid' }] },
-                  'tv.scaleMode': 'log',
-                },
+                updatedMs: Date.now() - 60000,
+                state: deskState,
               });
+              window.__ANDROID_GH.origContent = window.__ANDROID_GH.content;
               window.__ANDROID_GH.pushes = 0;
             })()""")
+            assert cdp.eval("window.__mtgIsLocalPristine() === true"), "Fresh cleared Android localStorage must be detected as pristine"
             cdp.eval("document.getElementById('tv-nav-menu')?.click()")
             time.sleep(0.15)
             cdp.eval("Array.from(document.querySelectorAll('#tv-menu-scroll .tv-menu-row')).find(r => r.textContent.includes('GitHub Sync'))?.click()")
@@ -3311,10 +3331,82 @@ def run_all(shots_dir=None):
             gh_pair_parsed = cdp.eval("({ repo: document.getElementById('tv-gh-repo-in')?.value, tok: document.getElementById('tv-gh-tok-in')?.value })")
             assert gh_pair_parsed == {"repo": "octodroid/mytradinggears-sync", "tok": "ghp_mock_android_token_987654"}, f"GitHub pairing code auto-fill failed: {gh_pair_parsed}"
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Connect & Sync'))?.click()")
-            wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === true && window.__mtgGhSyncState()?.ghSyncStatus === 'ok' && window.__mtgGhSyncState()?.ghSyncRepo === 'octodroid/mytradinggears-sync' && (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).some(d => d.id === 'gh_desk_1')", 10, "Android GitHub Sync initial pull")
+            wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === true && window.__mtgGhSyncState()?.ghSyncStatus === 'ok' && window.__mtgGhSyncState()?.ghSyncRepo === 'octodroid/mytradinggears-sync' && (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).some(d => d.id === 'gh_desk_1')", 10, "Android pristine GitHub Sync auto-pull")
             time.sleep(0.2)
+            gh_fresh_chk = cdp.eval("""(() => {
+              const wl = JSON.parse(localStorage.getItem('tv.watchlists') || '{}');
+              return {
+                pushes: window.__ANDROID_GH.pushes,
+                repoUnchanged: window.__ANDROID_GH.content === window.__ANDROID_GH.origContent,
+                noChoicePrompt: !document.getElementById('tv-gh-choice'),
+                listIds: (wl.lists || []).map(l => l.id),
+                defaultItems: (wl.lists && wl.lists[0] && wl.lists[0].items) || [],
+                theme: JSON.parse(localStorage.getItem('tv.theme') || 'null'),
+              };
+            })()""")
+            assert (
+                gh_fresh_chk["pushes"] == 0
+                and gh_fresh_chk["repoUnchanged"]
+                and gh_fresh_chk["noChoicePrompt"]
+                and gh_fresh_chk["listIds"] == ["wl_default", "wl_crypto"]
+                and gh_fresh_chk["defaultItems"] == ["US:NVDA", "US:MSFT", "BTC-USD"]
+                and gh_fresh_chk["theme"] == "dark"
+            ), f"Pristine Android GitHub Sync polluted remote or watchlists: {gh_fresh_chk}"
+            # Immediate follow-up Sync Now must ALSO be a 0-push noop (no re-seeded built-ins or leftover keys!)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Sync Now'))?.click()")
+            time.sleep(0.25)
+            assert cdp.eval("window.__ANDROID_GH.pushes === 0"), "Follow-up Sync Now after fresh pull unexpectedly pushed to GitHub"
             if shots_dir:
                 save_shot(cdp, Path(shots_dir) / "22e_android_gh_sync_sheet.png")
+            # Disconnect and test 11b: local custom data + existing GitHub repo -> explicit First-Connect Choice!
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Disconnect'))?.click()")
+            wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === false", 8, "Android GitHub disconnect before choice test")
+            cdp.eval("""(() => {
+              // Simulate a device that has untouched default watchlists + 1 real local drawing before connecting
+              const defs = window.__mtgFactoryDefaultState();
+              localStorage.setItem('tv.watchlists', JSON.stringify(defs['tv.watchlists']));
+              localStorage.setItem('tv.drawings', JSON.stringify({ 'US:AAPL': [{ id: 'gh_local_pre', type: 'hline', p1: { ts: 1700050000, price: 210 }, color: '#089981', width: 1.5, style: 'solid' }] }));
+              localStorage.setItem('tv.theme', JSON.stringify('light'));
+              window.dispatchEvent(new StorageEvent('storage', { key: 'tv.watchlists' }));
+              window.dispatchEvent(new StorageEvent('storage', { key: 'tv.drawings' }));
+              const inp = document.getElementById('tv-gh-pair-in');
+              inp.value = 'mtg-gh://pair?token=ghp_mock_android_token_987654&repo=octodroid%2Fmytradinggears-sync';
+              inp.dispatchEvent(new Event('input', { bubbles: true }));
+            })()""")
+            time.sleep(0.1)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Connect & Sync'))?.click()")
+            wait_for(cdp, "Boolean(document.getElementById('tv-gh-choice')) && Boolean(window.__mtgGhSyncState()?.pendingGhConnectChoice)", 10, "Android GitHub first-connect choice prompt")
+            assert cdp.eval("window.__mtgGhSyncState()?.ghSyncEnabled === false && window.__ANDROID_GH.pushes === 0"), "First-connect choice must NOT enable sync or push before user decides"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "22e2_android_gh_first_connect_choice.png")
+            # Choose 'Merge Both (Keep GitHub Order)' -> keeps Desktop's exact watchlist order & 2 lists, merges local drawing!
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Merge Both'))?.click()")
+            wait_for(cdp, "window.__mtgGhSyncState()?.ghSyncEnabled === true && !window.__mtgGhSyncState()?.pendingGhConnectChoice", 10, "Android GitHub first-connect merge")
+            time.sleep(0.2)
+            gh_m1 = cdp.eval("""(() => {
+              const wl = JSON.parse(localStorage.getItem('tv.watchlists') || '{}');
+              const dr = JSON.parse(localStorage.getItem('tv.drawings') || '{}');
+              const rem = JSON.parse(window.__ANDROID_GH.content).state;
+              return {
+                listIds: (wl.lists || []).map(l => l.id),
+                defaultItems: (wl.lists && wl.lists[0] && wl.lists[0].items) || [],
+                seededIsArray: Array.isArray(wl.seeded),
+                remListIds: (rem['tv.watchlists'].lists || []).map(l => l.id),
+                remDefaultItems: (rem['tv.watchlists'].lists && rem['tv.watchlists'].lists[0] && rem['tv.watchlists'].lists[0].items) || [],
+                hasDeskDraw: (dr['US:MSFT'] || []).some(d => d.id === 'gh_desk_1'),
+                hasLocDraw: (dr['US:AAPL'] || []).some(d => d.id === 'gh_local_pre'),
+              };
+            })()""")
+            assert (
+                gh_m1["listIds"] == ["wl_default", "wl_crypto"]
+                and gh_m1["defaultItems"] == ["US:NVDA", "US:MSFT", "BTC-USD"]
+                and gh_m1["seededIsArray"]
+                and gh_m1["remListIds"] == ["wl_default", "wl_crypto"]
+                and gh_m1["remDefaultItems"] == ["US:NVDA", "US:MSFT", "BTC-USD"]
+                and gh_m1["hasDeskDraw"] and gh_m1["hasLocDraw"]
+            ), f"First-connect factory-default-aware merge corrupted watchlists: {gh_m1}"
+            # Reset theme back to system after test
+            cdp.eval("localStorage.removeItem('tv.theme'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.theme' }));")
             # Simulate BOTH Desktop (repo) and Android editing offline before Sync Now -> 3-way merge preserves both!
             cdp.eval("""(() => {
               const cur = JSON.parse(window.__ANDROID_GH.content);
@@ -3326,7 +3418,7 @@ def run_all(shots_dir=None):
               localStorage.setItem('tv.drawings', JSON.stringify(loc));
             })()""")
             cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Sync Now'))?.click()")
-            wait_for(cdp, "(() => { const ids = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).map(d => d.id); return ids.includes('gh_desk_2') && ids.includes('gh_and_1') && window.__ANDROID_GH.pushes >= 1; })()", 10, "Android GitHub 3-way merge")
+            wait_for(cdp, "(() => { const ids = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).map(d => d.id); return ids.includes('gh_desk_2') && ids.includes('gh_and_1') && window.__ANDROID_GH.pushes >= 2; })()", 10, "Android GitHub 3-way merge")
             gh_merged = cdp.eval("""(() => ({
               localIds: (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).map(d => d.id),
               repoIds: (JSON.parse(window.__ANDROID_GH.content).state['tv.drawings']['US:MSFT'] || []).map(d => d.id),
@@ -3353,6 +3445,10 @@ def run_all(shots_dir=None):
             assert upd_chk["checks"] >= 1 and upd_chk["downloads"] == 1 and upd_chk["installed"] and "installer opened" in upd_chk["st"]["statusMsg"].lower(), f"Android App Update E2E failed: {upd_chk}"
             cdp.eval("document.getElementById('tv-sheet-close')?.click()")
 
+            if orig_wl_android is not None:
+                cdp.eval(f"localStorage.setItem('tv.watchlists', {json.dumps(orig_wl_android)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.watchlists' }}));")
+            else:
+                cdp.eval("localStorage.removeItem('tv.watchlists'); window.dispatchEvent(new StorageEvent('storage', { key: 'tv.watchlists' }));")
             if orig_draw_android is not None:
                 cdp.eval(f"localStorage.setItem('tv.drawings', {json.dumps(orig_draw_android)}); window.dispatchEvent(new StorageEvent('storage', {{ key: 'tv.drawings' }}));")
             else:
@@ -4903,10 +4999,31 @@ def run_all(shots_dir=None):
                 'tv.drawings': { 'BTC-USD': [{ id: 'd0', type: 'hline', p1: { ts: 1, price: 100 } }, { id: 'd_rem', type: 'hline', p1: { ts: 3, price: 110 } }] },
               };
               const m = window.__mtgMergeSyncedStates(base, local, remote, 200, 100);
+              // Also verify remote reorder preservation + factory-default synthetic baseline never resurrects defaults
+              const mReord = window.__mtgMergeSyncedStates(
+                { 'tv.watchlists': { activeId: 'w1', seeded: ['wl_crypto'], lists: [{ id: 'w1', name: 'Main', items: ['A', 'B', 'C'] }] } },
+                { 'tv.watchlists': { activeId: 'w1', seeded: true, lists: [{ id: 'w1', name: 'Main', items: ['A', 'B', 'C', 'D'] }] } },
+                { 'tv.watchlists': { activeId: 'w1', seeded: ['wl_crypto', 'wl_commodities'], lists: [{ id: 'w1', name: 'Main', items: ['C', 'B', 'A'] }] } },
+                999, 100
+              );
+              const defs = window.__mtgFactoryDefaultState();
+              const locDefPlus = JSON.parse(JSON.stringify(defs['tv.watchlists']));
+              locDefPlus.lists[0].items.push('US:TSLA');
+              const remCust = {
+                'tv.watchlists': {
+                  activeId: 'wl_default',
+                  seeded: ['wl_crypto', 'wl_stock_indices', 'wl_commodities'],
+                  lists: [{ id: 'wl_default', name: 'Watchlist', items: ['US:NVDA', 'BTC-USD'] }],
+                },
+              };
+              const mDef = window.__mtgMergeSyncedStates(null, { 'tv.watchlists': locDefPlus }, remCust, 0, 1000, { defaultBase: defs, forcePreferRemote: true });
               return {
                 themeDark: m['tv.theme'] === 'dark',
                 indBoth: m['tv.ind'].rsi === true && m['tv.ind'].stoch === true,
                 wlMerged: JSON.stringify(m['tv.watchlists'].lists[0].items) === JSON.stringify(['BTC-USD', 'US:NVDA', 'US:MSFT']),
+                seededArr: Array.isArray(m['tv.watchlists'].seeded) && Array.isArray(mReord['tv.watchlists'].seeded),
+                reordPreserved: JSON.stringify(mReord['tv.watchlists'].lists[0].items) === JSON.stringify(['C', 'B', 'A', 'D']),
+                defBaselineClean: JSON.stringify(mDef['tv.watchlists'].lists[0].items) === JSON.stringify(['US:NVDA', 'BTC-USD', 'US:TSLA']) && mDef['tv.watchlists'].lists.length === 1,
                 drawBoth: m['tv.drawings']['BTC-USD'].map(d => d.id).sort().join(',') === 'd0,d_loc,d_rem',
               };
             })()""")
@@ -4990,6 +5107,19 @@ def run_all(shots_dir=None):
             wait_for(cdp, "document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'log' && !document.getElementById('macd-btn')?.classList.contains('active')", 10, "Desktop GitHub Sync Now pulls remote repo update")
             cdp.eval("document.getElementById('state-gh-disconnect')?.click()")
             wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === false", 10, "Desktop disconnect GitHub Repo Sync")
+            # Reconnecting with diverging local state against an existing repo MUST show Desktop First-Connect Choice (#state-gh-choice)!
+            cdp.eval("document.querySelector('#scale-buttons [data-scale=\"linear\"]')?.click()")
+            time.sleep(0.25)
+            cdp.eval("document.getElementById('state-gh-open-form')?.click()")
+            time.sleep(0.15)
+            cdp.eval(f"document.getElementById('state-gh-repo-in').value = 'octodesk/mytradinggears-sync'; document.getElementById('state-gh-tok-in').value = {json.dumps(MOCK_GH_DESK_TOK)}; document.getElementById('state-gh-connect-apply')?.click();")
+            wait_for(cdp, "Boolean(document.getElementById('state-gh-choice') && !document.getElementById('state-gh-choice').hidden) && window.__mtgGhSyncState()?.desktopGhInfo?.enabled === false", 10, "Desktop GitHub first-connect choice prompt")
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "34b_desktop_gh_first_connect_choice.png")
+            cdp.eval("document.getElementById('state-gh-choice-pull')?.click()")
+            wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === true && document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'log'", 10, "Desktop GitHub first-connect Pull choice")
+            cdp.eval("document.getElementById('state-gh-disconnect')?.click()")
+            wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === false", 10, "Desktop disconnect GitHub Repo Sync after choice test")
             results["option_a_github_sync"] = "PASS"
 
             # 8u. Top-right toolbar icon reordering (direct drag-and-drop, Arrange Toolbar popover, persistence & reset)

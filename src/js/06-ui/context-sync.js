@@ -359,7 +359,9 @@
         const saved = lsGet("tv.noteList", null);
         nlSymFilter = saved && typeof saved.sym === "string" ? saved.sym : "";
         nlTfFilter = saved && typeof saved.tf === "string" ? saved.tf : "";
-        nlSortDir = saved && saved.sort === "asc" ? "asc" : "desc";
+        nlSortDir = (saved && saved.sortVer === 2 && (saved.sort === "alert" || saved.sort === "desc" || saved.sort === "asc"))
+          ? saved.sort
+          : "alert";
         renderNoteList();
         break;
       }
@@ -414,6 +416,8 @@
           try {
             if (Object.prototype.hasOwnProperty.call(data.state, k)) {
               window.localStorage.setItem(k, JSON.stringify(data.state[k]));
+            } else {
+              window.localStorage.removeItem(k);
             }
           } catch (_) {}
         }
@@ -470,6 +474,153 @@
   const MERGEABLE_SYNC_DICT_KEYS = new Set([
     "tv.maPeriods", "tv.ind", "tv.paneFracs", "tv.paneMin", "tv.proj",
   ]);
+  const BUILTIN_WL_SEED_IDS = typeof BUILTIN_WATCHLIST_IDS !== "undefined" && Array.isArray(BUILTIN_WATCHLIST_IDS)
+    ? BUILTIN_WATCHLIST_IDS
+    : ["wl_crypto", "wl_stock_indices", "wl_commodities"];
+
+  function normalizeWlSeeded(val) {
+    if (val === true) return BUILTIN_WL_SEED_IDS.slice();
+    if (!Array.isArray(val)) return [];
+    const out = [];
+    for (let i = 0; i < val.length; i++) {
+      const x = val[i];
+      if (typeof x === "string" && x && !out.includes(x)) out.push(x);
+    }
+    return out;
+  }
+
+  function normalizeWatchlistsForCmp(wl) {
+    if (!wl || typeof wl !== "object" || !Array.isArray(wl.lists)) return null;
+    const lists = [];
+    for (let i = 0; i < wl.lists.length; i++) {
+      const item = wl.lists[i];
+      if (!item || typeof item !== "object" || !item.id) continue;
+      lists.push({
+        id: String(item.id),
+        name: String(item.name || ""),
+        items: Array.isArray(item.items) ? item.items.filter((s) => typeof s === "string" && s) : [],
+      });
+    }
+    return {
+      activeId: String(wl.activeId || (lists[0] ? lists[0].id : "")),
+      lists,
+    };
+  }
+
+  function buildFactoryDefaultState() {
+    const defWl = typeof buildFactoryDefaultWatchlistsState === "function"
+      ? buildFactoryDefaultWatchlistsState()
+      : null;
+    const defOrder = typeof DEFAULT_CTRL_ORDER !== "undefined" && Array.isArray(DEFAULT_CTRL_ORDER)
+      ? DEFAULT_CTRL_ORDER.slice()
+      : [];
+    const out = {
+      "tv.drawings": {},
+      "tv.alerts": [],
+      "tv.alertMuted": false,
+      "tv.maPeriods": {},
+      "tv.showMa": true,
+      "tv.maEnabled": [true, true, true, true, true],
+      "tv.showMacd": true,
+      "tv.ind": { ...DEFAULT_IND },
+      "tv.chartType": "hollow",
+      "tv.proj": {},
+      "tv.paneFracs": { ...DEFAULT_PANE_FRACS },
+      "tv.paneMin": { ...DEFAULT_PANE_MIN },
+      "tv.drawPrefs": {
+        color: "#0284c7",
+        width: 1.5,
+        style: "solid",
+        fontSize: 13,
+        magnet: false,
+        magnetStrength: "strong",
+        locked: false,
+        hidden: false,
+      },
+      "tv.scaleMode": "log",
+      "tv.signalMode": "off",
+      "tv.wlFontSize": typeof WL_FONT_DEFAULT === "number" ? WL_FONT_DEFAULT : 12,
+      "tv.wlDetails": true,
+      "tv.showAlerts": false,
+      "tv.sidePanel": { open: false, tab: "wl" },
+      "tv.splitPanes": [],
+      "tv.adjDiv": true,
+      "tv.noteList": { sym: "", tf: "", sort: "alert", sortVer: 2 },
+      "tv.fixAnomalies": true,
+      "tv.tradeHistory": { trades: [], meta: null },
+      "tv.lang": "en",
+      "tv.theme": "system",
+      "tv.toolbarOrder": defOrder,
+    };
+    if (defWl) out["tv.watchlists"] = defWl;
+    return out;
+  }
+
+  function isKeyAtFactoryDefault(key, val, defaults = null) {
+    const defs = defaults || buildFactoryDefaultState();
+    if (key === "tv.drawings") {
+      if (!val || typeof val !== "object" || Array.isArray(val)) return true;
+      for (const arr of Object.values(val)) {
+        if (Array.isArray(arr) && arr.length > 0) return false;
+      }
+      return true;
+    }
+    if (key === "tv.alerts") return !(Array.isArray(val) && val.length > 0);
+    if (key === "tv.tradeHistory") return !(val && typeof val === "object" && Array.isArray(val.trades) && val.trades.length > 0);
+    if (key === "tv.maPeriods" || key === "tv.proj") {
+      return !(val && typeof val === "object" && !Array.isArray(val) && Object.keys(val).length > 0);
+    }
+    if (key === "tv.splitPanes") return !(Array.isArray(val) && val.length > 0);
+    if (key === "tv.watchlists") {
+      if (!defs || !defs["tv.watchlists"]) return false;
+      return stableStringify(normalizeWatchlistsForCmp(val)) === stableStringify(normalizeWatchlistsForCmp(defs["tv.watchlists"]));
+    }
+    if (defs && Object.prototype.hasOwnProperty.call(defs, key)) {
+      return stableStringify(val) === stableStringify(defs[key]);
+    }
+    return false;
+  }
+
+  function getCustomLocalKeys(stateObj, defaults = null) {
+    if (!stateObj || typeof stateObj !== "object") return [];
+    const defs = defaults || buildFactoryDefaultState();
+    const out = [];
+    for (const [k, v] of Object.entries(stateObj)) {
+      if (!SERVER_PERSISTED_KEYS.has(k)) continue;
+      // Transient sidebar open/close is device-local UI state, not custom user data.
+      if (k === "tv.sidePanel") continue;
+      if (!isKeyAtFactoryDefault(k, v, defs)) out.push(k);
+    }
+    return out;
+  }
+
+  function isLocalStatePristine(stateObj, defaults = null) {
+    return getCustomLocalKeys(stateObj, defaults).length === 0;
+  }
+
+  function summarizeStateBrief(stateObj, defaults = null) {
+    const st = stateObj && typeof stateObj === "object" ? stateObj : {};
+    const wl = st["tv.watchlists"];
+    const wlLists = wl && Array.isArray(wl.lists) ? wl.lists : [];
+    let wlSyms = 0;
+    for (const l of wlLists) if (l && Array.isArray(l.items)) wlSyms += l.items.length;
+    const dr = st["tv.drawings"];
+    let drawCnt = 0;
+    if (dr && typeof dr === "object") {
+      for (const arr of Object.values(dr)) if (Array.isArray(arr)) drawCnt += arr.length;
+    }
+    const alCnt = Array.isArray(st["tv.alerts"]) ? st["tv.alerts"].length : 0;
+    const th = st["tv.tradeHistory"];
+    const trCnt = th && Array.isArray(th.trades) ? th.trades.length : 0;
+    return {
+      watchlists: wlLists.length,
+      symbols: wlSyms,
+      drawings: drawCnt,
+      alerts: alCnt,
+      trades: trCnt,
+      customKeys: getCustomLocalKeys(st, defaults),
+    };
+  }
 
   function mergeDrawingArrays3Way(baseArr, localArr, remoteArr, preferRemote) {
     const bList = Array.isArray(baseArr) ? baseArr : [];
@@ -529,25 +680,43 @@
     return out;
   }
 
-  function mergeWatchlistItems3Way(bItems, lItems, rItems) {
-    const bSet = new Set(Array.isArray(bItems) ? bItems : []);
+  function mergeWatchlistItems3Way(bItems, lItems, rItems, preferRemote = false) {
+    const bArr = Array.isArray(bItems) ? bItems : [];
     const lArr = Array.isArray(lItems) ? lItems : [];
     const rArr = Array.isArray(rItems) ? rItems : [];
+    const bSet = new Set(bArr);
     const lSet = new Set(lArr);
     const rSet = new Set(rArr);
+
+    const bCommon = bArr.filter((s) => lSet.has(s) && rSet.has(s));
+    const lCommon = lArr.filter((s) => bSet.has(s) && rSet.has(s));
+    const rCommon = rArr.filter((s) => bSet.has(s) && lSet.has(s));
+    const lReordered = lCommon.length === bCommon.length && lCommon.some((s, i) => s !== bCommon[i]);
+    const rReordered = rCommon.length === bCommon.length && rCommon.some((s, i) => s !== bCommon[i]);
+
+    const useRemoteOrder = (rReordered && !lReordered)
+      ? true
+      : (lReordered && !rReordered)
+        ? false
+        : Boolean(preferRemote);
+    const primaryArr = useRemoteOrder ? rArr : lArr;
+    const secondaryArr = useRemoteOrder ? lArr : rArr;
+    const primarySet = useRemoteOrder ? rSet : lSet;
+    const secondarySet = useRemoteOrder ? lSet : rSet;
+
     const out = [];
     const seen = new Set();
-    // Preserve local order, dropping items explicitly removed remotely (present in base, absent in remote)
-    for (const sym of lArr) {
+    // Preserve primary order, dropping items explicitly removed by secondary (present in base, absent in secondary)
+    for (const sym of primaryArr) {
       if (seen.has(sym)) continue;
-      if (bSet.has(sym) && !rSet.has(sym)) continue;
+      if (bSet.has(sym) && !secondarySet.has(sym)) continue;
       seen.add(sym);
       out.push(sym);
     }
-    // Append newly added remote items (not in base and not already present locally)
-    for (const sym of rArr) {
+    // Append newly added secondary items (not in base and not already present in primary)
+    for (const sym of secondaryArr) {
       if (seen.has(sym)) continue;
-      if (!bSet.has(sym) && !lSet.has(sym)) {
+      if (!bSet.has(sym) && !primarySet.has(sym)) {
         seen.add(sym);
         out.push(sym);
       }
@@ -562,11 +731,25 @@
     const bMap = new Map(bLists.filter((x) => x && x.id).map((x) => [x.id, x]));
     const lMap = new Map(lLists.filter((x) => x && x.id).map((x) => [x.id, x]));
     const rMap = new Map(rLists.filter((x) => x && x.id).map((x) => [x.id, x]));
+
+    const bIds = bLists.filter((x) => x && x.id).map((x) => x.id);
+    const lIds = lLists.filter((x) => x && x.id).map((x) => x.id);
+    const rIds = rLists.filter((x) => x && x.id).map((x) => x.id);
+    const bIdSet = new Set(bIds), lIdSet = new Set(lIds), rIdSet = new Set(rIds);
+    const bCommon = bIds.filter((i) => lIdSet.has(i) && rIdSet.has(i));
+    const lCommon = lIds.filter((i) => bIdSet.has(i) && rIdSet.has(i));
+    const rCommon = rIds.filter((i) => bIdSet.has(i) && lIdSet.has(i));
+    const lReord = lCommon.length === bCommon.length && lCommon.some((id, i) => id !== bCommon[i]);
+    const rReord = rCommon.length === bCommon.length && rCommon.some((id, i) => id !== bCommon[i]);
+    const useRemoteListOrder = (rReord && !lReord) ? true : (lReord && !rReord) ? false : Boolean(preferRemote);
+
     const order = [];
     const seen = new Set();
     const addOrd = (id) => { if (id && !seen.has(id)) { seen.add(id); order.push(id); } };
-    for (const x of lLists) if (x && x.id) addOrd(x.id);
-    for (const x of rLists) if (x && x.id) addOrd(x.id);
+    const firstSrc = useRemoteListOrder ? rLists : lLists;
+    const secondSrc = useRemoteListOrder ? lLists : rLists;
+    for (const x of firstSrc) if (x && x.id) addOrd(x.id);
+    for (const x of secondSrc) if (x && x.id) addOrd(x.id);
     const mergedLists = [];
     for (const id of order) {
       const b = bMap.get(id), l = lMap.get(id), r = rMap.get(id);
@@ -577,7 +760,7 @@
         if (b && lJ === bJ) { mergedLists.push(r); continue; }
         if (b && rJ === bJ) { mergedLists.push(l); continue; }
         const name = (b && l.name === b.name) ? r.name : (b && r.name === b.name) ? l.name : (preferRemote ? r.name : l.name);
-        const items = mergeWatchlistItems3Way(b && b.items, l.items, r.items);
+        const items = mergeWatchlistItems3Way(b && b.items, l.items, r.items, preferRemote);
         mergedLists.push({ ...(preferRemote ? r : l), id, name, items });
       } else if (l && !r) {
         if (!b || stableStringify(l) !== stableStringify(b)) mergedLists.push(l);
@@ -590,19 +773,26 @@
     const activeId = validIds.has(basePref.activeId)
       ? basePref.activeId
       : (mergedLists[0] ? mergedLists[0].id : "");
+    const mergedSeeded = Array.from(new Set([
+      ...normalizeWlSeeded(baseWl && baseWl.seeded),
+      ...normalizeWlSeeded(localWl && localWl.seeded),
+      ...normalizeWlSeeded(remoteWl && remoteWl.seeded),
+    ]));
     return {
       ...basePref,
       activeId,
       lists: mergedLists,
-      seeded: Boolean((localWl && localWl.seeded) || (remoteWl && remoteWl.seeded)),
+      seeded: mergedSeeded,
     };
   }
 
-  function mergeSyncedStates(baseState, localState, remoteState, localMs = 0, remoteMs = 0) {
-    const base = baseState && typeof baseState === "object" ? baseState : {};
+  function mergeSyncedStates(baseState, localState, remoteState, localMs = 0, remoteMs = 0, opts = null) {
+    const defaultBase = opts && opts.defaultBase && typeof opts.defaultBase === "object" ? opts.defaultBase : null;
+    const useDefaultBase = !baseState && Boolean(defaultBase);
+    const base = baseState && typeof baseState === "object" ? baseState : (useDefaultBase ? defaultBase : {});
     const local = localState && typeof localState === "object" ? localState : {};
     const remote = remoteState && typeof remoteState === "object" ? remoteState : {};
-    const preferRemote = Number(remoteMs || 0) > Number(localMs || 0);
+    const preferRemote = (opts && opts.forcePreferRemote) ? true : (Number(remoteMs || 0) > Number(localMs || 0));
     const merged = {};
     for (const k of SERVER_PERSISTED_KEYS) {
       const hasB = Object.prototype.hasOwnProperty.call(base, k);
@@ -611,8 +801,12 @@
       if (!hasL && !hasR) continue;
       const lEqR = hasL === hasR && (!hasL || stableStringify(local[k]) === stableStringify(remote[k]));
       if (lEqR) { if (hasL) merged[k] = local[k]; continue; }
-      const lEqB = hasL === hasB && (!hasL || stableStringify(local[k]) === stableStringify(base[k]));
-      const rEqB = hasR === hasB && (!hasR || stableStringify(remote[k]) === stableStringify(base[k]));
+      const lEqB = useDefaultBase
+        ? (!hasL || isKeyAtFactoryDefault(k, local[k], base))
+        : (hasL === hasB && (!hasL || stableStringify(local[k]) === stableStringify(base[k])));
+      const rEqB = useDefaultBase
+        ? (!hasR || isKeyAtFactoryDefault(k, remote[k], base))
+        : (hasR === hasB && (!hasR || stableStringify(remote[k]) === stableStringify(base[k])));
       if (lEqB) { if (hasR) merged[k] = remote[k]; continue; }
       if (rEqB) { if (hasL) merged[k] = local[k]; continue; }
       // Both local and remote modified key `k` since last sync
@@ -637,9 +831,14 @@
         if (hasL) merged[k] = local[k];
       }
     }
+    if (merged["tv.watchlists"] && typeof merged["tv.watchlists"] === "object" && merged["tv.watchlists"].seeded === true) {
+      merged["tv.watchlists"] = { ...merged["tv.watchlists"], seeded: normalizeWlSeeded(true) };
+    }
     return merged;
   }
   window.__mtgMergeSyncedStates = mergeSyncedStates;
+  window.__mtgFactoryDefaultState = buildFactoryDefaultState;
+  window.__mtgIsLocalPristine = () => isLocalStatePristine(buildPersistedStatePayload({ includeDefaults: false }).payload.state);
 
   function loadSyncFileBaseState() {
     try {
@@ -716,7 +915,8 @@
     } catch (_) { return null; }
   }
 
-  function buildPersistedStatePayload() {
+  function buildPersistedStatePayload(opts = null) {
+    const includeDefaults = !(opts && opts.includeDefaults === false);
     const state = {};
     let count = 0;
     for (const k of SERVER_PERSISTED_KEYS) {
@@ -725,7 +925,7 @@
         try { state[k] = JSON.parse(raw); count++; } catch (_) {}
       }
     }
-    if (!Object.prototype.hasOwnProperty.call(state, "tv.watchlists") && Array.isArray(watchlists) && watchlists.length) {
+    if (includeDefaults && !Object.prototype.hasOwnProperty.call(state, "tv.watchlists") && Array.isArray(watchlists) && watchlists.length) {
       state["tv.watchlists"] = { activeId: activeWlId, lists: watchlists, seeded: wlSeeded };
       count++;
     }
@@ -733,7 +933,7 @@
   }
 
   function exportSettingsJson() {
-    const { payload, count } = buildPersistedStatePayload();
+    const { payload, count } = buildPersistedStatePayload({ includeDefaults: true });
     const text = JSON.stringify(payload, null, 2) + "\n";
     if (typeof androidSaveTextFile === "function" && androidSaveTextFile("user_state.json", "application/json", text)) {
       showToast(`Exported ${count} setting${count === 1 ? "" : "s"} to user_state.json`);
@@ -755,13 +955,28 @@
     if (!rawObj || typeof rawObj !== "object" || Array.isArray(rawObj)) return 0;
     const imported = extractPersistedStateDict(rawObj);
     const keys = Object.keys(imported);
-    if (!keys.length) return 0;
+    const replaceAll = Boolean(opts && opts.replaceAll);
+    if (!keys.length && !replaceAll) return 0;
     const skipFileSave = Boolean(opts && opts.skipFileSave);
     const skipServer = Boolean(opts && opts.skipServer);
     const hadSidePanel = Object.prototype.hasOwnProperty.call(imported, "tv.sidePanel");
     const savedSidePanel = hadSidePanel ? imported["tv.sidePanel"] : null;
     const isAnd = typeof isAndroidApp === "function" && isAndroidApp();
-    if (Object.prototype.hasOwnProperty.call(imported, "tv.watchlists")) activeWlId = "";
+    if (Object.prototype.hasOwnProperty.call(imported, "tv.watchlists") || replaceAll) activeWlId = "";
+    if (replaceAll) {
+      // Remove stale local keys absent from the authoritative snapshot so they never leak back on next sync.
+      for (const k of SERVER_PERSISTED_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(imported, k)) continue;
+        const hadLocal = readLsRaw(k) !== null;
+        try {
+          window.localStorage.removeItem(k);
+          lastSeenLsRaw.set(k, null);
+        } catch (_) {}
+        if (hadLocal && k !== "tv.sidePanel" && k !== "tv.splitPanes") {
+          applyExternalStorageKey(k);
+        }
+      }
+    }
     for (const k of keys) {
       lsSet(k, imported[k], { skipServer: true, skipFileSave: true });
       if (k !== "tv.sidePanel") applyExternalStorageKey(k);
@@ -880,13 +1095,13 @@
       if (readRes.name) linkedFileName = readRes.name;
       linkedFileReadOnly = linkedFileMode === "android" && readRes.hasWrite === false;
       const rawText = String(readRes.content || "").trim();
-      const { payload: localPayload } = buildPersistedStatePayload();
+      const { payload: localPayload } = buildPersistedStatePayload({ includeDefaults: false });
       const localState = localPayload.state;
       const localJson = stableStringify(localState);
       const baseState = loadSyncFileBaseState();
       const baseJson = baseState ? stableStringify(baseState) : linkedFileLastSavedStateJson;
       const prevMeta = loadSyncFileMeta();
-      const localUpdatedMs = Number(prevMeta.localEditMs || Date.now());
+      const localUpdatedMs = Number(prevMeta.localEditMs || 0);
 
       if (!rawText) {
         if (reason === "poll" && linkedFileLastSavedStateJson) {
@@ -898,15 +1113,16 @@
           syncServerStatusUi();
           return { ok: true, action: "readonly_empty" };
         }
-        const writeText = JSON.stringify(localPayload, null, 2) + "\n";
+        const { payload: seedPayload } = buildPersistedStatePayload({ includeDefaults: true });
+        const writeText = JSON.stringify(seedPayload, null, 2) + "\n";
         const wRes = await writeLinkedFileUnified(writeText);
         if (!wRes || !wRes.ok) throw new Error((wRes && wRes.error) || "write_error");
-        linkedFileLastSavedStateJson = localJson;
+        linkedFileLastSavedStateJson = stableStringify(seedPayload.state);
         linkedFileLastHash = String(wRes.hash || "");
         linkedFileLastSyncMs = Date.now();
         linkedFileDirtyBeforeReconnect = false;
         linkedFileStatus = "ok";
-        saveSyncFileBaseState(localState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+        saveSyncFileBaseState(seedPayload.state, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
         syncServerStatusUi();
         return { ok: true, action: "pushed_init" };
       }
@@ -944,15 +1160,16 @@
       // If remote file has zero persisted keys, seed it with local state
       if (!remoteKeys.length) {
         if (!linkedFileReadOnly) {
-          const writeText = JSON.stringify(localPayload, null, 2) + "\n";
+          const { payload: seedPayload } = buildPersistedStatePayload({ includeDefaults: true });
+          const writeText = JSON.stringify(seedPayload, null, 2) + "\n";
           const wRes = await writeLinkedFileUnified(writeText);
           if (!wRes || !wRes.ok) throw new Error((wRes && wRes.error) || "write_error");
           linkedFileLastHash = String(wRes.hash || "");
-          linkedFileLastSavedStateJson = localJson;
+          linkedFileLastSavedStateJson = stableStringify(seedPayload.state);
           linkedFileLastSyncMs = Date.now();
           linkedFileDirtyBeforeReconnect = false;
           linkedFileStatus = "ok";
-          saveSyncFileBaseState(localState, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
+          saveSyncFileBaseState(seedPayload.state, { lastSyncMs: linkedFileLastSyncMs, hash: linkedFileLastHash });
           syncServerStatusUi();
           return { ok: true, action: "pushed_seed" };
         }
@@ -980,7 +1197,7 @@
 
       if (localUnchanged || !baseState || linkedFileReadOnly) {
         // Remote changed (or first sync with no prior base, or read-only file) -> pull remote cleanly
-        applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+        applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true, replaceAll: true });
         linkedFileLastSavedStateJson = remoteJson;
         linkedFileLastHash = String(readRes.hash || "");
         linkedFileLastSyncMs = Date.now();
@@ -996,7 +1213,7 @@
       const mergedState = mergeSyncedStates(baseState, localState, remoteState, localUpdatedMs, remoteUpdatedMs);
       const mergedJson = stableStringify(mergedState);
       if (mergedJson !== localJson) {
-        applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true });
+        applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true, replaceAll: true });
       }
       if (mergedJson !== remoteJson && !linkedFileReadOnly) {
         const mergedPayload = { version: 1, updatedMs: Date.now(), state: mergedState };
@@ -1770,14 +1987,14 @@
     lanSyncInFlight = true;
     if (reason === "save") lanSyncPending = false;
     try {
-      const { payload: localPayload } = buildPersistedStatePayload();
+      const { payload: localPayload } = buildPersistedStatePayload({ includeDefaults: false });
       const localState = localPayload.state;
       const localJson = stableStringify(localState);
       const baseState = loadLanSyncBaseState();
       const baseJson = baseState ? stableStringify(baseState) : lanSyncLastSavedStateJson;
       const localHasChanges = !baseJson || localJson !== baseJson;
       const prevMeta = loadLanSyncMeta();
-      const localUpdatedMs = Number(prevMeta.localEditMs || Date.now());
+      const localUpdatedMs = Number(prevMeta.localEditMs || 0);
 
       // Use conditional `?since=rev` on idle polls; fetch full remote state when local has edits or on manual/boot.
       const sinceArg = (reason === "poll" && !localHasChanges && lanSyncLastRev >= 0) ? lanSyncLastRev : -1;
@@ -1820,7 +2037,8 @@
 
       // Desktop has no state yet -> seed Desktop with Android's local state
       if (!remoteKeys.length) {
-        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: localState })], 18000);
+        const { payload: seedPayload } = buildPersistedStatePayload({ includeDefaults: true });
+        const pushRes = await androidLanRequest("lanSyncPush", [JSON.stringify({ replace: seedPayload.state })], 18000);
         if (!pushRes || !pushRes.ok) {
           lanSyncLastError = (pushRes && pushRes.error) || "Push failed";
           lanSyncStatus = Number(pushRes && pushRes.status) === 401 ? "auth_err" : "offline";
@@ -1829,10 +2047,10 @@
           return { ok: false, action: "push_err" };
         }
         lanSyncLastRev = Number.isFinite(Number(pushRes.rev)) ? Number(pushRes.rev) : remoteRev;
-        lanSyncLastSavedStateJson = localJson;
+        lanSyncLastSavedStateJson = stableStringify(seedPayload.state);
         lanSyncLastSyncMs = Date.now();
         lanSyncStatus = "ok";
-        saveLanSyncBaseState(localState, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
+        saveLanSyncBaseState(seedPayload.state, { lastSyncMs: lanSyncLastSyncMs, rev: lanSyncLastRev });
         syncServerStatusUi();
         if (!silent) showToast("Synced local data to Desktop");
         return { ok: true, action: "pushed_seed" };
@@ -1863,7 +2081,7 @@
 
       if (localUnchanged || !baseState) {
         // Desktop changed (or first sync after pairing) -> pull cleanly into Android
-        applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+        applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true, replaceAll: true });
         lanSyncLastRev = remoteRev;
         lanSyncLastSavedStateJson = remoteJson;
         lanSyncLastSyncMs = Date.now();
@@ -1878,7 +2096,7 @@
       const mergedState = mergeSyncedStates(baseState, localState, remoteState, localUpdatedMs, remoteUpdatedMs);
       const mergedJson = stableStringify(mergedState);
       if (mergedJson !== localJson) {
-        applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true });
+        applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true, replaceAll: true });
       }
       let nextRev = remoteRev;
       if (mergedJson !== remoteJson) {
@@ -2088,11 +2306,13 @@
     if (typeof snap.path === "string" && snap.path) serverStatePath = snap.path;
     if (typeof snap.isCustom === "boolean") serverStateIsCustom = snap.isCustom;
     if (changed && snap.exists && snap.state && typeof snap.state === "object" && Object.keys(snap.state).length) {
-      applyImportedSettingsObj({ state: snap.state }, { skipServer: true, skipFileSave: true });
+      applyImportedSettingsObj({ state: snap.state }, { skipServer: true, skipFileSave: true, replaceAll: true });
       return true;
     }
     return false;
   }
+
+  let pendingGhConnectChoice = null; // { token, repo, path, localSummary, remoteSummary }
 
   async function fetchDesktopGhSyncStatus() {
     if (!serverSyncEnabled || IS_EMBED || desktopGhFetchInFlight) return desktopGhInfo;
@@ -2110,17 +2330,26 @@
     return desktopGhInfo;
   }
 
-  async function desktopGhSyncConnect(rawToken, rawRepo = "") {
+  async function desktopGhSyncConnect(rawToken, rawRepo = "", opts = null) {
     if (!serverSyncEnabled || IS_EMBED) return { ok: false, error: "Server mode unavailable" };
     if (serverDirtyKeys.size || hasPendingServerWork()) {
       requeueDirtyKeysFromStorage();
       await flushServerQueue();
     }
+    const initialMode = (opts && opts.initialMode) || "auto";
+    const interactive = Boolean(opts && opts.interactive);
     try {
       const resp = await fetch("/api/github-sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "connect", token: String(rawToken || "").trim(), repo: String(rawRepo || "").trim() }),
+        body: JSON.stringify({
+          action: "connect",
+          token: String(rawToken || "").trim(),
+          repo: String(rawRepo || "").trim(),
+          initialMode,
+          interactive,
+          factoryDefaults: buildFactoryDefaultState(),
+        }),
         cache: "no-store",
       });
       const res = await resp.json().catch(() => null);
@@ -2128,12 +2357,25 @@
         const err = (res && res.error) || "Could not connect GitHub Sync";
         return { ok: false, error: err };
       }
+      if (res.needsChoice || res.action === "needs_choice") {
+        pendingGhConnectChoice = {
+          token: String(rawToken || "").trim(),
+          repo: String(res.repo || rawRepo || "").trim(),
+          path: String(res.path || GH_DEFAULT_PATH),
+          localSummary: res.localSummary || summarizeStateBrief(buildPersistedStatePayload({ includeDefaults: false }).payload.state),
+          remoteSummary: res.remoteSummary || {},
+        };
+        syncServerStatusUi();
+        return res;
+      }
+      pendingGhConnectChoice = null;
       if (res.status) desktopGhInfo = res.status;
       applyServerGhSnapshot(res.snapshot);
       syncServerStatusUi();
       const repoLbl = (res.status && res.status.repo) || "GitHub";
       if (res.action === "created") showToast(`Initialized user_state.json in ${repoLbl}`);
       else if (res.action === "pulled") showToast(`Connected & loaded updates from ${repoLbl}`);
+      else if (res.action === "pushed") showToast("Pushed local data to GitHub");
       else if (res.action === "merged") showToast(`Connected & merged with ${repoLbl}`);
       else showToast(`Connected & synced with ${repoLbl}`);
       return res;
@@ -2541,19 +2783,41 @@
     } catch (_) { return {}; }
   }
 
-  function hasCustomLocalState(stateObj) {
-    if (!stateObj || typeof stateObj !== "object") return false;
-    const dr = stateObj["tv.drawings"];
-    if (dr && typeof dr === "object") {
-      for (const arr of Object.values(dr)) {
-        if (Array.isArray(arr) && arr.length > 0) return true;
-      }
+  function formatGhStateSummary(sum) {
+    if (!sum || typeof sum !== "object") return "";
+    const parts = [];
+    if (sum.watchlists > 0) parts.push(isZh() ? `${sum.watchlists} 个自选(${sum.symbols || 0})` : `${sum.watchlists} watchlists (${sum.symbols || 0})`);
+    if (sum.drawings > 0) parts.push(isZh() ? `${sum.drawings} 条画线` : `${sum.drawings} drawings`);
+    if (sum.alerts > 0) parts.push(isZh() ? `${sum.alerts} 条预警` : `${sum.alerts} alerts`);
+    if (sum.trades > 0) parts.push(isZh() ? `${sum.trades} 笔交易` : `${sum.trades} trades`);
+    if (!parts.length && Array.isArray(sum.customKeys) && sum.customKeys.length) {
+      parts.push(isZh() ? `${sum.customKeys.length} 项设置` : `${sum.customKeys.length} setting(s)`);
     }
-    if (Array.isArray(stateObj["tv.alerts"]) && stateObj["tv.alerts"].length > 0) return true;
-    if (stateObj["tv.tradeHistory"] && Array.isArray(stateObj["tv.tradeHistory"].trades) && stateObj["tv.tradeHistory"].trades.length > 0) return true;
-    const wl = stateObj["tv.watchlists"];
-    if (wl && Array.isArray(wl.lists) && wl.lists.length > 3) return true;
-    return false;
+    return parts.join(" \u00b7 ");
+  }
+
+  function cancelPendingGhConnect() {
+    pendingGhConnectChoice = null;
+    syncServerStatusUi();
+    showToast("Cancelled GitHub Sync setup");
+  }
+
+  async function resolvePendingGhConnect(mode) {
+    const pending = pendingGhConnectChoice;
+    if (!pending) return { ok: false, error: "No pending GitHub Sync setup" };
+    const useMode = (mode === "pull" || mode === "merge" || mode === "push") ? mode : "pull";
+    const res = await connectGhSync(pending.token, pending.repo, { initialMode: useMode, interactive: false });
+    if (res && res.ok) {
+      pendingGhConnectChoice = null;
+      const form = document.getElementById("state-gh-form");
+      if (form) form.hidden = true;
+      const repoIn = document.getElementById("state-gh-repo-in");
+      const tokIn = document.getElementById("state-gh-tok-in");
+      if (repoIn) repoIn.value = "";
+      if (tokIn) tokIn.value = "";
+      syncServerStatusUi();
+    }
+    return res;
   }
 
   function scheduleGhSyncSave(immediate = false) {
@@ -2575,13 +2839,14 @@
     const silent = Boolean(opts && opts.silent);
     const remoteSha = String((opts && opts.sha) || "");
     const notFound = Boolean(opts && opts.notFound);
-    const { payload: localPayload } = buildPersistedStatePayload();
+    const initialMode = (opts && opts.initialMode) || "auto";
+    const { payload: localPayload } = buildPersistedStatePayload({ includeDefaults: false });
     const localState = localPayload.state;
     const localJson = stableStringify(localState);
     const baseState = loadGhSyncBaseState();
     const baseJson = baseState ? stableStringify(baseState) : ghSyncLastSavedStateJson;
     const prevMeta = loadGhSyncMeta();
-    const localUpdatedMs = Number(prevMeta.localEditMs || Date.now());
+    const localUpdatedMs = Number(prevMeta.localEditMs || 0);
 
     let parsedRemote = {};
     const trimmed = String(remoteText || "").trim();
@@ -2608,7 +2873,9 @@
     }
 
     if (notFound || !remoteKeys.length) {
-      const pushText = JSON.stringify(localPayload, null, 2) + "\n";
+      const { payload: seedPayload } = buildPersistedStatePayload({ includeDefaults: true });
+      const seedJson = stableStringify(seedPayload.state);
+      const pushText = JSON.stringify(seedPayload, null, 2) + "\n";
       const pushRes = await ghClientPush(pushText, notFound ? "" : remoteSha);
       if (!pushRes || !pushRes.ok) {
         if (pushRes && (pushRes.conflict || Number(pushRes.status) === 409)) {
@@ -2623,11 +2890,11 @@
       }
       if (pushRes.sha) ghSyncSha = String(pushRes.sha);
       ghSyncEtag = "";
-      ghSyncLastSavedStateJson = localJson;
+      ghSyncLastSavedStateJson = seedJson;
       ghSyncLastSyncMs = Date.now();
       ghSyncStatus = "ok";
       ghSyncLastError = "";
-      saveGhSyncBaseState(localState, { lastSyncMs: ghSyncLastSyncMs });
+      saveGhSyncBaseState(seedPayload.state, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
       if (!silent) showToast("Synced local data to GitHub");
       return { ok: true, action: notFound ? "created" : "pushed_seed" };
@@ -2636,8 +2903,13 @@
     const localUnchanged = Boolean(baseJson && localJson === baseJson);
     const remoteUnchanged = Boolean(baseJson && remoteJson === baseJson);
 
-    if (remoteUnchanged) {
-      const pushText = JSON.stringify(localPayload, null, 2) + "\n";
+    if ((!baseState && initialMode === "push") || remoteUnchanged) {
+      const pushPayload = !baseState && initialMode === "push"
+        ? buildPersistedStatePayload({ includeDefaults: true }).payload
+        : localPayload;
+      const pushState = pushPayload.state;
+      const pushJson = stableStringify(pushState);
+      const pushText = JSON.stringify(pushPayload, null, 2) + "\n";
       const pushRes = await ghClientPush(pushText, remoteSha);
       if (!pushRes || !pushRes.ok) {
         if (pushRes && (pushRes.conflict || Number(pushRes.status) === 409)) {
@@ -2652,18 +2924,25 @@
       }
       if (pushRes.sha) ghSyncSha = String(pushRes.sha);
       ghSyncEtag = "";
-      ghSyncLastSavedStateJson = localJson;
+      ghSyncLastSavedStateJson = pushJson;
       ghSyncLastSyncMs = Date.now();
       ghSyncStatus = "ok";
       ghSyncLastError = "";
-      saveGhSyncBaseState(localState, { lastSyncMs: ghSyncLastSyncMs });
+      saveGhSyncBaseState(pushState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (reason === "manual" && !silent) showToast("Saved local changes to GitHub");
+      const pushToastMsg = (!baseState && initialMode === "push")
+        ? "Pushed local data to GitHub"
+        : (reason === "manual" ? "Saved local changes to GitHub" : "");
+      if (!silent && pushToastMsg) showToast(pushToastMsg);
       return { ok: true, action: "pushed" };
     }
 
-    if (localUnchanged || (!baseState && !hasCustomLocalState(localState))) {
-      applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true });
+    if (
+      (!baseState && initialMode === "pull")
+      || localUnchanged
+      || (!baseState && initialMode === "auto" && isLocalStatePristine(localState))
+    ) {
+      applyImportedSettingsObj({ state: remoteState }, { skipFileSave: true, skipServer: true, replaceAll: true });
       ghSyncLastSavedStateJson = remoteJson;
       ghSyncLastSyncMs = Date.now();
       ghSyncStatus = "ok";
@@ -2674,11 +2953,18 @@
       return { ok: true, action: "pulled" };
     }
 
-    // Both sides changed (or first connect when BOTH devices have custom data) -> deterministic 3-way merge!
-    const mergedState = mergeSyncedStates(baseState, localState, remoteState, localUpdatedMs, remoteUpdatedMs);
+    // Both sides changed (or first-connect Merge) -> deterministic factory-default-aware 3-way merge!
+    const mergedState = mergeSyncedStates(
+      baseState,
+      localState,
+      remoteState,
+      localUpdatedMs,
+      remoteUpdatedMs,
+      { defaultBase: !baseState ? buildFactoryDefaultState() : null, forcePreferRemote: !baseState }
+    );
     const mergedJson = stableStringify(mergedState);
     if (mergedJson !== localJson) {
-      applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true });
+      applyImportedSettingsObj({ state: mergedState }, { skipFileSave: true, skipServer: true, replaceAll: true });
     }
     if (mergedJson !== remoteJson) {
       const mergedPayload = { version: 1, updatedMs: Date.now(), state: mergedState };
@@ -2703,8 +2989,9 @@
     ghSyncLastError = "";
     saveGhSyncBaseState(mergedState, { lastSyncMs: ghSyncLastSyncMs });
     syncServerStatusUi();
-    if (!silent) showToast("Merged updates with GitHub");
-    return { ok: true, action: "merged" };
+    const act = mergedJson === remoteJson ? "pulled" : "merged";
+    if (!silent) showToast(act === "pulled" ? "Synced updates from GitHub" : "Merged updates with GitHub");
+    return { ok: true, action: act };
   }
 
   async function syncGhBidirectional(opts = null) {
@@ -2719,7 +3006,7 @@
     if (reason === "save") ghSyncPending = false;
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const { payload: localPayload } = buildPersistedStatePayload();
+        const { payload: localPayload } = buildPersistedStatePayload({ includeDefaults: false });
         const localJson = stableStringify(localPayload.state);
         const baseState = loadGhSyncBaseState();
         const baseJson = baseState ? stableStringify(baseState) : ghSyncLastSavedStateJson;
@@ -2788,16 +3075,59 @@
     await syncGhBidirectional({ reason: "poll", silent: true });
   }
 
-  async function connectGhSync(rawToken, rawRepo = "") {
-    if (serverSyncEnabled) return await desktopGhSyncConnect(rawToken, rawRepo);
-    const { payload } = buildPersistedStatePayload();
-    const initText = JSON.stringify(payload, null, 2) + "\n";
+  async function connectGhSync(rawToken, rawRepo = "", opts = null) {
+    if (serverSyncEnabled) return await desktopGhSyncConnect(rawToken, rawRepo, opts);
+    const initialMode = (opts && opts.initialMode) || "auto";
+    const interactive = Boolean(opts && opts.interactive);
+    const { payload: seedPayload } = buildPersistedStatePayload({ includeDefaults: true });
+    const initText = JSON.stringify(seedPayload, null, 2) + "\n";
     const res = await ghClientConnect(String(rawToken || "").trim(), String(rawRepo || "").trim(), initText);
     if (!res || !res.ok) {
       ghSyncLastError = (res && res.error) || "Could not connect GitHub Sync";
       return { ok: false, error: ghSyncLastError };
     }
     const changedTarget = ghSyncRepo && ghSyncRepo !== res.repo;
+    const priorBase = changedTarget ? null : loadGhSyncBaseState();
+
+    // First-time connect against an EXISTING remote user_state.json:
+    // If local device has genuine non-default customizations and caller is interactive,
+    // pause BEFORE enabling sync or writing anything so user chooses Pull / Merge / Push!
+    if (!res.created && !priorBase && initialMode === "auto" && interactive) {
+      let parsedRem = {};
+      try {
+        const p = JSON.parse(String(res.content || "").trim() || "{}");
+        if (p && typeof p === "object" && !Array.isArray(p)) parsedRem = p;
+      } catch (_) {}
+      const remoteState = extractPersistedStateDict(parsedRem);
+      const localState = buildPersistedStatePayload({ includeDefaults: false }).payload.state;
+      if (
+        Object.keys(remoteState).length > 0
+        && stableStringify(localState) !== stableStringify(remoteState)
+        && !isLocalStatePristine(localState)
+      ) {
+        // Immediately clear persisted credentials so closing the app never auto-merges silently!
+        ghClientClear();
+        ghSyncEnabled = false;
+        pendingGhConnectChoice = {
+          token: String(rawToken || "").trim(),
+          repo: String(res.repo || rawRepo || "").trim(),
+          path: String(res.path || GH_DEFAULT_PATH),
+          localSummary: summarizeStateBrief(localState),
+          remoteSummary: summarizeStateBrief(remoteState),
+        };
+        syncServerStatusUi();
+        return {
+          ok: true,
+          action: "needs_choice",
+          needsChoice: true,
+          repo: pendingGhConnectChoice.repo,
+          localSummary: pendingGhConnectChoice.localSummary,
+          remoteSummary: pendingGhConnectChoice.remoteSummary,
+        };
+      }
+    }
+
+    pendingGhConnectChoice = null;
     ghSyncEnabled = true;
     ghSyncRepo = String(res.repo || "");
     ghSyncPath = String(res.path || GH_DEFAULT_PATH);
@@ -2810,14 +3140,14 @@
     if (changedTarget) saveGhSyncBaseState(null);
 
     if (res.created) {
-      ghSyncLastSavedStateJson = stableStringify(payload.state);
+      ghSyncLastSavedStateJson = stableStringify(seedPayload.state);
       ghSyncLastSyncMs = Number(res.lastSyncMs || Date.now());
-      saveGhSyncBaseState(payload.state, { lastSyncMs: ghSyncLastSyncMs });
+      saveGhSyncBaseState(seedPayload.state, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
       showToast(`Initialized user_state.json in ${ghSyncRepo}`);
       return { ok: true, action: "created", repo: ghSyncRepo };
     }
-    const rec = await reconcileGhContent(String(res.content || ""), { reason: "connect", silent: false, sha: ghSyncSha });
+    const rec = await reconcileGhContent(String(res.content || ""), { reason: "connect", silent: false, sha: ghSyncSha, initialMode });
     return { ok: Boolean(rec && rec.ok), action: rec && rec.action, error: ghSyncLastError, repo: ghSyncRepo };
   }
 
@@ -2832,6 +3162,7 @@
   }
 
   async function disconnectGhSync() {
+    pendingGhConnectChoice = null;
     if (serverSyncEnabled) { await desktopGhSyncDisconnect(); return; }
     clearTimeout(ghSyncTimer);
     ghSyncTimer = null;
@@ -2977,6 +3308,76 @@
     }
 
     row.textContent = "";
+    const choiceBox = document.getElementById("state-gh-choice");
+    if (choiceBox) {
+      choiceBox.textContent = "";
+      const hasChoice = Boolean(!enabled && pendingGhConnectChoice);
+      choiceBox.hidden = !hasChoice;
+      if (hasChoice) {
+        if (form) form.hidden = true;
+        const p = pendingGhConnectChoice;
+        const titleEl = document.createElement("div");
+        titleEl.className = "state-gh-choice-title";
+        titleEl.textContent = t("Existing data found on GitHub") + ` (${p.repo})`;
+        const descEl = document.createElement("div");
+        descEl.className = "state-gh-choice-desc";
+        const rSum = formatGhStateSummary(p.remoteSummary);
+        const lSum = formatGhStateSummary(p.localSummary);
+        descEl.textContent = (isZh() ? "GitHub: " : "GitHub: ") + (rSum || "user_state.json")
+          + (lSum ? (isZh() ? ` · 本机: ${lSum}` : ` \u00b7 Local: ${lSum}`) : "");
+        const acts = document.createElement("div");
+        acts.className = "state-gh-choice-acts";
+        const mkChoiceBtn = (id, label, tip, mode, primary = false) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.id = id;
+          b.className = "db-btn" + (primary ? " active" : "");
+          b.textContent = t(label);
+          b.title = t(tip);
+          b.addEventListener("click", async (e) => {
+            e.stopPropagation();
+            if (desktopGhBusy) return;
+            desktopGhBusy = true;
+            try {
+              const res = await resolvePendingGhConnect(mode);
+              if (!res || !res.ok) {
+                if (ghErrEl) { ghErrEl.textContent = (res && res.error) || "GitHub sync failed"; ghErrEl.hidden = false; }
+              }
+            } finally {
+              desktopGhBusy = false;
+            }
+          });
+          return b;
+        };
+        acts.appendChild(mkChoiceBtn(
+          "state-gh-choice-pull",
+          "Use GitHub State (Recommended)",
+          "Replace local settings & watchlists with GitHub (does not modify GitHub)",
+          "pull",
+          true
+        ));
+        acts.appendChild(mkChoiceBtn(
+          "state-gh-choice-merge",
+          "Merge Both (Keep GitHub Order)",
+          "Keep GitHub watchlist order & deletions, add local customizations",
+          "merge"
+        ));
+        acts.appendChild(mkChoiceBtn(
+          "state-gh-choice-push",
+          "Overwrite GitHub with Local",
+          "Replace GitHub user_state.json with this device's data",
+          "push"
+        ));
+        const cancelB = document.createElement("button");
+        cancelB.type = "button";
+        cancelB.id = "state-gh-choice-cancel";
+        cancelB.className = "db-btn";
+        cancelB.textContent = t("Cancel");
+        cancelB.addEventListener("click", (e) => { e.stopPropagation(); cancelPendingGhConnect(); });
+        acts.appendChild(cancelB);
+        choiceBox.append(titleEl, descEl, acts);
+      }
+    }
     const mk = (id, text, title, onClick, extraCls = "") => {
       const b = document.createElement("button");
       b.type = "button";
@@ -3015,7 +3416,7 @@
         disconnectGhSync();
       }));
       row.insertAdjacentElement("afterend", row2);
-    } else {
+    } else if (!pendingGhConnectChoice) {
       row.appendChild(mk("state-gh-open-form", "Connect GitHub\u2026", "Connect a GitHub repository + PAT to auto-sync user_state.json across Desktop and Android", () => {
         if (!form) return;
         form.hidden = !form.hidden;
@@ -3061,9 +3462,11 @@
     desktopGhBusy = true;
     if (ghApplyBtn) { ghApplyBtn.disabled = true; ghApplyBtn.textContent = "Connecting\u2026"; }
     try {
-      const res = await connectGhSync(useTok, useRepo);
+      const res = await connectGhSync(useTok, useRepo, { interactive: true });
       if (!res || !res.ok) {
         if (ghErrEl) { ghErrEl.textContent = (res && res.error) || "Could not connect to GitHub"; ghErrEl.hidden = false; }
+      } else if (res.needsChoice || res.action === "needs_choice") {
+        // Choice box rendered inside syncDesktopGhUi()
       } else {
         const form = document.getElementById("state-gh-form");
         if (form) form.hidden = true;
@@ -3228,6 +3631,12 @@
     ghSyncStatus,
     ghSyncLastSyncMs,
     ghSyncLastError,
+    pendingGhConnectChoice: pendingGhConnectChoice ? {
+      repo: pendingGhConnectChoice.repo,
+      path: pendingGhConnectChoice.path,
+      localSummary: pendingGhConnectChoice.localSummary,
+      remoteSummary: pendingGhConnectChoice.remoteSummary,
+    } : null,
   });
 
   function importSettingsJsonFile() {

@@ -907,6 +907,53 @@
         : "Enter your GitHub repository name and Personal Access Token (PAT) to auto-sync user_state.json (watchlists, drawings, notes, alerts, trades & settings) across Desktop and Android (market candle data is not synced).";
       tvSheetBodyEl.appendChild(desc);
 
+      if (typeof pendingGhConnectChoice !== "undefined" && pendingGhConnectChoice) {
+        const p = pendingGhConnectChoice;
+        const cBox = document.createElement("div");
+        cBox.className = "tv-gh-choice";
+        cBox.id = "tv-gh-choice";
+        const cTitle = document.createElement("div");
+        cTitle.className = "tv-gh-choice-title";
+        cTitle.textContent = `${t("Existing data found on GitHub")} (${p.repo})`;
+        const cDesc = document.createElement("div");
+        cDesc.className = "tv-gh-choice-desc";
+        const rSum = typeof formatGhStateSummary === "function" ? formatGhStateSummary(p.remoteSummary) : "";
+        const lSum = typeof formatGhStateSummary === "function" ? formatGhStateSummary(p.localSummary) : "";
+        cDesc.textContent = (isZh()
+          ? `GitHub 仓库已有数据（${rSum || "user_state.json"}），本机也有自定义修改（${lSum || "本地设置"}）。请选择首次同步方式：`
+          : `GitHub already has saved data (${rSum || "user_state.json"}) and this device also has local customizations (${lSum || "local settings"}). Choose how to start syncing:`);
+        const cErr = document.createElement("div");
+        cErr.className = "tv-lan-err";
+        cErr.id = "tv-gh-choice-err";
+        cErr.hidden = true;
+        cBox.append(cTitle, cDesc, cErr);
+        tvSheetBodyEl.appendChild(cBox);
+
+        const cList = document.createElement("div");
+        cList.className = "tv-sh-list";
+        const runChoice = async (mode) => {
+          cErr.hidden = true;
+          const res = typeof resolvePendingGhConnect === "function"
+            ? await resolvePendingGhConnect(mode)
+            : { ok: false, error: "Unavailable" };
+          if (!res || !res.ok) {
+            cErr.textContent = (res && res.error) || "Sync failed";
+            cErr.hidden = false;
+          } else {
+            renderTvSheet("ghsync");
+          }
+        };
+        cList.appendChild(makeSheetListRow("Use GitHub State (Recommended)", "\u2193", true, () => runChoice("pull")));
+        cList.appendChild(makeSheetListRow("Merge Both (Keep GitHub Order)", "\u21c4", false, () => runChoice("merge")));
+        cList.appendChild(makeSheetListRow("Overwrite GitHub with Local", "\u2191", false, () => runChoice("push")));
+        cList.appendChild(makeSheetListRow("Cancel", "\u00d7", false, () => {
+          if (typeof cancelPendingGhConnect === "function") cancelPendingGhConnect();
+          renderTvSheet("ghsync");
+        }));
+        tvSheetBodyEl.appendChild(cList);
+        return;
+      }
+
       if (ghSyncEnabled && ghSyncRepo) {
         const meta = document.createElement("div");
         meta.className = "tv-sync-meta";
@@ -1024,7 +1071,7 @@
           return;
         }
         const res = typeof connectGhSync === "function"
-          ? await connectGhSync(useTok, useRepo)
+          ? await connectGhSync(useTok, useRepo, { interactive: true })
           : { ok: false, error: "Unavailable" };
         if (!res || !res.ok) {
           errEl.textContent = (res && res.error) || "Connection failed";

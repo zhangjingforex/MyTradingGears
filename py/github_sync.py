@@ -28,7 +28,11 @@ from urllib.parse import parse_qs, quote, urlparse
 import urllib.request
 
 from py.io_utils import write_bytes_atomic
-from py.state_schema import ALLOWED_STATE_KEYS
+from py.state_schema import (
+    ALLOWED_STATE_KEYS,
+    BUILTIN_WATCHLIST_IDS,
+    FACTORY_DEFAULT_STATE,
+)
 
 GITHUB_API_BASE = "https://api.github.com"
 DEFAULT_SYNC_PATH = "user_state.json"
@@ -147,25 +151,159 @@ def _merge_flat_dict_3way(
   return out
 
 
-def _merge_wl_items_3way(b_items: Any, l_items: Any, r_items: Any) -> list[str]:
-  b_set = set(b_items if isinstance(b_items, list) else [])
+def _normalize_wl_seeded(val: Any) -> list[str]:
+  """Normalize tv.watchlists.seeded into a deduplicated string list (never a boolean)."""
+  if val is True:
+    return list(BUILTIN_WATCHLIST_IDS)
+  if not isinstance(val, list):
+    return []
+  out: list[str] = []
+  for x in val:
+    if isinstance(x, str) and x and x not in out:
+      out.append(x)
+  return out
+
+
+def _normalize_watchlists_for_cmp(wl: Any) -> dict[str, Any] | None:
+  if not isinstance(wl, dict) or not isinstance(wl.get("lists"), list):
+    return None
+  lists = []
+  for item in wl["lists"]:
+    if not isinstance(item, dict) or not item.get("id"):
+      continue
+    lists.append({
+        "id": str(item["id"]),
+        "name": str(item.get("name") or ""),
+        "items": [str(s) for s in (item.get("items") or []) if isinstance(s, str) and s],
+    })
+  return {
+      "activeId": str(wl.get("activeId") or (lists[0]["id"] if lists else "")),
+      "lists": lists,
+  }
+
+
+def is_key_at_factory_default(key: str, val: Any, factory_defaults: dict[str, Any] | None = None) -> bool:
+  """Return True if persisted key `key` holds an empty or unmodified factory-default value."""
+  defaults = dict(FACTORY_DEFAULT_STATE)
+  if isinstance(factory_defaults, dict):
+    defaults.update(factory_defaults)
+  if key == "tv.drawings":
+    if not isinstance(val, dict):
+      return True
+    return all(not (isinstance(arr, list) and len(arr) > 0) for arr in val.values())
+  if key == "tv.alerts":
+    return not (isinstance(val, list) and len(val) > 0)
+  if key == "tv.tradeHistory":
+    return not (isinstance(val, dict) and isinstance(val.get("trades"), list) and len(val["trades"]) > 0)
+  if key in ("tv.maPeriods", "tv.proj"):
+    return not (isinstance(val, dict) and len(val) > 0)
+  if key == "tv.splitPanes":
+    return not (isinstance(val, list) and len(val) > 0)
+  if key == "tv.watchlists":
+    if "tv.watchlists" not in defaults:
+      return False
+    return canonical_json(_normalize_watchlists_for_cmp(val)) == canonical_json(
+        _normalize_watchlists_for_cmp(defaults["tv.watchlists"])
+    )
+  if key in defaults:
+    return canonical_json(val) == canonical_json(defaults[key])
+  return False
+
+
+def get_custom_local_keys(
+    local_state: dict[str, Any] | None,
+    factory_defaults: dict[str, Any] | None = None,
+) -> list[str]:
+  """Return persisted keys in `local_state` that differ from factory defaults."""
+  if not isinstance(local_state, dict) or not local_state:
+    return []
+  custom: list[str] = []
+  for k, v in local_state.items():
+    if k not in ALLOWED_STATE_KEYS:
+      continue
+    # Transient sidebar open/close alone is device-local UI state, not custom user data.
+    if k == "tv.sidePanel":
+      continue
+    if not is_key_at_factory_default(k, v, factory_defaults):
+      custom.append(k)
+  return custom
+
+
+def is_pristine_local_state(
+    local_state: dict[str, Any] | None,
+    factory_defaults: dict[str, Any] | None = None,
+) -> bool:
+  """True when local state has zero user customizations beyond factory defaults."""
+  return len(get_custom_local_keys(local_state, factory_defaults)) == 0
+
+
+def summarize_state_brief(
+    state: dict[str, Any] | None,
+    factory_defaults: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+  """Return a compact, non-sensitive summary for first-connect confirmation UI."""
+  st = state if isinstance(state, dict) else {}
+  wl = st.get("tv.watchlists")
+  wl_lists = wl.get("lists") if isinstance(wl, dict) and isinstance(wl.get("lists"), list) else []
+  wl_syms = sum(len(x.get("items") or []) for x in wl_lists if isinstance(x, dict))
+  dr = st.get("tv.drawings")
+  draw_cnt = sum(len(v) for v in dr.values() if isinstance(v, list)) if isinstance(dr, dict) else 0
+  al = st.get("tv.alerts")
+  alert_cnt = len(al) if isinstance(al, list) else 0
+  th = st.get("tv.tradeHistory")
+  trade_cnt = len(th.get("trades") or []) if isinstance(th, dict) and isinstance(th.get("trades"), list) else 0
+  custom_keys = get_custom_local_keys(st, factory_defaults)
+  return {
+      "watchlists": len(wl_lists),
+      "symbols": wl_syms,
+      "drawings": draw_cnt,
+      "alerts": alert_cnt,
+      "trades": trade_cnt,
+      "customKeys": custom_keys,
+  }
+
+
+def _merge_wl_items_3way(
+    b_items: Any, l_items: Any, r_items: Any, prefer_remote: bool = False
+) -> list[str]:
+  b_arr = list(b_items) if isinstance(b_items, list) else []
   l_arr = list(l_items) if isinstance(l_items, list) else []
   r_arr = list(r_items) if isinstance(r_items, list) else []
+  b_set = set(b_arr)
   l_set = set(l_arr)
   r_set = set(r_arr)
+
+  b_common = [s for s in b_arr if s in l_set and s in r_set]
+  l_common = [s for s in l_arr if s in b_set and s in r_set]
+  r_common = [s for s in r_arr if s in b_set and s in l_set]
+  l_reordered = len(l_common) == len(b_common) and l_common != b_common
+  r_reordered = len(r_common) == len(b_common) and r_common != b_common
+
+  if r_reordered and not l_reordered:
+    use_remote_order = True
+  elif l_reordered and not r_reordered:
+    use_remote_order = False
+  else:
+    use_remote_order = bool(prefer_remote)
+
+  primary_arr = r_arr if use_remote_order else l_arr
+  secondary_arr = l_arr if use_remote_order else r_arr
+  primary_set = r_set if use_remote_order else l_set
+  secondary_set = l_set if use_remote_order else r_set
+
   out: list[str] = []
   seen: set[str] = set()
-  for sym in l_arr:
+  for sym in primary_arr:
     if sym in seen:
       continue
-    if sym in b_set and sym not in r_set:
+    if sym in b_set and sym not in secondary_set:
       continue
     seen.add(sym)
     out.append(sym)
-  for sym in r_arr:
+  for sym in secondary_arr:
     if sym in seen:
       continue
-    if sym not in b_set and sym not in l_set:
+    if sym not in b_set and sym not in primary_set:
       seen.add(sym)
       out.append(sym)
   return out
@@ -180,9 +318,21 @@ def _merge_watchlists_3way(
   b_map = {x["id"]: x for x in b_lists if isinstance(x, dict) and x.get("id")}
   l_map = {x["id"]: x for x in l_lists if isinstance(x, dict) and x.get("id")}
   r_map = {x["id"]: x for x in r_lists if isinstance(x, dict) and x.get("id")}
+
+  b_ids = [x["id"] for x in b_lists if isinstance(x, dict) and x.get("id")]
+  l_ids = [x["id"] for x in l_lists if isinstance(x, dict) and x.get("id")]
+  r_ids = [x["id"] for x in r_lists if isinstance(x, dict) and x.get("id")]
+  b_id_set, l_id_set, r_id_set = set(b_ids), set(l_ids), set(r_ids)
+  b_common = [i for i in b_ids if i in l_id_set and i in r_id_set]
+  l_common = [i for i in l_ids if i in b_id_set and i in r_id_set]
+  r_common = [i for i in r_ids if i in b_id_set and i in l_id_set]
+  l_reord = len(l_common) == len(b_common) and l_common != b_common
+  r_reord = len(r_common) == len(b_common) and r_common != b_common
+  use_remote_list_order = True if (r_reord and not l_reord) else (False if (l_reord and not r_reord) else bool(prefer_remote))
+
   order: list[str] = []
   seen: set[str] = set()
-  for src in (l_lists, r_lists):
+  for src in ((r_lists, l_lists) if use_remote_list_order else (l_lists, r_lists)):
     for x in src:
       if isinstance(x, dict) and x.get("id") and x["id"] not in seen:
         seen.add(x["id"])
@@ -208,7 +358,7 @@ def _merge_watchlists_3way(
         name = l.get("name")
       else:
         name = r.get("name") if prefer_remote else l.get("name")
-      items = _merge_wl_items_3way(b.get("items") if b else None, l.get("items"), r.get("items"))
+      items = _merge_wl_items_3way(b.get("items") if b else None, l.get("items"), r.get("items"), prefer_remote)
       base_item = dict(r if prefer_remote else l)
       base_item.update({"id": wid, "name": name, "items": items})
       merged_lists.append(base_item)
@@ -223,7 +373,13 @@ def _merge_watchlists_3way(
   active_id = base_pref.get("activeId") if base_pref.get("activeId") in valid_ids else (merged_lists[0]["id"] if merged_lists else "")
   base_pref["activeId"] = active_id
   base_pref["lists"] = merged_lists
-  base_pref["seeded"] = bool((isinstance(local_wl, dict) and local_wl.get("seeded")) or (isinstance(remote_wl, dict) and remote_wl.get("seeded")))
+  merged_seeded: list[str] = []
+  for src_wl in (base_wl, local_wl, remote_wl):
+    if isinstance(src_wl, dict):
+      for sid in _normalize_wl_seeded(src_wl.get("seeded")):
+        if sid not in merged_seeded:
+          merged_seeded.append(sid)
+  base_pref["seeded"] = merged_seeded
   return base_pref
 
 
@@ -233,12 +389,22 @@ def merge_synced_states(
     remote_state: dict[str, Any] | None,
     local_ms: int = 0,
     remote_ms: int = 0,
+    *,
+    default_base: dict[str, Any] | None = None,
+    force_prefer_remote: bool = False,
 ) -> dict[str, Any]:
-  """Deterministic 3-way merge across persisted state keys (mirrors JS mergeSyncedStates)."""
-  base = base_state if isinstance(base_state, dict) else {}
+  """Deterministic 3-way merge across persisted state keys (mirrors JS mergeSyncedStates).
+
+  When `base_state` is None (first-time connect) and `default_base` is provided,
+  `default_base` acts as the implicit factory-default ancestor so untouched
+  factory defaults on either device never overwrite or resurrect deleted items
+  on the other device.
+  """
+  use_default_base = base_state is None and isinstance(default_base, dict) and bool(default_base)
+  base = base_state if isinstance(base_state, dict) else (default_base if use_default_base else {})
   local = local_state if isinstance(local_state, dict) else {}
   remote = remote_state if isinstance(remote_state, dict) else {}
-  prefer_remote = int(remote_ms or 0) > int(local_ms or 0)
+  prefer_remote = True if force_prefer_remote else (int(remote_ms or 0) > int(local_ms or 0))
   merged: dict[str, Any] = {}
   for k in ALLOWED_STATE_KEYS:
     hb, hl, hr = k in base, k in local, k in remote
@@ -248,8 +414,12 @@ def merge_synced_states(
       if hl:
         merged[k] = local[k]
       continue
-    l_eq_b = hl == hb and (not hl or canonical_json(local[k]) == canonical_json(base[k]))
-    r_eq_b = hr == hb and (not hr or canonical_json(remote[k]) == canonical_json(base[k]))
+    if use_default_base:
+      l_eq_b = (not hl) or is_key_at_factory_default(k, local[k], base)
+      r_eq_b = (not hr) or is_key_at_factory_default(k, remote[k], base)
+    else:
+      l_eq_b = hl == hb and (not hl or canonical_json(local[k]) == canonical_json(base[k]))
+      r_eq_b = hr == hb and (not hr or canonical_json(remote[k]) == canonical_json(base[k]))
     if l_eq_b:
       if hr:
         merged[k] = remote[k]
@@ -278,6 +448,8 @@ def merge_synced_states(
     else:
       if hl:
         merged[k] = local[k]
+  if isinstance(merged.get("tv.watchlists"), dict) and merged["tv.watchlists"].get("seeded") is True:
+    merged["tv.watchlists"] = {**merged["tv.watchlists"], "seeded": _normalize_wl_seeded(True)}
   return merged
 
 
@@ -581,10 +753,22 @@ class GitHubSyncManager:
       return False, "", "Remote repository changed concurrently", 409
     return False, "", f"GitHub push failed (HTTP {st})", st
 
-  def connect(self, raw_token: str, raw_repo: str = "", raw_path: str = DEFAULT_SYNC_PATH) -> dict[str, Any]:
+  def connect(
+      self,
+      raw_token: str,
+      raw_repo: str = "",
+      raw_path: str = DEFAULT_SYNC_PATH,
+      *,
+      initial_mode: str = "auto",
+      interactive: bool = False,
+      factory_defaults: dict[str, Any] | None = None,
+  ) -> dict[str, Any]:
     token = str(raw_token or "").strip()
     repo_in = str(raw_repo or "").strip()
     file_path = str(raw_path or DEFAULT_SYNC_PATH).strip().lstrip("/") or DEFAULT_SYNC_PATH
+    mode = str(initial_mode or "auto").strip().lower()
+    if mode not in ("auto", "pull", "merge", "push"):
+      mode = "auto"
     if token.lower().startswith("mtg-gh://"):
       try:
         parsed_p = urlparse(token)
@@ -686,6 +870,41 @@ class GitHubSyncManager:
       except Exception as exc:
         return {"ok": False, "error": f"Could not reach GitHub: {exc}"}
 
+      # Probe existing remote state BEFORE persisting credentials/enabling sync so that
+      # first-time connect with custom data on BOTH sides can safely ask the user first.
+      with self._cfg_lock:
+        changed_target = (self._repo != repo_full) or (self._path != file_path)
+      existing_base = None if changed_target else self._load_base_state()
+      if existing_base is None and interactive and mode == "auto":
+        try:
+          st_p, content_p, _sha_p, _etag_p, err_p = self._pull_file(token, repo_full, file_path, etag="")
+        except Exception as exc:
+          return {"ok": False, "error": f"Could not reach GitHub: {exc}"}
+        if st_p not in (200, 404):
+          return {"ok": False, "error": err_p or f"GitHub sync error (HTTP {st_p})"}
+        if st_p == 200 and content_p.strip():
+          try:
+            parsed_p = json.loads(content_p)
+          except Exception:
+            parsed_p = {}
+          remote_state_p = extract_persisted_state(parsed_p if isinstance(parsed_p, dict) else {})
+          if remote_state_p:
+            snap_p = self.store.snapshot()
+            local_state_p = extract_persisted_state(snap_p.get("state") or {})
+            if (
+                canonical_json(local_state_p) != canonical_json(remote_state_p)
+                and not is_pristine_local_state(local_state_p, factory_defaults)
+            ):
+              return {
+                  "ok": True,
+                  "action": "needs_choice",
+                  "needsChoice": True,
+                  "repo": repo_full,
+                  "path": file_path,
+                  "localSummary": summarize_state_brief(local_state_p, factory_defaults),
+                  "remoteSummary": summarize_state_brief(remote_state_p, factory_defaults),
+              }
+
       with self._cfg_lock:
         changed_target = (self._repo != repo_full) or (self._path != file_path)
         self._enabled = True
@@ -702,9 +921,15 @@ class GitHubSyncManager:
         self._save_config_locked()
 
     self._start_bg_thread()
-    return self.sync_now(reason="connect")
+    return self.sync_now(reason="connect", initial_mode=mode, factory_defaults=factory_defaults)
 
-  def sync_now(self, reason: str = "manual") -> dict[str, Any]:
+  def sync_now(
+      self,
+      reason: str = "manual",
+      *,
+      initial_mode: str = "auto",
+      factory_defaults: dict[str, Any] | None = None,
+  ) -> dict[str, Any]:
     with self._cfg_lock:
       if not self._enabled or not self._token or not self._repo:
         return {"ok": False, "error": "GitHub Sync is not connected", "status": self._status_locked()}
@@ -713,12 +938,16 @@ class GitHubSyncManager:
       file_path = self._path
       cur_etag = self._etag
 
+    mode = str(initial_mode or "auto").strip().lower()
+    if mode not in ("auto", "pull", "merge", "push"):
+      mode = "auto"
+
     with self._sync_lock:
       for attempt in range(2):
         snap = self.store.snapshot()
         local_state = extract_persisted_state(snap.get("state") or {})
         local_json = canonical_json(local_state)
-        local_ms = int(snap.get("updatedMs") or int(time.time() * 1000))
+        local_ms = int(snap.get("updatedMs") or 0)
         base_state = self._load_base_state()
         base_json = canonical_json(base_state) if base_state is not None else ""
         local_unchanged = bool(base_state is not None and local_json == base_json)
@@ -793,7 +1022,7 @@ class GitHubSyncManager:
           final_state = local_state
         else:
           remote_unchanged = bool(base_state is not None and remote_json == base_json)
-          if remote_unchanged:
+          if (base_state is None and mode == "push") or remote_unchanged:
             ok_p, pushed_sha, err_p, p_code = self._push_file(
                 token, repo_full, file_path, local_state, sha=remote_sha
             )
@@ -809,13 +1038,25 @@ class GitHubSyncManager:
             final_etag = ""
             action = "pushed"
             final_state = local_state
-          elif local_unchanged or (base_state is None and not local_state):
+          elif (
+              (base_state is None and mode == "pull")
+              or local_unchanged
+              or (base_state is None and mode == "auto" and is_pristine_local_state(local_state, factory_defaults))
+          ):
             self.store.apply({"replace": remote_state})
             final_snap = self.store.snapshot()
             action = "pulled"
             final_state = remote_state
           else:
-            merged = merge_synced_states(base_state, local_state, remote_state, local_ms, remote_ms)
+            merged = merge_synced_states(
+                base_state,
+                local_state,
+                remote_state,
+                local_ms,
+                remote_ms,
+                default_base=factory_defaults if base_state is None else None,
+                force_prefer_remote=(base_state is None),
+            )
             merged_json = canonical_json(merged)
             if merged_json != local_json:
               self.store.apply({"replace": merged})
@@ -834,7 +1075,7 @@ class GitHubSyncManager:
                   return {"ok": False, "error": err_p, "status": self._status_locked()}
               final_sha = pushed_sha
               final_etag = ""
-            action = "merged"
+            action = "pulled" if merged_json == remote_json else "merged"
             final_state = merged
 
         self._save_base_state(final_state)

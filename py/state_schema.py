@@ -58,6 +58,62 @@ EXCLUDED_CACHE_KEYS: frozenset[str] = frozenset({
     "tv.wlExtCache",
 })
 
+# Built-in seeded watchlist IDs (must stay in sync with src/js/06-ui/watchlist.js).
+BUILTIN_WATCHLIST_IDS: tuple[str, ...] = (
+    "wl_crypto",
+    "wl_stock_indices",
+    "wl_commodities",
+)
+
+# Canonical factory defaults for persisted state keys (used to distinguish untouched
+# fresh-install defaults from genuine user customizations during first-time sync).
+FACTORY_DEFAULT_STATE: dict[str, object] = {
+    "tv.drawings": {},
+    "tv.alerts": [],
+    "tv.alertMuted": False,
+    "tv.maPeriods": {},
+    "tv.showMa": True,
+    "tv.maEnabled": [True, True, True, True, True],
+    "tv.showMacd": True,
+    "tv.ind": {
+        "bb": False,
+        "ema": False,
+        "vwap": False,
+        "st": False,
+        "vol": True,
+        "rsi": False,
+        "stoch": False,
+        "atr": False,
+    },
+    "tv.chartType": "hollow",
+    "tv.proj": {},
+    "tv.paneFracs": {"vol": 0.14, "macd": 0.22, "rsi": 0.16, "stoch": 0.16, "atr": 0.14},
+    "tv.paneMin": {"macd": False, "vol": False},
+    "tv.drawPrefs": {
+        "color": "#0284c7",
+        "width": 1.5,
+        "style": "solid",
+        "fontSize": 13,
+        "magnet": False,
+        "magnetStrength": "strong",
+        "locked": False,
+        "hidden": False,
+    },
+    "tv.scaleMode": "log",
+    "tv.signalMode": "off",
+    "tv.wlFontSize": 12,
+    "tv.wlDetails": True,
+    "tv.showAlerts": False,
+    "tv.sidePanel": {"open": False, "tab": "wl"},
+    "tv.splitPanes": [],
+    "tv.adjDiv": True,
+    "tv.noteList": {"sym": "", "tf": "", "sort": "alert", "sortVer": 2},
+    "tv.fixAnomalies": True,
+    "tv.tradeHistory": {"trades": [], "meta": None},
+    "tv.lang": "en",
+    "tv.theme": "system",
+}
+
 # Timeframe & signal enums
 HOURLY_TIMEFRAMES: tuple[str, ...] = ("1H", "2H", "3H", "4H", "6H", "8H", "12H")
 DAILY_TIMEFRAMES: tuple[str, ...] = (
