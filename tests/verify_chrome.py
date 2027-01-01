@@ -3417,8 +3417,10 @@ def run_all(shots_dir=None):
               loc['US:MSFT'] = [...(loc['US:MSFT'] || []), { id: 'gh_and_1', type: 'hline', p1: { ts: 1700200000, price: 440 }, color: '#d92d20', width: 1.5, style: 'solid' }];
               localStorage.setItem('tv.drawings', JSON.stringify(loc));
             })()""")
-            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Sync Now'))?.click()")
+            cdp.eval("document.getElementById('toast-wrap').textContent = ''; Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Sync Now'))?.click()")
             wait_for(cdp, "(() => { const ids = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).map(d => d.id); return ids.includes('gh_desk_2') && ids.includes('gh_and_1') && window.__ANDROID_GH.pushes >= 2; })()", 10, "Android GitHub 3-way merge")
+            gh_toasts_and = cdp.eval("Array.from(document.querySelectorAll('#toast-wrap .toast')).map(e => e.textContent)")
+            assert not gh_toasts_and, f"Expected silent background GitHub sync (no success toast popups): {gh_toasts_and}"
             gh_merged = cdp.eval("""(() => ({
               localIds: (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:MSFT'] || []).map(d => d.id),
               repoIds: (JSON.parse(window.__ANDROID_GH.content).state['tv.drawings']['US:MSFT'] || []).map(d => d.id),
@@ -5103,8 +5105,10 @@ def run_all(shots_dir=None):
             repo_files["user_state.json"]["content"] = json.dumps(g_obj)
             repo_files["user_state.json"]["sha"] = "dsha_remote_edit"
             repo_files["user_state.json"]["etag"] = '"d_remote_edit"'
-            cdp.eval("document.getElementById('state-gh-sync-now')?.click()")
+            cdp.eval("document.getElementById('toast-wrap').textContent = ''; document.getElementById('state-gh-sync-now')?.click()")
             wait_for(cdp, "document.querySelector('#scale-buttons button.active')?.dataset?.scale === 'log' && !document.getElementById('macd-btn')?.classList.contains('active')", 10, "Desktop GitHub Sync Now pulls remote repo update")
+            gh_toasts_desk = cdp.eval("Array.from(document.querySelectorAll('#toast-wrap .toast')).map(e => e.textContent)")
+            assert not gh_toasts_desk, f"Expected silent Desktop GitHub sync (no success toast popups): {gh_toasts_desk}"
             cdp.eval("document.getElementById('state-gh-disconnect')?.click()")
             wait_for(cdp, "window.__mtgGhSyncState()?.desktopGhInfo?.enabled === false", 10, "Desktop disconnect GitHub Repo Sync")
             # Reconnecting with diverging local state against an existing repo MUST show Desktop First-Connect Choice (#state-gh-choice)!

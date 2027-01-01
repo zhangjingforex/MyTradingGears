@@ -1274,7 +1274,7 @@
   async function pollLinkedFileIfChanged() {
     if (serverSyncEnabled || IS_EMBED || !hasActiveLinkedFile() || linkedFileStatus !== "ok") return;
     if (linkedFileInFlight) return;
-    await syncLinkedFileBidirectional({ reason: "poll", silent: false });
+    await syncLinkedFileBidirectional({ reason: "poll", silent: true });
   }
 
   const FSA_PICKER_TYPES = [{ description: "JSON files", accept: { "application/json": [".json"] } }];
@@ -2372,12 +2372,6 @@
       if (res.status) desktopGhInfo = res.status;
       applyServerGhSnapshot(res.snapshot);
       syncServerStatusUi();
-      const repoLbl = (res.status && res.status.repo) || "GitHub";
-      if (res.action === "created") showToast(`Initialized user_state.json in ${repoLbl}`);
-      else if (res.action === "pulled") showToast(`Connected & loaded updates from ${repoLbl}`);
-      else if (res.action === "pushed") showToast("Pushed local data to GitHub");
-      else if (res.action === "merged") showToast(`Connected & merged with ${repoLbl}`);
-      else showToast(`Connected & synced with ${repoLbl}`);
       return res;
     } catch (_) {
       return { ok: false, error: "Could not contact local server" };
@@ -2407,10 +2401,6 @@
       }
       applyServerGhSnapshot(res.snapshot);
       syncServerStatusUi();
-      if (res.action === "pulled") showToast("Synced updates from GitHub");
-      else if (res.action === "pushed" || res.action === "created") showToast("Saved local changes to GitHub");
-      else if (res.action === "merged") showToast("Merged updates with GitHub");
-      else showToast("Already up to date with GitHub");
       return res;
     } catch (_) {
       showToast("Could not contact local server", "alert");
@@ -2868,7 +2858,6 @@
       ghSyncLastError = "";
       saveGhSyncBaseState(localState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (reason === "manual" && !silent) showToast("Already up to date with GitHub");
       return { ok: true, action: "noop" };
     }
 
@@ -2896,7 +2885,6 @@
       ghSyncLastError = "";
       saveGhSyncBaseState(seedPayload.state, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (!silent) showToast("Synced local data to GitHub");
       return { ok: true, action: notFound ? "created" : "pushed_seed" };
     }
 
@@ -2930,10 +2918,6 @@
       ghSyncLastError = "";
       saveGhSyncBaseState(pushState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      const pushToastMsg = (!baseState && initialMode === "push")
-        ? "Pushed local data to GitHub"
-        : (reason === "manual" ? "Saved local changes to GitHub" : "");
-      if (!silent && pushToastMsg) showToast(pushToastMsg);
       return { ok: true, action: "pushed" };
     }
 
@@ -2949,7 +2933,6 @@
       ghSyncLastError = "";
       saveGhSyncBaseState(remoteState, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      if (!silent) showToast("Synced updates from GitHub");
       return { ok: true, action: "pulled" };
     }
 
@@ -2990,7 +2973,6 @@
     saveGhSyncBaseState(mergedState, { lastSyncMs: ghSyncLastSyncMs });
     syncServerStatusUi();
     const act = mergedJson === remoteJson ? "pulled" : "merged";
-    if (!silent) showToast(act === "pulled" ? "Synced updates from GitHub" : "Merged updates with GitHub");
     return { ok: true, action: act };
   }
 
@@ -3030,7 +3012,6 @@
           ghSyncLastError = "";
           ghSyncLastSyncMs = Number(pullRes.lastSyncMs || Date.now());
           syncServerStatusUi();
-          if (reason === "manual" && !silent) showToast("Already up to date with GitHub");
           return { ok: true, action: "not_modified" };
         }
         const rec = await reconcileGhContent(String(pullRes.content || ""), {
@@ -3144,7 +3125,6 @@
       ghSyncLastSyncMs = Number(res.lastSyncMs || Date.now());
       saveGhSyncBaseState(seedPayload.state, { lastSyncMs: ghSyncLastSyncMs });
       syncServerStatusUi();
-      showToast(`Initialized user_state.json in ${ghSyncRepo}`);
       return { ok: true, action: "created", repo: ghSyncRepo };
     }
     const rec = await reconcileGhContent(String(res.content || ""), { reason: "connect", silent: false, sha: ghSyncSha, initialMode });
