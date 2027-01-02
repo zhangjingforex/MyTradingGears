@@ -27,6 +27,18 @@
   .readout .up { color: var(--up); }
   .readout .down { color: var(--down); }
   .readout .est-muted { color: var(--muted); }
+  .readout .ro-hl { align-items: center; gap: 4px; }
+  .readout .ro-hl-tag {
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(2, 132, 199, 0.12);
+    border: 1px solid rgba(2, 132, 199, 0.38);
+    color: var(--accent, #0284c7);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    line-height: 1.35;
+  }
 
   .controls {
     display: flex;

@@ -25,6 +25,7 @@
   "05-providers/cache-quotes.js",
   "05-providers/crypto-provider.js",
   "05-providers/cnbc-helpers.js",
+  "05-providers/hyperliquid-provider.js",
   "05-providers/dividends.js",
   "05-providers/cnbc-provider.js",
   "05-providers/qq-provider.js",

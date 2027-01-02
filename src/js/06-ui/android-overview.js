@@ -223,9 +223,10 @@
         return false;
       }
 
-      // Outside US regular hours: NEVER clobber extended-hours bars with the regular close price (regPx).
+      // Outside US regular hours: NEVER clobber extended-hours bars with the regular close price (regPx)
+      // or synthetic weekend/holiday Hyperliquid quotes.
       const visExt = typeof visibleWlExt === "function" ? visibleWlExt(sym, normQ, nowMs) : normQ.ext;
-      if (!visExt || !Number.isFinite(visExt.px) || visExt.px <= 0) return false;
+      if (!visExt || visExt.tag === "HL" || !Number.isFinite(visExt.px) || visExt.px <= 0) return false;
 
       if (visExt.synthetic) {
         // No after-hours trade yet today: only keep the regular close on a non-extended tail.
@@ -787,14 +788,24 @@
         ? visibleWlExt(sym, liveQ)
         : (!scrubbing && liveQ && liveQ.ext && Number.isFinite(liveQ.ext.px) ? liveQ.ext : null);
       if (ext) {
-        const sess = ext.tag === "PM" ? t("Pre-Mkt") : t("After-Hrs");
+        const isHl = ext.tag === "HL";
         const ePx = fmtWlPrice(sym, ext.px);
         const ePct = Number.isFinite(ext.chgPct) ? fmtPctChange(ext.chgPct) : "";
         const eCls = Number.isFinite(ext.chgPct) ? (ext.chgPct > 0 ? "up" : ext.chgPct < 0 ? "down" : "") : "";
         tvOvExtEl.textContent = "";
-        const lblSp = document.createElement("span");
-        lblSp.textContent = `${sess}: ${ePx} `;
-        tvOvExtEl.appendChild(lblSp);
+        if (isHl) {
+          const badge = document.createElement("span");
+          badge.className = "tv-ov-hl-tag";
+          badge.textContent = "HL 24/7";
+          const lblSp = document.createElement("span");
+          lblSp.textContent = ` ${ePx} `;
+          tvOvExtEl.append(badge, lblSp);
+        } else {
+          const sess = ext.tag === "PM" ? t("Pre-Mkt") : t("After-Hrs");
+          const lblSp = document.createElement("span");
+          lblSp.textContent = `${sess}: ${ePx} `;
+          tvOvExtEl.appendChild(lblSp);
+        }
         if (ePct) {
           const pSp = document.createElement("span");
           pSp.className = eCls;
@@ -1320,6 +1331,16 @@
     renderAndroidOverviewHero();
     renderAndroidOverviewStats();
     loadAndroidOverviewSeries(sym, ovRange, false);
+    if (typeof refreshHyperliquidQuotes === "function" && typeof isMarketClosedForHl === "function" && isMarketClosedForHl(sym)) {
+      refreshHyperliquidQuotes(false, [sym]);
+    }
+  }
+
+  function syncAndroidOverviewHlQuote() {
+    if (!isAndroidApp() || !ovSym || !tvOvViewEl || tvOvViewEl.hidden || ovScrubActive) return;
+    if (typeof hlXyzCoinForSym === "function" && hlXyzCoinForSym(ovSym)) {
+      renderAndroidOverviewHero();
+    }
   }
 
   function syncAndroidOverviewLiveQuote(q) {

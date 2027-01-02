@@ -513,6 +513,11 @@
     letter-spacing: 0.03em;
     line-height: 1.35;
   }
+  .wl-ext-tag.hl {
+    background: rgba(2, 132, 199, 0.12);
+    border-color: rgba(2, 132, 199, 0.38);
+    color: var(--accent, #0284c7);
+  }
   .wl-ext-val { font-size: calc(9.5px * var(--wl-scale, 1)); color: var(--muted); opacity: 0.9; line-height: 1.2; }
 
   .wl-hover-pop {
@@ -598,6 +603,11 @@
     font-weight: 600;
     letter-spacing: 0.03em;
     line-height: 1.35;
+  }
+  .wl-hover-ext-tag.hl {
+    background: rgba(2, 132, 199, 0.12);
+    border-color: rgba(2, 132, 199, 0.38);
+    color: var(--accent, #0284c7);
   }
   .wl-hover-ext-vals {
     display: inline-flex;

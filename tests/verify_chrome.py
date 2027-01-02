@@ -2177,19 +2177,152 @@ def run_all(shots_dir=None):
           };
         })()""")
         assert all(ext_unit.values()), f"Extended-hours visibility unit checks failed: {ext_unit}"
-        # Live watchlist check: hidden when US regular market is open, visible (AH/PM) whenever US regular market is closed
+        # Live watchlist check: hidden when US regular market is open, visible (AH/PM/HL) whenever US regular market is closed
         live_us_open = cdp.eval("window.__mtgIsUsMarketOpenLive()")
         if live_us_open:
             assert wl_ext_info["rows"] and all(r["tag"] is None and len(r["px"]) == 1 for r in wl_ext_info["rows"]), (
                 f"Expected NO extended quotes while US market is open ({wl_ext_info['et']}): {wl_ext_info}"
             )
         else:
-            assert wl_ext_info["rows"] and all(r["tag"] in ("AH", "PM") and len(r["px"]) == 2 for r in wl_ext_info["rows"]), (
-                f"Expected AH/PM extended quotes on all US watchlist rows when US market is closed ({wl_ext_info['et']}): {wl_ext_info}"
+            assert wl_ext_info["rows"] and all(r["tag"] in ("AH", "PM", "HL") and len(r["px"]) == 2 for r in wl_ext_info["rows"]), (
+                f"Expected AH/PM/HL extended quotes on all US watchlist rows when US market is closed ({wl_ext_info['et']}): {wl_ext_info}"
             )
         if shots_dir:
             save_shot(cdp, Path(shots_dir) / "16_watchlist_ext_hours.png")
         results["wl_ext_hours"] = {"status": "PASS", "et": wl_ext_info["et"], "us_open": live_us_open, "count": sum(1 for r in wl_ext_info["rows"] if r["tag"])}
+
+        # 8h1b. Hyperliquid (xyz) 24/7 weekend/holiday quotes: deterministic mapping/schedule/guard unit checks + live weekend check
+        hl_unit = cdp.eval("""(() => {
+          const mapOk = (
+            window.__mtgHlXyzCoinForSym({ id: 'US:NVDA', ticker: 'NVDA', kind: 'stock', market: 'us' }) === 'NVDA' &&
+            window.__mtgHlXyzCoinForSym({ id: 'US:AAPL', ticker: 'AAPL', kind: 'stock', market: 'us' }) === 'AAPL' &&
+            window.__mtgHlXyzCoinForSym({ id: '.SPX', kind: 'stock_idx' }) === 'SP500' &&
+            window.__mtgHlXyzCoinForSym({ id: '.NDX', kind: 'stock_idx' }) === 'XYZ100' &&
+            window.__mtgHlXyzCoinForSym({ id: 'FUT:CL1!', kind: 'fut' }) === 'CL' &&
+            window.__mtgHlXyzCoinForSym({ id: 'FUT:BRN1!', kind: 'fut' }) === 'BRENTOIL' &&
+            window.__mtgHlXyzCoinForSym({ id: 'FX:XAUUSD', kind: 'fx' }) === 'GOLD' &&
+            window.__mtgHlXyzCoinForSym({ id: 'FX:EURUSD', kind: 'fx' }) === 'EUR' &&
+            window.__mtgHlXyzCoinForSym({ id: '.N225', kind: 'stock_idx', market: 'jp' }) === 'JP225' &&
+            // Collision guards: Colgate US:CL != WTI Oil xyz:CL, US:GOLD != Spot Gold, US:JPY != USD/JPY, crypto/sentiment excluded
+            window.__mtgHlXyzCoinForSym({ id: 'US:CL', ticker: 'CL', kind: 'stock', market: 'us' }) === null &&
+            window.__mtgHlXyzCoinForSym({ id: 'US:GOLD', ticker: 'GOLD', kind: 'stock', market: 'us' }) === null &&
+            window.__mtgHlXyzCoinForSym({ id: 'US:JPY', ticker: 'JPY', kind: 'stock', market: 'us' }) === null &&
+            window.__mtgHlXyzCoinForSym({ id: 'US:CORN', ticker: 'CORN', kind: 'stock', market: 'us' }) === null &&
+            window.__mtgHlXyzCoinForSym({ id: 'US:CATL', ticker: 'CATL', kind: 'stock', market: 'us' }) === null &&
+            window.__mtgHlXyzCoinForSym({ id: 'US:SKHX', ticker: 'SKHX', kind: 'stock', market: 'us' }) === null &&
+            window.__mtgHlXyzCoinForSym({ id: 'BTC-USD', kind: 'spot', provider: 'coinbase' }) === null &&
+            window.__mtgHlXyzCoinForSym({ id: 'CRYPTO_FNG', kind: 'fng' }) === null
+          );
+          const nvda = { id: 'US:NVDA', ticker: 'NVDA', kind: 'stock', market: 'us' };
+          const cl = { id: 'FUT:CL1!', kind: 'fut' };
+          const spx = { id: '.SPX', kind: 'stock_idx' };
+          const schedOk = (
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2026-12-28T11:00:00-05:00')) === false && // Mon open
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2026-12-28T17:30:00-05:00')) === false && // Mon AH
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2026-12-29T07:30:00-05:00')) === false && // Tue PM
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2027-01-01T14:00:00-05:00')) === true &&  // New Year's Day holiday
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2027-01-02T12:00:00-05:00')) === true &&  // Saturday
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2027-01-03T15:00:00-05:00')) === true &&  // Sunday afternoon
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2027-01-03T20:30:00-05:00')) === false && // Sun 20:30 ET before regular Mon
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2027-01-17T20:30:00-05:00')) === true &&  // Sun 20:30 ET before MLK Day Mon!
+            window.__mtgIsMarketClosedForHl(nvda, null, Date.parse('2026-11-26T14:00:00-05:00')) === true &&  // Thanksgiving Thu
+            window.__mtgIsMarketClosedForHl(cl, null, Date.parse('2027-01-02T12:00:00-05:00')) === true &&    // Sat CME closed
+            window.__mtgIsMarketClosedForHl(cl, null, Date.parse('2027-01-03T18:30:00-05:00')) === false &&   // Sun 18:30 ET Globex open
+            window.__mtgIsMarketClosedForHl(cl, null, Date.parse('2027-01-01T14:00:00-05:00')) === true &&    // New Year's Day CME closed
+            window.__mtgIsMarketClosedForHl(spx, null, Date.parse('2027-01-03T21:00:00-05:00')) === true &&   // Sun night cash SPX closed
+            window.__mtgIsMarketClosedForHl(spx, null, Date.parse('2027-01-04T11:00:00-05:00')) === false     // Mon open
+          );
+          // Inject deterministic snapshot with a liquid coin, an illiquid ($0) coin, and a ratio-mismatch coin
+          const tSat = Date.parse('2027-01-02T12:00:00-05:00');
+          const origState = window.__mtgHlState();
+          const mockOk = window.__mtgApplyHlXyz([
+            { universe: [{ name: 'xyz:MOCKNV' }, { name: 'xyz:DXY' }, { name: 'xyz:MOCKSPLIT' }] },
+            [
+              { markPx: '130.50', midPx: '130.55', oraclePx: '130.40', prevDayPx: '135.00', dayNtlVlm: '45000000' },
+              { markPx: '97.15', midPx: '97.15', oraclePx: '97.15', prevDayPx: '97.15', dayNtlVlm: '0' },
+              { markPx: '500.00', midPx: '500.00', oraclePx: '500.00', prevDayPx: '500.00', dayNtlVlm: '5000000' },
+            ],
+          ], tSat);
+          const qLiquid = window.__mtgGetHlExtQuote({ id: 'US:MOCKNV', ticker: 'MOCKNV', kind: 'stock', market: 'us' }, { px: 135.00, status: 'POST_MKT', regDate: '2026-12-31' }, tSat);
+          const qIlliquid = window.__mtgGetHlExtQuote({ id: '.DXY', kind: 'stock_idx' }, { px: 107.44 }, tSat);
+          const qBadRatio = window.__mtgGetHlExtQuote({ id: 'US:MOCKSPLIT', ticker: 'MOCKSPLIT', kind: 'stock', market: 'us' }, { px: 50.00 }, tSat);
+          const qWeekdayOpen = window.__mtgGetHlExtQuote({ id: 'US:MOCKNV', ticker: 'MOCKNV', kind: 'stock', market: 'us' }, { px: 135.00, status: 'REG_MKT', regDate: '2027-01-04' }, Date.parse('2027-01-04T11:00:00-05:00'));
+          // Verify Android intraday curve updater refuses to overwrite official bars with synthetic HL quote
+          const ovSeries = { sessDate: '2026-12-31', highPx: 136, lowPx: 134, pts: [{ ts: 1798750800, px: 135.0, ext: true, liveExtPt: true, hm: '19:59', mins: 1199, timeLbl: '19:59' }] };
+          const ovMutated = window.__mtgOvApplyLiveQuoteToSeries(
+            ovSeries,
+            { id: 'US:MOCKNV', ticker: 'MOCKNV', kind: 'stock', market: 'us' },
+            { px: 135.0, status: 'POST_MKT', regDate: '2026-12-31', ext: qLiquid },
+            tSat
+          );
+          return {
+            mapOk, schedOk, mockOk,
+            liquidOk: Boolean(qLiquid && qLiquid.tag === 'HL' && Math.abs(qLiquid.px - 130.55) < 1e-6 && Math.abs(qLiquid.chgPct - ((130.55 - 135) / 135) * 100) < 0.01 && qLiquid.coin === 'xyz:MOCKNV'),
+            illiquidBlocked: qIlliquid === null,
+            badRatioBlocked: qBadRatio === null,
+            weekdayBlocked: qWeekdayOpen === null,
+            ovCurveProtected: ovMutated === false && ovSeries.pts[0].px === 135.0,
+            hadLiveCount: origState.count,
+          };
+        })()""")
+        assert all(v is True for k, v in hl_unit.items() if k != "hadLiveCount"), f"Hyperliquid 24/7 unit checks failed: {hl_unit}"
+
+        # Restore live Hyperliquid snapshot (if weekend/holiday right now, verify live HL badges render on Watchlist & Readout!)
+        is_hl_closed_now = cdp.eval("window.__mtgIsMarketClosedForHl({ id: 'US:NVDA', ticker: 'NVDA', kind: 'stock', market: 'us' })")
+        hl_live_summary = {"closed_now": is_hl_closed_now}
+        if is_hl_closed_now:
+            cdp.eval("document.getElementById('wl-refresh-btn')?.click()")
+            wait_for(cdp, "window.__mtgHlState().count >= 100", 15, "Fetch live Hyperliquid xyz markets on weekend/holiday")
+            wait_for(cdp, """(() => {
+              const rows = Array.from(document.querySelectorAll('#wl-list .wl-row'));
+              const nv = rows.find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'NVDA');
+              return Boolean(nv && nv.querySelector('.wl-ext-tag.hl')?.textContent?.trim() === 'HL');
+            })()""", 10, "NVDA shows live HL badge on weekend/holiday")
+            hl_wl_chk = cdp.eval("""(() => {
+              const rows = Array.from(document.querySelectorAll('#wl-list .wl-row'));
+              const pick = (s) => {
+                const r = rows.find(x => x.querySelector('.wl-sym')?.textContent?.trim() === s);
+                if (!r) return null;
+                return {
+                  tag: r.querySelector('.wl-ext-tag')?.textContent?.trim() || null,
+                  isHlCls: Boolean(r.querySelector('.wl-ext-tag.hl')),
+                  tip: r.querySelector('.wl-ext-tag')?.title || '',
+                  px: Array.from(r.querySelectorAll('.wl-px span')).map(e => e.textContent.trim()),
+                };
+              };
+              return { count: window.__mtgHlState().count, nvda: pick('NVDA'), aapl: pick('AAPL'), spy: pick('SPY') };
+            })()""")
+            assert (
+                hl_wl_chk["nvda"] and hl_wl_chk["nvda"]["tag"] == "HL" and hl_wl_chk["nvda"]["isHlCls"] and "Hyperliquid 24/7" in hl_wl_chk["nvda"]["tip"]
+                and hl_wl_chk["aapl"] and hl_wl_chk["aapl"]["tag"] == "HL" and hl_wl_chk["aapl"]["isHlCls"]
+                and hl_wl_chk["spy"] and hl_wl_chk["spy"]["tag"] in ("AH", "PM")
+            ), f"Live weekend Hyperliquid watchlist badges failed: {hl_wl_chk}"
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "16_watchlist_ext_hours.png")
+            # Switch to Commodities watchlist to verify non-US-stock HL quotes (XAU/USD, CL1!, BRN1!)
+            prev_wl_name = cdp.eval("document.getElementById('wl-sel-name')?.textContent?.trim() || 'Watchlist'")
+            cdp.eval("document.getElementById('wl-sel-btn')?.click()")
+            time.sleep(0.12)
+            comm_clicked = cdp.eval("""(() => {
+              const row = Array.from(document.querySelectorAll('#wl-pop .wl-pop-row')).find(r => /commodit/i.test(r.querySelector('.wl-pop-name')?.textContent || ''));
+              if (row) { row.click(); return true; }
+              return false;
+            })()""")
+            assert comm_clicked, "Could not find Commodities row in #wl-pop"
+            wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-ext-tag.hl')).length >= 3", 15, "Commodities watchlist shows live HL quotes on weekend")
+            comm_hl = cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).filter(r => r.querySelector('.wl-ext-tag.hl')).map(r => r.querySelector('.wl-sym')?.textContent?.trim())")
+            hl_live_summary["commodities_hl"] = comm_hl
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "16b_hl_weekend_commodities.png")
+            cdp.eval("document.getElementById('wl-sel-btn')?.click()")
+            time.sleep(0.1)
+            cdp.eval(f"""(() => {{
+              const row = Array.from(document.querySelectorAll('#wl-pop .wl-pop-row')).find(r => (r.querySelector('.wl-pop-name')?.textContent || '').trim() === {json.dumps(prev_wl_name)});
+              if (row) row.click();
+            }})()""")
+            time.sleep(0.25)
+            hl_live_summary["markets"] = hl_wl_chk["count"]
+        results["hyperliquid_weekend_quotes"] = {"unit": "PASS", "live": hl_live_summary}
 
         # 8h2. Watchlist click CHG% stability: stale IndexedDB cache & embedded index bars must never flash on symbol switch
         wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).filter(r => ['NVDA','ETH/USD','BTC.D'].includes(r.querySelector('.wl-sym')?.textContent?.trim()) && !r.querySelector('.wl-chg span')?.textContent?.includes('\u2014')).length === 3", 20, "NVDA/ETH/BTC.D watchlist quotes loaded")

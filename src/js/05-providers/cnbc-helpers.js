@@ -418,6 +418,10 @@
   }
 
   function visibleWlExt(sym, q, nowMs = Date.now()) {
+    if (typeof getHyperliquidExtQuote === "function") {
+      const hlExt = getHyperliquidExtQuote(sym, q, nowMs);
+      if (hlExt) return hlExt;
+    }
     const ext = (q && q.ext) || (sym && sym.id ? wlExtCache[sym.id] : null);
     const hasValidExt = Boolean(ext && Number.isFinite(ext.px) && ext.px > 0);
     if ((!sym || sym.market === "us") && isUsRegularMarketOpen(q, nowMs, hasValidExt ? ext : null)) {

@@ -973,6 +973,9 @@
   window.__mtgChartIndicatorTail = () => {
     if (!REAL_N || !DATA.length) return null;
     const idx = REAL_N - 1;
+    if (typeof indicatorsDirty !== "undefined" && indicatorsDirty && typeof patchTailIndicators === "function") {
+      patchTailIndicators(DATA[idx][4]);
+    }
     const hr = isHourly(timeframe);
     return {
       symId: activeSymbol ? activeSymbol.id : "",

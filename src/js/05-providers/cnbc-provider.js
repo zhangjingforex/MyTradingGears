@@ -750,6 +750,9 @@
     } else {
       setLiveStatus("paused", "Closed", `Market closed \u00b7 Last ${when} \u00b7 CNBC quote \u00b7 Click to pause`);
     }
+    if (typeof refreshHyperliquidQuotes === "function" && typeof isMarketClosedForHl === "function" && isMarketClosedForHl(activeSymbol, { px: last, status, regDate: parsed.regDate })) {
+      refreshHyperliquidQuotes(false, [activeSymbol]);
+    }
     scheduleCnbcPoll(effStatus === "REG_MKT" ? CNBC_POLL_REG_MS : CNBC_POLL_IDLE_MS);
     return true;
   }

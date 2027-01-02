@@ -1282,6 +1282,20 @@
   }
   .tv-ov-ext-row .up { color: var(--up); font-weight: 600; }
   .tv-ov-ext-row .down { color: var(--down); font-weight: 600; }
+  .tv-ov-hl-tag {
+    display: inline-block;
+    padding: 0 5px;
+    border-radius: 3px;
+    background: rgba(2, 132, 199, 0.14);
+    border: 1px solid rgba(2, 132, 199, 0.38);
+    color: var(--accent, #0284c7);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1.4;
+    vertical-align: baseline;
+  }
   .tv-ov-chart-wrap {
     position: relative;
     width: 100%;

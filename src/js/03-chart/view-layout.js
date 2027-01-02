@@ -481,7 +481,7 @@
   let readoutMinPx = 0;
   let readoutProbeChars = 0;
 
-  function buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText, extraHtml = "") {
+  function buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText, extraHtml = "", tailHtml = "") {
     return (
       `<span class="date">${escHtml(label)}</span>` +
       `<span class="kv"><span class="k">O</span><span class="${cls}">${escHtml(oStr)}</span></span>` +
@@ -489,7 +489,8 @@
       `<span class="kv"><span class="k">L</span><span class="${cls}">${escHtml(lStr)}</span></span>` +
       `<span class="kv"><span class="k">C</span><span class="${cls}">${escHtml(cStr)}</span></span>` +
       `<span class="kv ${chgCls}">${escHtml(diffStr)} (${escHtml(pctStr)})</span>` +
-      (extraHtml || `<span class="kv"><span class="k">Vol</span><span>${escHtml(volText)}</span></span>`)
+      (extraHtml || `<span class="kv"><span class="k">Vol</span><span>${escHtml(volText)}</span></span>`) +
+      tailHtml
     );
   }
 
@@ -620,12 +621,25 @@
     const volText = isEst ? "\u2014" : fmtVol(v, true);
     const diffStr = fmtPriceSigned(diff, ref);
     let extraHtml = "";
+    let tailHtml = "";
     if (!replayBlind && activeSymbol.kind === "fng") {
       const rTxt = fngRating(c);
       const rCls = fngRatingClass(c);
       if (rTxt) extraHtml = `<span class="kv"><span class="k">Zone</span><span class="${rCls}">${rTxt}</span></span>`;
+    } else if (!replayBlind && !replayActive && !isEst && (idx == null || i === REAL_N - 1) && typeof visibleWlExt === "function") {
+      const refQ = q
+        ? { px: q.price, status: q.status || "", regDate: q.regDate || "" }
+        : { px: c, status: "", regDate: "" };
+      const hlExt = visibleWlExt(activeSymbol, refQ);
+      if (hlExt && hlExt.tag === "HL") {
+        const hlPxTxt = fmtPrice(hlExt.px, Math.max(hlExt.px, c));
+        const hlPctTxt = fmtPctChange(hlExt.chgPct);
+        const hlCls = pctChangeClass(hlExt.chgPct);
+        const hlTip = typeof formatHlExtTooltip === "function" ? formatHlExtTooltip(hlExt, hlPxTxt, hlPctTxt) : `Hyperliquid 24/7: ${hlPxTxt} (${hlPctTxt})`;
+        tailHtml = `<span class="kv ro-hl" title="${escHtml(hlTip)}"><span class="ro-hl-tag">HL</span><span>${escHtml(hlPxTxt)}</span><span class="${hlCls}">(${escHtml(hlPctTxt)})</span></span>`;
+      }
     }
-    const html = buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText, extraHtml);
+    const html = buildReadoutHtml(label, oStr, hStr, lStr, cStr, cls, chgCls, diffStr, pctStr, volText, extraHtml, tailHtml);
     if (html !== lastReadoutHtml) {
       lastReadoutHtml = html;
       readoutEl.innerHTML = html;

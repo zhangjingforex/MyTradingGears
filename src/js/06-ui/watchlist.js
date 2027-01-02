@@ -629,13 +629,16 @@
     if (ref.chgEl.className !== chgCls) ref.chgEl.className = chgCls;
     if (hasExt) {
       const ext = visExt;
+      const isHl = ext.tag === "HL";
       const ePctCls = pctChangeClass(ext.chgPct);
       const eCls = ePctCls ? `wl-ext-val ${ePctCls}` : "wl-ext-val";
       const ePctTxt = fmtPctChange(ext.chgPct);
       const ePxTxt = fmtWlPrice(ref.sym, ext.px);
-      const sess = ext.tag === "PM" ? "Pre-market" : "After-hours";
-      const tip = `${sess}: ${ePxTxt}${ext.chg ? ` (${ext.chg}, ${ePctTxt})` : ` (${ePctTxt})`}${ext.when ? ` \u00b7 ${ext.when}` : ""}`;
+      const tip = isHl && typeof formatHlExtTooltip === "function"
+        ? formatHlExtTooltip(ext, ePxTxt, ePctTxt)
+        : `${ext.tag === "PM" ? "Pre-market" : "After-hours"}: ${ePxTxt}${ext.chg ? ` (${ext.chg}, ${ePctTxt})` : ` (${ePctTxt})`}${ext.when ? ` \u00b7 ${ext.when}` : ""}`;
       if (ref.extTagEl.textContent !== ext.tag) ref.extTagEl.textContent = ext.tag;
+      ref.extTagEl.classList.toggle("hl", isHl);
       if (ref.extTagEl.title !== tip) { ref.extTagEl.title = ref.extPxEl.title = ref.extChgEl.title = tip; }
       if (ref.extPxEl.textContent !== ePxTxt) ref.extPxEl.textContent = ePxTxt;
       if (ref.extChgEl.textContent !== ePctTxt) ref.extChgEl.textContent = ePctTxt;
@@ -771,7 +774,8 @@
       if (!isWatchlistVisible()) return;
       if (!wlDrag) {
         for (const [sid, ref] of wlRowRefs) {
-          if (!ref.sym || ref.sym.market !== "us") continue;
+          if (!ref.sym) continue;
+          if (ref.sym.market !== "us" && !ref.hasExt && !(typeof hlXyzCoinForSym === "function" && hlXyzCoinForSym(ref.sym))) continue;
           const curQ = getWlDisplayQuote(sid);
           const vis = visibleWlExt(ref.sym, curQ);
           if (Boolean(vis) !== ref.hasExt || (vis && ref.extTagEl && ref.extTagEl.textContent !== vis.tag)) {
@@ -798,6 +802,7 @@
       const idxInterval = CRYPTO_IDX_POLL_MS * Math.pow(2, cryptoIdxBackoff);
       const wantIdx = Date.now() - cryptoIdxLastFetchMs >= idxInterval && watchlist.some((id) => { const s = resolveInitialSymbol(id); return isIndexSymbol(s) && !s.benchCol; });
       const jobs = [refreshWatchlistCnbc(false), refreshWatchlistQq(false), refreshWatchlistFallbackCrypto()];
+      if (typeof refreshHyperliquidQuotes === "function") jobs.push(refreshHyperliquidQuotes(false));
       if (wantIdx) jobs.push(refreshWatchlistCryptoIdx(false));
       await Promise.all(jobs);
       if (isWatchlistVisible()) scheduleWlCnbcPoll();
@@ -1783,11 +1788,12 @@
     }
 
     if (ext) {
+      const isHl = ext.tag === "HL";
       const extRow = document.createElement("div");
       extRow.className = "wl-hover-ext";
       const tagEl = document.createElement("span");
-      tagEl.className = "wl-hover-ext-tag";
-      tagEl.textContent = ext.tag === "PM" ? "PM \u00b7 Pre-market" : "AH \u00b7 After-hours";
+      tagEl.className = isHl ? "wl-hover-ext-tag hl" : "wl-hover-ext-tag";
+      tagEl.textContent = isHl ? "HL \u00b7 Hyperliquid 24/7" : (ext.tag === "PM" ? "PM \u00b7 Pre-market" : "AH \u00b7 After-hours");
       const valsEl = document.createElement("span");
       valsEl.className = "wl-hover-ext-vals";
       const ePxEl = document.createElement("span");
@@ -1877,13 +1883,15 @@
       const ext = visibleWlExt(it.sym, it.q);
       let extTagHtml = "", extPxHtml = "", extChgHtml = "";
       if (ext) {
+        const isHl = ext.tag === "HL";
         const eCls = pctChangeClass(ext.chgPct);
         const ePctTxt = fmtPctChange(ext.chgPct);
         const ePxTxt = fmtWlPrice(it.sym, ext.px);
-        const sess = ext.tag === "PM" ? "Pre-market" : "After-hours";
-        const tip = `${sess}: ${ePxTxt}${ext.chg ? ` (${ext.chg}, ${ePctTxt})` : ` (${ePctTxt})`}${ext.when ? ` \u00b7 ${ext.when}` : ""}`;
+        const tip = isHl && typeof formatHlExtTooltip === "function"
+          ? formatHlExtTooltip(ext, ePxTxt, ePctTxt)
+          : `${ext.tag === "PM" ? "Pre-market" : "After-hours"}: ${ePxTxt}${ext.chg ? ` (${ext.chg}, ${ePctTxt})` : ` (${ePctTxt})`}${ext.when ? ` \u00b7 ${ext.when}` : ""}`;
         const tipEsc = escHtml(tip);
-        extTagHtml = `<span class="wl-ext-tag" title="${tipEsc}">${escHtml(ext.tag)}</span>`;
+        extTagHtml = `<span class="${isHl ? "wl-ext-tag hl" : "wl-ext-tag"}" title="${tipEsc}">${escHtml(ext.tag)}</span>`;
         extPxHtml = `<span class="wl-ext-val" title="${tipEsc}">${escHtml(ePxTxt)}</span>`;
         extChgHtml = `<span class="wl-ext-val ${eCls}" title="${tipEsc}">${escHtml(ePctTxt)}</span>`;
       }
@@ -2395,6 +2403,23 @@
     if (isWatchlistVisible()) applyCryptoIdxToWatchlist(qMap, true);
   };
 
+  _onHlQuotesUpdated = () => {
+    if (isWatchlistVisible()) {
+      for (const [sid, ref] of wlRowRefs) {
+        if (!ref.sym) continue;
+        if (typeof hlXyzCoinForSym === "function" && hlXyzCoinForSym(ref.sym)) {
+          scheduleWlPatch(sid);
+        }
+      }
+    }
+    if (!document.hidden && REAL_N > 0 && !replayActive && !replayBlind && (hoverIdx === null || hoverIdx === REAL_N - 1)) {
+      if (activeSymbol && typeof hlXyzCoinForSym === "function" && hlXyzCoinForSym(activeSymbol)) {
+        updateReadout(hoverIdx);
+      }
+    }
+    if (typeof syncAndroidOverviewHlQuote === "function") syncAndroidOverviewHlQuote();
+  };
+
   async function refreshWatchlistFng(fullRender = false, gen = wlRefreshGen) {
     const fngList = [];
     for (const id of watchlist) {
@@ -2449,6 +2474,7 @@
     }
     renderWatchlist();
     const tasks = [refreshWatchlistCnbc(true, gen), refreshWatchlistQq(true, gen), refreshWatchlistCryptoIdx(true, gen), refreshWatchlistFng(true, gen)];
+    if (typeof refreshHyperliquidQuotes === "function") tasks.push(refreshHyperliquidQuotes(false));
     if (cbList.length) {
       tasks.push(ensureWatchlistCbPrevCloses(forceCbPrev));
     }
@@ -2537,6 +2563,7 @@
       if (curUtc !== wlLastUtcDate) { wlLastUtcDate = curUtc; cbPrevCloseFailed.clear(); }
       refreshWatchlistCnbc(false);
       refreshWatchlistQq(false);
+      if (typeof refreshHyperliquidQuotes === "function") refreshHyperliquidQuotes(false);
       ensureWatchlistCbPrevCloses(false);
       startWatchlistLive();
     } else {
@@ -2575,7 +2602,7 @@
     wlAddBtn.addEventListener("click", () => {
       if (activeSymbol) toggleSymbolInWatchlist(activeSymbol.id, wlAddBtn);
     });
-    wlRefreshBtn.addEventListener("click", () => { wlCnbcBackoff = 0; wlQqBackoff = 0; cryptoIdxBackoff = 0; cryptoIdxLastFetchMs = 0; cbPrevCloseFailed.clear(); refreshWatchlistQuotes(true, true); });
+    wlRefreshBtn.addEventListener("click", () => { wlCnbcBackoff = 0; wlQqBackoff = 0; cryptoIdxBackoff = 0; cryptoIdxLastFetchMs = 0; if (typeof hlBackoff !== "undefined") { hlBackoff = 0; hlLastFetchMs = 0; } cbPrevCloseFailed.clear(); refreshWatchlistQuotes(true, true); });
   }
 
   let showWlDetails = lsGet("tv.wlDetails", true) !== false;
