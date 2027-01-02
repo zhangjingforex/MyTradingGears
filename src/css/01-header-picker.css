@@ -100,7 +100,7 @@
     position: absolute;
     top: calc(100% + 5px);
     left: 0;
-    width: 478px;
+    width: 516px;
     max-width: calc(100vw - 24px);
     background: var(--bg);
     border: 1px solid #cbd5e1;
@@ -141,7 +141,10 @@
     display: flex;
     gap: 3px;
     margin-top: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
+  .sym-tabs::-webkit-scrollbar { display: none; }
 
   .sym-tab {
     flex: 1 0 auto;

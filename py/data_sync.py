@@ -125,7 +125,7 @@ def is_crypto7d_sym_id(sym_id: str) -> bool:
   sid = str(sym_id or "").strip().upper()
   if not sid:
     return False
-  return sid.endswith("-USD") or sid.endswith(".D") or sid in _CRYPTO7D_IDS
+  return sid.endswith("-USD") or sid.endswith(".D") or sid.startswith("XYZ:") or sid in _CRYPTO7D_IDS
 
 
 def _sym_kind_market(sym_id: str) -> tuple[str, str]:

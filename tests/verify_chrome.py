@@ -2324,6 +2324,165 @@ def run_all(shots_dir=None):
             hl_live_summary["markets"] = hl_wl_chk["count"]
         results["hyperliquid_weekend_quotes"] = {"unit": "PASS", "live": hl_live_summary}
 
+        # 8h1b. Hyperliquid HIP-3 xyz first-class bar charts (1D/1H/4H, HL xyz tab, 173+ discovery, Watchlist, Compare, Symbol Info, pre-IPO xyz:OPENAI)
+        cdp.eval("document.getElementById('sym-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.querySelector('#sym-tabs button[data-cat=\"hl\"]')?.click()")
+        wait_for(cdp, "document.querySelectorAll('#sym-list .sym-opt').length >= 100", 15, "HL xyz symbol picker tab loads 100+ markets")
+        hl_picker_chk = cdp.eval("""(() => {
+          const tabs = document.getElementById('sym-tabs');
+          const opts = Array.from(document.querySelectorAll('#sym-list .sym-opt'));
+          return {
+            tabCount: tabs ? tabs.querySelectorAll('.sym-tab').length : 0,
+            tabsFit: tabs ? tabs.scrollWidth <= tabs.clientWidth + 4 : false,
+            optCount: opts.length,
+            topIds: opts.slice(0, 6).map(o => o.querySelector('.sym-id')?.textContent?.trim()),
+          };
+        })()""")
+        assert hl_picker_chk["tabCount"] == 10 and hl_picker_chk["tabsFit"] and hl_picker_chk["optCount"] >= 100 and "xyz:CL" in hl_picker_chk["topIds"], (
+            f"HL xyz symbol picker check failed: {hl_picker_chk}"
+        )
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "16c_hl_xyz_picker.png")
+
+        # Search xyz:CL -> select -> verify 1D bar chart, live status, Hyperliquid tz-meta, #XYZ:CL hash, weekend bars preserved, no redundant HL readout tag
+        cdp.eval("""(() => {
+          const inp = document.getElementById('sym-search');
+          inp.value = 'xyz:CL';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+        })()""")
+        time.sleep(0.15)
+        first_hl_lbl = cdp.eval("document.querySelector('#sym-list .sym-opt .sym-id')?.textContent?.trim()")
+        assert first_hl_lbl == "xyz:CL", f"Expected top search result 'xyz:CL', got {first_hl_lbl}"
+        cdp.eval("document.querySelector('#sym-list .sym-opt')?.click()")
+        wait_for(cdp, """(() => {
+          const tail = window.__mtgChartIndicatorTail();
+          return document.getElementById('sym-label')?.textContent === 'xyz:CL'
+            && tail && tail.symId === 'XYZ:CL' && tail.tf === '1D' && tail.realN >= 200
+            && document.getElementById('readout')?.innerText.includes('Vol')
+            && document.getElementById('live-label')?.textContent?.trim() === 'Live';
+        })()""", 20, "xyz:CL 1D bar chart + live quote loaded")
+        time.sleep(0.35)
+        hl_1d_chk = cdp.eval("""(() => {
+          const tail = window.__mtgChartIndicatorTail();
+          const dTail = window.__mtgDailyTail(30);
+          const hasWeekend = dTail.some(r => { const wd = new Date(r[0] + 'T12:00:00Z').getUTCDay(); return wd === 0 || wd === 6; });
+          return {
+            label: document.getElementById('sym-label')?.textContent?.trim(),
+            hash: window.location.hash,
+            tzMeta: document.getElementById('tz-meta')?.textContent?.trim(),
+            liveText: document.getElementById('live-label')?.textContent?.trim(),
+            realN: tail ? tail.realN : 0,
+            lastClose: tail ? tail.lastClose : null,
+            hasWeekend,
+            noRedundantHlTag: !document.querySelector('#readout .ro-hl'),
+          };
+        })()""")
+        assert (
+            hl_1d_chk["label"] == "xyz:CL"
+            and hl_1d_chk["hash"] == "#XYZ:CL"
+            and "Hyperliquid" in (hl_1d_chk["tzMeta"] or "")
+            and hl_1d_chk["liveText"] == "Live"
+            and hl_1d_chk["realN"] >= 200
+            and hl_1d_chk["hasWeekend"]
+            and hl_1d_chk["noRedundantHlTag"]
+        ), f"xyz:CL 1D chart check failed: {hl_1d_chk}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "16d_hl_xyz_cl_1d.png")
+
+        # Switch to 1H and 4H timeframes -> verify hourly bars load cleanly
+        cdp.eval("document.querySelector('[data-tf=\"1H\"]')?.click()")
+        wait_for(cdp, """(() => {
+          const tail = window.__mtgChartIndicatorTail();
+          return tail && tail.symId === 'XYZ:CL' && tail.tf === '1H' && tail.realN >= 500
+            && document.getElementById('readout')?.innerText.includes('Vol');
+        })()""", 20, "xyz:CL 1H hourly bars loaded")
+        time.sleep(0.3)
+        hl_1h_n = cdp.eval("window.__mtgChartIndicatorTail()?.realN || 0")
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "16e_hl_xyz_cl_1h.png")
+        cdp.eval("document.querySelector('[data-tf=\"4H\"]')?.click()")
+        wait_for(cdp, "window.__mtgChartIndicatorTail()?.tf === '4H' && window.__mtgChartIndicatorTail()?.realN >= 120", 10, "xyz:CL 4H resampled")
+        cdp.eval("document.querySelector('[data-tf=\"1D\"]')?.click()")
+        wait_for(cdp, "window.__mtgChartIndicatorTail()?.tf === '1D' && window.__mtgChartIndicatorTail()?.realN >= 200", 10, "xyz:CL return to 1D")
+
+        # Add xyz:CL to Watchlist -> verify live price & NO redundant HL ext badge -> remove cleanly
+        cdp.eval("document.getElementById('wl-add-btn')?.click()")
+        wait_for(cdp, """(() => {
+          const r = Array.from(document.querySelectorAll('#wl-list .wl-row')).find(x => x.querySelector('.wl-sym')?.textContent?.trim() === 'xyz:CL');
+          const px = r?.querySelector('.wl-px span')?.textContent?.trim() || '';
+          return Boolean(r && px && !px.includes('\u2014'));
+        })()""", 10, "xyz:CL live row in watchlist")
+        hl_wl_row_chk = cdp.eval("""(() => {
+          const r = Array.from(document.querySelectorAll('#wl-list .wl-row')).find(x => x.querySelector('.wl-sym')?.textContent?.trim() === 'xyz:CL');
+          return {
+            px: r?.querySelector('.wl-px span')?.textContent?.trim() || '',
+            chg: r?.querySelector('.wl-chg span')?.textContent?.trim() || '',
+            hasExtTag: Boolean(r?.querySelector('.wl-ext-tag')),
+          };
+        })()""")
+        assert hl_wl_row_chk["px"] and not hl_wl_row_chk["hasExtTag"], f"xyz:CL watchlist row check failed: {hl_wl_row_chk}"
+        cdp.eval("document.getElementById('wl-add-btn')?.click()")
+        time.sleep(0.15)
+
+        # Compare/Overlay with xyz:NVDA -> verify compare search finds it and adds compare pill -> remove cleanly
+        cdp.eval("document.getElementById('cmp-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval("""(() => {
+          const inp = document.getElementById('cmp-search');
+          inp.value = 'xyz:NVDA';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          const opt = Array.from(document.querySelectorAll('#cmp-list .pop-item')).find(b => b.querySelector('.sym-id')?.textContent?.trim() === 'xyz:NVDA');
+          if (opt) opt.click();
+        })()""")
+        wait_for(cdp, """(() => {
+          const pill = Array.from(document.querySelectorAll('#compare-pills .cmp-pill')).find(p => p.textContent.includes('xyz:NVDA'));
+          return Boolean(pill && !pill.textContent.includes('\u2026') && (pill.querySelector('.cmp-val')?.textContent?.trim() || '').length > 0);
+        })()""", 15, "Compare overlay loads xyz:NVDA daily bars")
+        cdp.eval("document.querySelector('#compare-pills .cmp-pill button')?.click()")
+        time.sleep(0.15)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        wait_for(cdp, "document.querySelectorAll('#compare-pills .cmp-pill').length === 0", 5, "Remove xyz:NVDA compare overlay")
+
+        # Symbol Info modal for xyz:CL
+        cdp.eval("window.__mtgOpenSymbolInfo('XYZ:CL')")
+        wait_for(cdp, "!document.getElementById('syminfo-modal')?.hidden", 8, "xyz:CL Symbol Info modal open")
+        hl_syminfo = cdp.eval("document.getElementById('syminfo-modal')?.textContent || ''")
+        assert "Hyperliquid 24/7 Perpetual (HIP-3 xyz)" in hl_syminfo, f"xyz:CL Symbol Info missing HL perpetual class: {hl_syminfo[:260]}"
+        cdp.eval("document.getElementById('syminfo-close')?.click()")
+        time.sleep(0.15)
+
+        # Dynamic pre-IPO perp xyz:OPENAI via search
+        cdp.eval("document.getElementById('sym-btn')?.click()")
+        time.sleep(0.15)
+        cdp.eval("""(() => {
+          const inp = document.getElementById('sym-search');
+          inp.value = 'xyz:OPENAI';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          const opt = document.querySelector('#sym-list .sym-opt');
+          if (opt) opt.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'xyz:OPENAI' && (window.__mtgChartIndicatorTail()?.realN || 0) >= 3", 15, "xyz:OPENAI pre-IPO bars loaded")
+        hl_openai_n = cdp.eval("window.__mtgChartIndicatorTail()?.realN || 0")
+
+        # Restore All tab + BTC/USD 1D cleanly for subsequent watchlist tests
+        cdp.eval("""(() => {
+          document.getElementById('sym-btn')?.click();
+          document.querySelector('#sym-tabs button[data-cat="all"]')?.click();
+          const inp = document.getElementById('sym-search');
+          inp.value = 'BTC-USD';
+          inp.dispatchEvent(new Event('input', { bubbles: true }));
+          document.querySelector('#sym-list .sym-opt')?.click();
+        })()""")
+        wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'BTC/USD' && (window.__mtgChartIndicatorTail()?.realN || 0) >= 100", 15, "Restore BTC/USD after HL xyz bar tests")
+        results["hyperliquid_xyz_bars"] = {
+            "picker_markets": hl_picker_chk["optCount"],
+            "cl_1d_bars": hl_1d_chk["realN"],
+            "cl_1h_bars": hl_1h_n,
+            "openai_1d_bars": hl_openai_n,
+            "wl_row": hl_wl_row_chk,
+        }
+
         # 8h2. Watchlist click CHG% stability: stale IndexedDB cache & embedded index bars must never flash on symbol switch
         wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).filter(r => ['NVDA','ETH/USD','BTC.D'].includes(r.querySelector('.wl-sym')?.textContent?.trim()) && !r.querySelector('.wl-chg span')?.textContent?.includes('\u2014')).length === 3", 20, "NVDA/ETH/BTC.D watchlist quotes loaded")
         cdp.eval("""(async () => {
@@ -3114,6 +3273,45 @@ def run_all(shots_dir=None):
             cdp.eval("document.querySelector('#pane-ctrl-macd button[data-pane-act=\"max\"]')?.click()")
             time.sleep(0.2)
             assert cdp.eval("window.__mtgPaneLayout()?.maximizedPane === null && window.__mtgPaneLayout()?.priceH > 100"), "Android MACD restore failed"
+
+            # 2c) Verify Hyperliquid xyz:CL end-to-end on Android (HL xyz picker tab -> Bar Chart -> Watchlist -> 5m Intraday Overview 24/7 Live)
+            cdp.eval("document.getElementById('tv-cb-sym')?.click()")
+            time.sleep(0.2)
+            cdp.eval("document.querySelector('#sym-tabs button[data-cat=\"hl\"]')?.click()")
+            wait_for(cdp, "Array.from(document.querySelectorAll('#sym-list .sym-opt .sym-id')).some(el => el.textContent.trim() === 'xyz:CL')", 15, "Android HL xyz tab shows xyz:CL")
+            cdp.eval("Array.from(document.querySelectorAll('#sym-list .sym-opt')).find(o => o.querySelector('.sym-id')?.textContent?.trim() === 'xyz:CL')?.click()")
+            wait_for(cdp, "document.getElementById('tv-cb-sym-lbl')?.textContent?.trim() === 'xyz:CL' && (window.__mtgChartIndicatorTail()?.realN || 0) >= 200", 20, "Android xyz:CL bar chart loaded")
+            # Add xyz:CL to Watchlist via More sheet, tap it from Watchlist -> verify 5m Intraday Overview with 24/7 Live badge
+            cdp.eval("document.getElementById('tv-cb-more')?.click()")
+            time.sleep(0.15)
+            cdp.eval("Array.from(document.querySelectorAll('#tv-sheet-body .tv-sh-row')).find(r => r.textContent.includes('Add to Watchlist'))?.click()")
+            time.sleep(0.15)
+            cdp.eval("document.getElementById('tv-sheet-close')?.click(); document.querySelector('#tv-nav button[data-tvtab=\"wl\"]')?.click();")
+            wait_for(cdp, "Array.from(document.querySelectorAll('#wl-list .wl-row')).some(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'xyz:CL')", 10, "xyz:CL appears in Android watchlist")
+            cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'xyz:CL')?.click()")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.visible === true && window.__mtgAndroidOverviewState()?.symId === 'XYZ:CL' && window.__mtgAndroidOverviewState()?.loading === false && window.__mtgAndroidOverviewState()?.ptsCount >= 100", 20, "Android xyz:CL 5m Intraday Overview loaded")
+            time.sleep(0.35)
+            and_hl_ov = cdp.eval("""(() => ({
+              ...window.__mtgAndroidOverviewState(),
+              statusTxt: document.getElementById('tv-ov-status')?.textContent?.trim() || '',
+              avatarTxt: document.getElementById('tv-ov-av')?.textContent?.trim() || '',
+            }))()""")
+            assert and_hl_ov["isIntraday"] and and_hl_ov["ptsCount"] >= 100 and "24/7 Live" in and_hl_ov["statusTxt"] and and_hl_ov["avatarTxt"] == "CL", (
+                f"Android xyz:CL Overview mismatch: {and_hl_ov}"
+            )
+            if shots_dir:
+                save_shot(cdp, Path(shots_dir) / "20c_android_hl_xyz_overview.png")
+            # Remove xyz:CL from watchlist, reset picker tab to All, and restore AAPL bar chart cleanly
+            cdp.eval("document.querySelector('#sym-tabs button[data-cat=\"all\"]')?.click()")
+            cdp.eval("document.getElementById('tv-ov-star')?.click()")
+            time.sleep(0.15)
+            cdp.eval("document.getElementById('tv-ov-back')?.click()")
+            wait_for(cdp, "!document.getElementById('side-panel')?.hidden", 10, "Return to Android Watchlist")
+            cdp.eval("Array.from(document.querySelectorAll('#wl-list .wl-row')).find(r => r.querySelector('.wl-sym')?.textContent?.trim() === 'AAPL')?.click()")
+            wait_for(cdp, "window.__mtgAndroidOverviewState()?.symId === 'US:AAPL' && window.__mtgAndroidOverviewState()?.visible === true", 15, "Re-open AAPL Overview")
+            cdp.eval("document.getElementById('tv-ov-to-chart')?.click()")
+            wait_for(cdp, "document.getElementById('sym-label')?.textContent === 'AAPL' && document.getElementById('tv-ov-view')?.hidden === true", 15, "Restore AAPL Android bar chart")
+            results["android_hl_xyz_overview"] = {"ptsCount": and_hl_ov["ptsCount"], "status": and_hl_ov["statusTxt"], "avatar": and_hl_ov["avatarTxt"]}
 
             # 3) Test two-finger pinch-to-zoom persists ACTUAL visible bar count across timeframes (1D -> 1W) and symbols (AAPL -> BTC/USD -> NVDA)
             bars_before_pinch = cdp.eval("window.__mtgVisibleBars()")

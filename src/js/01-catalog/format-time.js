@@ -305,6 +305,9 @@
       tzMetaEl.title = activeSymbol.cnbcDailyOnly
         ? `${activeSymbol.desc} \u00b7 Daily fixing index via ${srcName} (${activeSymbol.crypto7d ? "7d/wk" : dayTz})`
         : `${activeSymbol.desc} \u00b7 ${srcName} market data \u00b7 Daily dates are ${dayTz}; hourly shown in ${LOCAL_TZ.shortName}`;
+    } else if (isHyperliquidSymbol()) {
+      tzMetaEl.textContent = `Hyperliquid \u00b7 ${LOCAL_TZ.shortName}`;
+      tzMetaEl.title = `${activeSymbol.desc} \u00b7 24/7 Hyperliquid HIP-3 xyz perpetual \u00b7 Hourly times shown in ${LOCAL_TZ.shortName}; daily+ candles follow UTC trading dates`;
     } else if (isFngSymbol()) {
       const tzTag = activeSymbol.fngSrc === "us" ? "Daily (US)" : "Daily (UTC)";
       tzMetaEl.textContent = `${activeSymbol.source} \u00b7 ${tzTag}`;

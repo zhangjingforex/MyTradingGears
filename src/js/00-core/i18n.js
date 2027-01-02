@@ -669,6 +669,7 @@
     "Exchange Traded Fund (ETF)": "交易型开放式指数基金 (ETF)",
     "Common Stock": "普通股",
     "Cryptocurrency Spot": "加密货币现货",
+    "Hyperliquid 24/7 Perpetual (HIP-3 xyz)": "Hyperliquid 24/7 永续合约 (HIP-3 xyz)",
     "Futures Contract": "期货合约",
     "Spot Precious Metal": "现货贵金属",
     "Foreign Exchange (Forex)": "外汇货币对",

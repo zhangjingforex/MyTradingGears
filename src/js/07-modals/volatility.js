@@ -345,6 +345,17 @@
       } else {
         rows = sanitizeHourlyRows(sym, Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k)));
       }
+    } else if (sym.provider === "hyperliquid" && typeof fetchHlCandles === "function") {
+      const wantBars = deepHistory ? 4500 : 1200;
+      const startMs = Math.max(0, (cur - wantBars * HOUR_SEC) * 1000);
+      try {
+        const fetched = await fetchHlCandles(sym.hlCoin, "1h", startMs, (cur + HOUR_SEC) * 1000, signal);
+        for (let i = 0; i < fetched.length; i++) byTs.set(fetched[i][0], fetched[i]);
+        if (fetched.length < wantBars - 24) reachedExhausted = true;
+      } catch (e) {
+        if (signal && signal.aborted) throw e;
+      }
+      rows = Array.from(byTs.keys()).sort((a, b) => a - b).map((k) => byTs.get(k));
     } else {
       const targetBars = deepHistory ? 2600 : 850;
       const isDeltaOnly = !forceRefresh && existingLatest !== null && (byTs.size >= (deepHistory ? 2400 : 450) || reachedExhausted);

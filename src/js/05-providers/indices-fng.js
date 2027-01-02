@@ -955,11 +955,13 @@
     if (dailyAbort) return dailyLoadPromise || Promise.resolve();
     const p = isFngSymbol()
       ? ensureFngDaily(symId)
-      : isCnbcSymbol()
-        ? ensureCnbcDaily(symId)
-        : isQqSymbol()
-          ? ensureQqDaily(symId)
-          : ensureCoinbaseDaily(symId);
+      : isHyperliquidSymbol()
+        ? ensureHlDaily(symId)
+        : isCnbcSymbol()
+          ? ensureCnbcDaily(symId)
+          : isQqSymbol()
+            ? ensureQqDaily(symId)
+            : ensureCoinbaseDaily(symId);
     dailyLoadPromise = p;
     p.finally(() => { if (dailyLoadPromise === p) dailyLoadPromise = null; });
     return p;
@@ -1215,6 +1217,7 @@
   async function ensureHourlyRange(targetStartTs) {
     if (!hasHourlyData()) return false;
     if (isIndexSymbol()) return ensureIndexHourly(targetStartTs);
+    if (isHyperliquidSymbol()) return ensureHlHourly(targetStartTs);
     if (isCnbcSymbol()) return ensureCnbcHourly(targetStartTs);
     if (isQqSymbol()) return ensureQqHourly(targetStartTs);
     const symId = activeSymbol.id;

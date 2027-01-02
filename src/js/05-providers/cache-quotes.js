@@ -886,9 +886,9 @@
 
   function isCrypto7dSym(sym) {
     if (!sym) return false;
-    if (sym.crypto7d || sym.provider === "coinbase" || sym.provider === "index" || sym.id === "CRYPTO_FNG") return true;
+    if (sym.crypto7d || sym.provider === "coinbase" || sym.provider === "hyperliquid" || sym.provider === "index" || sym.id === "CRYPTO_FNG") return true;
     const id = String(sym.id || "");
-    if (id.endsWith("-USD") || id.endsWith(".D")) return true;
+    if (id.endsWith("-USD") || id.endsWith(".D") || id.startsWith("XYZ:")) return true;
     return false;
   }
 
@@ -2226,7 +2226,7 @@
       : (displayedActiveQuote && displayedActiveQuote.symId === activeSymbol.id ? displayedActiveQuote : null);
 
     if (!opts.allowReplaceApi && existing && existing.src === "api") {
-      if (isPollSymbol() || isIndexSymbol() || isFngSymbol()) {
+      if (isPollSymbol() || isHyperliquidSymbol() || isIndexSymbol() || isFngSymbol()) {
         if (force) flushActiveQuoteDisplay();
         else syncActiveQuoteDom();
         return;

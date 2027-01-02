@@ -67,7 +67,7 @@
     if (sym.quote) return sym.quote;
     if (sym.market === "hk") return "HKD";
     if (sym.market === "cn") return "CNY";
-    if (sym.provider === "coinbase" || sym.market === "us" || sym.kind === "mcap") return "USD";
+    if (sym.provider === "coinbase" || sym.provider === "hyperliquid" || sym.market === "us" || sym.kind === "mcap") return "USD";
     return "";
   }
 
@@ -587,6 +587,26 @@
       return ovBuildStatsFromPts(pts, refPx, true, pts[pts.length - 1].dateIso);
     }
 
+    if (sym.provider === "hyperliquid" && typeof fetchHlCandles === "function") {
+      const nowMs = Date.now();
+      let rawPts = [];
+      try {
+        rawPts = await fetchHlCandles(sym.hlCoin, "5m", nowMs - DAY_SEC * 1000, nowMs + 60000, signal);
+      } catch (e) {
+        if (signal && signal.aborted) return null;
+      }
+      if (signal && signal.aborted) return null;
+      if (!rawPts || !rawPts.length) return null;
+      const pts = rawPts.map((p) => ({
+        ...p,
+        ext: false,
+        dateIso: new Date(p.ts * 1000).toISOString().slice(0, 10),
+        timeLbl: ovFormatLocalTime(p.ts, undefined, false),
+      }));
+      const refPx = (liveQ && Number.isFinite(liveQ.prevClose) && liveQ.prevClose > 0) ? liveQ.prevClose : pts[0].o;
+      return ovBuildStatsFromPts(pts, refPx, true, pts[pts.length - 1].dateIso);
+    }
+
     if (sym.provider === "index" && isIndexHourlyCapable(sym)) {
       const hrRows = await fetchVolHourlyRows(sym, { signal });
       if (signal && signal.aborted) return null;
@@ -649,7 +669,7 @@
       return ovBuildStatsFromPts(pts, pts[0].o, true, pts[pts.length - 1].dateIso);
     }
 
-    if (sym.provider === "coinbase" || sym.provider === "qq" || (sym.provider === "index" && isIndexHourlyCapable(sym))) {
+    if (sym.provider === "coinbase" || sym.provider === "hyperliquid" || sym.provider === "qq" || (sym.provider === "index" && isIndexHourlyCapable(sym))) {
       const hrRows = await fetchVolHourlyRows(sym, { signal });
       if (signal && signal.aborted) return null;
       if (!hrRows || !hrRows.length) return null;
@@ -768,7 +788,7 @@
     if (tvOvStatusEl) {
       let stTxt = "";
       let stCls = "";
-      if (sym.provider === "coinbase") {
+      if (sym.provider === "coinbase" || sym.provider === "hyperliquid") {
         stTxt = t("24/7 Live");
         stCls = "live";
       } else if (liveQ && liveQ.status) {

@@ -43,6 +43,7 @@
     const ov = TV_AVATAR_OVERRIDES[sym.id] || TV_AVATAR_OVERRIDES[sym.label];
     if (ov) return ov;
     const raw = String(sym.label || sym.id || "?")
+      .replace(/^xyz:/i, "")
       .replace(/\/USD$/i, "")
       .replace(/\.(HK|SS|SZ|IDX)$/i, "")
       .replace(/^[@.]/, "")

@@ -2400,6 +2400,28 @@ class TestCryptoIndexFeedsAndApi(unittest.TestCase):
         )
         self.assertFalse(ok_dup)
 
+    def test_hyperliquid_xyz_24_7_symbol_cache_parity(self):
+        self.assertTrue(data_sync.is_crypto7d_sym_id("XYZ:CL"))
+        self.assertTrue(data_sync.is_crypto7d_sym_id("XYZ:NVDA"))
+        self.assertTrue(data_sync.is_crypto7d_sym_id("XYZ:XYZ100"))
+        self.assertIsNotNone(data_sync.CANDLE_ID_RE.match("XYZ:CL"))
+        self.assertIsNotNone(data_sync.CANDLE_ID_RE.match("XYZ:BRENTOIL"))
+        # Weekend bars must be preserved for 24/7 Hyperliquid xyz perpetuals (not stripped as 5-day ghosts)
+        sat_sun_rows = [
+            ["2026-12-25", 71.0, 72.5, 70.5, 72.0, 12000.0],
+            ["2026-12-26", 72.0, 73.0, 71.8, 72.8, 9500.0],
+            ["2026-12-27", 72.8, 73.5, 72.4, 73.1, 11000.0],
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            cs = data_sync.CandleCacheStore(Path(tmp) / "hl.sqlite")
+            try:
+                self.assertEqual(cs.put("XYZ:CL", "daily", sat_sun_rows, fully_loaded=True), 3)
+                rec = cs.get("XYZ:CL", "daily")
+                self.assertIsNotNone(rec)
+                self.assertEqual([r[0] for r in rec["rows"]], ["2026-12-25", "2026-12-26", "2026-12-27"])
+            finally:
+                cs.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -2404,10 +2404,26 @@
   };
 
   _onHlQuotesUpdated = () => {
+    const nowMs = Date.now();
+    if (typeof hlXyzQuotes !== "undefined" && hlXyzQuotes && hlXyzQuotes.size) {
+      for (const id of watchlist) {
+        const s = resolveInitialSymbol(id);
+        if (!s || s.provider !== "hyperliquid") continue;
+        if (activeSymbol && s.id === activeSymbol.id && liveEnabled) continue;
+        const ent = hlXyzQuotes.get(s.hlRaw);
+        if (!ent) continue;
+        const px = typeof hlPickLivePx === "function" ? hlPickLivePx(ent) : ent.markPx;
+        if (!Number.isFinite(px) || px <= 0) continue;
+        const pc = Number.isFinite(ent.prevDayPx) && ent.prevDayPx > 0 ? ent.prevDayPx : NaN;
+        const chgPct = Number.isFinite(pc) ? ((px - pc) / pc) * 100 : NaN;
+        wlQuotes.set(s.id, { px, prevClose: pc, chgPct, ext: null, status: "REG_MKT", src: "api", ts: ent.tsMs || nowMs });
+        if (isWatchlistVisible()) scheduleWlPatch(s.id);
+      }
+    }
     if (isWatchlistVisible()) {
       for (const [sid, ref] of wlRowRefs) {
         if (!ref.sym) continue;
-        if (typeof hlXyzCoinForSym === "function" && hlXyzCoinForSym(ref.sym)) {
+        if (ref.sym.provider === "hyperliquid" || (typeof hlXyzCoinForSym === "function" && hlXyzCoinForSym(ref.sym))) {
           scheduleWlPatch(sid);
         }
       }
@@ -2466,6 +2482,16 @@
           const iq = latestIndexQuote(s.id);
           if (iq) {
             wlQuotes.set(s.id, { px: iq.c, prevClose: iq.pc, chgPct: iq.chgPct, src: "daily", ts: Date.now() });
+          }
+        }
+      } else if (s.provider === "hyperliquid") {
+        if (activeSymbol && s.id === activeSymbol.id && displayedActiveQuote && displayedActiveQuote.symId === s.id) continue;
+        const ent = typeof hlXyzQuotes !== "undefined" ? hlXyzQuotes.get(s.hlRaw) : null;
+        if (ent) {
+          const px = typeof hlPickLivePx === "function" ? hlPickLivePx(ent) : ent.markPx;
+          if (Number.isFinite(px) && px > 0) {
+            const pc = Number.isFinite(ent.prevDayPx) && ent.prevDayPx > 0 ? ent.prevDayPx : NaN;
+            wlQuotes.set(s.id, { px, prevClose: pc, chgPct: Number.isFinite(pc) ? ((px - pc) / pc) * 100 : NaN, ext: null, status: "REG_MKT", src: "api", ts: ent.tsMs || Date.now() });
           }
         }
       } else if (s.provider === "coinbase") {

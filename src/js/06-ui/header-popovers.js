@@ -1331,6 +1331,8 @@
         cmp.daily = rows;
       } else if (sym.provider === "qq") {
         cmp.daily = await fetchQqDailyChunk(sym.qqSym, "", typeof sym.volMult === "number" ? sym.volMult : 100);
+      } else if (sym.provider === "hyperliquid" && typeof fetchHlCandles === "function") {
+        cmp.daily = await fetchHlCandles(sym.hlCoin, "1d", 0, Date.now() + DAY_SEC * 1000);
       } else {
         // Coinbase: fetch latest ~3 years (4 chunks newest-first)
         const today = utcTodayIso();
@@ -1407,6 +1409,8 @@
             return Number.isFinite(c) && c > 0 ? [ts, c, c, c, c, 0] : null;
           }).filter(Boolean).sort((a, b) => a[0] - b[0]);
         }
+      } else if (cmp.sym.provider === "hyperliquid" && typeof fetchHlCandles === "function") {
+        cmp.hourly = await fetchHlCandles(cmp.sym.hlCoin, "1h", (cur - 1500 * HOUR_SEC) * 1000, (cur + HOUR_SEC) * 1000);
       } else {
         const payload = await fetchCoinbaseCandles(cmp.sym.id, HOUR_SEC, cur - 299 * HOUR_SEC, cur, null, { healStale: true });
         cmp.hourly = parseHourlyPayload(payload, cur).sort((a, b) => a[0] - b[0]);
@@ -1540,12 +1544,16 @@
       const q = normNoDot(u), qDot = normQuery(u.replace(/[-$]/g, ".")), qBase = q.endsWith("USD") && q.length > 3 ? q.slice(0, -3) : q, qL = raw.toLowerCase();
       const seen = new Set();
       const scored = [];
-      for (const arr of [SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, COMMODITY_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allFx, allUsStocks, allHkStocks, allCnStocks]) {
+      for (const arr of [SENTIMENT_INDEX_DEFS, CRYPTO_BENCH_DEFS, CRYPTO_INST_INDEX_DEFS, DEFI_INDEX_DEFS, INDEX_DEFS, US_INDEX_DEFS, COMMODITY_INDEX_DEFS, GLOBAL_INDEX_DEFS, POPULAR_COINS, HL_XYZ_POPULAR, POPULAR_STOCKS, POPULAR_HK_STOCKS, POPULAR_CN_STOCKS, FX_POPULAR, FUT_DEFS, allCoinbaseProducts, allHlXyzSymbols, allFx, allUsStocks, allHkStocks, allCnStocks]) {
         for (const s of arr) {
           if (seen.has(s.id)) continue;
           const sc = matchScore(s, q, qDot, qBase, qL, false);
           if (sc >= 0) { seen.add(s.id); scored.push({ s, sc, len: s.label.length }); }
         }
+      }
+      if ((u.startsWith("XYZ:") || u.startsWith("HL:")) && typeof getOrCreateDynamicHlXyz === "function") {
+        const dynHl = getOrCreateDynamicHlXyz(u);
+        if (dynHl && !seen.has(dynHl.id)) { seen.add(dynHl.id); scored.unshift({ s: dynHl, sc: -1, len: dynHl.label.length }); }
       }
       scored.sort((a, b) => a.sc - b.sc || a.len - b.len);
       pool = scored.slice(0, 40).map((x) => x.s);
@@ -1571,6 +1579,7 @@
     if (open) {
       cmpPop.hidden = false; cmpSearch.value = "";
       if (productsFetchState === "idle") loadCoinbaseProducts();
+      if (hlProductsFetchState === "idle" && typeof loadHlXyzProducts === "function") loadHlXyzProducts();
       renderCompareSearch(); cmpSearch.focus();
     }
     cmpBtn.setAttribute("aria-expanded", String(open));

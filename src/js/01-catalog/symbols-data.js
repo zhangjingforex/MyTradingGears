@@ -856,6 +856,97 @@
     }
   }
 
+  const _SAFE_HL_COIN_RE = /^[A-Z0-9]{1,16}$/;
+  const HL_XYZ_DESC_OVERRIDES = {
+    CL: "WTI Crude Oil Perp (Hyperliquid xyz \u00b7 24/7)",
+    BRENTOIL: "Brent Crude Oil Perp (Hyperliquid xyz \u00b7 24/7)",
+    XYZ100: "NASDAQ-100 Index Perp (Hyperliquid xyz \u00b7 24/7)",
+    SP500: "S&P 500 Index Perp (Hyperliquid xyz \u00b7 24/7)",
+    GOLD: "Gold Perp (Hyperliquid xyz \u00b7 24/7)",
+    SILVER: "Silver Perp (Hyperliquid xyz \u00b7 24/7)",
+    NATGAS: "Natural Gas Perp (Hyperliquid xyz \u00b7 24/7)",
+    COPPER: "Copper Perp (Hyperliquid xyz \u00b7 24/7)",
+    PLATINUM: "Platinum Perp (Hyperliquid xyz \u00b7 24/7)",
+    PALLADIUM: "Palladium Perp (Hyperliquid xyz \u00b7 24/7)",
+    HO: "Heating Oil Perp (Hyperliquid xyz \u00b7 24/7)",
+    EUR: "EUR/USD Perp (Hyperliquid xyz \u00b7 24/7)",
+    JPY: "USD/JPY Perp (Hyperliquid xyz \u00b7 24/7)",
+    GBP: "GBP/USD Perp (Hyperliquid xyz \u00b7 24/7)",
+    JP225: "Nikkei 225 Perp (Hyperliquid xyz \u00b7 24/7)",
+    KR200: "KOSPI 200 Perp (Hyperliquid xyz \u00b7 24/7)",
+    NVDA: "NVIDIA Perp (Hyperliquid xyz \u00b7 24/7)",
+    AAPL: "Apple Perp (Hyperliquid xyz \u00b7 24/7)",
+    TSLA: "Tesla Perp (Hyperliquid xyz \u00b7 24/7)",
+    GOOGL: "Alphabet Perp (Hyperliquid xyz \u00b7 24/7)",
+    AMZN: "Amazon Perp (Hyperliquid xyz \u00b7 24/7)",
+    META: "Meta Platforms Perp (Hyperliquid xyz \u00b7 24/7)",
+    MSFT: "Microsoft Perp (Hyperliquid xyz \u00b7 24/7)",
+    MU: "Micron Technology Perp (Hyperliquid xyz \u00b7 24/7)",
+    AMD: "AMD Perp (Hyperliquid xyz \u00b7 24/7)",
+    SOXL: "3x Semiconductor Bull ETF Perp (Hyperliquid xyz \u00b7 24/7)",
+    PLTR: "Palantir Perp (Hyperliquid xyz \u00b7 24/7)",
+    MSTR: "Strategy (MSTR) Perp (Hyperliquid xyz \u00b7 24/7)",
+    COIN: "Coinbase Perp (Hyperliquid xyz \u00b7 24/7)",
+    ANT: "Anthropic Perp (Hyperliquid xyz \u00b7 24/7)",
+    SPCX: "SpaceX Perp (Hyperliquid xyz \u00b7 24/7)",
+    OPENAI: "OpenAI Pre-IPO Perp (Hyperliquid xyz \u00b7 24/7)",
+  };
+
+  function makeHlXyz(coinRaw, desc = "") {
+    const c = String(coinRaw || "").trim().toUpperCase();
+    const d = desc || HL_XYZ_DESC_OVERRIDES[c] || `${c} Perpetual (Hyperliquid xyz \u00b7 24/7)`;
+    const aliases = [c, `XYZ${c}`, `HL${c}`, `HYPERLIQUID${c}`];
+    if (c === "CL") aliases.push("OIL", "WTI", "CRUDE", "USOIL");
+    else if (c === "BRENTOIL") aliases.push("BRENT", "UKOIL");
+    else if (c === "SP500") aliases.push("SPX", "ES");
+    else if (c === "XYZ100") aliases.push("NDX", "NQ", "NASDAQ100", "NAS100");
+    else if (c === "GOLD") aliases.push("XAU", "GC");
+    else if (c === "SILVER") aliases.push("XAG", "SI");
+    return {
+      id: `XYZ:${c}`,
+      label: `xyz:${c}`,
+      hlCoin: `xyz:${c}`,
+      hlRaw: c,
+      provider: "hyperliquid",
+      kind: "perp",
+      crypto7d: true,
+      volUnit: c,
+      source: "Hyperliquid",
+      exchange: "Hyperliquid XYZ",
+      tag: "HL XYZ",
+      desc: d,
+      descL: d.toLowerCase(),
+      aliases,
+    };
+  }
+
+  const HL_XYZ_POPULAR_COINS = [
+    "CL", "BRENTOIL", "XYZ100", "SP500", "NVDA", "AAPL", "TSLA", "GOOGL", "AMZN",
+    "META", "MSFT", "MU", "AMD", "SOXL", "GOLD", "SILVER", "NATGAS", "COPPER",
+    "PLATINUM", "PLTR", "MSTR", "COIN", "ANT", "SPCX", "OPENAI", "EUR", "JPY", "JP225",
+  ];
+  const HL_XYZ_POPULAR = HL_XYZ_POPULAR_COINS.map((c) => makeHlXyz(c));
+  const HL_XYZ_BY_COIN = new Map();
+  let allHlXyzSymbols = [];
+  let hlProductsFetchState = "idle"; // idle | loading | loaded | error
+
+  function registerHlXyzSym(coinRaw, desc = "") {
+    const c = String(coinRaw || "").trim().toUpperCase().replace(/^XYZ:/, "");
+    if (!c || !_SAFE_HL_COIN_RE.test(c)) return null;
+    const hit = HL_XYZ_BY_COIN.get(c);
+    if (hit) return hit;
+    const entry = makeHlXyz(c, desc);
+    HL_XYZ_BY_COIN.set(c, entry);
+    SYMBOL_BY_ID.set(entry.id, entry);
+    return entry;
+  }
+
+  function getOrCreateDynamicHlXyz(raw) {
+    const c = String(raw || "").trim().toUpperCase().replace(/^(?:XYZ|HL):/, "");
+    if (!c || !_SAFE_HL_COIN_RE.test(c)) return null;
+    return registerHlXyzSym(c);
+  }
+
   const SYMBOL_BY_ID = new Map();
   const POPULAR_IDS = new Set();
   const POPULAR_BASES = new Set();
@@ -897,6 +988,10 @@
     SYMBOL_BY_ID.set(s.id, s);
     POPULAR_STOCK_TICKERS.add(s.ticker);
     STOCK_BY_TICKER.set(s.ticker, s);
+  }
+  for (const s of HL_XYZ_POPULAR) {
+    HL_XYZ_BY_COIN.set(s.hlRaw, s);
+    SYMBOL_BY_ID.set(s.id, s);
   }
   for (const s of FX_POPULAR) SYMBOL_BY_ID.set(s.id, s);
   for (const s of allFx) SYMBOL_BY_ID.set(s.id, s);
@@ -1025,6 +1120,10 @@
 
   function isQqSymbol(sym = activeSymbol) {
     return sym && sym.provider === "qq";
+  }
+
+  function isHyperliquidSymbol(sym = activeSymbol) {
+    return Boolean(sym && sym.provider === "hyperliquid");
   }
 
   function isPollSymbol(sym = activeSymbol) {
@@ -1384,6 +1483,10 @@
     if (!trimmed) return SYMBOL_BY_ID.get("BTC-USD");
     const upper = trimmed.toUpperCase();
     if (SYMBOL_BY_ID.has(upper)) return SYMBOL_BY_ID.get(upper);
+    if (upper.startsWith("XYZ:") || upper.startsWith("HL:")) {
+      const hl = getOrCreateDynamicHlXyz(upper);
+      if (hl) return hl;
+    }
     if (upper.startsWith("US:")) {
       const st = lookupUsStock(upper.slice(3));
       if (st) return st;

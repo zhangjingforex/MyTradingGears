@@ -95,6 +95,9 @@
       b.classList.toggle("active", on);
       b.setAttribute("aria-selected", String(on));
     }
+    if (cat === "hl" && typeof loadHlXyzProducts === "function" && (hlProductsFetchState === "idle" || hlProductsFetchState === "error")) {
+      loadHlXyzProducts();
+    }
     renderSymbolList();
     symSearch.focus();
   }
@@ -270,6 +273,11 @@
         const list = pickerCat === "all" ? FUT_POPULAR.slice(0, 5) : FUT_POPULAR;
         for (const s of list) appendOpt(s);
       }
+      if (pickerCat === "all" || pickerCat === "hl") {
+        appendSection(pickerCat === "all" ? "Hyperliquid xyz (24/7 Perps)" : `Popular Hyperliquid xyz (${HL_XYZ_POPULAR.length})`);
+        const list = pickerCat === "all" ? HL_XYZ_POPULAR.slice(0, 6) : HL_XYZ_POPULAR;
+        for (const s of list) appendOpt(s);
+      }
       if (pickerCat === "all" || pickerCat === "index") {
         appendSection("Sentiment & Breadth Indices");
         for (const s of SENTIMENT_INDEX_DEFS) appendOpt(s);
@@ -339,6 +347,15 @@
       } else if (pickerCat === "fut") {
         appendSection(`More Futures (${nFut} total \u2014 type @CL.2 etc. for back months)`);
         for (const s of FUT_REST) appendOpt(s);
+      } else if (pickerCat === "hl") {
+        if (hlProductsFetchState === "loaded") {
+          appendSection(`All Hyperliquid xyz (${HL_XYZ_POPULAR.length + allHlXyzSymbols.length} \u2014 sorted by 24h volume)`);
+          for (const s of allHlXyzSymbols) appendOpt(s);
+        } else if (hlProductsFetchState === "loading") {
+          appendSection("All Hyperliquid xyz (loading\u2026)");
+        } else if (hlProductsFetchState === "error") {
+          appendSection("All Hyperliquid xyz (offline \u2014 popular shown)");
+        }
       } else if (pickerCat === "all") {
         const nCrypto = productsFetchState === "loaded" ? `${POPULAR_COINS.length + allCoinbaseProducts.length}` : `${POPULAR_COINS.length}+`;
         appendSection(`Search ${nCrypto} crypto, ${fmtUsd0.format(nStocks)} US, ${fmtUsd0.format(nHk)} HK, ${fmtUsd0.format(nCn)} CN`);
@@ -347,20 +364,26 @@
     } else {
       const upperRaw = raw.toUpperCase();
       const wantCrypto = upperRaw.includes("-USD") || upperRaw.includes("/USD");
+      const wantHl = /^(?:XYZ|HL):/i.test(upperRaw);
       const wantFut = upperRaw.includes("!") || upperRaw.endsWith("=F") || upperRaw.startsWith("@");
       const wantFx = upperRaw.endsWith("=") || (/^[A-Z]{3}\/[A-Z]{3}$/.test(upperRaw) && FX_BY_PAIR.has(upperRaw.replace("/", "")));
       const wantHk = /\.(HK)$|-HK$|^HK:|^HKEX:/.test(upperRaw);
       const wantCn = /\.(SS|SH|SZ|BJ)$|-CN$|^(SH|SS|SZ|BJ|CN):/.test(upperRaw);
+      const onlyHl = wantHl && pickerCat === "all";
       const onlyFut = wantFut && pickerCat === "all";
       const onlyFx = upperRaw.endsWith("=") && pickerCat === "all";
       const onlyHk = wantHk && pickerCat === "all";
       const onlyCn = wantCn && pickerCat === "all";
+      if ((wantHl || pickerCat === "hl") && typeof loadHlXyzProducts === "function" && (hlProductsFetchState === "idle" || hlProductsFetchState === "error")) {
+        loadHlXyzProducts();
+      }
       const hasCjk = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(raw);
-      const q = normNoDot(upperRaw);
-      const qDot = normQuery(upperRaw.replace(/[-$]/g, "."));
+      const hlCleanRaw = wantHl ? upperRaw.replace(/^(?:XYZ|HL):/, "") : upperRaw;
+      const q = normNoDot(hlCleanRaw);
+      const qDot = normQuery(hlCleanRaw.replace(/[-$]/g, "."));
       const qBase = q.endsWith("USD") && q.length > 3 ? q.slice(0, -3) : q;
-      const qLower = raw.toLowerCase();
-      const qUp = upperRaw;
+      const qLower = (wantHl ? hlCleanRaw : raw).toLowerCase();
+      const qUp = hlCleanRaw;
       const buckets = [[], [], [], []];
       const MAX_B3 = 120;
       const seen = new Set();
@@ -368,6 +391,7 @@
       let hasExactStock = false;
       let hasExactCryptoOrIdx = false;
       let hasExactFxOrFut = false;
+      let hasExactHl = false;
       const addPool = (pool, tier) => {
         const skipWeak = buckets[0].length + buckets[1].length + buckets[2].length >= 100;
         for (let i = 0; i < pool.length; i++) {
@@ -377,16 +401,21 @@
           if (sc < 0 && s.kind === "fut" && s.exactKeys && s.exactKeys.includes(upperRaw)) sc = 0;
           if (sc < 0 && s.kind === "fx" && s.cnbcSym === upperRaw) sc = 0;
           if (sc < 0 && s.market === "hk" && s.cnbcSym === upperRaw) sc = 0;
+          if (sc < 0 && s.provider === "hyperliquid" && wantHl && (!hlCleanRaw || s.hlRaw.startsWith(hlCleanRaw))) {
+            sc = s.hlRaw === hlCleanRaw ? 0 : 1;
+          }
           if (sc >= 0) {
             if (sc === 3 && (skipWeak || buckets[3].length >= MAX_B3)) continue;
             seen.add(s.id);
             let adjTier = tier;
+            if (wantHl && s.provider === "hyperliquid") adjTier = -1;
             if (wantFut && s.kind === "fut") adjTier = -1;
             if (wantFx && s.kind === "fx") adjTier = -1;
             if (wantHk && s.market === "hk") adjTier = -1;
             if (wantCn && s.market === "cn") adjTier = -1;
             if (sc === 0) {
-              if (s.kind === "stock" && q && (s.ticker === qDot || s.ticker === q || s.code === q)) hasExactStock = true;
+              if (s.provider === "hyperliquid" && q && s.hlRaw === q) hasExactHl = true;
+              else if (s.kind === "stock" && q && (s.ticker === qDot || s.ticker === q || s.code === q)) hasExactStock = true;
               else if (s.kind === "fx" || s.kind === "fut") hasExactFxOrFut = true;
               else hasExactCryptoOrIdx = true;
             }
@@ -394,7 +423,7 @@
           }
         }
       };
-      const allowAll = !onlyFut && !onlyFx && !onlyHk && !onlyCn;
+      const allowAll = !onlyHl && !onlyFut && !onlyFx && !onlyHk && !onlyCn;
       if ((allowAll || onlyHk || onlyCn) && (pickerCat === "all" || pickerCat === "index")) {
         if (allowAll) {
           addPool(SENTIMENT_INDEX_DEFS, 0);
@@ -435,8 +464,14 @@
       if ((allowAll || onlyFut) && (pickerCat === "all" || pickerCat === "fut")) {
         addPool(FUT_POPULAR, 2);
       }
+      if ((allowAll || onlyHl) && (pickerCat === "all" || pickerCat === "hl")) {
+        addPool(HL_XYZ_POPULAR, 2);
+      }
       if (allowAll && (pickerCat === "all" || pickerCat === "crypto")) {
         addPool(allCoinbaseProducts, 3);
+      }
+      if ((allowAll || onlyHl) && (pickerCat === "all" || pickerCat === "hl")) {
+        addPool(allHlXyzSymbols, 3);
       }
       if ((allowAll || onlyFx) && (pickerCat === "all" || pickerCat === "fx")) {
         addPool(allFx, 3);
@@ -494,8 +529,25 @@
         seenCnbc.add(upperRaw);
       }
 
+      // Direct Hyperliquid xyz quick-load (e.g. xyz:NVDA, xyz:OPENAI, or inside HL xyz tab)
+      if ((wantHl || pickerCat === "hl") && !hasExactHl && /^[A-Z0-9]{1,16}$/.test(hlCleanRaw)) {
+        const dynHl = {
+          id: `XYZ:${hlCleanRaw}`,
+          label: `xyz:${hlCleanRaw}`,
+          desc: "Load 24/7 perpetual from Hyperliquid xyz",
+          tag: "HL XYZ",
+        };
+        if (!seen.has(dynHl.id)) {
+          appendOpt(dynHl, () => {
+            const entry = getOrCreateDynamicHlXyz(hlCleanRaw);
+            if (entry) setSymbol(entry.id);
+          });
+          seen.add(dynHl.id);
+        }
+      }
+
       // Allow trying any unlisted/new US ticker directly on CNBC.
-      const suppressTry = wantCrypto || wantFut || wantFx || wantHk || wantCn || hasCjk || hasExactFxOrFut ||
+      const suppressTry = wantHl || wantCrypto || wantFut || wantFx || wantHk || wantCn || hasCjk || hasExactFxOrFut ||
         (pickerCat === "all" && hasExactCryptoOrIdx && (q.endsWith("USD") || upperRaw.length > 5));
       if (
         (pickerCat === "all" || pickerCat === "stock") &&
@@ -584,6 +636,9 @@
     if (productsFetchState === "idle" || productsFetchState === "error") {
       loadCoinbaseProducts();
     }
+    if (typeof loadHlXyzProducts === "function" && (hlProductsFetchState === "idle" || hlProductsFetchState === "error")) {
+      loadHlXyzProducts();
+    }
     renderSymbolList();
     symSearch.focus();
   }
@@ -652,6 +707,10 @@
     if (!trimmed) return SYMBOL_BY_ID.get("BTC-USD");
     const upper = trimmed.toUpperCase();
     if (SYMBOL_BY_ID.has(upper)) return SYMBOL_BY_ID.get(upper);
+    if (upper.startsWith("XYZ:") || upper.startsWith("HL:")) {
+      const hl = getOrCreateDynamicHlXyz(upper);
+      if (hl) return hl;
+    }
     if (upper.startsWith("US:")) {
       const rest = upper.slice(3).trim();
       const dyn = rest ? getOrCreateDynamicStock(rest) : null;
@@ -901,7 +960,7 @@
 
     if (hasLiveFeed(sym)) {
       liveBtn.disabled = false;
-      if (isPollSymbol(sym) || isIndexSymbol(sym) || isFngSymbol(sym)) {
+      if (isPollSymbol(sym) || isHyperliquidSymbol(sym) || isIndexSymbol(sym) || isFngSymbol(sym)) {
         bgClearTimeout(reconcileTimer);
         reconcileTimer = null;
         closeWs();

@@ -561,6 +561,7 @@
     bgClearTimeout(cnbcPollTimer);
     bgClearTimeout(cryptoIdxTimer);
     bgClearTimeout(fngPollTimer);
+    if (typeof stopHlPoll === "function") stopHlPoll();
     clearTimeout(rolloverTimer);
     clearTimeout(hourlyRolloverTimer);
     reconnectTimer = reconcileTimer = cnbcPollTimer = cryptoIdxTimer = fngPollTimer = rolloverTimer = hourlyRolloverTimer = null;
@@ -598,6 +599,19 @@
       reconcileTimer = null;
       closeWs();
       await syncCryptoIdxQuote(true);
+      return;
+    }
+
+    if (isHyperliquidSymbol()) {
+      bgClearTimeout(reconcileTimer);
+      reconcileTimer = null;
+      closeWs();
+      if (DAILY.length === 0 && !isHourly(timeframe) && !dailyFullyLoaded) {
+        setLiveStatus("syncing", "Syncing", `Loading ${activeSymbol.label} from Hyperliquid...`);
+        if (!dailyAbort) ensureDailyHistory(activeSymbol.id);
+        return;
+      }
+      await syncHlActiveQuote(true);
       return;
     }
 
@@ -674,6 +688,11 @@
       await syncCryptoIdxQuote(true);
       return;
     }
+    if (isHyperliquidSymbol()) {
+      if (typeof stopHlPoll === "function") stopHlPoll();
+      await syncHlActiveQuote(true);
+      return;
+    }
     if (isPollSymbol()) {
       bgClearTimeout(cnbcPollTimer);
       cnbcPollTimer = null;
@@ -697,6 +716,7 @@
     bgClearTimeout(cnbcPollTimer);
     bgClearTimeout(cryptoIdxTimer);
     bgClearTimeout(fngPollTimer);
+    if (typeof stopHlPoll === "function") stopHlPoll();
     bgClearTimeout(cbRecoveryTimer);
     cnbcPollTimer = cryptoIdxTimer = fngPollTimer = cbRecoveryTimer = null;
     closeWs();
@@ -734,6 +754,11 @@
       } else if (!cryptoIdxTimer) {
         scheduleCryptoIdxPoll(Math.max(500, CRYPTO_IDX_POLL_MS - (Date.now() - cryptoIdxLastFetchMs)));
       }
+      return;
+    }
+    if (isHyperliquidSymbol()) {
+      if (typeof stopHlPoll === "function") stopHlPoll();
+      await syncHlActiveQuote(false);
       return;
     }
     if (isPollSymbol()) {

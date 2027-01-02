@@ -339,6 +339,7 @@
     // Determine human-friendly Asset Class label
     let assetClass = "Equity";
     if (isEtf) assetClass = "Exchange Traded Fund (ETF)";
+    else if (sym.provider === "hyperliquid") assetClass = "Hyperliquid 24/7 Perpetual (HIP-3 xyz)";
     else if (sym.kind === "spot") assetClass = "Cryptocurrency Spot";
     else if (sym.kind === "fut") assetClass = "Futures Contract";
     else if (sym.kind === "fx") assetClass = sym.tag === "METAL" || /^X(AU|AG|PT|PD)/.test(sym.pair || "") ? "Spot Precious Metal" : "Foreign Exchange (Forex)";
@@ -364,6 +365,8 @@
       const bN = FX_CCY_NAMES[bC] || bC;
       const qN = FX_CCY_NAMES[qC] || qC;
       fallbackSummary = `Quotes the exchange rate of 1 ${bN} (${bC}) priced in ${qN} (${qC}) on the global 24/5 interbank foreign exchange market.`;
+    } else if (sym.provider === "hyperliquid") {
+      fallbackSummary = `${officialName} (${sym.hlCoin || sym.label}) cash-settled perpetual contract on Hyperliquid's HIP-3 xyz venue, trading 24/7/365 in USDC with UTC daily candle rollovers.`;
     } else if (sym.kind === "spot") {
       fallbackSummary = `${officialName} (${sym.base || sym.label}) spot market priced in US Dollars (USD), trading 24/7 with UTC daily candle rollovers.`;
     } else if (sym.kind === "fut") {
