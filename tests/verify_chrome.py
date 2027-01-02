@@ -1414,6 +1414,357 @@ def run_all(shots_dir=None):
         time.sleep(0.15)
         results["default_drawing_tf_group_vis"] = "PASS"
 
+        # 8e5. Cross-timeframe drawing point magnet attachment (1W <-> 3W, 2W, 1D, 1M; 3W -> 1W -> 1D; 4H -> 1H -> 12H; channel odd-span drag; future round-trip)
+        xft_orig_mag = cdp.eval("window.__mtgDrawingDiag().magnetOn")
+        xft_orig_mag_str = cdp.eval("window.__mtgDrawingDiag().magnetStrength")
+        if not xft_orig_mag or xft_orig_mag_str != "strong":
+            cdp.eval("document.getElementById('magnet-drop-btn')?.click()")
+            time.sleep(0.08)
+            cdp.eval("document.querySelector('#magnet-pop [data-mag=\"strong\"]')?.click()")
+            time.sleep(0.08)
+        assert cdp.eval("window.__mtgDrawingDiag().magnetOn && window.__mtgDrawingDiag().magnetStrength === 'strong'"), "Failed to activate Strong Magnet"
+
+        # Switch to 1W and pick two visible 1W bars that are Week 2 (+7d) and Week 3 (+14d) of their 3W buckets
+        # AND whose High IS the peak High of their respective 3W buckets!
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"1W\"]')?.click()")
+        wait_for(cdp, "document.querySelector('.tf-strip button[data-tf=\"1W\"]')?.classList.contains('active') && !document.getElementById('stage-overlay')?.classList.contains('visible')", 15, "Switch to 1W for cross-TF magnet alignment test")
+        time.sleep(0.2)
+
+        picks_1w = cdp.eval("""(() => {
+          const diag = window.__mtgDrawingDiag();
+          const vis0 = Math.max(2, Math.ceil(diag.viewStart) + 3);
+          const vis1 = Math.min(diag.REAL_N - 3, Math.floor(diag.viewEnd) - 3);
+          // Group visible 1W bars by their 3W bucket key to identify true 3W peak highs at Week 2 / Week 3 offsets
+          const by3w = new Map();
+          for (let i = Math.max(0, vis0 - 4); i <= Math.min(diag.REAL_N - 1, vis1 + 4); i++) {
+            const b = diag.barAt(i);
+            const k3 = diag.bucketKey(b[0], '3W');
+            if (!by3w.has(k3)) by3w.set(k3, []);
+            by3w.get(k3).push({ idx: i, b });
+          }
+          let wk2 = null, wk3 = null;
+          for (const [k3, grp] of by3w.entries()) {
+            if (grp.length < 3) continue;
+            let best = grp[0];
+            for (const item of grp) { if (item.b[2] > best.b[2]) best = item; }
+            if (best.idx < vis0 || best.idx > vis1) continue;
+            const pos = grp.indexOf(best);
+            if (pos === 1 && !wk2) wk2 = diag.barScreen(best.idx);
+            else if (pos === 2 && !wk3 && (!wk2 || Math.abs(best.idx - wk2.idx) >= 6)) wk3 = diag.barScreen(best.idx);
+            if (wk2 && wk3) break;
+          }
+          // Fallback: if no full 3-week peak matched strict spacing, relax spacing
+          if (!wk2 || !wk3) {
+            for (const [k3, grp] of by3w.entries()) {
+              let best = grp[0];
+              for (const item of grp) { if (item.b[2] > best.b[2]) best = item; }
+              if (best.idx < vis0 || best.idx > vis1) continue;
+              const pos = grp.indexOf(best);
+              if (pos === 1 && !wk2) wk2 = diag.barScreen(best.idx);
+              else if (pos === 2 && !wk3) wk3 = diag.barScreen(best.idx);
+            }
+          }
+          return { wk2, wk3 };
+        })()""")
+        assert picks_1w["wk2"] and picks_1w["wk3"], f"Could not find Week 2 & Week 3 3W-peak bars on 1W: {picks_1w}"
+
+        # Draw a Trendline on 1W clicking near the High wicks of Week 2 and Week 3 bars
+        cdp.eval("document.querySelector('#draw-rail button[data-tool=\"trend\"]')?.click()")
+        time.sleep(0.08)
+        for pt_pick in (picks_1w["wk2"], picks_1w["wk3"]):
+            px, py = round(pt_pick["cx"]), round(pt_pick["cyH"] - 4)
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": px, "y": py})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1})
+            time.sleep(0.1)
+
+        tr_1w = cdp.eval("""(() => {
+          const diag = window.__mtgDrawingDiag();
+          const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || [];
+          const d = ds[ds.length - 1];
+          const iso1 = new Date(d.p1.ts * 1000).toISOString().slice(0, 10);
+          const iso2 = new Date(d.p2.ts * 1000).toISOString().slice(0, 10);
+          const day1 = diag.findDailyFor(iso1);
+          const day2 = diag.findDailyFor(iso2);
+          return {
+            id: d.id, p1: d.p1, p2: d.p2, iso1, iso2,
+            day1H: day1 ? day1[2] : null, day2H: day2 ? day2[2] : null,
+            i1: diag.tsToIdx(d.p1.ts), i2: diag.tsToIdx(d.p2.ts),
+          };
+        })()""")
+        assert abs(tr_1w["p1"]["price"] - picks_1w["wk2"]["h"]) < 1e-6 and abs(tr_1w["p2"]["price"] - picks_1w["wk3"]["h"]) < 1e-6, f"1W trendline did not magnet-snap to Highs: {tr_1w} vs {picks_1w}"
+        assert abs(tr_1w["day1H"] - tr_1w["p1"]["price"]) < 1e-6 and abs(tr_1w["day2H"] - tr_1w["p2"]["price"]) < 1e-6, f"1W magnet did not resolve exact DAILY High date: {tr_1w}"
+        assert tr_1w["i1"] == picks_1w["wk2"]["idx"] and tr_1w["i2"] == picks_1w["wk3"]["idx"], f"1W tsToIdx did not map exact daily ts back to 1W bar: {tr_1w}"
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13e_magnet_1w_highs.png")
+
+        # Switch to 3W (drawing is visible by default since 1W->1W..3W) and verify points sit DEAD ON the 3W candle high wicks!
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"3W\"]')?.click()")
+        wait_for(cdp, "document.querySelector('.tf-strip button[data-tf=\"3W\"]')?.classList.contains('active') && !document.getElementById('stage-overlay')?.classList.contains('visible')", 15, "Switch to 3W for cross-TF magnet alignment check")
+        time.sleep(0.2)
+        if shots_dir:
+            save_shot(cdp, Path(shots_dir) / "13f_magnet_3w_attached.png")
+
+        chk_3w = cdp.eval(f"""(() => {{
+          const diag = window.__mtgDrawingDiag();
+          const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD']) || [];
+          const d = ds.find(x => x.id === {json.dumps(tr_1w['id'])});
+          const hs = diag.handles(d.id);
+          const i1 = diag.tsToIdx(d.p1.ts);
+          const i2 = diag.tsToIdx(d.p2.ts);
+          const b1 = Number.isInteger(i1) ? diag.barScreen(i1) : null;
+          const b2 = Number.isInteger(i2) ? diag.barScreen(i2) : null;
+          // Also verify legacy saved 1W Monday bucket-start timestamps (Week 2, Week 3, and Week 2 of LAST forming 3W bar!)
+          const legWk2Idx = diag.tsToIdx({picks_1w['wk2']['ts']});
+          const legWk3Idx = diag.tsToIdx({picks_1w['wk3']['ts']});
+          const lastBar = diag.barAt(diag.REAL_N - 1);
+          const lastFormingWk2Idx = diag.tsToIdx(lastBar[8] + 7 * 86400);
+          return {{
+            i1, i2,
+            int1: Number.isInteger(i1), int2: Number.isInteger(i2),
+            dx1: b1 && hs ? Math.abs(hs[0].x - b1.x) : 999,
+            dy1: b1 && hs ? Math.abs(hs[0].y - b1.yH) : 999,
+            dx2: b2 && hs ? Math.abs(hs[1].x - b2.x) : 999,
+            dy2: b2 && hs ? Math.abs(hs[1].y - b2.yH) : 999,
+            p1MatchesBarH: b1 ? Math.abs(b1.h - d.p1.price) < 1e-6 : false,
+            p2MatchesBarH: b2 ? Math.abs(b2.h - d.p2.price) < 1e-6 : false,
+            legWk2Eq: legWk2Idx === i1,
+            legWk3Eq: legWk3Idx === i2,
+            lastFormingOnLastBar: lastFormingWk2Idx === diag.REAL_N - 1,
+          }};
+        }})()""")
+        assert (
+            chk_3w["int1"] and chk_3w["int2"]
+            and chk_3w["dx1"] < 0.01 and chk_3w["dy1"] < 0.01
+            and chk_3w["dx2"] < 0.01 and chk_3w["dy2"] < 0.01
+            and chk_3w["p1MatchesBarH"] and chk_3w["p2MatchesBarH"]
+            and chk_3w["legWk2Eq"] and chk_3w["legWk3Eq"]
+            and chk_3w["lastFormingOnLastBar"]
+        ), f"3W cross-TF bar attachment failed: {chk_3w}"
+
+        # Make the trendline visible on All TF and verify 2W, 1D, and 1M attachment too!
+        cdp.eval("document.getElementById('db-vis')?.click()")
+        time.sleep(0.08)
+        cdp.eval("document.querySelector('#db-vis-pop [data-vp=\"all\"]')?.click()")
+        time.sleep(0.08)
+        for check_tf in ("2W", "1D", "1M"):
+            cdp.eval(f"document.querySelector('.tf-strip button[data-tf=\"{check_tf}\"]')?.click()")
+            wait_for(cdp, f"document.querySelector('.tf-strip button[data-tf=\"{check_tf}\"]')?.classList.contains('active') && !document.getElementById('stage-overlay')?.classList.contains('visible')", 15, f"Switch to {check_tf} for cross-TF check")
+            time.sleep(0.15)
+            chk_tf = cdp.eval(f"""(() => {{
+              const diag = window.__mtgDrawingDiag();
+              const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD']) || [];
+              const d = ds.find(x => x.id === {json.dumps(tr_1w['id'])});
+              const i1 = diag.tsToIdx(d.p1.ts);
+              const i2 = diag.tsToIdx(d.p2.ts);
+              const b1 = Number.isInteger(i1) ? diag.barAt(i1) : null;
+              const b2 = Number.isInteger(i2) ? diag.barAt(i2) : null;
+              const iso1 = new Date(d.p1.ts * 1000).toISOString().slice(0, 10);
+              const iso2 = new Date(d.p2.ts * 1000).toISOString().slice(0, 10);
+              return {{
+                tf: diag.tf, i1, i2,
+                int1: Number.isInteger(i1), int2: Number.isInteger(i2),
+                contains1: b1 ? (iso1 >= b1[6] && iso1 <= b1[7]) : false,
+                contains2: b2 ? (iso2 >= b2[6] && iso2 <= b2[7]) : false,
+                exactHigh1: b1 ? Math.abs(b1[2] - d.p1.price) < 1e-6 : false,
+                exactHigh2: b2 ? Math.abs(b2[2] - d.p2.price) < 1e-6 : false,
+              }};
+            }})()""")
+            assert chk_tf["int1"] and chk_tf["int2"] and chk_tf["contains1"] and chk_tf["contains2"], f"Cross-TF containment failed on {check_tf}: {chk_tf}"
+            if check_tf == "1D":
+                assert chk_tf["exactHigh1"] and chk_tf["exactHigh2"], f"1W->1D did not land on exact DAILY High bar: {chk_tf}"
+
+        # Reverse direction (Coarser -> Finer): Draw on 3W snapping to bars whose High occurred in Week 2/3, then switch to 1W and 1D!
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"3W\"]')?.click()")
+        wait_for(cdp, "document.querySelector('.tf-strip button[data-tf=\"3W\"]')?.classList.contains('active') && !document.getElementById('stage-overlay')?.classList.contains('visible')", 15, "Switch to 3W for coarser->finer magnet check")
+        time.sleep(0.15)
+        picks_3w = cdp.eval("""(() => {
+          const diag = window.__mtgDrawingDiag();
+          const vis0 = Math.max(2, Math.ceil(diag.viewStart) + 3);
+          const vis1 = Math.min(diag.REAL_N - 3, Math.floor(diag.viewEnd) - 3);
+          const out = [];
+          for (let i = vis0; i <= vis1 && out.length < 2; i++) {
+            const b = diag.barAt(i);
+            // Pick a 3W bar whose start+7d is <= endIso so we can verify non-Week-1 Highs
+            const bStartTs = b[8];
+            // Find which daily bar achieved the 3W High
+            const s = diag.barScreen(i);
+            if (!s) continue;
+            // Check if the bar's High occurred strictly AFTER Week 1 (>= bStartTs + 7*86400)
+            let highIso = b[6], bestH = -Infinity;
+            let cur = b[6];
+            for (let k = 0; k < 25; k++) {
+              const dr = diag.findDailyFor(cur);
+              if (dr && dr[2] > bestH) { bestH = dr[2]; highIso = cur; }
+              if (cur >= b[7]) break;
+              const dt = new Date(cur + 'T00:00:00Z');
+              dt.setUTCDate(dt.getUTCDate() + 1);
+              cur = dt.toISOString().slice(0, 10);
+            }
+            const highTs = Date.parse(highIso + 'T00:00:00Z') / 1000;
+            if (highTs >= bStartTs + 7 * 86400 && (!out.length || i - out[0].idx >= 3)) {
+              out.push({ ...s, highIso, highTs });
+            }
+          }
+          return out;
+        })()""")
+        assert len(picks_3w) == 2, f"Could not find two 3W bars with Week 2/3 Highs: {picks_3w}"
+        cdp.eval("document.querySelector('#draw-rail button[data-tool=\"trend\"]')?.click()")
+        time.sleep(0.08)
+        for pt_pick in picks_3w:
+            px, py = round(pt_pick["cx"]), round(pt_pick["cyH"] - 4)
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": px, "y": py})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1})
+            time.sleep(0.1)
+        tr_3w_id = cdp.eval("""(() => {
+          const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || [];
+          return ds[ds.length - 1]?.id;
+        })()""")
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"1W\"]')?.click()")
+        wait_for(cdp, "document.querySelector('.tf-strip button[data-tf=\"1W\"]')?.classList.contains('active')", 15, "Switch 3W->1W for coarser->finer check")
+        time.sleep(0.15)
+        chk_3w_to_1w = cdp.eval(f"""(() => {{
+          const diag = window.__mtgDrawingDiag();
+          const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD']) || [];
+          const d = ds.find(x => x.id === {json.dumps(tr_3w_id)});
+          const i1 = diag.tsToIdx(d.p1.ts), i2 = diag.tsToIdx(d.p2.ts);
+          const b1 = Number.isInteger(i1) ? diag.barScreen(i1) : null;
+          const b2 = Number.isInteger(i2) ? diag.barScreen(i2) : null;
+          const hs = diag.handles(d.id);
+          return {{
+            i1, i2,
+            exactH1: b1 ? Math.abs(b1.h - d.p1.price) < 1e-6 : false,
+            exactH2: b2 ? Math.abs(b2.h - d.p2.price) < 1e-6 : false,
+            dx1: b1 && hs ? Math.abs(hs[0].x - b1.x) : 999,
+            dy1: b1 && hs ? Math.abs(hs[0].y - b1.yH) : 999,
+            dx2: b2 && hs ? Math.abs(hs[1].x - b2.x) : 999,
+            dy2: b2 && hs ? Math.abs(hs[1].y - b2.yH) : 999,
+          }};
+        }})()""")
+        assert (
+            chk_3w_to_1w["exactH1"] and chk_3w_to_1w["exactH2"]
+            and chk_3w_to_1w["dx1"] < 0.01 and chk_3w_to_1w["dy1"] < 0.01
+            and chk_3w_to_1w["dx2"] < 0.01 and chk_3w_to_1w["dy2"] < 0.01
+        ), f"3W->1W coarser-to-finer magnet attachment failed: {chk_3w_to_1w}"
+
+        # Hourly group cross-TF check (4H -> 1H -> 12H) + exact future-bar round-trip across 1M (31-day months) & 1Y!
+        cdp.eval("document.querySelector('.tf-strip button[data-tf=\"4H\"]')?.click()")
+        wait_for(cdp, "document.querySelector('.tf-strip button[data-tf=\"4H\"]')?.classList.contains('active') && !document.getElementById('stage-overlay')?.classList.contains('visible')", 20, "Switch to 4H for hourly cross-TF magnet check")
+        time.sleep(0.2)
+        picks_4h = cdp.eval("""(() => {
+          const diag = window.__mtgDrawingDiag();
+          const vis0 = Math.max(2, Math.ceil(diag.viewStart) + 4);
+          const vis1 = Math.min(diag.REAL_N - 4, Math.floor(diag.viewEnd) - 4);
+          const out = [];
+          for (let i = vis0; i <= vis1 && out.length < 2; i += 5) {
+            const s = diag.barScreen(i);
+            if (s && s.s !== s.e) out.push(s);
+          }
+          return out;
+        })()""")
+        if len(picks_4h) == 2:
+            cdp.eval("document.querySelector('#draw-rail button[data-tool=\"trend\"]')?.click()")
+            time.sleep(0.08)
+            for pt_pick in picks_4h:
+                px, py = round(pt_pick["cx"]), round(pt_pick["cyH"] - 4)
+                cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": px, "y": py})
+                cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1})
+                cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1})
+                time.sleep(0.1)
+            tr_4h_id = cdp.eval("(() => { const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || []; return ds[ds.length - 1]?.id; })()")
+            for htf in ("1H", "12H"):
+                cdp.eval(f"document.querySelector('.tf-strip button[data-tf=\"{htf}\"]')?.click()")
+                wait_for(cdp, f"document.querySelector('.tf-strip button[data-tf=\"{htf}\"]')?.classList.contains('active') && !document.getElementById('stage-overlay')?.classList.contains('visible')", 20, f"Switch 4H->{htf}")
+                time.sleep(0.2)
+                chk_h = cdp.eval(f"""(() => {{
+                  const diag = window.__mtgDrawingDiag();
+                  const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{{}}')['BTC-USD']) || [];
+                  const d = ds.find(x => x.id === {json.dumps(tr_4h_id)});
+                  const i1 = diag.tsToIdx(d.p1.ts), i2 = diag.tsToIdx(d.p2.ts);
+                  const b1 = Number.isInteger(i1) ? diag.barAt(i1) : null;
+                  const b2 = Number.isInteger(i2) ? diag.barAt(i2) : null;
+                  return {{
+                    tf: diag.tf, i1, i2,
+                    int1: Number.isInteger(i1), int2: Number.isInteger(i2),
+                    exact1: b1 ? Math.abs(b1[2] - d.p1.price) < 1e-6 : false,
+                    exact2: b2 ? Math.abs(b2[2] - d.p2.price) < 1e-6 : false,
+                    inBucket1: b1 ? (d.p1.ts >= b1[8] && d.p1.ts < diag.barBucketEndTs(i1)) : false,
+                    inBucket2: b2 ? (d.p2.ts >= b2[8] && d.p2.ts < diag.barBucketEndTs(i2)) : false,
+                  }};
+                }})()""")
+                assert chk_h["int1"] and chk_h["int2"] and chk_h["inBucket1"] and chk_h["inBucket2"], f"Hourly cross-TF alignment failed on {htf}: {chk_h}"
+                if htf == "1H":
+                    assert chk_h["exact1"] and chk_h["exact2"], f"4H->1H did not land on exact 1H High bar: {chk_h}"
+
+        # Verify exact idxToTs <-> tsToIdx round-trip for past, in-range, and future bars across 1M (31-day months!) & 1D & 3W
+        for rt_tf in ("1M", "3W", "1D"):
+            cdp.eval(f"document.querySelector('.tf-strip button[data-tf=\"{rt_tf}\"]')?.click()")
+            wait_for(cdp, f"document.querySelector('.tf-strip button[data-tf=\"{rt_tf}\"]')?.classList.contains('active')", 15, f"Switch to {rt_tf} for round-trip check")
+            time.sleep(0.1)
+            rt_bad = cdp.eval("""(() => {
+              const diag = window.__mtgDrawingDiag();
+              const bad = [];
+              const samples = [-3, -1, 0, 1, Math.floor(diag.N / 2), diag.N - 2, diag.N - 1, diag.N, diag.N + 1, diag.N + 5];
+              for (const idx of samples) {
+                const ts = diag.idxToTs(idx);
+                const back = diag.tsToIdx(ts);
+                if (Math.abs(back - idx) > 1e-6) bad.push({ tf: diag.tf, idx, ts, back });
+              }
+              return bad;
+            })()""")
+            assert not rt_bad, f"idxToTs/tsToIdx round-trip failed on {rt_tf}: {rt_bad}"
+
+        # Verify odd-span parallel channel handle drag preserves exact parallel offY with zero half-bar jump
+        ch_odd = cdp.eval("""(() => {
+          const diag = window.__mtgDrawingDiag();
+          const i1 = Math.max(2, Math.floor(diag.viewStart) + 8);
+          const i2 = i1 + 5; // odd span -> midpoint is i1 + 2.5
+          return { b1: diag.barScreen(i1), b2: diag.barScreen(i2), b3: diag.barScreen(i1 + 2) };
+        })()""")
+        cdp.eval("document.querySelector('#draw-rail button[data-tool=\"channel\"]')?.click()")
+        time.sleep(0.08)
+        for cx_c, cy_c in (
+            (round(ch_odd["b1"]["cx"]), round(ch_odd["b1"]["cyH"])),
+            (round(ch_odd["b2"]["cx"]), round(ch_odd["b2"]["cyH"])),
+            (round(ch_odd["b3"]["cx"]), round(ch_odd["b3"]["cyL"])),
+        ):
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": cx_c, "y": cy_c})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": cx_c, "y": cy_c, "button": "left", "clickCount": 1})
+            cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": cx_c, "y": cy_c, "button": "left", "clickCount": 1})
+            time.sleep(0.08)
+        ch_info = cdp.eval("""(() => {
+          const diag = window.__mtgDrawingDiag();
+          const ds = (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['BTC-USD']) || [];
+          const ch = ds[ds.length - 1];
+          const hs = diag.handles(ch.id);
+          const r = document.getElementById('chart').getBoundingClientRect();
+          return { id: ch.id, offY0: diag.channelOffY(ch.id), h1x: r.left + hs[1].x, h1y: r.top + hs[1].y };
+        })()""")
+        # Drag handle 1 right by 2 bars (span 5 -> 7, still odd!) and verify offY stays identical
+        b2_next = cdp.eval(f"window.__mtgDrawingDiag().barScreen({ch_odd['b2']['idx'] + 2})")
+        cdp.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": round(ch_info["h1x"]), "y": round(ch_info["h1y"]), "button": "left", "clickCount": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": round(b2_next["cx"]), "y": round(b2_next["cyH"]), "buttons": 1})
+        cdp.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": round(b2_next["cx"]), "y": round(b2_next["cyH"]), "button": "left", "clickCount": 1})
+        time.sleep(0.1)
+        ch_off1 = cdp.eval(f"window.__mtgDrawingDiag().channelOffY({json.dumps(ch_info['id'])})")
+        assert abs(ch_off1 - ch_info["offY0"]) < 0.25, f"Odd-span channel handle drag drifted offY: before={ch_info['offY0']} after={ch_off1}"
+
+        # Clean up test drawings & restore Magnet state
+        cdp.eval("document.getElementById('clear-draw-btn')?.click()")
+        time.sleep(0.12)
+        cdp.eval("document.getElementById('nl-confirm-ok')?.click()")
+        time.sleep(0.12)
+        if not xft_orig_mag:
+            cdp.eval("document.getElementById('magnet-btn')?.click()")
+            time.sleep(0.08)
+        elif xft_orig_mag_str != "strong":
+            cdp.eval("document.getElementById('magnet-drop-btn')?.click()")
+            time.sleep(0.08)
+            cdp.eval(f"document.querySelector('#magnet-pop [data-mag=\"{xft_orig_mag_str}\"]')?.click()")
+            time.sleep(0.08)
+        results["cross_tf_magnet_alignment"] = "PASS"
+
         # 8e2. MACD & Volume pane upper-right maximize / minimize window controls (Desktop)
         pane_base = cdp.eval("""(() => {
           const L = window.__mtgPaneLayout();
@@ -2978,6 +3329,29 @@ def run_all(shots_dir=None):
                 cdp.eval("document.getElementById('tv-cb-undo')?.click()")
             time.sleep(0.1)
             assert cdp.eval("document.getElementById('draw-bar')?.hidden === true && (JSON.parse(localStorage.getItem('tv.drawings') || '{}')['US:AAPL'] || []).length === 0"), "Undo did not remove test horizontal line"
+
+            # Verify 5-day equity weekend-gap tsToIdx mapping on US:AAPL 1D: Saturday/Sunday between Fri & Mon snaps to Mon (i1), not Fri or fractional!
+            aapl_gap_chk = cdp.eval("""(() => {
+              const diag = window.__mtgDrawingDiag();
+              for (let i = diag.REAL_N - 2; i >= Math.max(0, diag.REAL_N - 40); i--) {
+                const b0 = diag.barAt(i), b1 = diag.barAt(i + 1);
+                if (!b0 || !b1) continue;
+                const gapDays = Math.round((b1[8] - b0[8]) / 86400);
+                if (gapDays >= 3) {
+                  const satTs = b0[8] + 86400;
+                  const sunTs = b0[8] + 2 * 86400;
+                  const midFriTs = b0[8] + 15 * 3600; // intraday Friday (15:00Z)
+                  return {
+                    d0: b0[0], d1: b1[0], i,
+                    friOk: diag.tsToIdx(midFriTs) === i,
+                    satToMon: diag.tsToIdx(satTs) === i + 1,
+                    sunToMon: diag.tsToIdx(sunTs) === i + 1,
+                  };
+                }
+              }
+              return null;
+            })()""")
+            assert aapl_gap_chk and aapl_gap_chk["friOk"] and aapl_gap_chk["satToMon"] and aapl_gap_chk["sunToMon"], f"US:AAPL 1D weekend-gap tsToIdx mapping failed: {aapl_gap_chk}"
 
             # Drawing sheet -> verify all 9 Chart Patterns + Trendline -> top drawing banner -> Done
             cdp.eval("document.getElementById('tv-cb-draw')?.click()")

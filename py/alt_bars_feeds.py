@@ -167,6 +167,8 @@ def parse_yahoo_chart_payload(
       hi = max(o, h, lo, c)
       lw = min(o, h, lo, c)
       v = 0.0 if drop_volume else (v_raw if (math.isfinite(v_raw) and v_raw >= 0) else 0.0)
+      if is_future and d_iso[5:] in ("01-01", "12-25"):
+        continue
       if not drop_volume and v == 0.0 and d_iso[5:] in ("01-01", "07-04", "12-25"):
         continue
       by_date[d_iso] = [d_iso, o, hi, lw, c, v]

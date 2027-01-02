@@ -275,7 +275,7 @@ def is_daily_ghost_row(sym_id: str, row: list) -> bool:
     return is_wknd and (d >= "1995-01-01" or v == 0.0)
   if kind == "fut":
     if mkt == "us_ct":
-      return is_wknd or (is_maj_hol and (v == 0.0 or (is_flat and v <= 50.0)))
+      return is_wknd or is_maj_hol
     return is_maj_hol and is_flat and v == 0.0
   return False
 
@@ -2169,6 +2169,8 @@ def resolve_cnbc_quote_trade_date(
     return et_date
 
   next_date = _add_days_iso(et_date, 1)
+  if next_date.endswith(("-12-25", "-01-01")):
+    return et_date
   pc = _parse_num(q.get("pc") if q.get("pc") is not None else q.get("previous_day_closing"))
   q_open = _parse_num(q.get("open"))
   q_vol = _parse_num(q.get("vol") if q.get("vol") is not None else q.get("volume"))

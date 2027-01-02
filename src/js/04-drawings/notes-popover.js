@@ -555,8 +555,9 @@
   function cloneDraw(d) { return JSON.parse(JSON.stringify(d)); }
 
   function shiftDrawing(d, orig, dIdx, dPriceMul, dPriceAdd, logM) {
+    const stepIdx = Math.round(dIdx);
     const mv = (p) => ({
-      ts: idxToTs(tsToIdx(p.ts) + dIdx),
+      ts: stepIdx === 0 ? p.ts : idxToTs(tsToIdx(p.ts) + stepIdx),
       price: logM ? Math.max(1e-12, p.price * dPriceMul) : p.price + dPriceAdd,
     });
     if (d.p1) d.p1 = mv(orig.p1);

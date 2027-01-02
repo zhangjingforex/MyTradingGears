@@ -516,9 +516,7 @@
       const origG = patternGeom(orig, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
       const origOffY = origG ? origG.flagOffY : 0;
       const syncFlagP4 = () => {
-        const midIdx = (tsToIdx(d.p2.ts) + tsToIdx(d.p3.ts)) * 0.5;
-        const midY = (dc.priceToY(d.p2.price) + dc.priceToY(d.p3.price)) * 0.5 + origOffY;
-        d.p4 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice(midY)) };
+        d.p4 = parallelOffsetPt(d.p2, d.p3, origOffY, dc);
       };
       if (handleIdx === 0) {
         d.p1 = clonePt(pt);
@@ -529,13 +527,8 @@
         d.p3 = clonePt(pt);
         syncFlagP4();
       } else if (handleIdx === 3) {
-        // Drag Rail B midpoint -> adjust flag channel width cleanly
-        const x2 = dc.idxToX(tsToIdx(d.p2.ts)), y2 = dc.priceToY(d.p2.price);
-        const x3 = dc.idxToX(tsToIdx(d.p3.ts)), y3 = dc.priceToY(d.p3.price);
-        const ptX = dc.idxToX(tsToIdx(pt.ts)), ptY = dc.priceToY(pt.price);
-        const nextOff = ptY - _patYOnLine(x2, y2, x3, y3, ptX);
-        const midIdx = (tsToIdx(d.p2.ts) + tsToIdx(d.p3.ts)) * 0.5;
-        d.p4 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice((y2 + y3) * 0.5 + nextOff)) };
+        // Drag Rail B midpoint -> store pt directly so magnet-snapped touches stay anchored across TFs
+        d.p4 = clonePt(pt);
       } else if (handleIdx === 4) {
         const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
         if (g && g.breakRail) d.p5 = projectPtOntoRail(g.breakRail, pt);

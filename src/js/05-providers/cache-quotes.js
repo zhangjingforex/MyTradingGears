@@ -933,11 +933,10 @@
     if (sym.kind === "stock" && sym.market === "cn") {
       return isWknd && (d >= "1995-01-01" || v === 0);
     }
-    // D6: Futures — US CME/ICE (volUnit="ct") drop Sat/Sun & holiday V=0/tiny-flat; non-US (LME/ASX/OSE) keep non-flat Fri-shift Sat
+    // D6: Futures — US CME/ICE (volUnit="ct") never trade on Sat/Sun or Dec 25 / Jan 1; non-US (LME/ASX/OSE) keep non-flat Fri-shift Sat
     if (sym.kind === "fut") {
       if (sym.volUnit === "ct") {
-        if (isWknd) return true;
-        if (isMajHol && (v === 0 || (isFlat && v <= 50))) return true;
+        if (isWknd || isMajHol) return true;
       } else if (isMajHol && isFlat && v === 0) {
         return true;
       }

@@ -42839,32 +42839,197 @@ ZYN|PTL LTD (Class A)|Q</script>
 
 // === 04-drawings/drawing-geom.js ===
 
+  function barBucketEndTs(bar, tf = timeframe) {
+    const meta = TF_META[tf];
+    if (!bar || !meta) return 0;
+    const startTs = bar[8];
+    if (meta.unit === "hour") return startTs + meta.hours * HOUR_SEC;
+    if (meta.unit === "day") return startTs + meta.step * DAY_SEC;
+    if (meta.unit === "week") return startTs + meta.step * 7 * DAY_SEC;
+    const iso = bar[0];
+    if (typeof iso === "string" && iso.length >= 10) {
+      const y = (iso.charCodeAt(0) - 48) * 1000 + (iso.charCodeAt(1) - 48) * 100 + (iso.charCodeAt(2) - 48) * 10 + (iso.charCodeAt(3) - 48);
+      if (meta.unit === "month") {
+        const m0 = (iso.charCodeAt(5) - 48) * 10 + (iso.charCodeAt(6) - 48) - 1;
+        const totM = m0 + meta.step;
+        const ny = y + Math.floor(totM / 12);
+        const nm = (totM % 12) + 1;
+        return _ymdToDayNum(ny, nm, 1) * DAY_SEC;
+      }
+      return _ymdToDayNum(y + meta.step, 1, 1) * DAY_SEC;
+    }
+    return startTs + Math.round(meta.days * DAY_SEC);
+  }
+
+  function barAnchorTs(bar, tf = timeframe) {
+    if (!bar) return 0;
+    if (isHourly(tf)) {
+      return Number.isFinite(bar[6]) ? bar[6] : bar[8];
+    }
+    if (typeof bar[6] === "string" && bar[6].length >= 10) {
+      return tsFromDateIso(bar[6]);
+    }
+    return bar[8];
+  }
+
   function tsToIdx(tsSec) {
     if (N === 0) return 0;
     const step = barStepSec();
-    const t0 = DATA[0][8], tN = DATA[N - 1][8];
-    if (tsSec <= t0) return (tsSec - t0) / step;
-    if (tsSec >= tN) return (N - 1) + (tsSec - tN) / step;
-    let lo = 0, hi = N - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      if (DATA[mid][8] < tsSec) lo = mid + 1; else hi = mid - 1;
+    const t0 = DATA[0][8];
+    if (tsSec < t0) return (tsSec - t0) / step;
+    if (tsSec === t0) return 0;
+    const lastEnd = barBucketEndTs(DATA[N - 1]);
+    if (tsSec >= lastEnd) {
+      return N + (tsSec - lastEnd) / step;
     }
-    const i1 = Math.min(N - 1, lo);
-    const i0 = Math.max(0, i1 - 1);
-    const d0 = DATA[i0][8], d1 = DATA[i1][8];
-    if (d1 === d0) return i0;
-    return i0 + (tsSec - d0) / (d1 - d0);
+    // Binary search for the last bar i0 with DATA[i0][8] <= tsSec
+    let lo = 0, hi = N - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (DATA[mid][8] <= tsSec) lo = mid;
+      else hi = mid - 1;
+    }
+    const i0 = lo;
+    // Any timestamp inside bar i0's time bucket [start, end) anchors to bar i0's center
+    // so drawings placed on finer timeframes stay attached to the containing bar on coarser TFs.
+    if (tsSec < barBucketEndTs(DATA[i0])) return i0;
+    // Otherwise tsSec lies in a closed-market gap (weekend/holiday/overnight) after bar i0 closed;
+    // anchor to the next actual bar i0 + 1 that owns/opens that period.
+    return Math.min(N - 1, i0 + 1);
   }
 
   function idxToTs(fracIdx) {
     if (N === 0) return 0;
     const step = barStepSec();
-    if (fracIdx <= 0) return Math.round(DATA[0][8] + fracIdx * step);
-    if (fracIdx >= N - 1) return Math.round(DATA[N - 1][8] + (fracIdx - (N - 1)) * step);
+    if (fracIdx < 0) return Math.round(DATA[0][8] + fracIdx * step);
+    if (fracIdx === 0) return REAL_N > 0 ? barAnchorTs(DATA[0]) : DATA[0][8];
+    if (fracIdx >= N - 1) {
+      if (fracIdx === N - 1) return (N - 1 < REAL_N) ? barAnchorTs(DATA[N - 1]) : DATA[N - 1][8];
+      const lastEnd = barBucketEndTs(DATA[N - 1]);
+      if (fracIdx >= N) return Math.round(lastEnd + (fracIdx - N) * step);
+      return Math.round(DATA[N - 1][8] + (fracIdx - (N - 1)) * (lastEnd - DATA[N - 1][8]));
+    }
     const i0 = Math.floor(fracIdx);
+    if (fracIdx === i0) return i0 < REAL_N ? barAnchorTs(DATA[i0]) : DATA[i0][8];
     const i1 = Math.min(N - 1, i0 + 1);
     return Math.round(DATA[i0][8] + (fracIdx - i0) * (DATA[i1][8] - DATA[i0][8]));
+  }
+
+  function resolveMagnetBarTs(idx, fieldIdx) {
+    if (idx < 0 || idx >= REAL_N || !DATA[idx]) return idxToTs(idx);
+    const bar = DATA[idx];
+    const hourly = isHourly(timeframe);
+    if (hourly) {
+      const startTs = bar[6];
+      const endTs = bar[7];
+      if (!Number.isFinite(startTs) || !Number.isFinite(endTs)) return bar[8];
+      if (fieldIdx === 1) return startTs;
+      if (fieldIdx === 4) return endTs;
+      if (startTs === endTs || !HOURLY.length) return startTs;
+      const divTbl = isDivAdjustActive() ? getDivFactorTable() : null;
+      const stepTs = divTbl ? divTbl.stepTs : null;
+      const stepFac = divTbl ? divTbl.stepFac : null;
+      const stepLen = stepTs ? stepTs.length : 0;
+      const anomInfo = getBaseAnomalyInfo(true);
+      const anomByIdx = anomInfo && anomInfo.byIdx && anomInfo.byIdx.size > 0 ? anomInfo.byIdx : null;
+      const symId = activeSymbol ? activeSymbol.id : "";
+      let lo = 0, hi = HOURLY.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (HOURLY[mid][0] < startTs) lo = mid + 1;
+        else hi = mid;
+      }
+      let si = 0;
+      if (stepLen > 0 && lo < HOURLY.length) {
+        let slo = 0, shi = stepLen;
+        const t0 = HOURLY[lo][0];
+        while (slo < shi) {
+          const sm = (slo + shi) >> 1;
+          if (stepTs[sm] <= t0) slo = sm + 1;
+          else shi = sm;
+        }
+        si = slo;
+      }
+      const wantHigh = fieldIdx === 2;
+      let bestVal = wantHigh ? -Infinity : Infinity;
+      let bestTs = startTs;
+      for (let i = lo; i < HOURLY.length; i++) {
+        const r = HOURLY[i];
+        const rts = r[0];
+        if (rts > endTs) break;
+        while (si < stepLen && rts >= stepTs[si]) si++;
+        const f = si < stepLen ? stepFac[si] : 1;
+        const rec = anomByIdx ? anomByIdx.get(i) : null;
+        const useFix = rec && isBaseAnomalyFixed(symId, true, rec.key);
+        const val = (useFix ? rec.fixed[fieldIdx - 1] : r[fieldIdx]) * f;
+        if (wantHigh ? val > bestVal : val < bestVal) {
+          bestVal = val;
+          bestTs = rts;
+        }
+      }
+      return bestTs;
+    }
+
+    const startIso = typeof bar[6] === "string" && bar[6].length >= 10 ? bar[6] : bar[0];
+    const endIso = typeof bar[7] === "string" && bar[7].length >= 10 ? bar[7] : startIso;
+    if (fieldIdx === 1) return tsFromDateIso(startIso);
+    if (fieldIdx === 4) return tsFromDateIso(endIso);
+    if (startIso === endIso || !DAILY.length) return tsFromDateIso(startIso);
+
+    const divTbl = isDivAdjustActive() ? getDivFactorTable() : null;
+    const facs = divTbl && divTbl.factors.length === DAILY.length ? divTbl.factors : null;
+    const anomInfo = getBaseAnomalyInfo(false);
+    const anomByIdx = anomInfo && anomInfo.byIdx && anomInfo.byIdx.size > 0 ? anomInfo.byIdx : null;
+    const symId = activeSymbol ? activeSymbol.id : "";
+    const partialDay = (replayActive && replayCutoffTs !== null && replayCutoffHourly)
+      ? partialDayFromHourly(replayCutoffTs, divTbl)
+      : null;
+    const skipIso = partialDay ? partialDay[0] : null;
+
+    let lo = 0, hi = DAILY.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (DAILY[mid][0] < startIso) lo = mid + 1;
+      else hi = mid;
+    }
+    const wantHigh = fieldIdx === 2;
+    let bestVal = wantHigh ? -Infinity : Infinity;
+    let bestIso = startIso;
+    for (let i = lo; i < DAILY.length; i++) {
+      const r = DAILY[i];
+      const d = r[0];
+      if (d > endIso) break;
+      if (skipIso && d >= skipIso) break;
+      const f = facs ? facs[i] : 1;
+      const rec = anomByIdx ? anomByIdx.get(i) : null;
+      const useFix = rec && isBaseAnomalyFixed(symId, false, rec.key);
+      const val = (useFix ? rec.fixed[fieldIdx - 1] : r[fieldIdx]) * f;
+      if (wantHigh ? val > bestVal : val < bestVal) {
+        bestVal = val;
+        bestIso = d;
+      }
+    }
+    if (partialDay && partialDay[0] >= startIso && partialDay[0] <= endIso) {
+      const pVal = partialDay[fieldIdx];
+      if (wantHigh ? pVal > bestVal : pVal < bestVal) {
+        bestVal = pVal;
+        bestIso = partialDay[0];
+      }
+    }
+    return tsFromDateIso(bestIso);
+  }
+
+  function parallelOffsetPt(pA, pB, offY, dc) {
+    const iA = tsToIdx(pA.ts), iB = tsToIdx(pB.ts);
+    const midIdx = Math.round((iA + iB) * 0.5);
+    const xA = dc.idxToX(iA), yA = dc.priceToY(pA.price);
+    const xB = dc.idxToX(iB), yB = dc.priceToY(pB.price);
+    const xM = dc.idxToX(midIdx);
+    const dx = xB - xA;
+    const tM = Math.abs(dx) > 1e-4 ? (xM - xA) / dx : 0.5;
+    const yM = yA + tM * (yB - yA) + offY;
+    const pr = scaleMode === "log" ? Math.max(1e-12, dc.yToPrice(yM)) : dc.yToPrice(yM);
+    return { ts: idxToTs(midIdx), price: pr };
   }
 
   function snapPoint(x, y) {
@@ -42877,11 +43042,17 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (magnetOn && idx >= 0 && idx < REAL_N) {
       const [, o, h, l, c] = DATA[idx];
       let bestP = price, bestD = magnetStrength === "strong" ? Infinity : 18;
-      for (const p of [o, h, l, c]) {
+      let bestField = 0;
+      const cands = [o, h, l, c];
+      for (let k = 0; k < 4; k++) {
+        const p = cands[k];
         const d = Math.abs(dc.priceToY(p) - y);
-        if (d < bestD) { bestD = d; bestP = p; }
+        if (d < bestD) { bestD = d; bestP = p; bestField = k + 1; }
       }
-      price = bestP;
+      if (bestField > 0) {
+        price = bestP;
+        ts = resolveMagnetBarTs(idx, bestField);
+      }
     }
     return { ts, price, idx };
   }
@@ -44419,6 +44590,52 @@ ZYN|PTL LTD (Class A)|Q</script>
     c.restore();
   };
 
+  window.__mtgDrawingDiag = () => {
+    const dc = lastDrawCtx;
+    return {
+      tf: timeframe,
+      sym: activeSymbol ? activeSymbol.id : "",
+      N,
+      REAL_N,
+      viewStart,
+      viewEnd,
+      magnetOn,
+      magnetStrength,
+      tsToIdx: (ts) => tsToIdx(ts),
+      idxToTs: (i) => idxToTs(i),
+      barBucketEndTs: (i) => (DATA[i] ? barBucketEndTs(DATA[i]) : null),
+      barAt: (i) => (DATA[i] ? DATA[i].slice() : null),
+      barScreen: (i) => {
+        if (!dc || !DATA[i]) return null;
+        const r = canvas.getBoundingClientRect();
+        return {
+          idx: i,
+          key: DATA[i][0],
+          o: DATA[i][1], h: DATA[i][2], l: DATA[i][3], c: DATA[i][4],
+          s: DATA[i][6], e: DATA[i][7], ts: DATA[i][8],
+          x: dc.idxToX(i),
+          cx: r.left + dc.idxToX(i),
+          yO: dc.priceToY(DATA[i][1]), cyO: r.top + dc.priceToY(DATA[i][1]),
+          yH: dc.priceToY(DATA[i][2]), cyH: r.top + dc.priceToY(DATA[i][2]),
+          yL: dc.priceToY(DATA[i][3]), cyL: r.top + dc.priceToY(DATA[i][3]),
+          yC: dc.priceToY(DATA[i][4]), cyC: r.top + dc.priceToY(DATA[i][4]),
+        };
+      },
+      handles: (drawId) => {
+        if (!dc) return null;
+        const d = curDrawings().find((x) => x.id === drawId);
+        return d ? drawingHandles(d, dc) : null;
+      },
+      channelOffY: (drawId) => {
+        if (!dc) return null;
+        const d = curDrawings().find((x) => x.id === drawId && x.type === "channel");
+        return d ? channelGeom(d, dc.priceToY, dc.idxToX, dc.L.plotW).offY : null;
+      },
+      findDailyFor: (iso) => DAILY.find((r) => r[0] === iso) || null,
+      bucketKey: (iso, tf) => bucketKey(iso, tf),
+    };
+  };
+
 // === 04-drawings/pattern-geom.js ===
   // --- Classical Chart Pattern drawings (Wedges, Flags, Pennants, Triangles) with dotted Target Levels ---
   const PATTERN_SPECS = {
@@ -44938,9 +45155,7 @@ ZYN|PTL LTD (Class A)|Q</script>
       const origG = patternGeom(orig, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
       const origOffY = origG ? origG.flagOffY : 0;
       const syncFlagP4 = () => {
-        const midIdx = (tsToIdx(d.p2.ts) + tsToIdx(d.p3.ts)) * 0.5;
-        const midY = (dc.priceToY(d.p2.price) + dc.priceToY(d.p3.price)) * 0.5 + origOffY;
-        d.p4 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice(midY)) };
+        d.p4 = parallelOffsetPt(d.p2, d.p3, origOffY, dc);
       };
       if (handleIdx === 0) {
         d.p1 = clonePt(pt);
@@ -44951,13 +45166,8 @@ ZYN|PTL LTD (Class A)|Q</script>
         d.p3 = clonePt(pt);
         syncFlagP4();
       } else if (handleIdx === 3) {
-        // Drag Rail B midpoint -> adjust flag channel width cleanly
-        const x2 = dc.idxToX(tsToIdx(d.p2.ts)), y2 = dc.priceToY(d.p2.price);
-        const x3 = dc.idxToX(tsToIdx(d.p3.ts)), y3 = dc.priceToY(d.p3.price);
-        const ptX = dc.idxToX(tsToIdx(pt.ts)), ptY = dc.priceToY(pt.price);
-        const nextOff = ptY - _patYOnLine(x2, y2, x3, y3, ptX);
-        const midIdx = (tsToIdx(d.p2.ts) + tsToIdx(d.p3.ts)) * 0.5;
-        d.p4 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice((y2 + y3) * 0.5 + nextOff)) };
+        // Drag Rail B midpoint -> store pt directly so magnet-snapped touches stay anchored across TFs
+        d.p4 = clonePt(pt);
       } else if (handleIdx === 4) {
         const g = patternGeom(d, dc.priceToY, dc.idxToX, dc.yToPrice, dc.L.plotW);
         if (g && g.breakRail) d.p5 = projectPtOntoRail(g.breakRail, pt);
@@ -45839,8 +46049,9 @@ ZYN|PTL LTD (Class A)|Q</script>
   function cloneDraw(d) { return JSON.parse(JSON.stringify(d)); }
 
   function shiftDrawing(d, orig, dIdx, dPriceMul, dPriceAdd, logM) {
+    const stepIdx = Math.round(dIdx);
     const mv = (p) => ({
-      ts: idxToTs(tsToIdx(p.ts) + dIdx),
+      ts: stepIdx === 0 ? p.ts : idxToTs(tsToIdx(p.ts) + stepIdx),
       price: logM ? Math.max(1e-12, p.price * dPriceMul) : p.price + dPriceAdd,
     });
     if (d.p1) d.p1 = mv(orig.p1);
@@ -47637,8 +47848,8 @@ ZYN|PTL LTD (Class A)|Q</script>
             if (!dragUndoPushed) { pushUndo(); dragUndoPushed = true; }
             const targetPane = paneAtY(mouseY, dc) || paneForNote(d, dc);
             if (targetPane) {
-              const dIdx = dc.xToFracIdx(mouseX) - dc.xToFracIdx(dragStartX);
-              d.p1.ts = idxToTs(tsToIdx(dragDrawOrig.p1.ts) + dIdx);
+              const stepIdx = Math.round(dc.xToFracIdx(mouseX) - dc.xToFracIdx(dragStartX));
+              d.p1.ts = stepIdx === 0 ? dragDrawOrig.p1.ts : idxToTs(tsToIdx(dragDrawOrig.p1.ts) + stepIdx);
               if (targetPane.id === (dragDrawOrig.pane || "price")) {
                 const origPane = paneForNote(dragDrawOrig, dc) || targetPane;
                 const origY = origPane.toY(dragDrawOrig.p1.price);
@@ -47691,14 +47902,11 @@ ZYN|PTL LTD (Class A)|Q</script>
             const ptX = dc.idxToX(tsToIdx(pt.ts));
             const ptY = dc.priceToY(pt.price);
             if (dragDrawHandle === 5) {
-              // Line B midpoint: adjust range while keeping Line A fixed
+              // Line B midpoint: adjust range while keeping Line A fixed; store pt directly
+              // so magnet-snapped touches stay anchored to the exact candle across timeframes.
               d.p1 = clonePt(dragDrawOrig.p1);
               d.p2 = clonePt(dragDrawOrig.p2);
-              const dx = origG.x2 - origG.x1;
-              const tPt = Math.abs(dx) > 1e-4 ? (ptX - origG.x1) / dx : 0.5;
-              const nextOff = ptY - (origG.y1 + tPt * (origG.y2 - origG.y1));
-              const midIdx = (tsToIdx(d.p1.ts) + tsToIdx(d.p2.ts)) * 0.5;
-              d.p3 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice((origG.y1 + origG.y2) * 0.5 + nextOff)) };
+              d.p3 = clonePt(pt);
             } else if (dragDrawHandle === 2) {
               // Line A midpoint: adjust range while keeping Line B fixed
               const dx = origG.x2 - origG.x1;
@@ -47706,8 +47914,7 @@ ZYN|PTL LTD (Class A)|Q</script>
               const deltaY = ptY - (origG.y1 + tPt * (origG.y2 - origG.y1));
               d.p1 = { ts: dragDrawOrig.p1.ts, price: clampP(dc.yToPrice(origG.y1 + deltaY)) };
               d.p2 = { ts: dragDrawOrig.p2.ts, price: clampP(dc.yToPrice(origG.y2 + deltaY)) };
-              const midIdx = (tsToIdx(d.p1.ts) + tsToIdx(d.p2.ts)) * 0.5;
-              d.p3 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice((origG.y1 + origG.y2) * 0.5 + origG.offY)) };
+              d.p3 = parallelOffsetPt(d.p1, d.p2, origG.offY - deltaY, dc);
             } else {
               // Endpoints (0/1 on Line A, 3/4 on Line B): rotate/resize keeping parallel range fixed
               const onB = dragDrawHandle === 3 || dragDrawHandle === 4;
@@ -47715,9 +47922,7 @@ ZYN|PTL LTD (Class A)|Q</script>
               const isStart = dragDrawHandle === 0 || dragDrawHandle === 3;
               d.p1 = isStart ? adjPt : clonePt(dragDrawOrig.p1);
               d.p2 = isStart ? clonePt(dragDrawOrig.p2) : adjPt;
-              const midIdx = (tsToIdx(d.p1.ts) + tsToIdx(d.p2.ts)) * 0.5;
-              const midY = (dc.priceToY(d.p1.price) + dc.priceToY(d.p2.price)) * 0.5 + origG.offY;
-              d.p3 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice(midY)) };
+              d.p3 = parallelOffsetPt(d.p1, d.p2, origG.offY, dc);
             }
           } else {
             if (dragDrawHandle === 0) d.p1 = clonePt(pt);
@@ -49263,11 +49468,10 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (sym.kind === "stock" && sym.market === "cn") {
       return isWknd && (d >= "1995-01-01" || v === 0);
     }
-    // D6: Futures — US CME/ICE (volUnit="ct") drop Sat/Sun & holiday V=0/tiny-flat; non-US (LME/ASX/OSE) keep non-flat Fri-shift Sat
+    // D6: Futures — US CME/ICE (volUnit="ct") never trade on Sat/Sun or Dec 25 / Jan 1; non-US (LME/ASX/OSE) keep non-flat Fri-shift Sat
     if (sym.kind === "fut") {
       if (sym.volUnit === "ct") {
-        if (isWknd) return true;
-        if (isMajHol && (v === 0 || (isFlat && v <= 50))) return true;
+        if (isWknd || isMajHol) return true;
       } else if (isMajHol && isFlat && v === 0) {
         return true;
       }
@@ -51687,6 +51891,7 @@ ZYN|PTL LTD (Class A)|Q</script>
     if (!et || et.wd < 0 || et.wd > 4) return rawDate; // Only Sun(0)..Thu(4) evenings roll to Mon..Fri
 
     const nextDate = addDaysIso(et.dateIso, 1);
+    if (nextDate.endsWith("-12-25") || nextDate.endsWith("-01-01")) return et.dateIso;
     const pc = parseCnbcNum(fq.previous_day_closing !== undefined ? fq.previous_day_closing : fq.pc);
     const qOpen = parseCnbcNum(fq.open);
     const qVol = parseCnbcNum(fq.volume !== undefined ? fq.volume : fq.vol);

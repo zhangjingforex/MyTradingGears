@@ -893,8 +893,8 @@
             if (!dragUndoPushed) { pushUndo(); dragUndoPushed = true; }
             const targetPane = paneAtY(mouseY, dc) || paneForNote(d, dc);
             if (targetPane) {
-              const dIdx = dc.xToFracIdx(mouseX) - dc.xToFracIdx(dragStartX);
-              d.p1.ts = idxToTs(tsToIdx(dragDrawOrig.p1.ts) + dIdx);
+              const stepIdx = Math.round(dc.xToFracIdx(mouseX) - dc.xToFracIdx(dragStartX));
+              d.p1.ts = stepIdx === 0 ? dragDrawOrig.p1.ts : idxToTs(tsToIdx(dragDrawOrig.p1.ts) + stepIdx);
               if (targetPane.id === (dragDrawOrig.pane || "price")) {
                 const origPane = paneForNote(dragDrawOrig, dc) || targetPane;
                 const origY = origPane.toY(dragDrawOrig.p1.price);
@@ -947,14 +947,11 @@
             const ptX = dc.idxToX(tsToIdx(pt.ts));
             const ptY = dc.priceToY(pt.price);
             if (dragDrawHandle === 5) {
-              // Line B midpoint: adjust range while keeping Line A fixed
+              // Line B midpoint: adjust range while keeping Line A fixed; store pt directly
+              // so magnet-snapped touches stay anchored to the exact candle across timeframes.
               d.p1 = clonePt(dragDrawOrig.p1);
               d.p2 = clonePt(dragDrawOrig.p2);
-              const dx = origG.x2 - origG.x1;
-              const tPt = Math.abs(dx) > 1e-4 ? (ptX - origG.x1) / dx : 0.5;
-              const nextOff = ptY - (origG.y1 + tPt * (origG.y2 - origG.y1));
-              const midIdx = (tsToIdx(d.p1.ts) + tsToIdx(d.p2.ts)) * 0.5;
-              d.p3 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice((origG.y1 + origG.y2) * 0.5 + nextOff)) };
+              d.p3 = clonePt(pt);
             } else if (dragDrawHandle === 2) {
               // Line A midpoint: adjust range while keeping Line B fixed
               const dx = origG.x2 - origG.x1;
@@ -962,8 +959,7 @@
               const deltaY = ptY - (origG.y1 + tPt * (origG.y2 - origG.y1));
               d.p1 = { ts: dragDrawOrig.p1.ts, price: clampP(dc.yToPrice(origG.y1 + deltaY)) };
               d.p2 = { ts: dragDrawOrig.p2.ts, price: clampP(dc.yToPrice(origG.y2 + deltaY)) };
-              const midIdx = (tsToIdx(d.p1.ts) + tsToIdx(d.p2.ts)) * 0.5;
-              d.p3 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice((origG.y1 + origG.y2) * 0.5 + origG.offY)) };
+              d.p3 = parallelOffsetPt(d.p1, d.p2, origG.offY - deltaY, dc);
             } else {
               // Endpoints (0/1 on Line A, 3/4 on Line B): rotate/resize keeping parallel range fixed
               const onB = dragDrawHandle === 3 || dragDrawHandle === 4;
@@ -971,9 +967,7 @@
               const isStart = dragDrawHandle === 0 || dragDrawHandle === 3;
               d.p1 = isStart ? adjPt : clonePt(dragDrawOrig.p1);
               d.p2 = isStart ? clonePt(dragDrawOrig.p2) : adjPt;
-              const midIdx = (tsToIdx(d.p1.ts) + tsToIdx(d.p2.ts)) * 0.5;
-              const midY = (dc.priceToY(d.p1.price) + dc.priceToY(d.p2.price)) * 0.5 + origG.offY;
-              d.p3 = { ts: idxToTs(midIdx), price: clampP(dc.yToPrice(midY)) };
+              d.p3 = parallelOffsetPt(d.p1, d.p2, origG.offY, dc);
             }
           } else {
             if (dragDrawHandle === 0) d.p1 = clonePt(pt);

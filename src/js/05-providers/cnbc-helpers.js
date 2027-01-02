@@ -109,6 +109,7 @@
     if (!et || et.wd < 0 || et.wd > 4) return rawDate; // Only Sun(0)..Thu(4) evenings roll to Mon..Fri
 
     const nextDate = addDaysIso(et.dateIso, 1);
+    if (nextDate.endsWith("-12-25") || nextDate.endsWith("-01-01")) return et.dateIso;
     const pc = parseCnbcNum(fq.previous_day_closing !== undefined ? fq.previous_day_closing : fq.pc);
     const qOpen = parseCnbcNum(fq.open);
     const qVol = parseCnbcNum(fq.volume !== undefined ? fq.volume : fq.vol);
